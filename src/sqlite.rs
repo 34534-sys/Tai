@@ -1,13 +1,16 @@
 // All handles are VM-local. A statement borrows its connection, is finalized
 // before that borrow ends, and retains any SQLite STATIC text until unbound.
 use super::{Buffer, Fields, R, Rc, Value};
+#[cfg(not(target_os = "macos"))]
+use libsqlite3_sys as _;
 use std::{
     cell::RefCell,
     ffi::{CStr, CString, c_char, c_int, c_void},
     ptr,
 };
 type Handle = *mut c_void;
-#[link(name = "sqlite3")]
+// macOS links the system library; other targets link the bundled static build.
+#[cfg_attr(target_os = "macos", link(name = "sqlite3"))]
 unsafe extern "C" {
     fn sqlite3_open(path: *const c_char, db: *mut Handle) -> c_int;
     fn sqlite3_close_v2(db: Handle) -> c_int;
