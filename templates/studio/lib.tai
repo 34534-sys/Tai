@@ -1,0 +1,68 @@
+// Training rows never include the six held-out points.
+fn direction(w: Float64, e: Float64, n: Float64) -> String {
+    if w >= e && w >= n { return "ตะวันตก" }
+    if e >= n { return "ตะวันออก" }
+    return "เหนือ"
+}
+
+fn classify_points(data: DataFrame) -> Array<Dict> {
+    w = data.west
+    e = data.east
+    n = data.north
+    for i in 0..nrow(data) {
+        if (w[i] != 0 && w[i] != 1) || (e[i] != 0 && e[i] != 1) || (n[i] != 0 && n[i] != 1) || w[i]+e[i]+n[i] != 1 {
+            fail("Expected exactly one 1 in west,east,north at data row " + str(i+1))
+        }
+    }
+    training = data |> filter(test == 0)
+    testing = data |> filter(test == 1)
+    if nrow(training) == 0 || nrow(testing) == 0 || nrow(training) + nrow(testing) != nrow(data) {
+        fail("points.csv needs both training (test=0) and test (test=1) rows")
+    }
+    seed(42)
+    model = sequential([dense(2,8), tanh(), dense(8,3), softmax()])
+    x = training |> select(x,y)
+    y = training |> select(west,east,north)
+    train(model, x, y, epochs=60, batch_size=4, lr=0.02, device="auto")
+    scores = flatten(predict(model, testing |> select(x,y)))
+    xs = testing.x
+    ys = testing.y
+    west = testing.west
+    east = testing.east
+    north = testing.north
+    var results: Array<Dict> = []
+    for i in 0..nrow(testing) {
+        j = 3 * i
+        actual = direction(f64(west[i]), f64(east[i]), f64(north[i]))
+        predicted = direction(f64(scores[j]), f64(scores[j+1]), f64(scores[j+2]))
+        results = push(results, {"x":xs[i], "y":ys[i], "actual":actual, "predicted":predicted})
+    }
+    return results
+}
+
+fn store_results(path: String, results: Array<Dict>) -> Unit {
+    db = db_open(path)
+    db_begin(db)
+    db_execute(db, "CREATE TABLE IF NOT EXISTS studio_points (run INTEGER, x REAL, y REAL, actual TEXT, predicted TEXT)", [])
+    batch = db_query(db, "SELECT COALESCE(MAX(run),0)+1 AS id FROM studio_points", [])[0].id
+    for item in results {
+        db_execute(db, "INSERT INTO studio_points(run,x,y,actual,predicted) VALUES(?,?,?,?,?)", [batch,item.x,item.y,item.actual,item.predicted])
+    }
+    db_commit(db)
+    db_close(db)
+}
+
+fn latest(path: String, search: String) -> Array<Dict> {
+    db = db_open(path)
+    rows = db_query(db, "SELECT x,y,actual,predicted FROM studio_points WHERE run=(SELECT MAX(run) FROM studio_points) AND instr(predicted,?)>0 ORDER BY rowid", [search])
+    db_close(db)
+    return rows
+}
+
+fn score(rows: Array<Dict>) -> String {
+    var correct = 0
+    for item in rows {
+        if item.actual == item.predicted { correct += 1 }
+    }
+    return "ทายถูก " + str(correct) + " จาก " + str(len(rows)) + " จุด"
+}

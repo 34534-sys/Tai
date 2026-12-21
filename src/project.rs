@@ -55,7 +55,12 @@ pub fn replace(path: &Path, body: &str) -> R<()> {
         err(path, e)
     })
 }
-fn create(path: &Path, library: bool) -> R<()> {
+enum Template {
+    Hello,
+    Library,
+    Studio,
+}
+fn create(path: &Path, template: Template) -> R<()> {
     let n = path
         .file_name()
         .and_then(|x| x.to_str())
@@ -71,12 +76,32 @@ fn create(path: &Path, library: bool) -> R<()> {
         &format!("[package]\nname = \"{n}\"\nversion = \"0.1.0\"\n\n[dependencies]\n"),
     )?;
     write_new(&path.join("tai.lock"), HEADER)?;
+    if matches!(template, Template::Studio) {
+        for (file, body) in [
+            ("src/main.tai", include_str!("../templates/studio/main.tai")),
+            ("src/lib.tai", include_str!("../templates/studio/lib.tai")),
+            (
+                "tests/basic.tai",
+                include_str!("../templates/studio/basic.tai"),
+            ),
+            ("README.md", include_str!("../templates/studio/README.md")),
+            ("points.csv", include_str!("../examples/points.csv")),
+            (".gitignore", "/build/\n/studio.sqlite\n/studio.sqlite-*\n"),
+        ] {
+            write_new(&path.join(file), body)?;
+        }
+        println!(
+            "created {}\nOpen the new folder, then run tai test and tai run",
+            path.display()
+        );
+        return Ok(());
+    }
     write_new(&path.join(".gitignore"), "/build/\n")?;
     write_new(
         &path.join("src/lib.tai"),
         &format!("fn {n}_double(x) = x * 2\n"),
     )?;
-    if !library {
+    if matches!(template, Template::Hello) {
         write_new(
             &path.join("src/main.tai"),
             &format!("import lib\n\nprint(\"Hello Tai\", {n}_double(21))\n"),
@@ -438,8 +463,18 @@ pub fn command(args: &mut Vec<String>) -> R<bool> {
         return Ok(false);
     };
     match cmd.as_str() {
-        "new" if args.len() == 2 || args.len() == 3 && args[2] == "--lib" => {
-            create(Path::new(&args[1]), args.len() == 3)?
+        "new" => {
+            let usage = "usage: tai new NAME [--lib | --studio]";
+            let template = match args.get(2).map(String::as_str) {
+                None if args.len() == 2 => Template::Hello,
+                Some("--lib") if args.len() == 3 => Template::Library,
+                Some("--studio") if args.len() == 3 => Template::Studio,
+                _ => return Err(usage.into()),
+            };
+            if args[1].starts_with('-') {
+                return Err(usage.into());
+            }
+            create(Path::new(&args[1]), template)?
         }
         "add" | "remove" if args.len() == 2 => update(&cmd, args.get(1))?,
         "lock" if args.len() == 1 => update(&cmd, None)?,
