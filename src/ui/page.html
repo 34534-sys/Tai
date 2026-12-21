@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Tai</title>
+<link rel="stylesheet" href="/app.css?t={{TOKEN}}">
+<script src="/app.js?t={{TOKEN}}" defer></script>
+</head>
+<body>
+<main>
+<label id="label" for="input"></label>
+<div class="row">
+<input id="input" type="text" autocomplete="off" autofocus>
+<span id="buttons"></span>
+</div>
+<p id="message" role="status" aria-live="polite"></p>
+<div class="table">
+<table id="table"><thead><tr id="headers"></tr></thead><tbody id="rows"></tbody></table>
+</div>
+<div class="footer"><button id="close" type="button">Close</button></div>
+</main>
+</body>
+</html>

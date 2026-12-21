@@ -489,6 +489,8 @@ impl Lower {
                     }
                     self.uses_ui.set(true);
                     self.uses_data.set(true);
+                    // The browser window backend reuses the HTTP reader in web.rs.
+                    self.uses_web.set(true);
                     let (cfg, t) = self.expression(config)?;
                     fits(&t, "Dict")?;
                     let events = if let Some(e) = script {
@@ -1047,6 +1049,19 @@ fn native_support(sqlite: bool, ui: bool, macos: bool) -> R<()> {
     }
     Ok(())
 }
+/// ui.rs with its page assets inlined: generated programs are compiled from stdin, where
+/// `include_str!` has no directory to resolve "ui/..." against.
+fn ui_source() -> String {
+    let mut code = include_str!("ui.rs").to_owned();
+    for (name, asset) in [
+        ("ui/page.html", include_str!("ui/page.html")),
+        ("ui/app.js", include_str!("ui/app.js")),
+        ("ui/app.css", include_str!("ui/app.css")),
+    ] {
+        code = code.replace(&format!("include_str!({name:?})"), &format!("{asset:?}"));
+    }
+    code
+}
 fn source(block: &Block) -> R<(String, Runtime)> {
     let mut lower = Lower::default();
     let body = lower.nested(block)?;
@@ -1139,9 +1154,9 @@ fn main(){{if let Err(e)=run(&mut Vm{{args:{init},..Vm::default()}},0){{eprintln
             ""
         },
         if lower.uses_ui.get() {
-            include_str!("ui.rs")
+            ui_source()
         } else {
-            ""
+            String::new()
         },
         if lower.uses_web.get() {
             include_str!("web.rs")
@@ -1496,7 +1511,13 @@ fn bundle(code: &str, tmp: &std::path::Path, dst: &std::path::Path, release: boo
 
 #[cfg(test)]
 mod tests {
-    use super::native_support;
+    use super::{native_support, ui_source};
+    #[test]
+    fn ui_source_inlines_every_asset() {
+        let code = ui_source();
+        assert!(!code.contains("include_str!(\""), "an asset is not inlined");
+        assert!(code.contains("X-Tai-Token"));
+    }
     #[test]
     fn native_support_needs_macos_for_sqlite_and_windows() {
         assert!(native_support(false, false, false).is_ok());

@@ -6,14 +6,16 @@ use std::{
 };
 const HEADER: usize = 16384;
 const BODY: usize = 1 << 20;
-type Http<T> = Result<T, u16>;
+pub type Http<T> = Result<T, u16>;
 fn txt(s: impl Into<String>) -> Value {
     Value::String(Rc::new(s.into()))
 }
 fn dict(d: Fields) -> Value {
     Value::Object(Rc::new(("Dict".into(), d)))
 }
-fn parse(head: &str, port: u16) -> Http<(Fields, usize)> {
+/// `limit` caps the body size (413 past it); `bad_host` is the status for a Host header
+/// that does not name this server (the browser window answers 403, `serve` 400).
+fn parse(head: &str, port: u16, limit: usize, bad_host: u16) -> Http<(Fields, usize)> {
     let mut lines = head.split("\r\n");
     let mut first = lines.next().ok_or(400u16)?.split(' ');
     let (Some(method), Some(target), Some("HTTP/1.1"), None) =
@@ -68,7 +70,7 @@ fn parse(head: &str, port: u16) -> Http<(Fields, usize)> {
                     return Err(400);
                 }
                 let size = value.parse::<usize>().map_err(|_| 413u16)?;
-                if size > BODY {
+                if size > limit {
                     return Err(413);
                 }
                 length = Some(size);
@@ -80,7 +82,7 @@ fn parse(head: &str, port: u16) -> Http<(Fields, usize)> {
         }
     }
     if !host {
-        return Err(400);
+        return Err(bad_host);
     }
     if length.is_none() && matches!(method, "POST" | "PUT" | "PATCH") {
         return Err(411);
@@ -95,7 +97,8 @@ fn parse(head: &str, port: u16) -> Http<(Fields, usize)> {
         length.unwrap_or(0),
     ))
 }
-fn request(s: &mut TcpStream, port: u16) -> Http<Value> {
+/// Reads one request (3 s deadline) into a Dict with method, path, query, headers, body.
+pub fn request(s: &mut TcpStream, port: u16, limit: usize, bad_host: u16) -> Http<Value> {
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut read = |buf: &mut [u8]| -> Http<usize> {
         let left = deadline
@@ -123,6 +126,8 @@ fn request(s: &mut TcpStream, port: u16) -> Http<Value> {
     let (mut fields, len) = parse(
         std::str::from_utf8(&bytes[..end]).map_err(|_| 400u16)?,
         port,
+        limit,
+        bad_host,
     )?;
     let mut body = vec![0; len];
     let mut got = len.min(used - end - 4);
@@ -158,7 +163,7 @@ fn handle(
 ) -> std::io::Result<()> {
     s.set_write_timeout(Some(Duration::from_secs(3)))?;
     let mut head = false;
-    let result = request(s, port).and_then(|req| {
+    let result = request(s, port, BODY, 400).and_then(|req| {
         head = matches!(&req, Value::Object(o) if matches!(o.1.get("method"), Some(Value::String(m)) if **m == "HEAD"));
         response(f(req).map_err(|_| 500u16)?)
     });
@@ -180,14 +185,30 @@ fn handle(
     } else {
         ""
     };
+    let body = if head || empty { "" } else { body.as_str() };
+    write_response(
+        s,
+        code,
+        mime,
+        &format!("{size}{allow}{policy}"),
+        body.as_bytes(),
+    )
+}
+/// Writes a complete `Connection: close` response. `extra` holds additional header lines,
+/// each ending in CRLF (including Content-Length when the caller wants one).
+pub fn write_response(
+    s: &mut TcpStream,
+    code: u16,
+    mime: &str,
+    extra: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
     let mut out = std::io::BufWriter::new(s);
     write!(
         out,
-        "HTTP/1.1 {code} \r\nContent-Type: {mime}; charset=utf-8\r\n{size}{allow}{policy}Connection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n"
+        "HTTP/1.1 {code} \r\nContent-Type: {mime}; charset=utf-8\r\n{extra}Connection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n"
     )?;
-    if !head && !empty {
-        out.write_all(body.as_bytes())?
-    }
+    out.write_all(body)?;
     out.flush()
 }
 pub fn serve(port: i64, count: Option<i64>, mut f: impl FnMut(Value) -> R<Value>) -> R<Value> {

@@ -1,6 +1,8 @@
 // Window support. `common` holds the platform-neutral logic (config validation, row
 // rendering, scripted events); `headless` runs scripted `window_test` anywhere; `mac`
-// drives AppKit. Everything lives in this one file because native builds embed it whole.
+// drives AppKit; `browser` serves the window as a local web page. Everything lives in this
+// one file because native builds embed it whole (compiler.rs inlines the `include_str!`
+// page assets from src/ui/ when it does).
 use super::{R, Value};
 pub fn run(
     config: Value,
@@ -9,17 +11,21 @@ pub fn run(
 ) -> R<Value> {
     #[cfg(target_os = "macos")]
     {
-        // TAI_WINDOW=headless forces the portable backend for scripted runs (used by tests).
-        let headless = std::env::var("TAI_WINDOW").is_ok_and(|v| v == "headless");
-        if events.is_some() && headless {
+        // TAI_WINDOW=headless forces the portable backend for scripted runs and
+        // TAI_WINDOW=browser the web page for interactive ones (both used by tests).
+        let mode = std::env::var("TAI_WINDOW").unwrap_or_default();
+        if events.is_some() && mode == "headless" {
             return headless::run(config, events, handler);
+        }
+        if events.is_none() && mode == "browser" {
+            return browser::run(config, handler);
         }
         mac::run(config, events, handler)
     }
     #[cfg(not(target_os = "macos"))]
     {
         if events.is_none() {
-            return Err("window requires macOS".into());
+            return browser::run(config, handler);
         }
         headless::run(config, events, handler)
     }
@@ -72,7 +78,6 @@ mod common {
         Ok(items)
     }
     /// Validated window configuration.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // only AppKit renders these
     pub struct Config {
         pub title: String,
         pub label: String,
@@ -102,7 +107,6 @@ mod common {
         })
     }
     /// What the handler's result asks the window to show.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // only AppKit renders these
     pub struct Update {
         pub message: String,
         /// Replaces the input field text when present.
@@ -417,5 +421,360 @@ mod mac {
                 .get(row as usize)
                 .unwrap_or_else(|| dict(Fields::new()));
         }
+    }
+}
+mod browser {
+    // The window as a page on http://127.0.0.1:PORT, for systems without AppKit.
+    // Event semantics match `mac`: the handler runs once with action "open" before the page
+    // is served, then once per button click with the page's input text, the clicked row's
+    // original Dict (or an empty Dict) as `selected`, and the last returned `state`.
+    // POST /event with action "open" re-sends the whole view (page load or reload) without
+    // calling the handler; POST /close ends `run` with the last handler result.
+    //
+    // Security: listens on 127.0.0.1 only; every request needs the 128-bit random token
+    // (`t` query parameter or X-Tai-Token header, compared in constant time) and the exact
+    // Host `127.0.0.1:PORT` (defeats DNS rebinding); a foreign Origin is refused (CSRF);
+    // bodies are capped at 64 KiB; responses carry a strict CSP, no-store and no-referrer.
+    use super::super::{Fields, R, Value, data, web};
+    use super::common::{Config, array, build_update, config, dict, fields, string, text};
+    use Value::{Array, Int, String as Text};
+    use std::{
+        io::Read,
+        net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
+        path::PathBuf,
+        time::Duration,
+    };
+    const PAGE: &str = include_str!("ui/page.html");
+    const SCRIPT: &str = include_str!("ui/app.js");
+    const STYLE: &str = include_str!("ui/app.css");
+    const LIMIT: usize = 64 * 1024;
+    const HEADERS: &str = "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n";
+    const ROUTES: [(&str, &str); 5] = [
+        ("/", "GET"),
+        ("/app.js", "GET"),
+        ("/app.css", "GET"),
+        ("/event", "POST"),
+        ("/close", "POST"),
+    ];
+
+    /// 16 random bytes from the OS, hex encoded.
+    #[cfg(unix)]
+    fn token() -> R<String> {
+        let mut bytes = [0u8; 16];
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut bytes))
+            .map_err(|e| format!("window: cannot read random token: {e}"))?;
+        Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    }
+    /// Windows: std's `RandomState` keys (two u64) come from the OS CSPRNG (ProcessPrng, the
+    /// same generator behind BCryptGenRandom), so SipHash output under those keys is
+    /// unpredictable to other local users. Chosen over a BCryptGenRandom declaration because
+    /// it needs no `unsafe`, and over sha2 because native builds embed this file with no
+    /// crates. pid and time only make the two hashed inputs distinct.
+    #[cfg(not(unix))]
+    fn token() -> R<String> {
+        use std::hash::{BuildHasher, RandomState};
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let seed = (std::process::id(), nanos);
+        let a = RandomState::new().hash_one((seed, 0u8));
+        let b = RandomState::new().hash_one((seed, 1u8));
+        Ok(format!("{a:016x}{b:016x}"))
+    }
+    fn same(a: &str, b: &str) -> bool {
+        a.len() == b.len()
+            && a.bytes()
+                .zip(b.bytes())
+                .fold(0, |acc, (x, y)| acc | (x ^ y))
+                == 0
+    }
+    /// The opener sees only a private redirect file, so the token never appears in another
+    /// process's command line (readable by other local users). Removed on first page load
+    /// and when the window closes.
+    struct Launch(Option<PathBuf>);
+    impl Drop for Launch {
+        fn drop(&mut self) {
+            if let Some(p) = self.0.take() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    fn launch(url: &str, port: u16) -> Launch {
+        if std::env::var("TAI_NO_BROWSER").is_ok_and(|v| v == "1") {
+            return Launch(None);
+        }
+        let path =
+            std::env::temp_dir().join(format!("tai-window-{}-{port}.html", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let page = format!(
+            "<!DOCTYPE html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={url}\"><a href=\"{url}\">Open Tai window</a>\n"
+        );
+        let written = options
+            .open(&path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, page.as_bytes()));
+        if written.is_err() {
+            return Launch(None);
+        }
+        let mut command = if cfg!(target_os = "macos") {
+            std::process::Command::new("open")
+        } else if cfg!(windows) {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "start", ""]);
+            c
+        } else {
+            std::process::Command::new("xdg-open")
+        };
+        let child = command
+            .arg(&path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        // Failing to open a browser is not an error: the URL is on stderr.
+        if let Ok(mut child) = child {
+            std::thread::spawn(move || child.wait());
+        }
+        Launch(Some(path))
+    }
+    struct Window {
+        cfg: Config,
+        raw: Value,
+        rows: Vec<Vec<String>>,
+        message: String,
+        input: String,
+        state: Value,
+        last: Value,
+    }
+    impl Window {
+        /// Runs the handler and applies its result; returns the view delta for the page.
+        fn call(
+            &mut self,
+            handler: &mut impl FnMut(Value) -> R<Value>,
+            action: Value,
+            selected: Value,
+        ) -> R<Fields> {
+            let result = handler(dict(Fields::from([
+                ("action".into(), action),
+                ("text".into(), text(self.input.clone())),
+                ("selected".into(), selected),
+                ("state".into(), self.state.clone()),
+            ])))?;
+            let view = fields(&result)?;
+            if let Some(s) = view.get("state") {
+                self.state = s.clone()
+            }
+            let update = build_update(view, &self.cfg.columns, &mut self.raw)?;
+            self.message = update.message.clone();
+            let mut delta = Fields::from([("message".into(), text(update.message))]);
+            if let Some(t) = update.text {
+                self.input = t.clone();
+                delta.insert("text".into(), text(t));
+            }
+            if let Some(rows) = update.rows {
+                delta.insert("rows".into(), cells(&rows));
+                self.rows = rows;
+            }
+            self.last = result;
+            Ok(delta)
+        }
+        fn full(&self) -> Fields {
+            Fields::from([
+                ("title".into(), text(self.cfg.title.clone())),
+                ("label".into(), text(self.cfg.label.clone())),
+                ("placeholder".into(), text(self.cfg.placeholder.clone())),
+                ("buttons".into(), array(self.cfg.buttons.clone())),
+                ("headers".into(), array(self.cfg.headers.clone())),
+                ("message".into(), text(self.message.clone())),
+                ("text".into(), text(self.input.clone())),
+                ("rows".into(), cells(&self.rows)),
+            ])
+        }
+    }
+    fn cells(rows: &[Vec<String>]) -> Value {
+        array(
+            rows.iter()
+                .map(|r| array(r.iter().cloned().map(text).collect()))
+                .collect(),
+        )
+    }
+    fn json(d: Fields) -> String {
+        match data::call("json_encode", &[dict(d)], &[]) {
+            Ok(Text(s)) => s.as_str().to_owned(),
+            _ => "{}".into(),
+        }
+    }
+    fn send(s: &mut TcpStream, code: u16, mime: &str, extra: &str, body: &str) {
+        let extra = format!("Content-Length: {}\r\n{HEADERS}{extra}", body.len());
+        let _ = web::write_response(s, code, mime, &extra, body.as_bytes());
+    }
+    /// Error replies can come before the request body was read; drain a little so closing
+    /// the socket does not reset the connection before the client reads the status.
+    fn fail(s: &mut TcpStream, code: u16) {
+        let extra = if code == 405 {
+            "Allow: GET, POST\r\n"
+        } else {
+            ""
+        };
+        send(
+            s,
+            code,
+            "application/json",
+            extra,
+            &format!("{{\"error\":{code}}}"),
+        );
+        let _ = s.shutdown(Shutdown::Write);
+        let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+        let _ = std::io::copy(&mut s.take(1 << 20), &mut std::io::sink());
+    }
+    enum Flow {
+        Next,
+        Close,
+        Fail(String),
+    }
+    fn get<'a>(d: &'a Fields, k: &str) -> &'a str {
+        match d.get(k) {
+            Some(Text(s)) => s.as_str(),
+            _ => "",
+        }
+    }
+    fn handle(
+        s: &mut TcpStream,
+        port: u16,
+        token: &str,
+        w: &mut Window,
+        launch: &mut Launch,
+        handler: &mut impl FnMut(Value) -> R<Value>,
+    ) -> Flow {
+        let req = match web::request(s, port, LIMIT, 403) {
+            Ok(r) => r,
+            Err(code) => {
+                fail(s, code);
+                return Flow::Next;
+            }
+        };
+        let Ok(req) = fields(&req) else {
+            fail(s, 500);
+            return Flow::Next;
+        };
+        let headers = match req.get("headers").map(fields) {
+            Some(Ok(h)) => h,
+            _ => {
+                fail(s, 500);
+                return Flow::Next;
+            }
+        };
+        let query = get(req, "query")
+            .split('&')
+            .find_map(|p| p.strip_prefix("t="))
+            .unwrap_or("");
+        let given = match headers.get("x-tai-token") {
+            Some(Text(t)) => t.as_str(),
+            _ => query,
+        };
+        if get(headers, "host") != format!("127.0.0.1:{port}") || !same(given, token) {
+            fail(s, 403);
+            return Flow::Next;
+        }
+        let (method, path) = (get(req, "method"), get(req, "path"));
+        if !ROUTES.contains(&(path, method)) {
+            fail(
+                s,
+                if ROUTES.iter().any(|r| r.0 == path) {
+                    405
+                } else {
+                    404
+                },
+            );
+            return Flow::Next;
+        }
+        match path {
+            "/" => {
+                launch.0.take().map(std::fs::remove_file);
+                send(s, 200, "text/html", "", &PAGE.replace("{{TOKEN}}", token))
+            }
+            "/app.js" => send(s, 200, "text/javascript", "", SCRIPT),
+            "/app.css" => send(s, 200, "text/css", "", STYLE),
+            "/close" => {
+                send(s, 200, "application/json", "", "{\"closed\":true}");
+                return Flow::Close;
+            }
+            _ => match event(get(req, "body"), w) {
+                Err(code) => fail(s, code),
+                Ok(None) => send(s, 200, "application/json", "", &json(w.full())),
+                Ok(Some((action, selected))) => match w.call(handler, action, selected) {
+                    Ok(delta) => send(s, 200, "application/json", "", &json(delta)),
+                    Err(e) => {
+                        let body = json(Fields::from([("error".into(), text(e.clone()))]));
+                        send(s, 500, "application/json", "", &body);
+                        return Flow::Fail(e);
+                    }
+                },
+            },
+        }
+        Flow::Next
+    }
+    /// Validates a POST /event body. `None` means "open": re-send the whole view.
+    /// Otherwise records the input text and returns the action and selected row.
+    fn event(body: &str, w: &mut Window) -> Result<Option<(Value, Value)>, u16> {
+        let v = data::call("json_decode", &[text(body)], &[]).map_err(|_| 400u16)?;
+        let d = fields(&v).map_err(|_| 400u16)?;
+        let action = d.get("action").ok_or(400u16)?;
+        if *action == text("open") {
+            return Ok(None);
+        }
+        if !w.cfg.buttons.contains(action) {
+            return Err(400);
+        }
+        let input = string(d, "text", &w.input).map_err(|_| 400u16)?.to_owned();
+        let row = match d.get("row") {
+            None => -1,
+            Some(Int(r)) if (-1..w.rows.len() as i64).contains(r) => *r,
+            _ => return Err(400),
+        };
+        w.input = input;
+        let Array(items) = &w.raw else {
+            return Err(500);
+        };
+        let selected = usize::try_from(row)
+            .ok()
+            .and_then(|r| items.get(r))
+            .unwrap_or_else(|| dict(Fields::new()));
+        Ok(Some((action.clone(), selected)))
+    }
+    pub fn run(config_value: Value, mut handler: impl FnMut(Value) -> R<Value>) -> R<Value> {
+        let cfg = config(fields(&config_value)?)?;
+        let listener =
+            TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| format!("window: {e}"))?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let token = token()?;
+        let mut w = Window {
+            cfg,
+            raw: array(vec![]),
+            rows: vec![],
+            message: String::new(),
+            input: String::new(),
+            state: dict(Fields::new()),
+            last: dict(Fields::new()),
+        };
+        // AppKit calls the handler with "open" as the window appears; do it before serving
+        // so the first page load already shows its result.
+        w.call(&mut handler, text("open"), dict(Fields::new()))?;
+        let url = format!("http://127.0.0.1:{port}/?t={token}");
+        eprintln!("Tai window {url}");
+        let mut launch = launch(&url, port);
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+            match handle(&mut s, port, &token, &mut w, &mut launch, &mut handler) {
+                Flow::Next => {}
+                Flow::Close => return Ok(w.last),
+                Flow::Fail(e) => return Err(e),
+            }
+        }
+        Err("window: server stopped".into())
     }
 }

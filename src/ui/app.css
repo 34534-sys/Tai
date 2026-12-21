@@ -1,0 +1,19 @@
+:root { color-scheme: light dark; font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans Thai", "Leelawadee UI", Tahoma, sans-serif; }
+body { margin: 0; }
+main { max-width: 56rem; margin: 0 auto; padding: 1.25rem; display: flex; flex-direction: column; gap: .75rem; }
+label { font-weight: 600; }
+.row { display: flex; gap: .5rem; flex-wrap: wrap; }
+#input { flex: 1 1 16rem; min-width: 0; padding: .45rem .6rem; font: inherit; }
+#buttons { display: flex; gap: .5rem; }
+button { font: inherit; padding: .45rem .9rem; cursor: pointer; }
+button:disabled { cursor: progress; }
+#message { min-height: 1.4em; margin: 0; white-space: pre-wrap; }
+#message.error { color: #c62828; }
+.table { overflow: auto; max-height: 60vh; border: 1px solid #8884; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #8883; white-space: nowrap; }
+th { position: sticky; top: 0; background: Canvas; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: #8882; }
+tbody tr.selected { background: Highlight; color: HighlightText; }
+.footer { display: flex; justify-content: flex-end; }
