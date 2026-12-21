@@ -231,7 +231,12 @@ impl Storage {
         if let Some(b) = native::Buffer::upload(self) {
             return Ok(Self::Shared(b));
         }
-        Err("Metal unavailable or shared allocation failed".into())
+        Err(if cfg!(target_os = "macos") {
+            "Metal unavailable or shared allocation failed"
+        } else {
+            metal_missing(false)
+        }
+        .into())
     }
 }
 fn metal_missing(macos: bool) -> &'static str {
@@ -395,9 +400,10 @@ fn choose_gpu([m, k, n]: [usize; 3], workers: usize, a: bool, b: bool) -> bool {
     workers == 0 && m.min(k).min(n) >= 1024 && m.saturating_mul(k).saturating_mul(n) >= edge.pow(3)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     #[test]
     fn shared_storage_survives_host_changes() {
         if !available() {
@@ -415,6 +421,7 @@ mod tests {
         shared[1] = 3.;
         assert_eq!(shared[1], 3.);
     }
+    #[cfg(target_os = "macos")]
     #[test]
     fn routing_accounts_for_transfers_and_workers() {
         assert!(!choose_gpu([1024; 3], 0, true, true));
@@ -425,10 +432,6 @@ mod tests {
         assert!(!choose_gpu([4096; 3], 1, true, true));
         assert!(!choose_gpu([8192, 2, 8192], 0, true, true));
     }
-}
-#[cfg(test)]
-mod portable_tests {
-    use super::*;
     #[test]
     fn missing_metal_message() {
         assert_eq!(metal_missing(false), "Metal requires macOS");
@@ -439,5 +442,8 @@ mod portable_tests {
     fn metal_device_needs_macos() {
         assert!(matches!(scoped_device("metal"), Err(e) if e == "Metal requires macOS"));
         assert!(scoped_device("cpu").is_ok());
+        assert!(
+            matches!(Storage::from(vec![1f32]).upload(), Err(e) if e == "Metal requires macOS")
+        );
     }
 }

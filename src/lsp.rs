@@ -8,6 +8,9 @@ struct Document {
     issue: Option<editor::Issue>,
 }
 fn path(uri: &str) -> Option<PathBuf> {
+    path_for(uri, cfg!(windows))
+}
+fn path_for(uri: &str, windows: bool) -> Option<PathBuf> {
     let bytes = uri.strip_prefix("file://")?.as_bytes();
     if !bytes.starts_with(b"/") {
         return None;
@@ -28,7 +31,8 @@ fn path(uri: &str) -> Option<PathBuf> {
     let text = String::from_utf8(out).ok()?;
     // Windows URIs put a slash before the drive letter: /C:/dir/a.tai
     let b = text.as_bytes();
-    if b.len() >= 3
+    if windows
+        && b.len() >= 3
         && b[1].is_ascii_alphabetic()
         && b[2] == b':'
         && b.get(3).is_none_or(|c| *c == b'/')
@@ -211,22 +215,31 @@ pub fn serve() -> R<()> {
 }
 #[cfg(test)]
 mod tests {
-    use super::path;
+    use super::path_for;
     use std::path::PathBuf;
     #[test]
     fn unix_file_uri() {
         assert_eq!(
-            path("file:///tmp/a%20b.tai"),
+            path_for("file:///tmp/a%20b.tai", false),
             Some(PathBuf::from("/tmp/a b.tai"))
         );
-        assert_eq!(path("http://x/a.tai"), None);
+        assert_eq!(path_for("http://x/a.tai", false), None);
+        assert_eq!(path_for("http://x/a.tai", true), None);
     }
     #[test]
     fn windows_file_uri() {
         assert_eq!(
-            path("file:///C:/dir/a%20b.tai"),
+            path_for("file:///C:/dir/a%20b.tai", true),
             Some(PathBuf::from("C:/dir/a b.tai"))
         );
-        assert_eq!(path("file:///c%3A/x.tai"), Some(PathBuf::from("c:/x.tai")));
+        assert_eq!(
+            path_for("file:///c%3A/x.tai", true),
+            Some(PathBuf::from("c:/x.tai"))
+        );
+        // Unix keeps the leading slash
+        assert_eq!(
+            path_for("file:///C:/x.tai", false),
+            Some(PathBuf::from("/C:/x.tai"))
+        );
     }
 }
