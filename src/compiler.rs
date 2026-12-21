@@ -1216,10 +1216,14 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
         }
     } else {
         let files = modules::sources(file).map_err(|e| editor::explain(file, e))?;
-        let window = uses_window(&embed::block(&files)?);
+        // The runtime would only meet these errors when the program runs.
+        let explained = |e| format!("{file}: {}", editor::explain(file, e));
+        let block = embed::block(&files).map_err(explained)?;
+        validate(&block).map_err(explained)?;
         Job::Embed {
+            runtime: runtime()?,
             payload: embed::encode(&files),
-            window,
+            window: uses_window(&block),
         }
     };
     if app {
@@ -1302,6 +1306,8 @@ enum Job {
         release: bool,
     },
     Embed {
+        // Read once, so the cache key and the output come from the same runtime.
+        runtime: Vec<u8>,
         payload: Vec<u8>,
         window: bool,
     },
@@ -1337,41 +1343,48 @@ impl Job {
                     hash.update(UI_OBJECT);
                 }
             }
-            Job::Embed { payload, .. } => {
+            Job::Embed {
+                runtime, payload, ..
+            } => {
                 hash.update("embed");
-                hash.update(digest_file(&runtime_path()?)?);
+                hash.update(Sha256::digest(runtime));
                 hash.update(payload);
             }
         }
         Ok(format!("{:x}", hash.finalize()))
     }
     // Writes the finished executable inside the private staging directory.
-    fn produce(&self, tmp: &std::path::Path) -> R<PathBuf> {
+    fn produce(self, tmp: &std::path::Path) -> R<PathBuf> {
         let binary = tmp.join("program");
         match self {
             Job::Native {
                 code,
                 runtime,
                 release,
-            } => compile(code, &binary, tmp, *release, *runtime)?,
-            Job::Embed { payload, .. } => {
-                let runtime = fs::read(runtime_path()?).map_err(|e| e.to_string())?;
-                let built = embed::inject(runtime, payload.clone())?;
-                fs::write(&binary, built).map_err(|e| e.to_string())?;
+            } => compile(&code, &binary, tmp, release, runtime)?,
+            Job::Embed {
+                runtime, payload, ..
+            } => {
+                let built = embed::inject(runtime, payload)?;
+                let mut options = fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                // Executable for everyone the umask allows, like a linker's output.
                 #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))
-                        .map_err(|e| e.to_string())?;
-                }
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o777);
+                options
+                    .open(&binary)
+                    .and_then(|mut f| f.write_all(&built))
+                    .map_err(|e| e.to_string())?;
             }
         }
         Ok(binary)
     }
 }
 // The running `tai` is the runtime every embedded program is built from.
-fn runtime_path() -> R<PathBuf> {
-    std::env::current_exe().map_err(|e| format!("cannot find the tai runtime: {e}"))
+fn runtime() -> R<Vec<u8>> {
+    std::env::current_exe()
+        .and_then(fs::read)
+        .map_err(|e| format!("cannot read the tai runtime: {e}"))
 }
 fn compile(
     code: &str,

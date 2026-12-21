@@ -254,6 +254,15 @@ impl Temp {
         fs::create_dir_all(&p).unwrap();
         Self(p)
     }
+    // Everything in the directory, so a leftover staging directory shows up.
+    fn names(&self) -> Vec<std::ffi::OsString> {
+        let mut names: Vec<_> = fs::read_dir(&self.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    }
 }
 impl Drop for Temp {
     fn drop(&mut self) {
@@ -327,7 +336,7 @@ fn embed_runs_without_sources() {
 fn embed_runtime_error_matches_run() {
     let d = Temp::new("error");
     let input = d.0.join("app.tai");
-    fs::write(&input, "print(1)\nprint(nope)\n").unwrap();
+    fs::write(&input, "print(1)\nprint(1 / 0)\n").unwrap();
     let built = embed_build(&input, &d.0.join("app"));
     assert!(built.status.success(), "{built:?}");
     let run = tai()
@@ -373,12 +382,71 @@ fn embed_refuses_bad_requests() {
         String::from_utf8_lossy(&out.stderr).contains("unknown option --fast"),
         "{out:?}"
     );
-    // Only the built file is published; no staging directory is left behind.
-    let names: Vec<_> = fs::read_dir(&d.0)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(
+        d.names(),
+        [input.file_name().unwrap(), taken.file_name().unwrap()]
+    );
+}
+#[test]
+fn embed_rejects_static_errors_like_native() {
+    let d = Temp::new("static");
+    let input = d.0.join("main.tai");
+    let output = d.0.join("app");
+    for src in ["print(nope)\n", "print(1)\nx: Int = false\n"] {
+        fs::write(&input, src).unwrap();
+        let embed = embed_build(&input, &output);
+        let native = tai()
+            .arg("build")
+            .arg(&input)
+            .arg("--native")
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap();
+        let check = tai().arg("check").arg(&input).output().unwrap();
+        assert_eq!(embed.status.code(), Some(1), "{embed:?}");
+        let text = |o: &std::process::Output| String::from_utf8(o.stderr.clone()).unwrap();
+        assert!(text(&embed).contains("main.tai: line "), "{embed:?}");
+        assert_eq!(text(&embed), text(&native));
+        assert_eq!(text(&embed), text(&check));
+        assert_eq!(d.names(), ["main.tai"]);
+    }
+}
+#[test]
+fn embed_cleans_staging_after_a_late_failure() {
+    let d = Temp::new("late");
+    let input = d.0.join("main.tai");
+    fs::write(&input, "print(1)\n").unwrap();
+    // The name is longer than file systems allow, so staging succeeds and publishing fails.
+    let out = embed_build(&input, &d.0.join("a".repeat(300)));
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(d.names(), ["main.tai"]);
+}
+#[cfg(unix)]
+#[test]
+fn embed_output_respects_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Temp::new("umask");
+    let input = d.0.join("main.tai");
+    fs::write(&input, "print(1)\n").unwrap();
+    for (umask, want) in [("077", 0o700), ("022", 0o755), ("002", 0o775)] {
+        let output = d.0.join(umask);
+        let built = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "umask $1; exec \"$2\" build \"$3\" -o \"$4\"",
+                "sh",
+                umask,
+            ])
+            .arg(env!("CARGO_BIN_EXE_tai"))
+            .arg(&input)
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        let mode = fs::metadata(&output).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, want, "umask {umask}: {mode:o}");
+    }
 }
 #[cfg(target_os = "macos")]
 #[test]
