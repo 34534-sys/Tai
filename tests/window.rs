@@ -1,0 +1,142 @@
+// window_test scenarios. On macOS each runs twice: against AppKit test mode and against the
+// portable headless backend (TAI_WINDOW=headless). Elsewhere both runs use headless.
+use std::process::{Command, Output};
+fn run(src: &str, headless: bool) -> Output {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "tai-window-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("t.tai");
+    std::fs::write(&file, src).unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
+    c.args(["run"]).arg(&file);
+    if headless {
+        c.env("TAI_WINDOW", "headless");
+    }
+    let o = c.output().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+    o
+}
+fn both(src: &str) {
+    for headless in [false, true] {
+        let o = run(src, headless);
+        assert!(
+            o.status.success(),
+            "headless={headless}\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+}
+const VERIFY: &str = r#"
+fn verify(event: Dict) -> Dict {
+    if event.action == "open" { return {"state":1} }
+    if event.action == "add" {
+        assert_eq(event.state,1)
+        assert_eq(event.text,"ไทย ☕")
+        return {"rows":[{"id":7,"title":event.text}],"state":2}
+    }
+    assert_eq(event.state,2)
+    assert_eq(event.selected.id,7)
+    return {"message":event.selected.title}
+}
+"#;
+#[test]
+fn invalid_inputs_are_errors() {
+    both(&format!(
+        r#"{VERIFY}
+cfg = {{"buttons":["add","pick"],"columns":["title"]}}
+assert(!attempt(window_test(cfg,[{{"action":"pick","row":10}}],verify)).ok)
+assert(!attempt(window_test(cfg,[{{"action":"pick","row":-2}}],verify)).ok)
+assert(!attempt(window_test(cfg,[{{"action":"nope"}}],verify)).ok)
+assert(!attempt(window_test({{"buttons":[]}},[],verify)).ok)
+assert(!attempt(window_test({{"buttons":["open"]}},[],verify)).ok)
+assert(!attempt(window_test({{"columns":["x"],"headers":[]}},[],verify)).ok)
+assert(!attempt(window_test({{"buttons":["a","a"]}},[],verify)).ok)
+"#
+    ));
+}
+#[test]
+fn multi_step_flow_with_state_rows_and_selection() {
+    both(&format!(
+        r#"{VERIFY}
+cfg = {{"buttons":["add","pick"],"columns":["title"]}}
+actions = [{{"action":"add","text":"ไทย ☕"}},{{"action":"pick","row":0}}]
+for i in 0..3 {{
+    last = window_test(cfg,actions,verify)
+    assert_eq(last.message,"ไทย ☕")
+}}
+"#
+    ));
+}
+#[test]
+fn empty_script_runs_handler_once_with_open() {
+    both(
+        r#"
+fn h(event: Dict) -> Dict {
+    assert_eq(event.action,"open")
+    assert_eq(event.text,"")
+    return {"message":"hi","rows":[]}
+}
+assert_eq(window_test({},[],h).message,"hi")
+"#,
+    );
+}
+#[test]
+fn text_defaults_to_current_field() {
+    both(
+        r#"
+fn h(event: Dict) -> Dict {
+    if event.action == "open" { return {"text":"seed","state":[]} }
+    if event.action == "a" {
+        assert_eq(event.text,"seed")
+        return {"message":"one"}
+    }
+    if event.action == "b" {
+        assert_eq(event.text,"typed")
+        return {"text":"set by handler"}
+    }
+    assert_eq(event.text,"set by handler")
+    return {"message":"done"}
+}
+last = window_test({"buttons":["a","b","c"]},[{"action":"a"},{"action":"b","text":"typed"},{"action":"c"}],h)
+assert_eq(last.message,"done")
+"#,
+    );
+}
+#[test]
+fn selection_persists_until_rows_change() {
+    both(
+        r#"
+fn h(event: Dict) -> Dict {
+    if event.action == "open" { return {"rows":[{"k":"a"},{"k":"b"}]} }
+    if event.action == "sel" {
+        assert_eq(event.selected.k,"b")
+        return {"message":"b"}
+    }
+    if event.action == "keep" {
+        assert_eq(event.selected.k,"b")
+        return {"rows":[{"k":"y"},{"k":"z"}]}
+    }
+    assert_eq(len(event.selected),0)
+    return {"message":"cleared"}
+}
+cfg = {"buttons":["sel","keep","none"],"columns":["k"]}
+last = window_test(cfg,[{"action":"sel","row":1},{"action":"keep"},{"action":"none"}],h)
+assert_eq(last.message,"cleared")
+assert(!attempt(window_test(cfg,[{"action":"sel","row":2}],h)).ok)
+"#,
+    );
+}
+#[test]
+fn row_without_any_rows_is_an_error() {
+    both(
+        r#"
+fn h(event: Dict) -> Dict { return {} }
+assert(!attempt(window_test({"buttons":["x"]},[{"action":"x","row":0}],h)).ok)
+"#,
+    );
+}
