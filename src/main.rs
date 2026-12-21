@@ -473,6 +473,16 @@ impl Vm {
         Ok(())
     }
 }
+// `tai run` and built programs share this, so they cannot drift apart.
+fn run_block(block: &Block, args: Vec<String>, name: &str) -> R<()> {
+    let mut vm = Vm {
+        args,
+        ..Vm::default()
+    };
+    vm.scopes.push(Scope::new());
+    vm.run(block, false).map_err(|e| format!("{name}: {e}"))?;
+    Ok(())
+}
 fn cli() -> R<()> {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.first().is_some_and(|cmd| cmd == "fmt") {
@@ -509,11 +519,8 @@ fn cli() -> R<()> {
             );
         }
         Some("run") if args.len() >= 2 => {
-            vm.args = args[2..].to_vec();
             let path = &args[1];
-            let block = modules::load(path)?;
-            vm.scopes.push(Scope::new());
-            vm.run(&block, false).map_err(|e| format!("{path}: {e}"))?;
+            run_block(&modules::load(path)?, args[2..].to_vec(), path)?;
         }
         Some("--version" | "-V") => println!("Tai Core {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => {

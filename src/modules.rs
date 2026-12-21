@@ -34,14 +34,27 @@ pub fn sources(path: &str) -> R<Vec<(String, String)>> {
         .collect())
 }
 // A path written from `base` with `/` separators, using `..` for files outside it.
+// With no root in common (another drive, say), the name keeps only the last few
+// directories under `deps/`, so no drive, root or machine-specific path leaks in.
 fn relative(path: &Path, base: &Path) -> String {
+    use std::path::Component::Normal;
+    let text = |c: &std::path::Component| c.as_os_str().to_string_lossy().into_owned();
     let (p, b): (Vec<_>, Vec<_>) = (path.components().collect(), base.components().collect());
     let common = p.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    if common == 0 {
+        let normal: Vec<_> = p.iter().filter(|c| matches!(c, Normal(_))).collect();
+        let tail = normal[normal.len().saturating_sub(3)..]
+            .iter()
+            .map(|c| text(c));
+        return std::iter::once("deps".to_string())
+            .chain(tail)
+            .collect::<Vec<_>>()
+            .join("/");
+    }
     let up = std::iter::repeat_n("..".to_string(), b.len() - common);
-    let down = p[common..]
-        .iter()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned());
-    up.chain(down).collect::<Vec<_>>().join("/")
+    up.chain(p[common..].iter().map(text))
+        .collect::<Vec<_>>()
+        .join("/")
 }
 pub fn load_buffer(path: &Path, buffer: Option<&str>) -> R<Block> {
     let file = if buffer.is_some() && !path.exists() {
@@ -147,4 +160,43 @@ fn expand(
     }
     loaded.insert(file);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn relative_names() {
+        let base = Path::new("/home/u/app");
+        assert_eq!(
+            relative(Path::new("/home/u/app/main.tai"), base),
+            "main.tai"
+        );
+        assert_eq!(
+            relative(Path::new("/home/u/app/lib/a.tai"), base),
+            "lib/a.tai"
+        );
+        assert_eq!(
+            relative(Path::new("/home/u/dep/src/lib.tai"), base),
+            "../dep/src/lib.tai"
+        );
+        // Nothing in common (another drive or root): no root or prefix leaks into the name.
+        assert_eq!(
+            relative(Path::new("cache/x/mathlib/src/lib.tai"), base),
+            "deps/mathlib/src/lib.tai"
+        );
+        assert_eq!(
+            relative(Path::new("/opt/lib.tai"), Path::new("rel/app")),
+            "deps/opt/lib.tai"
+        );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn relative_names_across_drives() {
+        let base = Path::new(r"C:\Users\u\app");
+        assert_eq!(
+            relative(Path::new(r"D:\cache\mathlib\src\lib.tai"), base),
+            "deps/mathlib/src/lib.tai"
+        );
+    }
 }

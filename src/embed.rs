@@ -62,6 +62,10 @@ pub fn decode(bytes: &[u8]) -> R<Vec<(String, String)>> {
         return Err("payload has an unknown format".into());
     }
     let count = r.length()?;
+    // `tai build` always stores at least the main file.
+    if count == 0 {
+        return Err("payload has no files".into());
+    }
     // Each file needs at least its two length fields, so a larger count cannot be real.
     if count > (r.0.len() / 16) as u64 {
         return Err("payload is truncated".into());
@@ -103,7 +107,10 @@ pub fn load_self() -> Option<R<Vec<(String, String)>>> {
     match libsui::find_section(SECTION) {
         Ok(Some(bytes)) => Some(decode(bytes)),
         Ok(None) => None,
-        // A runtime that cannot inspect itself still works as the plain `tai` command.
+        // If the section lookup itself fails, fall back to the normal CLI rather than
+        // report corruption: some hosts cannot inspect their own image (unreadable
+        // executable, unusual loader), and refusing would break plain `tai` there.
+        // A built program always finds its section, so it never takes this path.
         Err(_) => None,
     }
 }
@@ -112,14 +119,7 @@ pub fn load_self() -> Option<R<Vec<(String, String)>>> {
 /// left for the script.
 pub fn run(files: &[(String, String)], args: Vec<String>) -> R<()> {
     let main = files.last().map_or("main.tai", |(name, _)| name.as_str());
-    let block = block(files)?;
-    let mut vm = Vm {
-        args,
-        ..Vm::default()
-    };
-    vm.scopes.push(Scope::new());
-    vm.run(&block, false).map_err(|e| format!("{main}: {e}"))?;
-    Ok(())
+    run_block(&block(files)?, args, main)
 }
 
 #[cfg(test)]
@@ -149,7 +149,11 @@ mod tests {
         let bytes = encode(&f);
         assert!(bytes.starts_with(b"TAIPAYLOAD1"));
         assert_eq!(decode(&bytes).unwrap(), f);
-        assert_eq!(decode(&encode(&[])).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn zero_files_is_corrupt() {
+        assert!(decode(&encode(&[])).is_err());
     }
 
     #[test]
@@ -309,6 +313,16 @@ mod tests {
         );
         // `tai run` keeps accepting it; only building needs the order.
         assert!(modules::load(late.to_str().unwrap()).is_ok());
+        // The same rule holds inside a module: a definition, then an import that adds a module.
+        d.write("mid.tai", "fn h() = 2\nimport a\n");
+        let via = d.write("via.tai", "import mid\nprint(h())\n");
+        let e = modules::sources(via.to_str().unwrap()).unwrap_err();
+        assert!(
+            e.ends_with(
+                "mid.tai:2: move 'import a' above the other statements to build this program"
+            ),
+            "{e}"
+        );
         // Re-importing a module that is already loaded adds nothing, so it may come later.
         let again = d.write("again.tai", "import b\nx = g()\nimport a\nprint(x)\n");
         let again = again.to_str().unwrap();
