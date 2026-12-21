@@ -11,6 +11,9 @@ use std::{
 const LIMIT: Duration = Duration::from_secs(20);
 struct Window {
     child: Child,
+    /// Where the test opener (TAI_BROWSER) records the URL it was given.
+    #[cfg_attr(not(unix), allow(dead_code))] // the recording opener is a shell script
+    opened: std::path::PathBuf,
     port: u16,
     token: String,
     dir: std::path::PathBuf,
@@ -29,10 +32,12 @@ struct Reply {
 }
 impl Window {
     fn start(src: &str) -> Window {
-        Window::launch(src, false)
+        Window::launch(src, false, None)
     }
     /// `native`: build the script with `tai build` and run the executable instead.
-    fn launch(src: &str, native: bool) -> Window {
+    /// `opener`: launch-code lifetime in ms; uses a recording TAI_BROWSER (Unix only)
+    /// instead of TAI_NO_BROWSER.
+    fn launch(src: &str, native: bool, opener: Option<u64>) -> Window {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
             "tai-browser-{}-{}",
@@ -58,9 +63,32 @@ impl Window {
             c.arg("run").arg(&file);
             c
         };
+        let opened = dir.join("opened");
+        command.env("TAI_WINDOW", "browser");
+        match opener {
+            None => {
+                command.env("TAI_NO_BROWSER", "1");
+            }
+            Some(ttl) => {
+                let script = dir.join("open.sh");
+                std::fs::write(
+                    &script,
+                    format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", opened.display()),
+                )
+                .unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
+                        .unwrap();
+                }
+                command
+                    .env_remove("TAI_NO_BROWSER")
+                    .env("TAI_BROWSER", &script)
+                    .env("TAI_WINDOW_LAUNCH_TTL_MS", ttl.to_string());
+            }
+        }
         let mut child = command
-            .env("TAI_WINDOW", "browser")
-            .env("TAI_NO_BROWSER", "1")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -88,15 +116,44 @@ impl Window {
                 }
             }
         };
+        let hint = rx.recv_timeout(LIMIT).unwrap_or_default();
+        assert_eq!(hint, "open this URL if no browser appeared");
         let rest = url.strip_prefix("http://127.0.0.1:").expect(&url);
         let (port, token) = rest.split_once("/?t=").expect(&url);
         assert_eq!(token.len(), 32, "{url}");
         assert!(token.bytes().all(|b| b.is_ascii_hexdigit()), "{url}");
         Window {
             child,
+            opened,
             port: port.parse().unwrap(),
             token: token.into(),
             dir,
+        }
+    }
+    /// The URL handed to the browser opener.
+    #[cfg_attr(not(unix), allow(dead_code))] // the recording opener is a shell script
+    fn opened_url(&self) -> String {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            if let Ok(u) = std::fs::read_to_string(&self.opened)
+                && !u.is_empty()
+            {
+                return u;
+            }
+            assert!(Instant::now() < deadline, "opener never ran");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    fn exited(&mut self, within: Duration) -> Option<std::process::ExitStatus> {
+        let deadline = Instant::now() + within;
+        loop {
+            if let Some(s) = self.child.try_wait().unwrap() {
+                return Some(s);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
     fn host(&self) -> String {
@@ -252,8 +309,34 @@ fn rejects_bad_token_host_method_path_and_size() {
         r#"{"action":"open"}"#,
     );
     assert_eq!(r.status, 403);
+    // A wrong header token wins over a correct query token.
+    let r = w.send(
+        "GET",
+        &format!("/?t={}", w.token),
+        &host,
+        &format!("X-Tai-Token: {wrong}\r\n"),
+        "",
+    );
+    assert_eq!(r.status, 403);
+    // The favicon needs no token and serves nothing.
+    let r = w.send("GET", "/favicon.ico", &host, "", "");
+    assert_eq!(r.status, 204, "{}", r.head);
+    assert!(r.body.is_empty());
     assert_eq!(w.get("/nope").status, 404);
-    assert_eq!(w.get("/event").status, 405);
+    let r = w.get("/event");
+    assert_eq!(r.status, 405);
+    assert!(r.head.contains("Allow: GET, POST"), "{}", r.head);
+    let r = w.send("HEAD", &format!("/?t={}", w.token), &host, "", "");
+    assert_eq!(r.status, 405);
+    assert!(r.head.contains("Allow: GET, POST"), "{}", r.head);
+    assert!(r.body.is_empty(), "HEAD reply has a body");
+    let r = w.send("OPTIONS", &format!("/event?t={}", w.token), &host, "", "");
+    assert_eq!(r.status, 405);
+    assert_eq!(
+        w.send("GET", "/launch/whatever", &host, "", "").status,
+        403,
+        "no launch code without an opener"
+    );
     assert_eq!(w.post("/", "").status, 405);
     let big = format!(r#"{{"action":"add","text":"{}"}}"#, "x".repeat(70 * 1024));
     assert_eq!(w.post("/event", &big).status, 413);
@@ -360,7 +443,7 @@ window({"buttons":["go"]}, h)
 #[cfg(target_os = "macos")]
 #[test]
 fn native_build_serves_the_same_page() {
-    let w = Window::launch(APP, true);
+    let w = Window::launch(APP, true, None);
     assert_eq!(w.get("/").status, 200);
     assert!(w.get("/app.js").body.contains("/event"));
     let view = w.event(r#"{"action":"open"}"#);
@@ -370,4 +453,96 @@ fn native_build_serves_the_same_page() {
     let (ok, out) = w.close();
     assert!(ok);
     assert_eq!(out, "added\n2\n");
+}
+const SIMPLE: &str = r#"
+fn h(event: Dict) -> Dict { return {"message":"m " + event.action} }
+print(window({"buttons":["go"]}, h).message)
+"#;
+// A tab-close beacon ends the window only if the page does not come back within 3 s.
+#[test]
+fn tab_close_beacon_waits_for_a_reload() {
+    let mut w = Window::start(SIMPLE);
+    let beacon = format!("/close?t={}&grace=1", w.token);
+    let host = w.host();
+    let r = w.send(
+        "POST",
+        &beacon,
+        &host,
+        "Origin: http://evil.example\r\n",
+        "",
+    );
+    assert_eq!(r.status, 403, "foreign Origin refused");
+    let r = w.send("POST", &beacon, &host, "", "");
+    assert_eq!(r.status, 200, "{}", r.body);
+    // Reload within the grace period: the window stays.
+    assert_eq!(w.get("/").status, 200);
+    assert!(
+        w.exited(Duration::from_millis(4000)).is_none(),
+        "exited after a reload"
+    );
+    assert_eq!(w.event(r#"{"action":"go"}"#)["message"], "m go");
+    // No reload: the window ends with the last result.
+    let r = w.send("POST", &beacon, &host, "", "");
+    assert_eq!(r.status, 200);
+    let status = w
+        .exited(LIMIT)
+        .expect("window kept running after the tab closed");
+    assert!(status.success());
+    let mut out = String::new();
+    w.child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut out)
+        .unwrap();
+    assert_eq!(out, "m go\n");
+}
+#[cfg(unix)]
+fn location(r: &Reply) -> &str {
+    r.head
+        .lines()
+        .find_map(|l| l.strip_prefix("Location: "))
+        .unwrap_or("")
+}
+// The opener gets a one-time launch URL, never the session token.
+#[cfg(unix)]
+#[test]
+fn launch_code_is_single_use_and_separate_from_the_token() {
+    let w = Window::launch(SIMPLE, false, Some(60_000));
+    let url = w.opened_url();
+    let prefix = format!("http://127.0.0.1:{}/launch/", w.port);
+    let code = url.strip_prefix(&prefix).expect(&url).to_owned();
+    assert_eq!(code.len(), 32);
+    assert!(!url.contains(&w.token), "token leaked to the opener");
+    let host = w.host();
+    let path = format!("/launch/{code}");
+    assert_eq!(
+        w.send("GET", &path, &format!("localhost:{}", w.port), "", "")
+            .status,
+        403
+    );
+    assert_eq!(w.send("GET", "/launch/0", &host, "", "").status, 403);
+    assert_eq!(w.send("POST", &path, &host, "", "").status, 403);
+    let r = w.send("GET", &path, &host, "", "");
+    assert_eq!(r.status, 303, "{}", r.head);
+    assert_eq!(location(&r), format!("/?t={}", w.token));
+    assert_eq!(
+        w.send("GET", &path, &host, "", "").status,
+        403,
+        "reused code"
+    );
+    let (ok, out) = w.close();
+    assert!(ok);
+    assert_eq!(out, "m open\n");
+}
+#[cfg(unix)]
+#[test]
+fn launch_code_expires() {
+    let w = Window::launch(SIMPLE, false, Some(200));
+    let url = w.opened_url();
+    std::thread::sleep(Duration::from_millis(400));
+    let path = url.split_once(&w.host()).unwrap().1.to_owned();
+    assert_eq!(w.send("GET", &path, &w.host(), "", "").status, 403);
+    let (ok, _) = w.close();
+    assert!(ok);
 }

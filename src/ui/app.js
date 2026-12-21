@@ -15,7 +15,11 @@
       referrerPolicy: "no-referrer"
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
-        if (!r.ok) { throw new Error(data.error ? String(data.error) : "HTTP " + r.status); }
+        if (!r.ok) {
+          var e = new Error(data.error ? String(data.error) : "HTTP " + r.status);
+          e.status = r.status;
+          throw e;
+        }
         return data;
       });
     });
@@ -61,8 +65,10 @@
       .catch(function (e) { fail(e); })
       .then(function () { setBusy(false); });
   }
+  // A rejected request (4xx) leaves the window usable; a server error (5xx) or a lost
+  // connection means the Tai program has ended.
   function fail(e) {
-    closed = true;
+    if (!e.status || e.status >= 500) { closed = true; }
     show("error: " + e.message, true);
   }
   function close() {
@@ -72,7 +78,7 @@
       closed = true;
       setBusy(true);
       show("Window closed. You can close this tab.", false);
-    }).catch(function (e) { fail(e); setBusy(true); });
+    }).catch(function (e) { fail(e); setBusy(false); });
   }
   function start(view) {
     document.title = view.title;
@@ -107,6 +113,13 @@
     rows = $("rows");
     buttons = $("buttons");
     $("close").addEventListener("click", close);
+    // Leaving or closing the tab asks the program to end; a reload within a few seconds
+    // cancels that.
+    window.addEventListener("pagehide", function () {
+      if (!closed) {
+        navigator.sendBeacon("/close?t=" + encodeURIComponent(token) + "&grace=1", "");
+      }
+    });
     setBusy(true);
     post("/event", { action: "open" })
       .then(start)

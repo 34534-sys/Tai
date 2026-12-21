@@ -429,25 +429,39 @@ mod browser {
     // is served, then once per button click with the page's input text, the clicked row's
     // original Dict (or an empty Dict) as `selected`, and the last returned `state`.
     // POST /event with action "open" re-sends the whole view (page load or reload) without
-    // calling the handler; POST /close ends `run` with the last handler result.
+    // calling the handler. POST /close (the Close button) ends `run` with the last handler
+    // result at once; POST /close?grace=1 (a beacon sent when the tab goes away) ends it
+    // only if no page load or /event arrives within GRACE, so a reload keeps the window.
     //
     // Security: listens on 127.0.0.1 only; every request needs the 128-bit random token
-    // (`t` query parameter or X-Tai-Token header, compared in constant time) and the exact
-    // Host `127.0.0.1:PORT` (defeats DNS rebinding); a foreign Origin is refused (CSRF);
-    // bodies are capped at 64 KiB; responses carry a strict CSP, no-store and no-referrer.
+    // (X-Tai-Token header, else the `t` query parameter, compared in constant time) and the
+    // exact Host `127.0.0.1:PORT` (defeats DNS rebinding); a foreign Origin is refused
+    // (CSRF); bodies are capped at 64 KiB; responses carry a strict CSP, no-store and
+    // no-referrer. Only /favicon.ico (204, nothing served) skips the token.
+    //
+    // Launching: the browser opener gets http://127.0.0.1:PORT/launch/CODE, never the token.
+    // Command lines are readable by other local users, so CODE is a separate random value
+    // that works once and only for LAUNCH_TTL (60 s); GET /launch/CODE burns it and
+    // redirects (303) to /?t=TOKEN. A URL is used rather than a file because sandboxed
+    // browsers (snap Firefox/Chromium on Ubuntu) cannot read the caller's temp directory.
+    //
+    // Availability limits: one request at a time (the handler is not Send), and each
+    // connection may take up to the 3 s request deadline in web.rs, so a local process
+    // can stall the window (but not read or drive it without the token).
     use super::super::{Fields, R, Value, data, web};
     use super::common::{Config, array, build_update, config, dict, fields, string, text};
     use Value::{Array, Int, String as Text};
     use std::{
         io::Read,
         net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
-        path::PathBuf,
-        time::Duration,
+        time::{Duration, Instant},
     };
     const PAGE: &str = include_str!("ui/page.html");
     const SCRIPT: &str = include_str!("ui/app.js");
     const STYLE: &str = include_str!("ui/app.css");
     const LIMIT: usize = 64 * 1024;
+    const GRACE: Duration = Duration::from_secs(3);
+    const LAUNCH_TTL: Duration = Duration::from_secs(60);
     const HEADERS: &str = "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n";
     const ROUTES: [(&str, &str); 5] = [
         ("/", "GET"),
@@ -459,25 +473,32 @@ mod browser {
 
     /// 16 random bytes from the OS, hex encoded.
     #[cfg(unix)]
-    fn token() -> R<String> {
+    fn random() -> R<String> {
         let mut bytes = [0u8; 16];
         std::fs::File::open("/dev/urandom")
             .and_then(|mut f| f.read_exact(&mut bytes))
             .map_err(|e| format!("window: cannot read random token: {e}"))?;
         Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
     }
-    /// Windows: std's `RandomState` keys (two u64) come from the OS CSPRNG (ProcessPrng, the
-    /// same generator behind BCryptGenRandom), so SipHash output under those keys is
-    /// unpredictable to other local users. Chosen over a BCryptGenRandom declaration because
-    /// it needs no `unsafe`, and over sha2 because native builds embed this file with no
-    /// crates. pid and time only make the two hashed inputs distinct.
+    /// Windows: std's `RandomState` keys are drawn per thread from the OS RNG (ProcessPrng,
+    /// the generator behind BCryptGenRandom); later instances on the same thread increment
+    /// k0. SipHash under that secret 128-bit key is a PRF, so the output is ~128 bits
+    /// unpredictable to other local users. Chosen over declaring BCryptGenRandom because it
+    /// needs no `unsafe`, and over sha2 because native builds embed this file with no
+    /// crates. pid, time and a counter only keep the hashed inputs distinct.
     #[cfg(not(unix))]
-    fn token() -> R<String> {
+    fn random() -> R<String> {
         use std::hash::{BuildHasher, RandomState};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNT: AtomicU64 = AtomicU64::new(0);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let seed = (std::process::id(), nanos);
+        let seed = (
+            std::process::id(),
+            nanos,
+            COUNT.fetch_add(1, Ordering::Relaxed),
+        );
         let a = RandomState::new().hash_one((seed, 0u8));
         let b = RandomState::new().hash_one((seed, 1u8));
         Ok(format!("{a:016x}{b:016x}"))
@@ -489,56 +510,29 @@ mod browser {
                 .fold(0, |acc, (x, y)| acc | (x ^ y))
                 == 0
     }
-    /// The opener sees only a private redirect file, so the token never appears in another
-    /// process's command line (readable by other local users). Removed on first page load
-    /// and when the window closes.
-    struct Launch(Option<PathBuf>);
-    impl Drop for Launch {
-        fn drop(&mut self) {
-            if let Some(p) = self.0.take() {
-                let _ = std::fs::remove_file(p);
+    /// Starts the browser on `url`: TAI_BROWSER names the program if set, else the OS
+    /// default. Failing to open a browser is not an error: the URL is on stderr.
+    fn open(url: &str) {
+        let mut command = match std::env::var_os("TAI_BROWSER") {
+            Some(program) => std::process::Command::new(program),
+            None if cfg!(target_os = "macos") => std::process::Command::new("open"),
+            // rundll32 hands the URL to the default browser without cmd.exe parsing it.
+            None if cfg!(windows) => {
+                let mut c = std::process::Command::new("rundll32");
+                c.arg("url.dll,FileProtocolHandler");
+                c
             }
-        }
-    }
-    fn launch(url: &str, port: u16) -> Launch {
-        if std::env::var("TAI_NO_BROWSER").is_ok_and(|v| v == "1") {
-            return Launch(None);
-        }
-        let path =
-            std::env::temp_dir().join(format!("tai-window-{}-{port}.html", std::process::id()));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let page = format!(
-            "<!DOCTYPE html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={url}\"><a href=\"{url}\">Open Tai window</a>\n"
-        );
-        let written = options
-            .open(&path)
-            .and_then(|mut f| std::io::Write::write_all(&mut f, page.as_bytes()));
-        if written.is_err() {
-            return Launch(None);
-        }
-        let mut command = if cfg!(target_os = "macos") {
-            std::process::Command::new("open")
-        } else if cfg!(windows) {
-            let mut c = std::process::Command::new("cmd");
-            c.args(["/C", "start", ""]);
-            c
-        } else {
-            std::process::Command::new("xdg-open")
+            None => std::process::Command::new("xdg-open"),
         };
         let child = command
-            .arg(&path)
+            .arg(url)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn();
-        // Failing to open a browser is not an error: the URL is on stderr.
         if let Ok(mut child) = child {
             std::thread::spawn(move || child.wait());
         }
-        Launch(Some(path))
     }
     struct Window {
         cfg: Config,
@@ -548,6 +542,10 @@ mod browser {
         input: String,
         state: Value,
         last: Value,
+        /// One-time launch code and its expiry.
+        launch: Option<(String, Instant)>,
+        /// Set by a tab-close beacon: exit at this time unless the page comes back.
+        pending: Option<Instant>,
     }
     impl Window {
         /// Runs the handler and applies its result; returns the view delta for the page.
@@ -613,18 +611,19 @@ mod browser {
     }
     /// Error replies can come before the request body was read; drain a little so closing
     /// the socket does not reset the connection before the client reads the status.
-    fn fail(s: &mut TcpStream, code: u16) {
+    fn fail(s: &mut TcpStream, code: u16, head: bool) {
         let extra = if code == 405 {
             "Allow: GET, POST\r\n"
         } else {
             ""
         };
+        let body = format!("{{\"error\":{code}}}");
         send(
             s,
             code,
             "application/json",
             extra,
-            &format!("{{\"error\":{code}}}"),
+            if head { "" } else { &body },
         );
         let _ = s.shutdown(Shutdown::Write);
         let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
@@ -641,79 +640,110 @@ mod browser {
             _ => "",
         }
     }
+    fn param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+        query
+            .split('&')
+            .find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
+    }
     fn handle(
         s: &mut TcpStream,
         port: u16,
         token: &str,
         w: &mut Window,
-        launch: &mut Launch,
         handler: &mut impl FnMut(Value) -> R<Value>,
     ) -> Flow {
         let req = match web::request(s, port, LIMIT, 403) {
             Ok(r) => r,
             Err(code) => {
-                fail(s, code);
+                fail(s, code, false);
                 return Flow::Next;
             }
         };
         let Ok(req) = fields(&req) else {
-            fail(s, 500);
+            fail(s, 500, false);
             return Flow::Next;
         };
         let headers = match req.get("headers").map(fields) {
             Some(Ok(h)) => h,
             _ => {
-                fail(s, 500);
+                fail(s, 500, false);
                 return Flow::Next;
             }
         };
-        let query = get(req, "query")
-            .split('&')
-            .find_map(|p| p.strip_prefix("t="))
-            .unwrap_or("");
-        let given = match headers.get("x-tai-token") {
-            Some(Text(t)) => t.as_str(),
-            _ => query,
-        };
-        if get(headers, "host") != format!("127.0.0.1:{port}") || !same(given, token) {
-            fail(s, 403);
+        let (method, path, query) = (get(req, "method"), get(req, "path"), get(req, "query"));
+        let head = method == "HEAD";
+        // Browsers ask for this on their own, without the token.
+        if path == "/favicon.ico" {
+            let _ = web::write_response(s, 204, "text/plain", HEADERS, b"");
             return Flow::Next;
         }
-        let (method, path) = (get(req, "method"), get(req, "path"));
+        if get(headers, "host") != format!("127.0.0.1:{port}") {
+            fail(s, 403, head);
+            return Flow::Next;
+        }
+        if let Some(code) = path.strip_prefix("/launch/") {
+            let now = Instant::now();
+            let valid = w
+                .launch
+                .as_ref()
+                .is_some_and(|(c, until)| now < *until && same(code, c));
+            if method != "GET" || !valid {
+                fail(s, 403, head);
+                return Flow::Next;
+            }
+            w.launch = None;
+            let extra = format!("Location: /?t={token}\r\n");
+            send(s, 303, "text/plain", &extra, "");
+            return Flow::Next;
+        }
+        let given = match headers.get("x-tai-token") {
+            Some(Text(t)) => t.as_str(),
+            _ => param(query, "t").unwrap_or(""),
+        };
+        if !same(given, token) {
+            fail(s, 403, head);
+            return Flow::Next;
+        }
         if !ROUTES.contains(&(path, method)) {
-            fail(
-                s,
-                if ROUTES.iter().any(|r| r.0 == path) {
-                    405
-                } else {
-                    404
-                },
-            );
+            let known = ROUTES.iter().any(|r| r.0 == path);
+            fail(s, if known { 405 } else { 404 }, head);
             return Flow::Next;
         }
         match path {
             "/" => {
-                launch.0.take().map(std::fs::remove_file);
+                w.pending = None;
                 send(s, 200, "text/html", "", &PAGE.replace("{{TOKEN}}", token))
             }
             "/app.js" => send(s, 200, "text/javascript", "", SCRIPT),
             "/app.css" => send(s, 200, "text/css", "", STYLE),
+            "/close" if param(query, "grace") == Some("1") => {
+                w.pending = Some(Instant::now() + GRACE);
+                send(s, 200, "application/json", "", "{\"closed\":false}");
+                // Wake the accept loop once the grace period is over.
+                std::thread::spawn(move || {
+                    std::thread::sleep(GRACE + Duration::from_millis(50));
+                    let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+                });
+            }
             "/close" => {
                 send(s, 200, "application/json", "", "{\"closed\":true}");
                 return Flow::Close;
             }
-            _ => match event(get(req, "body"), w) {
-                Err(code) => fail(s, code),
-                Ok(None) => send(s, 200, "application/json", "", &json(w.full())),
-                Ok(Some((action, selected))) => match w.call(handler, action, selected) {
-                    Ok(delta) => send(s, 200, "application/json", "", &json(delta)),
-                    Err(e) => {
-                        let body = json(Fields::from([("error".into(), text(e.clone()))]));
-                        send(s, 500, "application/json", "", &body);
-                        return Flow::Fail(e);
-                    }
-                },
-            },
+            _ => {
+                w.pending = None;
+                match event(get(req, "body"), w) {
+                    Err(code) => fail(s, code, false),
+                    Ok(None) => send(s, 200, "application/json", "", &json(w.full())),
+                    Ok(Some((action, selected))) => match w.call(handler, action, selected) {
+                        Ok(delta) => send(s, 200, "application/json", "", &json(delta)),
+                        Err(e) => {
+                            let body = json(Fields::from([("error".into(), text(e.clone()))]));
+                            send(s, 500, "application/json", "", &body);
+                            return Flow::Fail(e);
+                        }
+                    },
+                }
+            }
         }
         Flow::Next
     }
@@ -750,7 +780,7 @@ mod browser {
         let listener =
             TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| format!("window: {e}"))?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-        let token = token()?;
+        let token = random()?;
         let mut w = Window {
             cfg,
             raw: array(vec![]),
@@ -759,22 +789,47 @@ mod browser {
             input: String::new(),
             state: dict(Fields::new()),
             last: dict(Fields::new()),
+            launch: None,
+            pending: None,
         };
         // AppKit calls the handler with "open" as the window appears; do it before serving
         // so the first page load already shows its result.
         w.call(&mut handler, text("open"), dict(Fields::new()))?;
-        let url = format!("http://127.0.0.1:{port}/?t={token}");
-        eprintln!("Tai window {url}");
-        let mut launch = launch(&url, port);
-        for stream in listener.incoming() {
-            let Ok(mut s) = stream else { continue };
+        eprintln!("Tai window http://127.0.0.1:{port}/?t={token}");
+        eprintln!("open this URL if no browser appeared");
+        if !std::env::var("TAI_NO_BROWSER").is_ok_and(|v| v == "1") {
+            // Tests shorten the launch code's lifetime to check expiry.
+            let ttl = std::env::var("TAI_WINDOW_LAUNCH_TTL_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .map_or(LAUNCH_TTL, Duration::from_millis);
+            let code = random()?;
+            open(&format!("http://127.0.0.1:{port}/launch/{code}"));
+            w.launch = Some((code, Instant::now() + ttl));
+        }
+        let mut errors = 0;
+        loop {
+            let mut s = match listener.accept() {
+                Ok((s, _)) => s,
+                Err(_) => {
+                    errors += 1;
+                    if errors >= 100 {
+                        return Err("window: cannot accept connections".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+            };
+            errors = 0;
+            if w.pending.is_some_and(|at| Instant::now() >= at) {
+                return Ok(w.last);
+            }
             let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
-            match handle(&mut s, port, &token, &mut w, &mut launch, &mut handler) {
+            match handle(&mut s, port, &token, &mut w, &mut handler) {
                 Flow::Next => {}
                 Flow::Close => return Ok(w.last),
                 Flow::Fail(e) => return Err(e),
             }
         }
-        Err("window: server stopped".into())
     }
 }
