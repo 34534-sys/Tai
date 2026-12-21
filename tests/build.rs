@@ -65,6 +65,7 @@ print(rec(6))
         tai()
             .arg("build")
             .arg(&input)
+            .arg("--native")
             .arg("--release")
             .arg("-o")
             .arg(&output)
@@ -114,6 +115,7 @@ print(step(parse_int(args()[0]),parse_int(args()[1])))
     let built = tai()
         .arg("build")
         .arg(&input)
+        .arg("--native")
         .args(["--release", "-o"])
         .arg(&binary)
         .output()
@@ -174,6 +176,7 @@ print(sum(x), "a" + "b", 1.5 + 2.0)"#,
         let build = tai()
             .arg("build")
             .arg(&input)
+            .arg("--native")
             .args(["--release", "-o"])
             .arg(&output)
             .output()
@@ -236,8 +239,208 @@ fn app_requires_macos() {
 #[test]
 fn native_sqlite_and_window_require_macos() {
     let want = "native build of SQLite or window programs requires macOS in this version";
-    let err = build_error("sqlite", "d = db_open(\":memory:\")\n", &[]);
+    let err = build_error("sqlite", "d = db_open(\":memory:\")\n", &["--native"]);
     assert!(err.contains(want), "{err}");
-    let err = build_error("window", WINDOW, &[]);
+    let err = build_error("window", WINDOW, &["--native"]);
     assert!(err.contains(want), "{err}");
+}
+
+// Embed mode: the output is a copy of this `tai` carrying the program's sources.
+struct Temp(std::path::PathBuf);
+impl Temp {
+    fn new(name: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("tai-embed-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        Self(p)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+// Built programs get `.exe` on Windows.
+fn exe(path: &std::path::Path) -> std::path::PathBuf {
+    if cfg!(windows) {
+        path.with_extension("exe")
+    } else {
+        path.to_path_buf()
+    }
+}
+fn embed_build(input: &std::path::Path, output: &std::path::Path) -> std::process::Output {
+    // No rustc on this PATH: embed mode must not need it.
+    tai()
+        .env(
+            "PATH",
+            if cfg!(windows) {
+                r"C:\Windows\System32"
+            } else {
+                "/usr/bin:/bin"
+            },
+        )
+        .arg("build")
+        .arg(input)
+        .arg("-o")
+        .arg(output)
+        .output()
+        .unwrap()
+}
+#[test]
+fn embed_runs_without_sources() {
+    let src = Temp::new("src");
+    let elsewhere = Temp::new("elsewhere");
+    fs::write(
+        src.0.join("util.tai"),
+        "fn twice(x: Int) -> Int { return x * 2 }\n",
+    )
+    .unwrap();
+    let input = src.0.join("main.tai");
+    fs::write(
+        &input,
+        "import util\nprint(\"สวัสดี\", twice(21))\nfor a in args() { print(a) }\n",
+    )
+    .unwrap();
+    let output = src.0.join("app");
+    let built = embed_build(&input, &output);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    assert!(String::from_utf8_lossy(&built.stdout).starts_with("built "));
+    let moved = exe(&elsewhere.0.join("app"));
+    fs::copy(exe(&output), &moved).unwrap();
+    drop(src);
+    let out = Command::new(&moved)
+        .args(["--version", "build", "-x", "ไทย"])
+        .current_dir(&elsewhere.0)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "สวัสดี 42\n--version\nbuild\n-x\nไทย\n"
+    );
+}
+#[test]
+fn embed_runtime_error_matches_run() {
+    let d = Temp::new("error");
+    let input = d.0.join("app.tai");
+    fs::write(&input, "print(1)\nprint(nope)\n").unwrap();
+    let built = embed_build(&input, &d.0.join("app"));
+    assert!(built.status.success(), "{built:?}");
+    let run = tai()
+        .current_dir(&d.0)
+        .args(["run", "app.tai"])
+        .output()
+        .unwrap();
+    let app = Command::new(exe(&d.0.join("app"))).output().unwrap();
+    assert_eq!(run.status.code(), Some(1));
+    assert_eq!(app.status.code(), Some(1));
+    assert_eq!(app.stdout, run.stdout);
+    assert_eq!(
+        String::from_utf8_lossy(&app.stderr),
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+#[test]
+fn embed_refuses_bad_requests() {
+    let d = Temp::new("refuse");
+    let input = d.0.join("main.tai");
+    fs::write(&input, "print(1)\n").unwrap();
+    let taken = exe(&d.0.join("taken"));
+    fs::write(&taken, "keep").unwrap();
+    let out = embed_build(&input, &d.0.join("taken"));
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("already exists"),
+        "{out:?}"
+    );
+    assert_eq!(fs::read_to_string(&taken).unwrap(), "keep");
+    let out = tai().arg("build").arg(&input).arg("-o").output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("missing output path"),
+        "{out:?}"
+    );
+    let out = tai()
+        .arg("build")
+        .arg(&input)
+        .arg("--fast")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("unknown option --fast"),
+        "{out:?}"
+    );
+    // Only the built file is published; no staging directory is left behind.
+    let names: Vec<_> = fs::read_dir(&d.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+}
+#[cfg(target_os = "macos")]
+#[test]
+fn embed_output_passes_strict_codesign() {
+    let d = Temp::new("sign");
+    let input = d.0.join("main.tai");
+    fs::write(&input, "print(1)\n").unwrap();
+    let output = d.0.join("app");
+    assert!(embed_build(&input, &output).status.success());
+    let v = Command::new("codesign")
+        .args(["--verify", "--strict"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(v.status.success(), "{}", String::from_utf8_lossy(&v.stderr));
+}
+#[cfg(windows)]
+#[test]
+fn embed_adds_exe_on_windows() {
+    let d = Temp::new("exe");
+    let input = d.0.join("main.tai");
+    fs::write(&input, "print(1)\n").unwrap();
+    assert!(embed_build(&input, &d.0.join("app")).status.success());
+    assert!(d.0.join("app.exe").is_file());
+    assert!(!d.0.join("app").exists());
+}
+#[test]
+fn embed_project_cache() {
+    let d = Temp::new("cache");
+    let new = tai()
+        .current_dir(&d.0)
+        .args(["new", "app"])
+        .output()
+        .unwrap();
+    assert!(new.status.success(), "{new:?}");
+    let build = || {
+        let o = tai()
+            .current_dir(d.0.join("app"))
+            .arg("build")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let bin = exe(&d.0.join("app/build/debug/app"));
+    let run = || String::from_utf8(Command::new(&bin).output().unwrap().stdout).unwrap();
+    assert!(build().starts_with("built "));
+    assert!(build().starts_with("fresh "));
+    assert_eq!(run(), "Hello Tai 42\n");
+    fs::write(d.0.join("app/src/main.tai"), "print(7)\n").unwrap();
+    assert!(build().starts_with("built "));
+    assert_eq!(run(), "7\n");
+    assert!(build().starts_with("fresh "));
+    // Switching modes is a different build of the same output.
+    let native = tai()
+        .current_dir(d.0.join("app"))
+        .args(["build", "--native"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&native.stdout).starts_with("built "),
+        "{native:?}"
+    );
+    assert!(build().starts_with("built "));
 }

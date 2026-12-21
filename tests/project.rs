@@ -105,26 +105,30 @@ fn execute(bin: &Path) -> String {
 fn cached_native_build() {
     let d = Dir::new("cache");
     d.run("", &["new", "app"], true);
-    let bin = d.0.join("app/build/release/app");
+    let bin = d.0.join(if cfg!(windows) {
+        "app/build/release/app.exe"
+    } else {
+        "app/build/release/app"
+    });
     assert!(
-        d.run("app", &["build", "--release"], true)
+        d.run("app", &["build", "--native", "--release"], true)
             .starts_with("built ")
     );
     assert!(
-        d.run("app", &["build", "--release"], true)
+        d.run("app", &["build", "--native", "--release"], true)
             .starts_with("fresh ")
     );
     assert_eq!(execute(&bin), "Hello Tai 42\n");
     d.write("app/src/lib.tai", "fn app_double(x:Int)->Int {return x+1}");
-    d.run("app", &["build", "--release"], true);
+    d.run("app", &["build", "--native", "--release"], true);
     assert_eq!(execute(&bin), "Hello Tai 22\n");
     d.write("app/src/lib.tai", "fn broken(");
-    d.run("app", &["build", "--release"], false);
+    d.run("app", &["build", "--native", "--release"], false);
     assert_eq!(execute(&bin), "Hello Tai 22\n");
     d.write("app/src/main.tai", "print(42)");
     fs::remove_file(&bin).unwrap();
     fs::write(&bin, "unrelated").unwrap();
-    d.run("app", &["build", "--release"], false);
+    d.run("app", &["build", "--native", "--release"], false);
     assert_eq!(fs::read_to_string(bin).unwrap(), "unrelated");
 }
 
@@ -314,7 +318,7 @@ fi
             .env("PATH", &paths)
             .env("ORIGINAL_PATH", &path)
             .env("TEST_VERSION", version)
-            .arg("build")
+            .args(["build", "--native"])
             .output()
             .unwrap();
         assert_eq!(out.status.success(), version != "broken", "{out:?}");

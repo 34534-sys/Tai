@@ -8,8 +8,6 @@ const HASH: usize = 32;
 
 /// Payload v1: magic, file count, then per file the name and source, each as a
 /// little-endian u64 length followed by UTF-8 bytes, closed by SHA-256 of all before it.
-// `tai build` writes payloads; the runtime only reads them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn encode(files: &[(String, String)]) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     out.extend_from_slice(&(files.len() as u64).to_le_bytes());
@@ -113,6 +111,31 @@ pub fn load_self() -> Option<R<Vec<(String, String)>>> {
         // A built program always finds its section, so it never takes this path.
         Err(_) => None,
     }
+}
+
+/// A copy of the executable `exe` with `payload` in its `taiapp` section. On macOS
+/// libsui re-signs the result ad hoc, so it passes `codesign --verify --strict`.
+pub fn inject(exe: Vec<u8>, payload: Vec<u8>) -> R<Vec<u8>> {
+    let fail = |e: libsui::Error| format!("cannot embed the program: {e}");
+    let mut out = vec![];
+    if libsui::utils::is_macho(&exe) {
+        libsui::Macho::from(exe)
+            .and_then(|m| m.write_section(SECTION, payload))
+            .and_then(|m| m.build_and_sign(&mut out))
+            .map_err(fail)?;
+    } else if libsui::utils::is_elf(&exe) {
+        libsui::Elf::new(&exe)
+            .append(SECTION, &payload, &mut out)
+            .map_err(fail)?;
+    } else if libsui::utils::is_pe(&exe) {
+        libsui::PortableExecutable::from(&exe)
+            .and_then(|p| p.write_resource(SECTION, payload))
+            .and_then(|p| p.build(&mut out))
+            .map_err(fail)?;
+    } else {
+        return Err("the tai runtime is not a supported executable".into());
+    }
+    Ok(out)
 }
 
 /// Runs a built program the way `tai run MAIN ARGS...` would, with every argument
@@ -333,30 +356,6 @@ mod tests {
         );
     }
 
-    fn inject(exe: Vec<u8>, payload: Vec<u8>) -> Vec<u8> {
-        let mut out = vec![];
-        if libsui::utils::is_macho(&exe) {
-            libsui::Macho::from(exe)
-                .unwrap()
-                .write_section(SECTION, payload)
-                .unwrap()
-                .build_and_sign(&mut out)
-                .unwrap();
-        } else if libsui::utils::is_elf(&exe) {
-            libsui::Elf::new(&exe)
-                .append(SECTION, &payload, &mut out)
-                .unwrap();
-        } else {
-            libsui::PortableExecutable::from(&exe)
-                .unwrap()
-                .write_resource(SECTION, payload)
-                .unwrap()
-                .build(&mut out)
-                .unwrap();
-        }
-        out
-    }
-
     // Runs inside an injected copy of this test binary (see below);
     // in the ordinary test run it proves that no section means `None`.
     #[test]
@@ -375,7 +374,11 @@ mod tests {
         let exe = std::fs::read(std::env::current_exe().unwrap()).unwrap();
         let text = "print(\"สวัสดี\")\n";
         let out = d.0.join(if cfg!(windows) { "probe.exe" } else { "probe" });
-        std::fs::write(&out, inject(exe, encode(&files(&[("main.tai", text)])))).unwrap();
+        std::fs::write(
+            &out,
+            inject(exe, encode(&files(&[("main.tai", text)]))).unwrap(),
+        )
+        .unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

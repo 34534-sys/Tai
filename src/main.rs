@@ -525,7 +525,7 @@ fn cli() -> R<()> {
         Some("--version" | "-V") => println!("Tai Core {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => {
             println!(
-                "Tai Core {}\n  tai new NAME [--lib | --studio]\n  tai add PATH | remove NAME | list | tree | lock [--check] | vendor [DIR]\n  tai run [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai build [FILE.tai] [--release] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
+                "Tai Core {}\n  tai new NAME [--lib | --studio]\n  tai add PATH | remove NAME | list | tree | lock [--check] | vendor [DIR]\n  tai run [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
                 env!("CARGO_PKG_VERSION")
             );
         }
@@ -547,7 +547,7 @@ fn cli() -> R<()> {
         }
         _ => {
             return Err(
-                "usage: tai check FILE.tai | tai build FILE.tai [-o PATH] [--release] [--app] | tai run FILE.tai [ARGS...] | tai bench FILE.tai | tai repl | tai --version"
+                "usage: tai check FILE.tai | tai build FILE.tai [-o PATH] [--native [--release]] [--app] | tai run FILE.tai [ARGS...] | tai bench FILE.tai | tai repl | tai --version"
                     .into(),
             );
         }

@@ -15,7 +15,7 @@ impl Temp {
         fs::write(self.0.join("test.tai"), src).unwrap();
         let out = self
             .tai()
-            .args(["build", "test.tai", "--release", "-o", "app"])
+            .args(["build", "test.tai", "--native", "--release", "-o", "app"])
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");

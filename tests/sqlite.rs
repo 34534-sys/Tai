@@ -86,7 +86,14 @@ db_close(reopened)
     run(Command::new(tai).args(["run", "database.tai", "run.db"]));
     let status = Command::new(tai)
         .current_dir(&dir)
-        .args(["build", "database.tai", "--release", "-o", "program"])
+        .args([
+            "build",
+            "database.tai",
+            "--native",
+            "--release",
+            "-o",
+            "program",
+        ])
         .status()
         .unwrap();
     assert!(status.success());

@@ -1178,9 +1178,8 @@ pub fn validate(block: &Block) -> R<()> {
 }
 pub fn command(args: &[String], project_build: bool) -> R<()> {
     let file = args.get(1).ok_or("expected FILE.tai")?;
-    let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
-
     if args[0] == "check" {
+        let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
         if args.len() != 2 {
             return Err("usage: tai check FILE.tai".into());
         }
@@ -1191,30 +1190,50 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
     if !cfg!(target_os = "macos") && args[2..].iter().any(|a| a == "--app") {
         return Err("--app requires macOS".into());
     }
-    let (code, runtime) =
-        source(&block).map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+    let mut native = false;
     let mut app = false;
     let mut release = false;
     let mut dst = PathBuf::from(file).with_extension("");
     let mut iter = args[2..].iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
+            "--native" => native = true,
+            // Embed mode reuses this runtime as built, so --release only affects --native.
             "--release" => release = true,
             "--app" => app = true,
             "-o" => dst = iter.next().ok_or("missing output path")?.into(),
             _ => return Err(format!("unknown option {arg}")),
         }
     }
+    let job = if native {
+        let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
+        let (code, runtime) =
+            source(&block).map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+        Job::Native {
+            code,
+            runtime,
+            release,
+        }
+    } else {
+        let files = modules::sources(file).map_err(|e| editor::explain(file, e))?;
+        let window = uses_window(&embed::block(&files)?);
+        Job::Embed {
+            payload: embed::encode(&files),
+            window,
+        }
+    };
     if app {
-        if runtime != Runtime::Ui {
+        if !job.window() {
             return Err("--app requires a Tai window".into());
         }
         if dst.extension().is_none_or(|x| x != "app") {
             dst.as_mut_os_string().push(".app")
         }
+    } else {
+        dst = executable_name(dst, cfg!(windows));
     }
     let cache = if project_build && !app {
-        Some(Cache::new(&dst, &code, release, runtime)?)
+        Some(Cache::new(&dst, job.key()?)?)
     } else {
         None
     };
@@ -1231,36 +1250,147 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
     let parent = dst.parent().ok_or("invalid output path")?;
     let tmp = parent.join(format!(".tai-build-{}", std::process::id()));
     fs::create_dir(&tmp).map_err(|e| e.to_string())?;
-    let result = if app {
-        bundle(&code, &tmp, &dst, release)
-    } else {
-        compile(&code, &tmp, &dst, release, cache.as_ref(), runtime)
-    };
+    let result = job.produce(&tmp).and_then(|binary| {
+        if app {
+            bundle(&binary, &tmp, &dst)
+        } else if let Some(c) = &cache {
+            c.publish(&binary, &dst)
+        } else {
+            fs::hard_link(&binary, &dst).map_err(|e| e.to_string())
+        }
+    });
     let _ = fs::remove_dir_all(&tmp);
     result?;
     println!("built {}", dst.display());
     Ok(())
 }
+// Windows only starts programs with an extension, so a bare output name gets `.exe`.
+fn executable_name(mut dst: PathBuf, windows: bool) -> PathBuf {
+    if windows && dst.extension().is_none() {
+        dst.set_extension("exe");
+    }
+    dst
+}
+// Whether the program opens a Tai window anywhere, as `--app` requires.
+fn uses_window(block: &Block) -> bool {
+    fn expr(e: &Expr) -> bool {
+        use Expr::*;
+        match e {
+            Call(n, args) => {
+                matches!(n.as_str(), "window" | "window_test") || args.iter().any(expr)
+            }
+            Dict(items) => items.iter().any(|(_, e)| expr(e)),
+            Array(items) => items.iter().any(expr),
+            Field(a, _) | Not(a) => expr(a),
+            Index(a, b) | Binary(_, a, b) => expr(a) || expr(b),
+            Lit(_) | Name(_) => false,
+        }
+    }
+    block.iter().any(|(_, s)| match s {
+        Stmt::Import(_) | Stmt::Struct(..) => false,
+        Stmt::Def(_, f) => uses_window(&f.2),
+        Stmt::Bind(.., e) | Stmt::Set(_, e) | Stmt::Return(e) | Stmt::Eval(e) => expr(e),
+        Stmt::If(e, a, b) => expr(e) || uses_window(a) || uses_window(b),
+        Stmt::While(e, b) | Stmt::Each(_, e, b) => expr(e) || uses_window(b),
+        Stmt::For(_, a, b, body) => expr(a) || expr(b) || uses_window(body),
+    })
+}
+enum Job {
+    Native {
+        code: String,
+        runtime: Runtime,
+        release: bool,
+    },
+    Embed {
+        payload: Vec<u8>,
+        window: bool,
+    },
+}
+impl Job {
+    fn window(&self) -> bool {
+        match self {
+            Job::Native { runtime, .. } => *runtime == Runtime::Ui,
+            Job::Embed { window, .. } => *window,
+        }
+    }
+    // What decides the output: the mode, its toolchain or runtime, and the program.
+    fn key(&self) -> R<String> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(env!("CARGO_PKG_VERSION"));
+        match self {
+            Job::Native {
+                code,
+                runtime: _runtime,
+                release,
+            } => {
+                hash.update("native");
+                hash.update([*release as u8]);
+                hash.update(compiler_identity()?);
+                hash.update(code.as_bytes());
+                #[cfg(target_os = "macos")]
+                if *_runtime != Runtime::Scalar {
+                    hash.update(METAL_OBJECT);
+                }
+                #[cfg(target_os = "macos")]
+                if *_runtime == Runtime::Ui {
+                    hash.update(UI_OBJECT);
+                }
+            }
+            Job::Embed { payload, .. } => {
+                hash.update("embed");
+                hash.update(digest_file(&runtime_path()?)?);
+                hash.update(payload);
+            }
+        }
+        Ok(format!("{:x}", hash.finalize()))
+    }
+    // Writes the finished executable inside the private staging directory.
+    fn produce(&self, tmp: &std::path::Path) -> R<PathBuf> {
+        let binary = tmp.join("program");
+        match self {
+            Job::Native {
+                code,
+                runtime,
+                release,
+            } => compile(code, &binary, tmp, *release, *runtime)?,
+            Job::Embed { payload, .. } => {
+                let runtime = fs::read(runtime_path()?).map_err(|e| e.to_string())?;
+                let built = embed::inject(runtime, payload.clone())?;
+                fs::write(&binary, built).map_err(|e| e.to_string())?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        Ok(binary)
+    }
+}
+// The running `tai` is the runtime every embedded program is built from.
+fn runtime_path() -> R<PathBuf> {
+    std::env::current_exe().map_err(|e| format!("cannot find the tai runtime: {e}"))
+}
 fn compile(
     code: &str,
-    tmp: &std::path::Path,
-    dst: &std::path::Path,
+    binary: &std::path::Path,
+    _tmp: &std::path::Path,
     release: bool,
-    cache: Option<&Cache>,
     _runtime: Runtime,
 ) -> R<()> {
-    let binary = tmp.join("program");
     let mut command = Command::new("rustc");
     #[cfg(target_os = "macos")]
     if _runtime != Runtime::Scalar {
         if _runtime == Runtime::Ui {
-            let object = tmp.join("tai-ui.o");
+            let object = _tmp.join("tai-ui.o");
             fs::write(&object, UI_OBJECT).map_err(|e| e.to_string())?;
             command
                 .arg("-C")
                 .arg(format!("link-arg={}", object.display()));
         }
-        let object = tmp.join("tai-metal.o");
+        let object = _tmp.join("tai-metal.o");
         fs::write(&object, METAL_OBJECT).map_err(|e| e.to_string())?;
         command
             .arg("-lobjc")
@@ -1281,7 +1411,7 @@ fn compile(
             "-",
             "-o",
         ])
-        .arg(&binary)
+        .arg(binary)
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| format!("rustc required for native build: {e}"))?;
@@ -1290,11 +1420,6 @@ fn compile(
     written.map_err(|e| e.to_string())?;
     if !status.success() {
         return Err("native build failed".into());
-    }
-    if let Some(c) = cache {
-        c.publish(&binary, dst)?
-    } else {
-        fs::hard_link(&binary, dst).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -1391,26 +1516,11 @@ fn compiler_identity() -> R<Vec<u8>> {
     Ok(info.stdout)
 }
 impl Cache {
-    fn new(dst: &std::path::Path, code: &str, release: bool, _runtime: Runtime) -> R<Self> {
-        use sha2::{Digest, Sha256};
+    fn new(dst: &std::path::Path, key: String) -> R<Self> {
         let stamp = dst.with_extension("tai-cache");
         if dst.is_symlink() || stamp.is_symlink() {
             return Err("build output cannot be a symlink".into());
         }
-        let mut hash = Sha256::new();
-        hash.update(env!("CARGO_PKG_VERSION"));
-        hash.update([release as u8]);
-        hash.update(compiler_identity()?);
-        hash.update(code.as_bytes());
-        #[cfg(target_os = "macos")]
-        if _runtime != Runtime::Scalar {
-            hash.update(METAL_OBJECT);
-        }
-        #[cfg(target_os = "macos")]
-        if _runtime == Runtime::Ui {
-            hash.update(UI_OBJECT);
-        }
-        let key = format!("{:x}", hash.finalize());
         let old = if stamp.exists() {
             fs::read_to_string(&stamp).map_err(|e| e.to_string())?
         } else {
@@ -1457,7 +1567,7 @@ impl Cache {
 
 // Build in a private staging directory. Publish only a complete signed bundle,
 // without overwriting another application or a pre-existing symlink.
-fn bundle(code: &str, tmp: &std::path::Path, dst: &std::path::Path, release: bool) -> R<()> {
+fn bundle(binary: &std::path::Path, tmp: &std::path::Path, dst: &std::path::Path) -> R<()> {
     use sha2::{Digest, Sha256};
     let name = dst
         .file_stem()
@@ -1490,9 +1600,7 @@ fn bundle(code: &str, tmp: &std::path::Path, dst: &std::path::Path, release: boo
     let mac = contents.join("MacOS");
     fs::create_dir_all(&mac).map_err(|e| e.to_string())?;
     fs::write(contents.join("Info.plist"), info).map_err(|e| e.to_string())?;
-    compile(code, tmp, &mac.join("TaiApp"), release, None, Runtime::Ui)?;
-    // The staged executable has another hard link; drop it before codesign.
-    fs::remove_file(tmp.join("program")).map_err(|e| e.to_string())?;
+    fs::rename(binary, mac.join("TaiApp")).map_err(|e| e.to_string())?;
     let output = Command::new("/usr/bin/codesign")
         .args(["--force", "--sign", "-"])
         .arg(&stage)
@@ -1511,7 +1619,20 @@ fn bundle(code: &str, tmp: &std::path::Path, dst: &std::path::Path, release: boo
 
 #[cfg(test)]
 mod tests {
-    use super::{native_support, ui_source};
+    use super::{executable_name, native_support, ui_source};
+    use std::path::PathBuf;
+    #[test]
+    fn windows_outputs_get_exe() {
+        let name = |p: &str, windows| executable_name(PathBuf::from(p), windows);
+        assert_eq!(name("dir/app", true), PathBuf::from("dir/app.exe"));
+        assert_eq!(name("dir/app.exe", true), PathBuf::from("dir/app.exe"));
+        assert_eq!(name("dir/app.bin", true), PathBuf::from("dir/app.bin"));
+        assert_eq!(name("dir/app", false), PathBuf::from("dir/app"));
+        assert_eq!(
+            name("build/debug/ไทย", true),
+            PathBuf::from("build/debug/ไทย.exe")
+        );
+    }
     #[test]
     fn ui_source_inlines_every_asset() {
         let code = ui_source();

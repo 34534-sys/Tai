@@ -52,6 +52,7 @@ impl Window {
             let o = Command::new(env!("CARGO_BIN_EXE_tai"))
                 .arg("build")
                 .arg(&file)
+                .arg("--native")
                 .arg("-o")
                 .arg(&exe)
                 .output()

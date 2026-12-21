@@ -60,32 +60,38 @@ if args()[0] == "test" {
     }
 }
 ''').replace("if len(args()) == 1 { return args()[0] }","if len(args()) == 1 { return app_data_dir(\"Test Studio\") + \"/history.sqlite\" }"))
-    bundle=work/"Test & ไทย.app"
-    call([tai,"build",src,"--release","--app","-o",bundle])
-    call([tai,"build",src,"--app","-o",bundle],False)
-    call(["codesign","--verify","--strict",bundle])
-    plist=plistlib.loads((bundle/"Contents/Info.plist").read_bytes())
-    assert plist["CFBundleName"]=="Test & ไทย"
-    binary=bundle/"Contents/MacOS"/plist["CFBundleExecutable"]
-    modes=[[tai,"run",src],[binary]]
-    for i,cmd in enumerate(modes):
-        home=work/f"test-{i}"
-        home.mkdir()
-        env={**os.environ,"HOME":str(home)}
-        call([*cmd,"test"],env=env)
-        call([*cmd,"save"],env=env)
-        call([*modes[1-i],"delete"],env=env)
-        db=home/"Library/Application Support/Test Studio/history.sqlite"
-        conn=sqlite3.connect(db)
-        assert conn.execute("SELECT id,numbers,avg FROM tai_history").fetchall()==[(1,"3, 1, 2",2.0)]
-        conn.close()
+    # Both build modes: embed (default, a copy of this tai) and --native (rustc).
+    for build_mode in ([],["--native"]):
+        tag="native" if build_mode else "embed"
+        bundle=work/tag/"Test & ไทย.app"
+        bundle.parent.mkdir()
+        call([tai,"build",src,*build_mode,"--release","--app","-o",bundle])
+        call([tai,"build",src,*build_mode,"--app","-o",bundle],False)
+        call(["codesign","--verify","--strict",bundle])
+        plist=plistlib.loads((bundle/"Contents/Info.plist").read_bytes())
+        assert plist["CFBundleName"]=="Test & ไทย"
+        binary=bundle/"Contents/MacOS"/plist["CFBundleExecutable"]
+        modes=[[tai,"run",src],[binary]]
+        for i,cmd in enumerate(modes):
+            home=work/f"test-{tag}-{i}"
+            home.mkdir()
+            env={**os.environ,"HOME":str(home)}
+            call([*cmd,"test"],env=env)
+            call([*cmd,"save"],env=env)
+            call([*modes[1-i],"delete"],env=env)
+            db=home/"Library/Application Support/Test Studio/history.sqlite"
+            conn=sqlite3.connect(db)
+            assert conn.execute("SELECT id,numbers,avg FROM tai_history").fetchall()==[(1,"3, 1, 2",2.0)]
+            conn.close()
     for invalid in ['window({},"bad")','window({},missing)','fn f(x: Int) -> Int { return x }\nwindow({},f)']:
         src.write_text(invalid)
         for action in ("check","run"):
             call([tai,action,src],False)
     src.write_text('print("CLI")')
-    call([tai,"build",src,"--app","-o",work/"invalid"],False)
-    call([tai,"build",src,"--release","-o",work/"cli"])
-    assert "AppKit" not in call(["otool","-L",work/"cli"])
-    assert call([work/"cli"])=="CLI\n"
-    print("AppKit UTF-8, callback state, selection, repeated windows, SQLite and signed bundle verified in both modes")
+    for build_mode in ([],["--native"]):
+        tag="native" if build_mode else "embed"
+        call([tai,"build",src,*build_mode,"--app","-o",work/f"invalid-{tag}"],False)
+        call([tai,"build",src,*build_mode,"--release","-o",work/f"cli-{tag}"])
+        assert "AppKit" not in call(["otool","-L",work/f"cli-{tag}"])
+        assert call([work/f"cli-{tag}"])=="CLI\n"
+    print("AppKit UTF-8, callback state, selection, repeated windows, SQLite and signed bundle verified for run, embed and native builds")

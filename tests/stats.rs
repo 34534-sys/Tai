@@ -38,6 +38,7 @@ assert_eq(attempt(column([["x"],[""]],"x")).error,"invalid number in 'x' at reco
     let build = tai()
         .arg("build")
         .arg(&file)
+        .arg("--native")
         .args(["--release", "-o"])
         .arg(&exe)
         .output()

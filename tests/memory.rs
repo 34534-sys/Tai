@@ -12,6 +12,7 @@ fn exercise(name: &str, src: &str, expected: &str) {
     let built = cli()
         .arg("build")
         .arg(&input)
+        .arg("--native")
         .arg("-o")
         .arg(&app)
         .output()

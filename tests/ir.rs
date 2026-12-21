@@ -9,6 +9,7 @@ fn compare(src: &str, label: &str, expected: Result<&str, &str>) {
     let built = Command::new(cli)
         .arg("build")
         .arg(&file)
+        .arg("--native")
         .arg("--release")
         .arg("-o")
         .arg(&app)

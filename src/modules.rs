@@ -9,8 +9,6 @@ pub fn load(path: &str) -> R<Block> {
 /// The program's files as (display name, source) in the order `load` expands them:
 /// each module comes after the modules it imports, and the main file is last.
 /// Display names are relative to the main file's directory, so no build-machine path leaks.
-// `tai build` collects sources; the runtime only reads them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn sources(path: &str) -> R<Vec<(String, String)>> {
     let path = Path::new(path);
     let file = path
