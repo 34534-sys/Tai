@@ -1,8 +1,8 @@
 use super::*;
 pub type Block = Vec<(usize, Stmt)>;
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Function(pub Vec<(Rc<str>, String)>, pub String, pub Block);
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Stmt {
     Import(String),
     Struct(String, Vec<(String, String)>),
@@ -16,7 +16,7 @@ pub enum Stmt {
     Return(Expr),
     Eval(Expr),
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Expr {
     Dict(Vec<(String, Expr)>),
     Field(Box<Expr>, String),

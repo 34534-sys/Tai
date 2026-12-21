@@ -500,6 +500,12 @@ impl Value {
         Ok(())
     }
 }
+// Debug shows the type beside the printed form, so literals of different types stay distinct.
+impl std::fmt::Debug for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}({self})", self.ty())
+    }
+}
 impl std::fmt::Display for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

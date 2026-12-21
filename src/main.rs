@@ -1,6 +1,7 @@
 mod autograd;
 mod data;
 mod editor;
+mod embed;
 mod fast;
 mod fmt;
 mod frame;
@@ -547,7 +548,13 @@ fn cli() -> R<()> {
     Ok(())
 }
 fn main() {
-    if let Err(e) = cli() {
+    // A built program carries its sources; it never reads argv as `tai` commands.
+    let result = match embed::load_self() {
+        Some(Ok(files)) => embed::run(&files, std::env::args().skip(1).collect()),
+        Some(Err(_)) => Err("embedded program is corrupt".into()),
+        None => cli(),
+    };
+    if let Err(e) = result {
         eprintln!("error: {e}");
         std::process::exit(1)
     }
