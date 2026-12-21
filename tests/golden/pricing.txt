@@ -1,0 +1,6 @@
+DataFrame (3 x 4)
+price	units	amount	deposit
+120	2	240	120
+160	3	480	240
+140	2	280	140
+ยอดมัดจำ 500
