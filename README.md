@@ -28,6 +28,24 @@ print(total) // 14
 - ประกาศ fn ก่อนเรียก ระบุชนิดพารามิเตอร์เมื่อระบบอนุมานไม่ได้ ฟังก์ชันเห็นเฉพาะตัวแปรในตัวเองและพารามิเตอร์ เรียกซ้อนได้ลึกสุด 128 ชั้น
 - รุ่นทดลองนี้ใช้กับโค้ดที่ไว้ใจได้ รองรับการฝึกโมเดลเบื้องต้น ยังไม่มี Web/UI ครบชุด
 
+## ระบบที่รองรับ
+
+แกนภาษาเหมือนกันทุกระบบ รันได้บน macOS, Linux และ Windows ส่วนที่ต่างกันมีดังนี้
+
+- SQLite: macOS ใช้ไลบรารีของระบบ ระบบอื่นฝัง SQLite มากับโปรแกรม
+- `window()`: macOS ใช้ AppKit ระบบอื่นเปิดเป็นหน้าเว็บในเบราว์เซอร์ที่ 127.0.0.1 พร้อมโทเคนสุ่มและลิงก์เปิดครั้งเดียว
+  - `TAI_NO_BROWSER=1` ไม่เปิดเบราว์เซอร์เอง ลิงก์จะพิมพ์ทาง stderr
+  - `TAI_BROWSER=<โปรแกรม>` ใช้โปรแกรมที่ระบุเปิดแทนค่าเริ่มต้นของระบบ
+  - `TAI_WINDOW=browser` ใช้หน้าเว็บบน macOS แทน AppKit
+  - `TAI_WINDOW=headless` ให้ `window_test` ทำงานโดยไม่เปิด UI
+  - ปิดแท็บแล้วหน้าต่างจบหลังประมาณ 3 วินาทีถ้าไม่โหลดใหม่ ปุ่ม Close จบทันที
+- `window_test` ใช้ได้ทุกระบบ
+- Metal GPU ใช้ได้เฉพาะ macOS `device="auto"` ระบบอื่นใช้ CPU ส่วน `device="metal"` จะแจ้งข้อผิดพลาด "Metal requires macOS"
+- `app_data_dir`: macOS ใช้ ~/Library/Application Support, Linux ใช้ $XDG_DATA_HOME หรือ ~/.local/share, Windows ใช้ %APPDATA%
+- `tai build` แบบ Native ของโปรแกรมที่ใช้ SQLite หรือ window ทำได้เฉพาะ macOS ในตอนนี้ และ `--app` ใช้ได้เฉพาะ macOS
+
+ตรวจฝั่งนักพัฒนา: `bash scripts/check_targets.sh` ตรวจชนิดสำหรับ Linux และ Windows จากเครื่องไหนก็ได้ `cargo test --test examples` เทียบผลตัวอย่างกับ tests/golden (สร้างใหม่ด้วย `TAI_BLESS=1`) และ CI (.github/workflows/ci.yml) รัน fmt, clippy -D warnings และ test ครบทั้งสามระบบ
+
 ## 0.0.30 • เลือกอุปกรณ์เฉพาะตอนฝึกโมเดล
 
 รัน `tai run examples/train_device.tai` หรือพิมพ์ `tnet` ใน VS Code
