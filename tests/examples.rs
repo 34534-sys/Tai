@@ -3,20 +3,27 @@
 // compared with a relative tolerance so last-digit float differences between OSes do not
 // fail CI. Regenerate goldens with `TAI_BLESS=1 cargo test --test examples`.
 //
+// Trailing newline: a missing or extra final newline is a failure (checked explicitly).
+// Each example runs with a 60 s timeout.
+//
 // Not covered, and why: api, stats_api, dashboard, history (HTTP servers that never exit);
 // window, desktop (need a window); history_store, models (libraries, print nothing);
-// metal (output depends on the GPU); math (prints elapsed wall-clock time);
+// metal (output depends on the GPU); math is covered with its wall-clock "elapsed ms" line ignored;
 // train_csv, predict, infer_model (write or need a model file at a caller-chosen path).
 use std::{
+    io::Read,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
 };
+
+const TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy)]
 enum Tol {
     /// f64 arithmetic: relative 1e-9.
     F64,
-    /// Values derived from f32 tensors or training loops: relative 1e-4, absolute 1e-6.
+    /// Values derived from f32 tensors or training loops: relative 1e-4, absolute 1e-9.
     F32,
 }
 
@@ -50,6 +57,10 @@ fn pieces(line: &str) -> Vec<(bool, &str)> {
 }
 
 fn number(word: &str) -> Option<f64> {
+    // Pure integers are compared exactly; only float-looking tokens get a tolerance.
+    if !word.contains(['.', 'e', 'E']) {
+        return None;
+    }
     let body = word.strip_prefix('-').unwrap_or(word);
     if !body.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
         return None;
@@ -60,7 +71,7 @@ fn number(word: &str) -> Option<f64> {
 fn close(a: f64, b: f64, tol: Tol) -> bool {
     let (rel, abs) = match tol {
         Tol::F64 => (1e-9, 0.0),
-        Tol::F32 => (1e-4, 1e-6),
+        Tol::F32 => (1e-4, 1e-9),
     };
     (a - b).abs() <= abs || (a - b).abs() <= rel * a.abs().max(b.abs())
 }
@@ -97,29 +108,67 @@ fn first_difference(want: &str, got: &str, tol: Tol) -> Option<String> {
     None
 }
 
-fn check(name: &str, args: &[&str], tol: Tol) {
-    let root = root();
-    let script = Path::new("examples").join(format!("{name}.tai"));
-    let output = Command::new(env!("CARGO_BIN_EXE_tai"))
-        .current_dir(&root)
+fn run(script: &Path, args: &[&str]) -> (bool, String, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tai"))
+        .current_dir(root())
         .arg("run")
-        .arg(&script)
-        .args(args.iter().map(|a| Path::new(a)))
-        .output()
+        .arg(script)
+        .args(args.iter().map(Path::new))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{name} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let got = String::from_utf8(output.stdout)
-        .unwrap()
-        .replace("\r\n", "\n");
-    let golden = root
+    let drain = |mut r: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = r.read_to_end(&mut buf);
+            buf
+        })
+    };
+    let out = drain(Box::new(child.stdout.take().unwrap()));
+    let err = drain(Box::new(child.stderr.take().unwrap()));
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if start.elapsed() > TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{} did not finish within {TIMEOUT:?}", script.display());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let text = |h: std::thread::JoinHandle<Vec<u8>>| {
+        String::from_utf8(h.join().unwrap())
+            .unwrap()
+            .replace("\r\n", "\n")
+    };
+    (status.success(), text(out), text(err))
+}
+
+/// Drops lines starting with any ignored prefix, keeping the final-newline state.
+fn drop_ignored(text: &str, ignore: &[&str]) -> String {
+    let mut out: Vec<&str> = text
+        .lines()
+        .filter(|l| !ignore.iter().any(|p| l.starts_with(p)))
+        .collect();
+    if text.ends_with('\n') {
+        out.push("");
+    }
+    out.join("\n")
+}
+
+fn check(name: &str, args: &[&str], tol: Tol, ignore: &[&str]) {
+    let script = Path::new("examples").join(format!("{name}.tai"));
+    let (ok, stdout, stderr) = run(&script, args);
+    assert!(ok, "{name} failed: {stderr}");
+    let got = drop_ignored(&stdout, ignore);
+    let golden = root()
         .join("tests")
         .join("golden")
         .join(format!("{name}.txt"));
-    if std::env::var_os("TAI_BLESS").is_some() {
+    if std::env::var("TAI_BLESS").as_deref() == Ok("1") {
         std::fs::write(&golden, &got).unwrap();
         return;
     }
@@ -129,11 +178,16 @@ fn check(name: &str, args: &[&str], tol: Tol) {
     if let Some(diff) = first_difference(&want, &got, tol) {
         panic!("{name}: output differs from tests/golden/{name}.txt\n{diff}");
     }
+    assert_eq!(
+        want.ends_with('\n'),
+        got.ends_with('\n'),
+        "{name}: final newline differs from tests/golden/{name}.txt"
+    );
 }
 
 macro_rules! golden {
-    ($($test:ident: $name:literal, [$($arg:literal),*], $tol:ident;)*) => {
-        $(#[test] fn $test() { check($name, &[$($arg),*], Tol::$tol); })*
+    ($($test:ident: $name:literal, [$($arg:literal),*], $tol:ident $(, ignore [$($skip:literal),*])?;)*) => {
+        $(#[test] fn $test() { check($name, &[$($arg),*], Tol::$tol, &[$($($skip),*)?]); })*
     };
 }
 
@@ -147,6 +201,7 @@ golden! {
     hello: "hello", [], F64;
     infer: "infer", [], F64;
     join: "join", [], F64;
+    math: "math", [], F64, ignore ["elapsed ms"];
     network: "network", [], F32;
     parallel: "parallel", [], F64;
     pricing: "pricing", [], F64;
@@ -172,4 +227,7 @@ fn tolerance_logic() {
     assert!(!line_matches("x 1.001", "x 1.002", Tol::F64));
     assert!(!line_matches("a 1", "a 2", Tol::F32));
     assert!(!line_matches("ok", "no", Tol::F32));
+    assert!(!line_matches("n 100000", "n 100001", Tol::F32));
+    assert!(!line_matches("n 10000000000", "n 10000000001", Tol::F64));
+    assert!(!line_matches("v 1e-6", "v 2e-6", Tol::F32));
 }
