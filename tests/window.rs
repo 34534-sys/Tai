@@ -15,6 +15,8 @@ fn run(src: &str, headless: bool) -> Output {
     c.args(["run"]).arg(&file);
     if headless {
         c.env("TAI_WINDOW", "headless");
+    } else {
+        c.env_remove("TAI_WINDOW");
     }
     let o = c.output().unwrap();
     let _ = std::fs::remove_dir_all(dir);
@@ -49,13 +51,13 @@ fn invalid_inputs_are_errors() {
     both(&format!(
         r#"{VERIFY}
 cfg = {{"buttons":["add","pick"],"columns":["title"]}}
-assert(!attempt(window_test(cfg,[{{"action":"pick","row":10}}],verify)).ok)
-assert(!attempt(window_test(cfg,[{{"action":"pick","row":-2}}],verify)).ok)
-assert(!attempt(window_test(cfg,[{{"action":"nope"}}],verify)).ok)
-assert(!attempt(window_test({{"buttons":[]}},[],verify)).ok)
-assert(!attempt(window_test({{"buttons":["open"]}},[],verify)).ok)
-assert(!attempt(window_test({{"columns":["x"],"headers":[]}},[],verify)).ok)
-assert(!attempt(window_test({{"buttons":["a","a"]}},[],verify)).ok)
+assert_eq(attempt(window_test(cfg,[{{"action":"pick","row":10}}],verify)).error,"invalid window action or selection")
+assert_eq(attempt(window_test(cfg,[{{"action":"pick","row":-2}}],verify)).error,"invalid test row")
+assert_eq(attempt(window_test(cfg,[{{"action":"nope"}}],verify)).error,"unknown test button")
+assert_eq(attempt(window_test({{"buttons":[]}},[],verify)).error,"provide at least one button and reserve open for startup")
+assert_eq(attempt(window_test({{"buttons":["open"]}},[],verify)).error,"provide at least one button and reserve open for startup")
+assert_eq(attempt(window_test({{"columns":["x"],"headers":[]}},[],verify)).error,"headers and columns must have equal lengths")
+assert_eq(attempt(window_test({{"buttons":["a","a"]}},[],verify)).error,"expected unique nonempty strings for buttons")
 "#
     ));
 }
@@ -127,7 +129,7 @@ fn h(event: Dict) -> Dict {
 cfg = {"buttons":["sel","keep","none"],"columns":["k"]}
 last = window_test(cfg,[{"action":"sel","row":1},{"action":"keep"},{"action":"none"}],h)
 assert_eq(last.message,"cleared")
-assert(!attempt(window_test(cfg,[{"action":"sel","row":2}],h)).ok)
+assert_eq(attempt(window_test(cfg,[{"action":"sel","row":2}],h)).error,"invalid window action or selection")
 "#,
     );
 }
@@ -136,7 +138,7 @@ fn row_without_any_rows_is_an_error() {
     both(
         r#"
 fn h(event: Dict) -> Dict { return {} }
-assert(!attempt(window_test({"buttons":["x"]},[{"action":"x","row":0}],h)).ok)
+assert_eq(attempt(window_test({"buttons":["x"]},[{"action":"x","row":0}],h)).error,"invalid window action or selection")
 "#,
     );
 }

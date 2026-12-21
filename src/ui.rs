@@ -192,6 +192,9 @@ mod common {
     }
 }
 mod headless {
+    // NOTE: this backend skips two macOS AppKit checks: the button-label width check
+    // ("button labels are too wide") and NUL-in-string rejection. A config can therefore
+    // fail on macOS and still work elsewhere.
     // Scripted-window semantics, mirroring `tai_ui_next` in ui.m with a script (test mode):
     //  * Each loop the handler runs first; its result updates the view (message, `text`
     //    replaces the input field, `rows` replaces the table and clears the selection).
@@ -445,6 +448,10 @@ mod browser {
     // redirects (303) to /?t=TOKEN. A URL is used rather than a file because sandboxed
     // browsers (snap Firefox/Chromium on Ubuntu) cannot read the caller's temp directory.
     //
+    // Like `headless`, this backend skips two macOS AppKit checks: the button-label width
+    // check ("button labels are too wide") and NUL-in-string rejection. A config can
+    // therefore fail on macOS and still work in the browser window.
+    //
     // Availability limits: one request at a time (the handler is not Send), and each
     // connection may take up to the 3 s request deadline in web.rs, so a local process
     // can stall the window (but not read or drive it without the token).
@@ -462,6 +469,12 @@ mod browser {
     const LIMIT: usize = 64 * 1024;
     const GRACE: Duration = Duration::from_secs(3);
     const LAUNCH_TTL: Duration = Duration::from_secs(60);
+    /// The test override can only shorten the launch code's lifetime, never extend it, so
+    /// `Instant + Duration` cannot overflow.
+    fn launch_ttl(raw: Option<&str>) -> Duration {
+        raw.and_then(|v| v.parse().ok())
+            .map_or(LAUNCH_TTL, |ms| Duration::from_millis(ms).min(LAUNCH_TTL))
+    }
     const HEADERS: &str = "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n";
     const ROUTES: [(&str, &str); 5] = [
         ("/", "GET"),
@@ -799,10 +812,7 @@ mod browser {
         eprintln!("open this URL if no browser appeared");
         if !std::env::var("TAI_NO_BROWSER").is_ok_and(|v| v == "1") {
             // Tests shorten the launch code's lifetime to check expiry.
-            let ttl = std::env::var("TAI_WINDOW_LAUNCH_TTL_MS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .map_or(LAUNCH_TTL, Duration::from_millis);
+            let ttl = launch_ttl(std::env::var("TAI_WINDOW_LAUNCH_TTL_MS").ok().as_deref());
             let code = random()?;
             open(&format!("http://127.0.0.1:{port}/launch/{code}"));
             w.launch = Some((code, Instant::now() + ttl));
@@ -830,6 +840,17 @@ mod browser {
                 Flow::Close => return Ok(w.last),
                 Flow::Fail(e) => return Err(e),
             }
+        }
+    }
+    #[cfg(test)]
+    mod ttl_tests {
+        use super::*;
+        #[test]
+        fn launch_ttl_override_is_clamped() {
+            assert_eq!(launch_ttl(None), LAUNCH_TTL);
+            assert_eq!(launch_ttl(Some("junk")), LAUNCH_TTL);
+            assert_eq!(launch_ttl(Some("250")), Duration::from_millis(250));
+            assert_eq!(launch_ttl(Some("18446744073709551615")), LAUNCH_TTL);
         }
     }
 }

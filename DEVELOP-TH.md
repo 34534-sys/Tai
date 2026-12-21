@@ -89,7 +89,7 @@ demo_dir=$(mktemp -d)
 | AI และ GPU | src/tensor.rs, src/autograd.rs, src/nn.rs, src/metal.rs, src/metal.m | scripts/check_tensor.py, check_autograd.py, check_network.py, check_metal.py |
 | SQLite และ DataFrame จากฐานข้อมูล | src/sqlite.rs | tests/sqlite.rs, scripts/check_sqlite.py |
 | Native UI บน Mac | src/ui.rs, src/ui.m, build.rs, src/compiler.rs | scripts/check_ui.py |
-| หน้าต่างแบบเบราว์เซอร์ (Linux/Windows และ TAI_WINDOW=browser) | src/ui.rs (โมดูล browser), src/ui/page.html, app.js, app.css | tests/examples.rs, scripts/check_ui.py |
+| หน้าต่างแบบเบราว์เซอร์ (Linux/Windows และ TAI_WINDOW=browser) | src/ui.rs (โมดูล browser), src/ui/page.html, app.js, app.css | tests/browser.rs, tests/window.rs |
 | ตรวจ Linux/Windows จากเครื่องอื่น | scripts/check_targets.sh, .github/workflows/ci.yml | รัน `bash scripts/check_targets.sh` ก่อนส่งงาน |
 | HTTP และ HTML | src/web.rs, src/html.rs | scripts/check_web.py, scripts/check_html.py |
 | โมดูล แพ็กเกจ และ CLI | src/modules.rs, src/project.rs, src/main.rs | tests/project.rs |
@@ -209,7 +209,7 @@ bash scripts/check_targets.sh
 cargo test --test examples
 ```
 
-check_targets.sh ตรวจชนิดสำหรับ Linux และ Windows จากเครื่องไหนก็ได้ โดยไม่ต้องมี C toolchain ข้ามระบบ (ไม่ลิงก์และไม่รัน) ส่วน `cargo test --test examples` เทียบผลตัวอย่างกับ tests/golden ถ้าผลเปลี่ยนโดยตั้งใจให้สร้างใหม่ด้วย `TAI_BLESS=1 cargo test --test examples` แล้วตรวจ diff ก่อน commit CI รัน fmt, clippy -D warnings และ test บน macOS, Linux และ Windows จริง
+check_targets.sh ตรวจชนิดสำหรับ Linux และ Windows จากเครื่องไหนก็ได้ โดยไม่ต้องมี C toolchain ข้ามระบบ (ไม่ลิงก์และไม่รัน) ส่วน `cargo test --test examples` เทียบผลตัวอย่างกับ tests/golden ถ้าผลเปลี่ยนโดยตั้งใจให้สร้างใหม่ด้วย `TAI_BLESS=1 cargo test --test examples` แล้วตรวจ diff ก่อน commit CI รัน fmt, clippy -D warnings และ test บน macOS, Linux และ Windows จริงเมื่อเปิดใช้ GitHub Actions ของบัญชีแล้ว (ตอนนี้ยังปิดอยู่)
 
 หน้าต่างบนระบบที่ไม่ใช่ macOS เป็นหน้าเว็บ ตอนทดสอบด้วยมือบน Mac ใช้ `TAI_WINDOW=browser` และตั้ง `TAI_NO_BROWSER=1` ถ้าไม่ต้องการให้เปิดเบราว์เซอร์เอง (ลิงก์พิมพ์ทาง stderr) ส่วน `TAI_WINDOW=headless` ใช้กับ window_test ที่ไม่ต้องมี UI
 

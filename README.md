@@ -44,7 +44,7 @@ print(total) // 14
 - `app_data_dir`: macOS ใช้ ~/Library/Application Support, Linux ใช้ $XDG_DATA_HOME หรือ ~/.local/share, Windows ใช้ %APPDATA%
 - `tai build` แบบ Native ของโปรแกรมที่ใช้ SQLite หรือ window ทำได้เฉพาะ macOS ในตอนนี้ และ `--app` ใช้ได้เฉพาะ macOS
 
-ตรวจฝั่งนักพัฒนา: `bash scripts/check_targets.sh` ตรวจชนิดสำหรับ Linux และ Windows จากเครื่องไหนก็ได้ `cargo test --test examples` เทียบผลตัวอย่างกับ tests/golden (สร้างใหม่ด้วย `TAI_BLESS=1`) และ CI (.github/workflows/ci.yml) รัน fmt, clippy -D warnings และ test ครบทั้งสามระบบ
+ตรวจฝั่งนักพัฒนา: `bash scripts/check_targets.sh` ตรวจชนิดสำหรับ Linux และ Windows จากเครื่องไหนก็ได้ `cargo test --test examples` เทียบผลตัวอย่างกับ tests/golden (สร้างใหม่ด้วย `TAI_BLESS=1`) และ CI (.github/workflows/ci.yml) รัน fmt, clippy -D warnings และ test ครบทั้งสามระบบเมื่อเปิดใช้ GitHub Actions ของบัญชีแล้ว (ตอนนี้ยังปิดอยู่)
 
 ## 0.0.30 • เลือกอุปกรณ์เฉพาะตอนฝึกโมเดล
 
