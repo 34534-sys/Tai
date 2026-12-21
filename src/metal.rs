@@ -234,12 +234,19 @@ impl Storage {
         Err("Metal unavailable or shared allocation failed".into())
     }
 }
+fn metal_missing(macos: bool) -> &'static str {
+    if macos {
+        "Metal unavailable"
+    } else {
+        "Metal requires macOS"
+    }
+}
 fn parse_mode(name: &str) -> R<Mode> {
     match name {
         "auto" => Ok(Mode::Auto),
         "cpu" => Ok(Mode::Cpu),
         "metal" if available() => Ok(Mode::Metal),
-        "metal" => Err("Metal unavailable".into()),
+        "metal" => Err(metal_missing(cfg!(target_os = "macos")).into()),
         _ => Err("expected auto, cpu or metal".into()),
     }
 }
@@ -295,7 +302,9 @@ pub fn call(n: &str, args: &[Value]) -> R<Value> {
 #[repr(i32)]
 pub enum Transpose {
     None = 0,
+    #[cfg(target_os = "macos")]
     Left = 1,
+    #[cfg(target_os = "macos")]
     Right = 2,
 }
 pub fn product(
@@ -308,6 +317,8 @@ pub fn product(
 ) -> R<Option<Storage>> {
     LAST.set("none");
     let mode = MODE.get();
+    #[cfg(not(target_os = "macos"))]
+    let _ = (transpose, a, b, dims, axes, workers);
     #[cfg(target_os = "macos")]
     {
         let [m, _, n] = dims;
@@ -413,5 +424,20 @@ mod tests {
         assert!(choose_gpu([4096; 3], 0, false, false));
         assert!(!choose_gpu([4096; 3], 1, true, true));
         assert!(!choose_gpu([8192, 2, 8192], 0, true, true));
+    }
+}
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+    #[test]
+    fn missing_metal_message() {
+        assert_eq!(metal_missing(false), "Metal requires macOS");
+        assert_eq!(metal_missing(true), "Metal unavailable");
+    }
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn metal_device_needs_macos() {
+        assert!(matches!(scoped_device("metal"), Err(e) if e == "Metal requires macOS"));
+        assert!(scoped_device("cpu").is_ok());
     }
 }

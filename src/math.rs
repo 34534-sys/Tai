@@ -137,7 +137,10 @@ pub(super) fn product(a: &[f32], b: &[f32], out: &mut [f32], k: usize, n: usize,
             _ => parallel::limit(0),
         }
     };
+    #[cfg(target_arch = "aarch64")]
     let mut unit = n;
+    #[cfg(not(target_arch = "aarch64"))]
+    let unit = n;
     #[cfg(target_arch = "aarch64")]
     let neon = (a.len() / k).is_multiple_of(4)
         && n.is_multiple_of(16)

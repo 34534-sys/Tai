@@ -70,14 +70,10 @@ fn errors() {
 }
 #[test]
 fn file_error() {
-    let mut p = tai()
-        .args(["run", "/dev/stdin"])
-        .stdin(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    p.stdin.take().unwrap().write_all(b"x = 1\nx += 1").unwrap();
-    let o = p.wait_with_output().unwrap();
+    let path = std::env::temp_dir().join(format!("tai-file-error-{}.tai", std::process::id()));
+    std::fs::write(&path, "x = 1\nx += 1").unwrap();
+    let o = tai().arg("run").arg(&path).output().unwrap();
+    std::fs::remove_file(&path).unwrap();
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8(o.stderr).unwrap().contains("line 2"));
 }

@@ -47,6 +47,40 @@ pub fn result(r: R<Value>) -> Value {
         ("error".into(), error),
     ]))
 }
+// Pick the per-user data folder for the running OS from the environment values.
+fn data_dir(
+    name: &str,
+    home: Option<std::ffi::OsString>,
+    xdg: Option<std::ffi::OsString>,
+    appdata: Option<std::ffi::OsString>,
+) -> R<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let mut path = if cfg!(windows) {
+        let base = PathBuf::from(appdata.ok_or("APPDATA is unavailable")?);
+        if !base.is_absolute() {
+            return Err("APPDATA is unavailable".into());
+        }
+        base
+    } else if let Some(base) = xdg
+        .map(PathBuf::from)
+        .filter(|p| !cfg!(target_os = "macos") && p.is_absolute())
+    {
+        base
+    } else {
+        let mut base = PathBuf::from(home.ok_or("HOME is unavailable")?);
+        if !base.is_absolute() {
+            return Err("expected absolute HOME".into());
+        }
+        base.push(if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            ".local/share"
+        });
+        base
+    };
+    path.push(name);
+    Ok(path)
+}
 pub fn call(n: &str, v: &[Value], args: &[String]) -> R<Value> {
     match (n, v) {
         ("json_response" | "text_response", [Int(status), body]) => {
@@ -92,17 +126,12 @@ pub fn call(n: &str, v: &[Value], args: &[String]) -> R<Value> {
             {
                 return Err("expected an application name".into());
             }
-            let home = std::env::var_os("HOME").ok_or("HOME is unavailable")?;
-            let mut path = std::path::PathBuf::from(home);
-            if !path.is_absolute() {
-                return Err("expected absolute HOME".into());
-            }
-            path.push(if cfg!(target_os = "macos") {
-                "Library/Application Support"
-            } else {
-                ".local/share"
-            });
-            path.push(name.as_str());
+            let path = data_dir(
+                name,
+                std::env::var_os("HOME"),
+                std::env::var_os("XDG_DATA_HOME"),
+                std::env::var_os("APPDATA"),
+            )?;
             std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
             Ok(text(path.to_str().ok_or("invalid application path")?))
         }
@@ -481,5 +510,55 @@ impl Json<'_> {
             }
         }
         self.number()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    fn abs(name: &str) -> OsString {
+        std::env::temp_dir().join(name).into_os_string()
+    }
+    #[test]
+    fn data_dir_follows_platform() {
+        let home = abs("home");
+        let xdg = abs("xdg");
+        let appdata = abs("appdata");
+        let got = |h: Option<&OsString>, x: Option<&OsString>, a: Option<&OsString>| {
+            data_dir("demo", h.cloned(), x.cloned(), a.cloned())
+        };
+        if cfg!(windows) {
+            assert_eq!(
+                got(None, None, Some(&appdata)).unwrap(),
+                std::path::Path::new(&appdata).join("demo")
+            );
+            assert_eq!(
+                got(Some(&home), None, None).unwrap_err(),
+                "APPDATA is unavailable"
+            );
+            assert_eq!(
+                got(None, None, Some(&"relative".into())).unwrap_err(),
+                "APPDATA is unavailable"
+            );
+        } else if cfg!(target_os = "macos") {
+            let want = std::path::Path::new(&home).join("Library/Application Support/demo");
+            assert_eq!(got(Some(&home), Some(&xdg), None).unwrap(), want);
+            assert_eq!(got(Some(&home), None, None).unwrap(), want);
+        } else {
+            let from_home = std::path::Path::new(&home).join(".local/share/demo");
+            assert_eq!(
+                got(Some(&home), Some(&xdg), None).unwrap(),
+                std::path::Path::new(&xdg).join("demo")
+            );
+            assert_eq!(got(Some(&home), None, None).unwrap(), from_home);
+            assert_eq!(
+                got(Some(&home), Some(&"relative".into()), None).unwrap(),
+                from_home
+            );
+        }
+        if !cfg!(windows) {
+            assert_eq!(got(None, None, None).unwrap_err(), "HOME is unavailable");
+        }
     }
 }

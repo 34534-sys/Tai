@@ -1038,9 +1038,23 @@ enum Runtime {
     Full,
     Ui,
 }
+// SQLite and window runtimes link macOS system libraries in this version.
+fn native_support(sqlite: bool, ui: bool, macos: bool) -> R<()> {
+    if (sqlite || ui) && !macos {
+        return Err(
+            "native build of SQLite or window programs requires macOS in this version".into(),
+        );
+    }
+    Ok(())
+}
 fn source(block: &Block) -> R<(String, Runtime)> {
     let mut lower = Lower::default();
     let body = lower.nested(block)?;
+    native_support(
+        lower.uses_sqlite.get(),
+        lower.uses_ui.get(),
+        cfg!(target_os = "macos"),
+    )?;
     let runtime = if lower.uses_ui.get() {
         Runtime::Ui
     } else if lower.full_runtime.get() {
@@ -1159,6 +1173,9 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
         println!("checked {file}");
         return Ok(());
     }
+    if !cfg!(target_os = "macos") && args[2..].iter().any(|a| a == "--app") {
+        return Err("--app requires macOS".into());
+    }
     let (code, runtime) =
         source(&block).map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
     let mut app = false;
@@ -1174,9 +1191,6 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
         }
     }
     if app {
-        if !cfg!(target_os = "macos") {
-            return Err("--app requires macOS".into());
-        }
         if runtime != Runtime::Ui {
             return Err("--app requires a Tai window".into());
         }
@@ -1478,4 +1492,21 @@ fn bundle(code: &str, tmp: &std::path::Path, dst: &std::path::Path, release: boo
         return Err(e.to_string());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::native_support;
+    #[test]
+    fn native_support_needs_macos_for_sqlite_and_windows() {
+        assert!(native_support(false, false, false).is_ok());
+        assert!(native_support(true, false, true).is_ok());
+        assert!(native_support(false, true, true).is_ok());
+        for (sqlite, ui) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(
+                native_support(sqlite, ui, false).unwrap_err(),
+                "native build of SQLite or window programs requires macOS in this version"
+            );
+        }
+    }
 }

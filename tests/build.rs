@@ -203,3 +203,41 @@ print(sum(x), "a" + "b", 1.5 + 2.0)"#,
     }
     fs::remove_dir_all(dir).unwrap();
 }
+#[cfg(not(target_os = "macos"))]
+fn build_error(name: &str, src: &str, extra: &[&str]) -> String {
+    let dir = std::env::temp_dir().join(format!("tai-{name}-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let input = dir.join("main.tai");
+    fs::write(&input, src).unwrap();
+    let out = tai()
+        .arg("build")
+        .arg(&input)
+        .args(extra)
+        .arg("-o")
+        .arg(dir.join("out"))
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(!out.status.success());
+    String::from_utf8(out.stderr).unwrap()
+}
+#[cfg(not(target_os = "macos"))]
+const WINDOW: &str =
+    "fn h(event: Dict) -> Dict { return {\"message\":\"x\"} }\nwindow({\"title\":\"t\"}, h)\n";
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn app_requires_macos() {
+    let err = build_error("app", "print(1)\n", &["--app"]);
+    assert!(err.contains("--app requires macOS"), "{err}");
+    let err = build_error("app-window", WINDOW, &["--app"]);
+    assert!(err.contains("--app requires macOS"), "{err}");
+}
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn native_sqlite_and_window_require_macos() {
+    let want = "native build of SQLite or window programs requires macOS in this version";
+    let err = build_error("sqlite", "d = db_open(\":memory:\")\n", &[]);
+    assert!(err.contains(want), "{err}");
+    let err = build_error("window", WINDOW, &[]);
+    assert!(err.contains(want), "{err}");
+}

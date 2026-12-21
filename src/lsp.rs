@@ -25,7 +25,17 @@ fn path(uri: &str) -> Option<PathBuf> {
             i += 1;
         }
     }
-    Some(PathBuf::from(String::from_utf8(out).ok()?))
+    let text = String::from_utf8(out).ok()?;
+    // Windows URIs put a slash before the drive letter: /C:/dir/a.tai
+    let b = text.as_bytes();
+    if b.len() >= 3
+        && b[1].is_ascii_alphabetic()
+        && b[2] == b':'
+        && b.get(3).is_none_or(|c| *c == b'/')
+    {
+        return Some(PathBuf::from(&text[1..]));
+    }
+    Some(PathBuf::from(text))
 }
 fn range(line: usize, start: usize, end: usize) -> J {
     json!({"start":{"line":line,"character":start},"end":{"line":line,"character":end}})
@@ -198,4 +208,25 @@ fn run() -> io::Result<()> {
 }
 pub fn serve() -> R<()> {
     run().map_err(|e| e.to_string())
+}
+#[cfg(test)]
+mod tests {
+    use super::path;
+    use std::path::PathBuf;
+    #[test]
+    fn unix_file_uri() {
+        assert_eq!(
+            path("file:///tmp/a%20b.tai"),
+            Some(PathBuf::from("/tmp/a b.tai"))
+        );
+        assert_eq!(path("http://x/a.tai"), None);
+    }
+    #[test]
+    fn windows_file_uri() {
+        assert_eq!(
+            path("file:///C:/dir/a%20b.tai"),
+            Some(PathBuf::from("C:/dir/a b.tai"))
+        );
+        assert_eq!(path("file:///c%3A/x.tai"), Some(PathBuf::from("c:/x.tai")));
+    }
 }
