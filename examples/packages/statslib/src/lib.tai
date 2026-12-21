@@ -1,0 +1,2 @@
+import samples
+fn average_reading() -> Float64 { return mean(readings()) }

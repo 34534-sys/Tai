@@ -1,0 +1,10 @@
+// tai run examples/stream.tai examples/sales.csv
+sales = scan_csv(args()[0])
+report = sales
+    |> select(category, price)
+    |> filter(price > 100)
+    |> group_by(category)
+    |> summarize(total = sum(price), orders = count(), average = mean(price))
+    |> arrange(category)
+print(report)
+print("รวม", sum(report.total))

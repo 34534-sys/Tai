@@ -1,0 +1,9 @@
+var text = "abcd"
+for i in 0..14 { text += text }
+var d = {}
+var key = ""
+for i in 0..300 {
+    key += "a"
+    d = put(d, key, text)
+}
+print(len(d), len(d["a"]))

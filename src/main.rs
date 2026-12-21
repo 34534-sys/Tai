@@ -1,0 +1,570 @@
+mod autograd;
+mod data;
+mod editor;
+mod fast;
+mod fmt;
+mod frame;
+mod html;
+mod ir;
+mod lsp;
+mod math;
+mod metal;
+mod modules;
+mod nn;
+mod parallel;
+mod sqlite;
+mod tensor;
+mod ui;
+mod web;
+include!("values.rs");
+include!("output.rs");
+mod compiler;
+mod parser;
+mod project;
+mod stats;
+use parser::*;
+use std::{
+    collections::HashMap,
+    io::{self, Write},
+    rc::Rc,
+};
+// Keep short lexical scopes contiguous and reuse storage across calls and loops.
+type Binding = (Value, bool, Option<Rc<str>>);
+type Scope = Vec<(Rc<str>, Binding)>;
+#[derive(Default)]
+struct Vm {
+    workers: usize,
+    args: Vec<String>,
+    structs: HashMap<String, Vec<(String, String)>>,
+    pure: HashMap<String, fast::Pure>,
+    functions: HashMap<String, Rc<Function>>,
+    scopes: Vec<Scope>,
+    pool: Vec<Scope>,
+    base: usize,
+    depth: usize,
+    rng: u64,
+    start: Option<std::time::Instant>,
+}
+// Only fuse simple variable reads. Expressions with side effects use ordinary evaluation.
+fn column_read(args: &[Expr]) -> Option<(&str, &str)> {
+    use Expr::*;
+    let (object, key): (&Expr, &str) = match args {
+        [Field(base, key)] => (base, key),
+        [Index(base, key)] => match key.as_ref() {
+            Lit(Value::String(k)) => (base, k),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    if let Name(n) = object {
+        Some((n, key))
+    } else {
+        None
+    }
+}
+impl Vm {
+    fn lookup(&mut self, n: &str) -> R<&mut Binding> {
+        self.scopes[self.base..]
+            .iter_mut()
+            .rev()
+            .flat_map(|s| s.iter_mut().rev())
+            .find(|(k, _)| k.as_ref() == n)
+            .map(|(_, v)| v)
+            .ok_or_else(|| format!("unknown variable '{n}'"))
+    }
+    fn boolean(&mut self, e: &Expr) -> R<bool> {
+        match self.eval(e)? {
+            Value::Bool(x) => Ok(x),
+            _ => Err("expected Bool".into()),
+        }
+    }
+    fn eval(&mut self, e: &Expr) -> R<Value> {
+        use Expr::*;
+        match e {
+            Dict(items) => {
+                let mut d = Fields::new();
+                for (k, e) in items {
+                    if d.insert(k.clone(), self.eval(e)?).is_some() {
+                        return Err(format!("duplicate key {k}"));
+                    }
+                }
+                Ok(Value::Object(Rc::new(("Dict".into(), d))))
+            }
+            Field(a, k) => {
+                let base = self.eval(a)?;
+                if let Value::Frame(df) = base {
+                    return df.extract(k);
+                }
+                let Value::Object(o) = base else {
+                    return Err("expected struct or Dict".into());
+                };
+                o.1.get(k)
+                    .cloned()
+                    .ok_or_else(|| format!("missing field {k}"))
+            }
+            Not(a) => Ok(Value::Bool(!self.boolean(a)?)),
+            Binary(op, a, b) if op == "&&" => Ok(Value::Bool(self.boolean(a)? && self.boolean(b)?)),
+            Binary(op, a, b) if op == "||" => Ok(Value::Bool(self.boolean(a)? || self.boolean(b)?)),
+            Lit(v) => Ok(v.clone()),
+            Name(n) => Ok(self.lookup(n)?.0.clone()),
+            Binary(op, a, b) => self.eval(a)?.binary(op, self.eval(b)?),
+            Array(items) => Ok(Value::Array(Rc::new(self.values(items)?.into()))),
+            Index(a, i) => {
+                let a = self.eval(a)?;
+                let key = self.eval(i)?;
+                index(a, key)
+            }
+            Call(n, args) => {
+                if matches!(n.as_str(), "window" | "window_test") {
+                    let (config, script, key) = window_args(n, args)?;
+                    let f = self.functions.get(key).ok_or("unknown window handler")?;
+                    if f.0.len() != 1 || f.0[0].1 != "Dict" || f.1 != "Dict" {
+                        return Err("window handler must be fn handler(event: Dict) -> Dict".into());
+                    }
+                    let config = self.eval(config)?;
+                    let script = script.map(|v| self.eval(v)).transpose()?;
+                    return ui::run(config, script, |event| {
+                        self.eval(&Call(key.to_owned(), vec![Lit(event)]))
+                    });
+                }
+                if matches!(n.as_str(), "serve" | "serve_n") {
+                    let (port, count, key) = server_args(n, args)?;
+                    let f = self.functions.get(key).ok_or("unknown HTTP handler")?;
+                    if f.0.len() != 1 || f.0[0].1 != "Dict" || f.1 != "Dict" {
+                        return Err("HTTP handler must be fn handler(req: Dict) -> Dict".into());
+                    }
+                    let port = self.eval(port)?.int()?;
+                    let count = count.map(|e| self.eval(e)?.int()).transpose()?;
+                    return web::serve(port, count, |req| {
+                        self.eval(&Call(key.to_owned(), vec![Lit(req)]))
+                    });
+                }
+                if n == "parallel_map" {
+                    let [a, b, Name(key)] = args.as_slice() else {
+                        return Err("expected parallel_map(start, end, function)".into());
+                    };
+                    let plan = self
+                        .functions
+                        .get(key)
+                        .and_then(|f| ir::Plan::mapper(f))
+                        .ok_or("parallel_map requires a pure arithmetic Int -> Int function")?;
+                    let start = self.eval(a)?.int()?;
+                    let end = self.eval(b)?.int()?;
+                    return plan.map(start, end, self.workers);
+                }
+                if n == "attempt" {
+                    let [e] = args.as_slice() else {
+                        return Err("attempt expects one expression".into());
+                    };
+                    return Ok(data::result(self.eval(e)));
+                }
+                if matches!(n.as_str(), "sum" | "mean")
+                    && !self.functions.contains_key(n)
+                    && !self.structs.contains_key(n)
+                    && let Some((base, key)) = column_read(args)
+                    && let Value::Frame(df) = &self.lookup(base)?.0
+                {
+                    return if n == "sum" {
+                        df.sum_column(key)
+                    } else {
+                        stats::mean_column(df, key)
+                    };
+                }
+                let v = self.values(args)?;
+                if sqlite::signature(n).is_some() {
+                    return sqlite::call(n, &v);
+                }
+                if html::known(n) {
+                    return html::call(n, &v);
+                }
+                if n == "csv_rows" || data::signature(n).is_some() {
+                    return data::call(n, &v, &self.args);
+                }
+                if let Some(schema) = self.structs.get(n) {
+                    if schema.len() != v.len() {
+                        return Err(format!("{n} expects {} fields", schema.len()));
+                    }
+                    let mut fields = Fields::new();
+                    for ((k, t), val) in schema.iter().zip(v) {
+                        val.check(t)?;
+                        fields.insert(k.clone(), val);
+                    }
+                    return Ok(Value::Object(Rc::new((n.clone(), fields))));
+                }
+                if let (Some(f), [Value::Int(x)]) = (self.pure.get(n), v.as_slice()) {
+                    return Ok(Value::Int(f.run(*x, self.depth + 1)?));
+                }
+                if !self.functions.contains_key(n) {
+                    if frame::signature(n).is_some() {
+                        return frame::call(n, &v, self.workers);
+                    }
+                    if nn::signature(n, v.len()).is_some()
+                        || (n == "predict" && matches!(v.first(), Some(Value::Model(_))))
+                    {
+                        return nn::call(n, &v, self);
+                    }
+                    if stats::signature(n).is_some() {
+                        return stats::call(n, &v);
+                    }
+                    return self.standard(n, &v);
+                }
+
+                let f = self
+                    .functions
+                    .get(n)
+                    .ok_or_else(|| format!("unknown function '{n}'"))?
+                    .clone();
+                if f.0.len() != v.len() {
+                    return Err(format!("{n} expects {} arguments", f.0.len()));
+                }
+                if self.depth >= 128 {
+                    return Err("call depth exceeded".into());
+                }
+                let mut scope = self.pool.pop().unwrap_or_default();
+                for ((k, t), x) in f.0.iter().zip(v) {
+                    x.check(t)?;
+                    scope.push((k.clone(), (x, false, None)));
+                }
+                let outer = std::mem::replace(&mut self.base, self.scopes.len());
+                self.depth += 1;
+                let result = self.nested(&f.2, scope);
+                self.depth -= 1;
+                self.base = outer;
+                let x = result?.unwrap_or(Value::Unit);
+                x.check(&f.1)?;
+                Ok(x)
+            }
+        }
+    }
+    fn values(&mut self, v: &[Expr]) -> R<Vec<Value>> {
+        v.iter().map(|e| self.eval(e)).collect()
+    }
+    fn nested(&mut self, b: &Block, s: Scope) -> R<Option<Value>> {
+        self.scopes.push(s);
+        let r = self.run(b, false);
+        let mut scope = self.scopes.pop().unwrap();
+        scope.clear();
+        self.pool.push(scope);
+        r
+    }
+    fn run(&mut self, b: &Block, echo: bool) -> R<Option<Value>> {
+        for (line, s) in b {
+            if let Some(x) = self.step(s, echo).map_err(|e| {
+                if e.starts_with("line ") {
+                    e
+                } else {
+                    format!("line {line}: {e}")
+                }
+            })? {
+                return Ok(Some(x));
+            }
+        }
+        Ok(None)
+    }
+    fn step(&mut self, s: &Stmt, echo: bool) -> R<Option<Value>> {
+        use Stmt::*;
+        match s {
+            Import(_) => return Err("import requires a file".into()),
+            Struct(n, fields) => {
+                if self.functions.contains_key(n)
+                    || matches!(n.as_str(), "DataFrame" | "CsvScan" | "Missing")
+                    || self.structs.contains_key(n)
+                    || matches!(
+                        n.as_str(),
+                        "parallel_map"
+                            | "csv_rows"
+                            | "serve"
+                            | "serve_n"
+                            | "window"
+                            | "window_test"
+                    )
+                    || sqlite::signature(n).is_some()
+                    || html::known(n)
+                    || data::signature(n).is_some()
+                    || math::BUILTINS.contains(&n.as_str())
+                    || matches!(
+                        n.as_str(),
+                        "len"
+                            | "print"
+                            | "has"
+                            | "put"
+                            | "push"
+                            | "set_at"
+                            | "Dict"
+                            | "Int"
+                            | "String"
+                            | "Bool"
+                            | "Array"
+                            | "Matrix"
+                            | "Tensor"
+                            | "Model"
+                            | "Layer"
+                            | "Float32"
+                            | "Float64"
+                            | "Unit"
+                            | "ReadTask"
+                            | "Database"
+                    )
+                {
+                    return Err(format!("duplicate or reserved name {n}"));
+                }
+                self.structs.insert(n.clone(), fields.clone());
+            }
+            Def(n, f) => {
+                if matches!(
+                    n.as_str(),
+                    "parallel_map" | "csv_rows" | "serve" | "serve_n" | "window" | "window_test"
+                ) || sqlite::signature(n).is_some()
+                    || html::known(n)
+                    || data::signature(n).is_some()
+                    || math::BUILTINS.contains(&n.as_str())
+                    || matches!(
+                        n.as_str(),
+                        "len" | "print" | "put" | "push" | "set_at" | "has"
+                    )
+                    || self.structs.contains_key(n)
+                    || self.functions.contains_key(n)
+                {
+                    return Err(format!("duplicate function '{n}'"));
+                }
+                if let Some(code) = fast::Pure::compile(self, n, f) {
+                    self.pure.insert(n.clone(), code);
+                }
+                self.functions.insert(n.clone(), Rc::new(f.clone()));
+            }
+            Bind(n, m, t, e) => {
+                if !m && t.is_empty() && self.update_binding(n, e)? {
+                    return Ok(None);
+                }
+                let v = self.eval(e)?;
+                v.check(t)?;
+                if !m && t.is_empty() && self.lookup(n).is_ok() {
+                    self.assign(n, v)?
+                } else {
+                    let guard = if t.is_empty() && matches!(v, Value::Array(_) | Value::Object(_)) {
+                        match e {
+                            Expr::Name(key) => self.read(key).and_then(|binding| binding.2.clone()),
+                            Expr::Call(key, _) if key == "parallel_map" => {
+                                Some(Rc::from("Array<Int>"))
+                            }
+                            Expr::Call(key, _) => data::signature(key)
+                                .map(|s| s.1)
+                                .or_else(|| self.functions.get(key).map(|f| f.1.as_str()))
+                                .filter(|ty| ty.contains('<'))
+                                .map(Rc::from),
+                            _ => None,
+                        }
+                    } else {
+                        t.contains('<').then(|| Rc::from(t.as_str()))
+                    };
+                    let scope = self.scopes.last_mut().unwrap();
+                    if scope.iter().any(|(k, _)| k.as_ref() == n) {
+                        return Err(format!("duplicate variable '{n}'"));
+                    }
+                    scope.push((n.as_str().into(), (v, *m, guard)));
+                }
+            }
+            Set(n, e) => {
+                if self.update_binding(n, e)? {
+                    return Ok(None);
+                }
+                let v = self.eval(e)?;
+                self.assign(n, v)?
+            }
+            Return(e) => {
+                if self.depth == 0 {
+                    return Err("return outside function".into());
+                }
+                return Ok(Some(self.eval(e)?));
+            }
+            Eval(e) => {
+                let x = self.eval(e)?;
+                if echo && x != Value::Unit {
+                    println!("{}", x.show())
+                }
+            }
+            If(c, a, b) => {
+                let Value::Bool(c) = self.eval(c)? else {
+                    return Err("expected Bool".into());
+                };
+                if !c && b.is_empty() {
+                    return Ok(None);
+                }
+                let scope = self.pool.pop().unwrap_or_default();
+                return self.nested(if c { a } else { b }, scope);
+            }
+            While(c, b) => {
+                while self.boolean(c)? {
+                    let scope = self.pool.pop().unwrap_or_default();
+                    if let Some(v) = self.nested(b, scope)? {
+                        return Ok(Some(v));
+                    }
+                }
+            }
+            Each(n, source, b) => {
+                if let Some(path) = source.csv_path()? {
+                    for row in data::rows(self.eval(path)?)? {
+                        let mut scope = self.pool.pop().unwrap_or_default();
+                        scope.push((n.clone(), (row?, false, None)));
+                        if let Some(v) = self.nested(b, scope)? {
+                            return Ok(Some(v));
+                        }
+                    }
+                } else {
+                    let Value::Array(xs) = self.eval(source)? else {
+                        return Err("for expects Array or csv_rows(path)".into());
+                    };
+                    for x in xs.iter() {
+                        let mut scope = self.pool.pop().unwrap_or_default();
+                        scope.push((n.clone(), (x, false, None)));
+                        if let Some(v) = self.nested(b, scope)? {
+                            return Ok(Some(v));
+                        }
+                    }
+                }
+            }
+            For(n, a, z, b) => {
+                let range = self.eval(a)?.int()?..self.eval(z)?.int()?;
+                if self.integer_loop(n, range.clone(), b)? || self.numeric_loop(n, range.clone(), b)
+                {
+                    return Ok(None);
+                }
+                for i in range {
+                    let mut scope = self.pool.pop().unwrap_or_default();
+                    scope.push((n.clone(), (Value::Int(i), false, None)));
+                    if let Some(v) = self.nested(b, scope)? {
+                        return Ok(Some(v));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+    fn update_binding(&mut self, n: &str, e: &Expr) -> R<bool> {
+        let Ok((old, true, _)) = self.lookup(n) else {
+            return Ok(false);
+        };
+        let Some((op, args)) = e.update_of(n, old.ty()) else {
+            return Ok(false);
+        };
+        let operands = self.values(args)?;
+        let (old, _, guard) = self.lookup(n)?;
+        if let (Some(ty), Some(x)) = (guard, operands.last()) {
+            x.check(collection(ty).1)?
+        }
+        old.update(op, &operands)?;
+        Ok(true)
+    }
+    fn assign(&mut self, n: &str, x: Value) -> R<()> {
+        let (old, m, guard) = self.lookup(n)?;
+        if !*m {
+            return Err(format!("'{n}' is immutable, declare with var"));
+        }
+        x.check(guard.as_deref().unwrap_or_else(|| old.ty()))?;
+        *old = x;
+        Ok(())
+    }
+    fn execute(&mut self, src: &str, echo: bool) -> R<()> {
+        if self.scopes.is_empty() {
+            self.scopes.push(Scope::new())
+        }
+        self.run(&parse(src)?, echo)?;
+        Ok(())
+    }
+}
+fn cli() -> R<()> {
+    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|cmd| cmd == "fmt") {
+        return fmt::command(&args[1..]);
+    }
+    if args.as_slice() == ["lsp"] {
+        return lsp::serve();
+    }
+    let project_build = args.first().is_some_and(|x| x == "build")
+        && args.get(1).is_none_or(|x| x.starts_with('-'))
+        && !args.iter().any(|x| x == "-o");
+    if project::command(&mut args)? {
+        return Ok(());
+    }
+    let mut vm = Vm::default();
+    match args.first().map(String::as_str) {
+        Some("check" | "build") => compiler::command(&args, project_build)?,
+        Some("bench") if args.len() == 2 => {
+            let block = modules::load(&args[1])?;
+            let mut times = vec![];
+            for i in 0..10 {
+                let mut runner = Vm::default();
+                runner.scopes.push(Scope::new());
+                let start = std::time::Instant::now();
+                runner.run(&block, false)?;
+                if i > 0 {
+                    times.push(start.elapsed())
+                }
+            }
+            times.sort();
+            eprintln!(
+                "median {:.3} ms (9 samples, 1 warmup, execution only)",
+                times[4].as_secs_f64() * 1000.
+            );
+        }
+        Some("run") if args.len() >= 2 => {
+            vm.args = args[2..].to_vec();
+            let path = &args[1];
+            let block = modules::load(path)?;
+            vm.scopes.push(Scope::new());
+            vm.run(&block, false).map_err(|e| format!("{path}: {e}"))?;
+        }
+        Some("--version" | "-V") => println!("Tai Core {}", env!("CARGO_PKG_VERSION")),
+        Some("--help" | "-h") => {
+            println!(
+                "Tai Core {}\n  tai new NAME [--lib]\n  tai add PATH | remove NAME | list | tree | lock [--check] | vendor [DIR]\n  tai run [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai build [FILE.tai] [--release] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
+                env!("CARGO_PKG_VERSION")
+            );
+        }
+        None | Some("repl") => {
+            println!("Tai Core {}  (:quit to exit)", env!("CARGO_PKG_VERSION"));
+            loop {
+                print!("tai> ");
+                io::stdout().flush().map_err(|e| e.to_string())?;
+                let mut s = String::new();
+                if io::stdin().read_line(&mut s).map_err(|e| e.to_string())? == 0
+                    || s.trim() == ":quit"
+                {
+                    break;
+                }
+                if let Err(e) = vm.execute(&s, true) {
+                    eprintln!("error: {e}")
+                }
+            }
+        }
+        _ => {
+            return Err(
+                "usage: tai check FILE.tai | tai build FILE.tai [-o PATH] [--release] [--app] | tai run FILE.tai [ARGS...] | tai bench FILE.tai | tai repl | tai --version"
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+fn main() {
+    if let Err(e) = cli() {
+        eprintln!("error: {e}");
+        std::process::exit(1)
+    }
+}
+
+fn server_args<'a>(n: &str, args: &'a [Expr]) -> R<(&'a Expr, Option<&'a Expr>, &'a str)> {
+    match (n, args) {
+        ("serve", [port, Expr::Name(key)]) => Ok((port, None, key)),
+        ("serve_n", [port, count, Expr::Name(key)]) => Ok((port, Some(count), key)),
+        _ => Err("expected serve(port, handler) or serve_n(port, count, handler)".into()),
+    }
+}
+
+fn window_args<'a>(n: &str, args: &'a [Expr]) -> R<(&'a Expr, Option<&'a Expr>, &'a str)> {
+    match (n, args) {
+        ("window", [config, Expr::Name(key)]) => Ok((config, None, key)),
+        ("window_test", [config, script, Expr::Name(key)]) => Ok((config, Some(script), key)),
+        _ => Err("expected window(config, handler) or window_test(config, events, handler)".into()),
+    }
+}

@@ -1,0 +1,6 @@
+fn greet(event: Dict) -> Dict {
+    if event.action == "open" { return {"message":"พิมพ์ชื่อแล้วกด Enter"} }
+    return {"message":"สวัสดี " + event.text}
+}
+
+window({"title":"Hello Tai", "placeholder":"ชื่อของคุณ", "buttons":["ทักทาย"]}, greet)

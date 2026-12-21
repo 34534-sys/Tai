@@ -1,0 +1,6 @@
+system,processing_ms,wall_ms,peak_MiB
+Tai native,67.249,76.206,29.266
+Python pandas,73.787,506.164,154.898
+Python csv,298.925,333.038,9.719
+Tai run,68.583,78.447,29.578
+R base,165.5,319.913,113.805

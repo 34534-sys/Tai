@@ -1,0 +1,25 @@
+// Shared by the desktop and local HTTP examples.
+fn history_open(path: String) -> Database {
+    db = db_open(path)
+    db_execute(db, "CREATE TABLE IF NOT EXISTS tai_history (id INTEGER PRIMARY KEY AUTOINCREMENT, numbers TEXT NOT NULL, avg REAL NOT NULL)", [])
+    return db
+}
+
+fn average(raw: String) -> Float64 {
+    if len(raw) > 512 { fail("Input too long") }
+    var nums: Array<Float64> = []
+    for x in split(raw, ",") { nums = push(nums, parse_float(trim(x))) }
+    return mean(nums)
+}
+
+fn history_save(db: Database, raw: String, value: Float64) -> Unit {
+    db_execute(db, "INSERT INTO tai_history(numbers, avg) VALUES (?, ?)", [raw, value])
+}
+
+fn history_remove(db: Database, id: Int) -> Int {
+    return db_execute(db, "DELETE FROM tai_history WHERE id = ?", [id])
+}
+
+fn history_list(db: Database, search: String) -> Array<Dict> {
+    return db_query(db, "SELECT id,numbers,avg FROM tai_history WHERE instr(numbers, ?) > 0 ORDER BY id DESC LIMIT 20", [search])
+}

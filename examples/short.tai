@@ -1,0 +1,6 @@
+fn double(x: Int) -> Int = x * 2
+fn price(qty: Int, unit: Int) = qty * unit
+print(double(21))
+print(price(3, 50))
+assert_eq(double(21), 42)
+assert_eq(price(3, 50), 150)

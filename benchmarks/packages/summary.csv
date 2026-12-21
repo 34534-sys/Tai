@@ -1,0 +1,12 @@
+version,operation,samples,wall_ms,peak_MiB
+current,cold build,3,1452.474,237.984
+current,list,8,21.59,2.594
+current,test,8,25.905,4.117
+current,tree,8,20.991,2.617
+current,vendor,4,61.17,3.891
+current,verify,8,21.538,2.594
+current,warm build,3,70.274,30.828
+previous,cold build,3,1430.388,237.094
+previous,list,8,33.953,3.648
+previous,test,8,433.381,4.281
+previous,warm build,3,73.674,30.812

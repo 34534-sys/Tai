@@ -1,0 +1,11 @@
+fn feature(i: Int) -> Int = i % 1000
+x = parallel_map(0, 2000000, feature)
+data = dataframe({"price": x, "units": x})
+start = clock_ms()
+output = data
+    |> mutate(amount = price * units)
+    |> mutate(net = amount + 7)
+    |> mutate(rate = net / 2.0)
+    |> filter(price >= 500)
+print(clock_ms() - start)
+print(nrow(output), sum(output.net), sum(output.rate))

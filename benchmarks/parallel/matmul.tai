@@ -1,0 +1,14 @@
+options = args()
+size = parse_int(options[0])
+set_workers(parse_int(options[1]))
+reps = parse_int(options[2])
+a = fill(size, size, 1.5)
+b = fill(size, size, 2.0)
+print(sum(matmul(a, b)))
+var check = 0.0
+t = clock_ms()
+for i in 0..reps {
+    c = matmul(a, b)
+    check += f64(at(c, i % size, 0))
+}
+print((clock_ms()-t) / f64(reps), check)

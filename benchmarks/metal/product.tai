@@ -1,0 +1,26 @@
+options = args()
+size = parse_int(options[0])
+mode = options[1]
+reps = parse_int(options[2])
+var x = tensor_fill([size, size], 1.5)
+var y = tensor_fill([size, size], 2.0)
+start = clock_ms()
+if mode == "resident" {
+    set_device("metal")
+    x = to_metal(x)
+    y = to_metal(y)
+} else {
+    set_device(mode)
+}
+fn warmup(a: Tensor, b: Tensor, begin: Float64) -> Unit {
+    first = a @ b
+    print(clock_ms() - begin, last_backend(), sum(first))
+}
+warmup(x, y, start)
+var check = 0.0
+t = clock_ms()
+for i in 0..reps {
+    result = x @ y
+    check += f64(tensor_at(result, [i % size, 0]))
+}
+print((clock_ms() - t) / f64(reps), last_backend(), check)

@@ -1,0 +1,23 @@
+mode = args()[0]
+set_device(mode)
+for i in 0..12 {
+    start = clock_ms()
+    var x = tensor_fill([2048,32],0.25)
+    var w = tensor_fill([32,128],0.5)
+    prepared = clock_ms()
+    if mode == "metal" {
+        x = to_metal(x)
+        w = to_metal(w)
+    }
+    transferred = clock_ms()
+    p = parameter(w)
+    a = clock_ms()
+    z = x @ p
+    b = clock_ms()
+    loss = tensor_sum(z)
+    c = clock_ms()
+    backward(loss)
+    end = clock_ms()
+    assert_eq(sum(grad(p)),2097152.0)
+    print(prepared - start, transferred - prepared, b - a, end - c, last_backend())
+}

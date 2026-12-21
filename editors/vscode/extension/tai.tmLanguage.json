@@ -1,0 +1,48 @@
+{
+  "scopeName": "source.tai",
+  "patterns": [
+    {
+      "name": "comment.line.tai",
+      "match": "(//|#).*$"
+    },
+    {
+      "name": "string.quoted.double.tai",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.tai",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "name": "keyword.operator.pipe.tai",
+      "match": "\\|>"
+    },
+    {
+      "name": "keyword.operator.matmul.tai",
+      "match": "@"
+    },
+    {
+      "name": "keyword.control.tai",
+      "match": "\\b(fn|return|var|if|else|for|in|while|attempt|fail|struct|import|use)\\b"
+    },
+    {
+      "name": "storage.type.tai",
+      "match": "\\b(Int|Float32|Float64|Array|String|Bool|Unit|Matrix|Tensor|Model|Layer|Dict|DataFrame|CsvScan|Missing|ReadTask)\\b"
+    },
+    {
+      "name": "constant.language.tai",
+      "match": "\\b(true|false)\\b"
+    },
+    {
+      "name": "constant.numeric.tai",
+      "match": "\\b[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?\\b"
+    },
+    {
+      "name": "entity.name.function.tai",
+      "match": "\\b\\w+(?=\\s*\\()"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+var counts = {}
+var key = ""
+for i in 0..800 {
+    key += "x"
+    counts = put(counts, key, i)
+}
+snapshot = counts
+counts = put(counts, "x", 99)
+print(len(counts), snapshot.x, counts.x)

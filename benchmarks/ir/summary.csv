@@ -1,0 +1,13 @@
+case,mode,version,wall_ms,peak_MiB
+stats,run,0.0.5,251.947,1.6406
+stats,native,0.0.5,7.112,1.5156
+stats,run,0.0.6,15.117,1.5781
+stats,native,0.0.6,6.406,1.5156
+recurrence,run,0.0.5,134.651,1.5781
+recurrence,native,0.0.5,10.189,1.5
+recurrence,run,0.0.6,17.024,1.5781
+recurrence,native,0.0.6,9.702,1.5
+train,run,0.0.5,154.315,1.6562
+train,native,0.0.5,25.348,1.5469
+train,run,0.0.6,23.846,1.6094
+train,native,0.0.6,7.857,1.5156

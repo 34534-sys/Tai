@@ -1,0 +1,10 @@
+x = [0, 1, 2, 3, 4]
+y = [1.1, 2.9, 5, 7.1, 8.9]
+z = [7, -3, 2, 9.5, 10, 10]
+model = lm(x,y)
+print(mean(z), median(z), sd(z), variance(z))
+for p in [0, 0.1, 0.25, 0.75, 1] { print(quantile(z,p)) }
+s = summary(z)
+print(s.min, s.q1, s.median, s.mean, s.q3, s.max)
+for value in zscore(z) { print(value) }
+print(cor(x,y), model.intercept, model.slope, predict(model,5))

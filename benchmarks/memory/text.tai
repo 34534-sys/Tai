@@ -1,0 +1,3 @@
+var text = ""
+for i in 0..20000 { text += "ภาษาไทย" }
+print(len(text))

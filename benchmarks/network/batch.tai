@@ -1,0 +1,10 @@
+fn feature(i: Int) -> Int = i % 7
+x = parallel_map(0, 524288, feature)
+features = dataframe({"a":x, "b":x, "c":x, "d":x, "e":x, "f":x, "g":x, "h":x})
+labels = dataframe({"y":x})
+seed(42)
+model = sequential([dense(8, 1)])
+start = clock_ms()
+loss = train(model, features, labels, epochs = 1, batch_size = 1024, shuffle = false, lr = 0.01)
+print(clock_ms() - start)
+print(loss, sum(predict(model, features |> head(7))))

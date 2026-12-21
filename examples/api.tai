@@ -1,0 +1,13 @@
+fn api(req: Dict) -> Dict {
+    if req.path == "/health" {
+        return json_response(200, {"ok": true})
+    }
+    if req.method == "POST" && req.path == "/echo" {
+        data = attempt(json_decode(req.body))
+        if !data.ok { return json_response(400, {"error": "invalid JSON"}) }
+        return json_response(200, data.value)
+    }
+    return json_response(404, {"error": "not found"})
+}
+
+serve(8080, api)

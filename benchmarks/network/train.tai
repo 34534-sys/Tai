@@ -1,0 +1,11 @@
+seed(42)
+x = tensor([[0, 0], [0, 1], [1, 0], [1, 1]])
+y = tensor([[0], [1], [1], [0]])
+model = sequential([dense(2, 8), tanh(), dense(8, 1), sigmoid()])
+if len(args()) > 0 {
+    save(model, args()[0])
+}
+start = clock_ms()
+train(model, x, y, epochs = 500, lr = 0.03, optimizer = "adam")
+print(clock_ms() - start)
+print(json_encode(flatten(predict(model, x))))

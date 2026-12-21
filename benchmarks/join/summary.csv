@@ -1,0 +1,5 @@
+system,median_ms,median_peak_MiB
+Tai run,92.971,4.5
+pandas,107.868,192.578
+scan_csv,89.732,4.281
+read_csv,95.737,59.672

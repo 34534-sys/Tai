@@ -1,0 +1,65 @@
+version,operation,trial,wall_ms,peak_MiB
+current,list,0,19.023708,2.546875
+current,test,0,26.604875,4.1875
+previous,list,0,32.607625,3.65625
+previous,test,0,410.996125,4.28125
+current,verify,0,19.9335,2.59375
+current,tree,0,20.004167,2.625
+previous,list,1,33.144542,3.625
+previous,test,1,410.577791,4.265625
+current,list,1,21.92775,2.59375
+current,test,1,25.833917,4.0625
+current,verify,1,22.107959,2.578125
+current,tree,1,21.246125,2.625
+current,list,2,21.205459,2.59375
+current,test,2,25.975375,4.15625
+previous,list,2,34.198042,3.671875
+previous,test,2,430.56375,4.34375
+current,verify,2,20.7995,2.609375
+current,tree,2,20.358792,2.59375
+previous,list,3,34.767792,3.59375
+previous,test,3,441.460708,4.265625
+current,list,3,20.104917,2.609375
+current,test,3,23.4485,4.109375
+current,verify,3,20.200583,2.609375
+current,tree,3,24.220667,2.640625
+current,list,4,21.910875,2.640625
+current,test,4,24.741375,4.046875
+previous,list,4,33.708542,3.65625
+previous,test,4,408.521625,4.328125
+current,verify,4,22.178583,2.59375
+current,tree,4,20.735125,2.578125
+previous,list,5,33.306083,3.65625
+previous,test,5,475.802125,4.28125
+current,list,5,27.306958,2.578125
+current,test,5,37.676291,4.125
+current,verify,5,32.335625,2.5625
+current,tree,5,32.654375,2.625
+current,list,6,28.412709,2.578125
+current,test,6,31.125542,4.140625
+previous,list,6,38.437958,3.640625
+previous,test,6,436.198541,4.28125
+current,verify,6,22.687583,2.625
+current,tree,6,23.553833,2.609375
+previous,list,7,47.849958,3.625
+previous,test,7,466.0285,4.28125
+current,list,7,21.268667,2.609375
+current,test,7,25.721958,4.109375
+current,verify,7,20.967125,2.59375
+current,tree,7,20.389125,2.578125
+current,vendor,0,60.487834,3.875
+current,vendor,1,59.467417,3.890625
+current,vendor,2,61.852,3.890625
+current,vendor,3,62.121667,3.90625
+current,cold build,0,1564.285459,238.828125
+current,warm build,0,72.033125,30.8125
+previous,cold build,0,1187.525291,239.625
+previous,warm build,0,65.578541,30.828125
+previous,cold build,1,1476.895583,236.359375
+previous,warm build,1,73.674334,30.8125
+current,cold build,1,1331.336208,236.90625
+current,warm build,1,69.3805,30.828125
+current,cold build,2,1452.473833,237.984375
+current,warm build,2,70.273542,30.84375
+previous,cold build,2,1430.387708,237.09375
+previous,warm build,2,74.600042,30.8125

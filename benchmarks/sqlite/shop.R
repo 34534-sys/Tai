@@ -1,0 +1,13 @@
+library(DBI)
+db <- dbConnect(RSQLite::SQLite(),commandArgs(trailingOnly=TRUE)[1],synchronous="full")
+invisible(dbExecute(db, "CREATE TABLE items (id INTEGER PRIMARY KEY, amount INTEGER)"))
+i <- 0:49999
+rows <- list(i,as.integer(i %% 1000))
+start <- Sys.time()
+invisible(dbWithTransaction(db,dbExecute(db, "INSERT INTO items VALUES (?, ?)",params=rows)))
+mid <- Sys.time()
+items <- dbGetQuery(db,"SELECT id,amount FROM items ORDER BY id")
+total <- sum(items$amount)
+end <- Sys.time()
+cat(as.numeric(difftime(mid,start,units="secs"))*1000,as.numeric(difftime(end,mid,units="secs"))*1000,nrow(items),total,"\n")
+dbDisconnect(db)

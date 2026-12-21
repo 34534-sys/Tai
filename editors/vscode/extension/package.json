@@ -1,0 +1,62 @@
+{
+  "name": "tai-language",
+  "displayName": "Tai Language",
+  "publisher": "tai-local",
+  "version": "0.0.30",
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "tai",
+        "aliases": [
+          "Tai"
+        ],
+        "extensions": [
+          ".tai",
+          ".nora"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "tai",
+        "scopeName": "source.tai",
+        "path": "./tai.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "tai",
+        "path": "./tai.code-snippets"
+      }
+    ],
+    "configuration": {
+      "title": "Tai",
+      "properties": {
+        "tai.executablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path to the Tai executable. Reload after changing."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:tai"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  }
+}

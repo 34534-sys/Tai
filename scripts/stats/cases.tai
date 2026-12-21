@@ -1,0 +1,10 @@
+for k in 1..101 {
+    var x = []
+    var y = []
+    for i in 0..(k+4) {
+        x = push(x, (i*13+k)%31)
+        y = push(y, ((i*i+7*k*i+3)%43)/7.0)
+    }
+    fit = lm(x,y)
+    print(mean(y),median(y),sd(y),variance(y),quantile(y,k/100.0),cor(x,y),fit.intercept,fit.slope,predict(fit,10))
+}

@@ -1,0 +1,8 @@
+var total = 0
+var squares = 0
+for i in 0..500000 {
+    x = i % (7 * 9)
+    total += x
+    squares += x * x
+}
+print(total, squares)

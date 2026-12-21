@@ -1,0 +1,93 @@
+import history_store
+// tai run examples/history.tai history.sqlite
+fn styles() -> String {
+    return join([
+        "*{box-sizing:border-box}body{margin:0;background:#f5f5ef;color:#123e38;font:17px/1.55 system-ui,sans-serif}",
+        "main{max-width:800px;padding:32px 20px;margin:auto}h1{font-size:clamp(28px,5vw,42px);margin:24px 0 14px}",
+        "header{font-weight:700}form,article{display:flex;align-items:center;gap:12px}input,button{padding:12px;font:inherit;border-radius:12px;border:1px solid #c5dad2}",
+        "input{flex:1;min-width:0}button{cursor:pointer;font-weight:650;background:#123e38;color:white}button:hover{background:#286458}",
+        "article{justify-content:space-between;border-bottom:1px solid #c5dad2;padding:14px 0;overflow-wrap:anywhere}article button{background:white;color:#953b26}",
+        "small{display:block;color:#526860}p{padding:16px;background:#d4ff89;border-radius:12px}a{color:#123e38}label{display:block;margin-bottom:8px}",
+        "@media(max-width:540px){main>form{flex-direction:column;align-items:stretch}}"
+    ], "")
+}
+
+fn item(row: Dict) -> Dict {
+    return element("article", [
+        element("div", [element("strong", row.numbers), element("small", ["ค่าเฉลี่ย ", row.avg])]),
+        element("form", {"method":"post", "action":"/delete"}, [
+            element("input", {"type":"hidden", "name":"id", "value":row.id}, ""),
+            element("button", {"aria-label":"ลบรายการ " + str(row.id)}, "ลบ")
+        ])
+    ])
+}
+
+fn page(req: Dict, db: Database) -> Dict {
+    var message = "เก็บผลคำนวณล่าสุด 20 รายการไว้แสดงที่นี่"
+    if req.method == "POST" {
+        form = attempt(form_decode(req.body))
+        if !form.ok { return text_response(400, "Invalid form") }
+        if req.path == "/delete" {
+            id = attempt(parse_int(form.value.id))
+            if !id.ok { return text_response(400, "Invalid id") }
+            history_remove(db, id.value)
+            message = "ลบรายการแล้ว"
+        } else {
+            raw = attempt(form.value.numbers)
+            if !raw.ok { return text_response(400, "Missing numbers") }
+            if len(raw.value) > 512 { return text_response(413, "Input too long") }
+            result = attempt(average(raw.value))
+            if !result.ok { return text_response(422, "กรุณาใส่ตัวเลขคั่นด้วยจุลภาค") }
+            history_save(db, raw.value, result.value)
+            message = "บันทึกแล้ว   ·   ค่าเฉลี่ย " + str(result.value)
+        }
+    }
+    if req.path == "/history.csv" {
+        data = db_query(db, "SELECT id,numbers,avg FROM tai_history ORDER BY id DESC LIMIT 1000", [])
+        var table = [["id","numbers","average"]]
+        for record in data { table = push(table, [record.id,record.numbers,record.avg]) }
+        return text_response(200, csv_encode(table))
+    }
+    var search = ""
+    if req.query != "" {
+        q = attempt(form_decode(req.query).q)
+        if !q.ok { return text_response(400, "Invalid query") }
+        search = q.value
+    }
+    rows = history_list(db, search)
+    var cards = []
+    for row in rows { cards = push(cards, item(row)) }
+    body = element("main", {"lang":"th"}, [
+        element("header", "Tai   /   Data Studio"),
+        element("h1", "บันทึกค่าเฉลี่ย"),
+        element("label", {"for":"nums"}, "ชุดตัวเลข คั่นด้วยจุลภาค"),
+        element("form", {"action":"/","method":"post"}, [
+            element("input", {"name":"numbers","id":"nums","placeholder":"12, 18, 24","maxlength":512,"required":true}, ""),
+            element("button", "คำนวณและบันทึก")
+        ]),
+        element("p", {"role":"status"}, message),
+        element("h2", "ประวัติ"),
+        element("form", {"action":"/","method":"get"}, [
+            element("input", {"name":"q","aria-label":"ค้นหา","placeholder":"ค้นหาชุดตัวเลข","value":search}, ""),
+            element("button", "ค้นหา")
+        ]),
+        cards,
+        element("footer", element("a", {"href":"/history.csv"}, "ดู CSV ล่าสุด 1,000 รายการ"))
+    ])
+    return html_response(200, html_page("Tai History", "/style.css", body))
+}
+
+fn history(req: Dict) -> Dict {
+    if req.path == "/style.css" { return css_response(200, styles()) }
+    if req.path != "/" && req.path != "/delete" && req.path != "/history.csv" { return text_response(404, "Not found") }
+    if req.method == "POST" && req.path == "/history.csv" { return text_response(400, "GET required") }
+    db = db_open(args()[0])
+    response = page(req, db)
+    db_close(db)
+    return response
+}
+
+if len(args()) != 1 { fail("Usage: tai run examples/history.tai history.sqlite") }
+store = history_open(args()[0])
+db_close(store)
+serve(8083, history)

@@ -1,0 +1,11 @@
+// tai run examples/train_device.tai
+seed(42)
+x = tensor([[0,0],[0,1],[1,0],[1,1]])
+y = tensor([[0],[1],[1],[0]])
+model = sequential([dense(2,8), tanh(), dense(8,1), sigmoid()])
+previous = device()
+loss = train(model, x, y, epochs=500, lr=0.03, device="auto")
+assert_eq(device(),previous)
+print("Backend",last_backend())
+print("Loss",loss)
+print("Accuracy",accuracy(predict(model,x),y))

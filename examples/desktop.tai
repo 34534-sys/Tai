@@ -1,0 +1,43 @@
+// tai run examples/desktop.tai history.sqlite
+import history_store
+
+fn storage() -> String {
+    if len(args()) == 1 { return args()[0] }
+    return app_data_dir("Tai Data Studio") + "/history.sqlite"
+}
+
+fn desktop(event: Dict) -> Dict {
+    if event.action == "open" {
+        db = history_open(storage())
+        return {"state":db, "message":"ประวัติล่าสุด 20 รายการ  ·  เลือกแถวก่อนลบ", "rows":history_list(db, "")}
+    }
+    db: Database = event.state
+    if event.action == "คำนวณและบันทึก" {
+        result = attempt(average(event.text))
+        if !result.ok { return {"message":"กรุณาใส่ตัวเลขคั่นด้วยจุลภาค เช่น 3, 1, 2 (ไม่เกิน 512 ตัวอักษร)"} }
+        saved = attempt(history_save(db, event.text, result.value))
+        if !saved.ok { return {"message":"บันทึกไม่ได้  ·  " + saved.error} }
+        return {"message":"บันทึกแล้ว  ·  ค่าเฉลี่ย " + str(result.value), "text":"", "rows":history_list(db, "")}
+    }
+    if event.action == "ค้นหา" {
+        return {"message":"ผลค้นหาล่าสุด 20 รายการ", "rows":history_list(db, event.text)}
+    }
+    if event.action == "ลบรายการ" {
+        if !has(event.selected, "id") { return {"message":"กรุณาเลือกแถวที่ต้องการลบ"} }
+        removed = attempt(history_remove(db, event.selected.id))
+        if !removed.ok { return {"message":"ลบไม่ได้  ·  " + removed.error} }
+        return {"message":"อัปเดตประวัติแล้ว", "text":"", "rows":history_list(db, "")}
+    }
+    return {"message":"ประวัติล่าสุด 20 รายการ", "text":"", "rows":history_list(db, "")}
+}
+
+if len(args()) > 1 { fail("Usage: tai run examples/desktop.tai [history.sqlite]") }
+config = {
+    "title":"Tai Data Studio",
+    "label":"บันทึกค่าเฉลี่ย",
+    "placeholder":"พิมพ์ตัวเลข เช่น 12, 18, 24 หรือกรอกคำค้น",
+    "buttons":["คำนวณและบันทึก", "ค้นหา", "แสดงทั้งหมด", "ลบรายการ"],
+    "columns":["numbers","avg"],
+    "headers":["ชุดตัวเลข","ค่าเฉลี่ย"]
+}
+window(config, desktop)

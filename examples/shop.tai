@@ -1,0 +1,7 @@
+import models
+
+tea = Item("ชา", 45)
+var cart: Dict = {"ชา": 2}
+cart = put(cart, "กาแฟ", 1)
+print(tea.name, cost(tea, cart[tea.name]))
+print(len(cart), has(cart, "กาแฟ"))

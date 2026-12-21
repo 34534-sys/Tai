@@ -1,0 +1,182 @@
+// Specialize pure integer expressions once, retaining checked arithmetic.
+// No user calls except self-recursion. Unsupported shapes stay in the interpreter.
+use super::*;
+enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+}
+enum Node {
+    Const(i64),
+    Input,
+    Acc,
+    Index(Rc<Buffer>, Box<Node>),
+    Call(Box<Node>),
+    Binary(Op, Box<Node>, Box<Node>),
+}
+struct Context<'a> {
+    vm: &'a Vm,
+    input: &'a str,
+    acc: Option<&'a str>,
+    function: Option<&'a str>,
+}
+impl Context<'_> {
+    fn lower(&self, e: &Expr) -> Option<Node> {
+        use Expr::*;
+        match e {
+            Lit(Value::Int(x)) => Some(Node::Const(*x)),
+            Name(n) if n == self.input => Some(Node::Input),
+            Name(n) if Some(n.as_str()) == self.acc => Some(Node::Acc),
+            Name(n) if self.function.is_none() => Some(Node::Const(self.vm.read(n)?.0.int().ok()?)),
+            Index(a, i) if self.function.is_none() => {
+                let Name(n) = &**a else { return None };
+                if n == self.input {
+                    return None;
+                }
+                let Value::Array(v) = &self.vm.read(n)?.0 else {
+                    return None;
+                };
+                Some(Node::Index(v.clone(), Box::new(self.lower(i)?)))
+            }
+            Call(n, args) if Some(n.as_str()) == self.function && args.len() == 1 => {
+                Some(Node::Call(Box::new(self.lower(&args[0])?)))
+            }
+            Binary(op, a, b) => Some(Node::Binary(
+                match op.as_str() {
+                    "+" => Op::Add,
+                    "-" => Op::Sub,
+                    "*" => Op::Mul,
+                    "/" => Op::Div,
+                    "%" => Op::Rem,
+                    _ => return None,
+                },
+                Box::new(self.lower(a)?),
+                Box::new(self.lower(b)?),
+            )),
+            _ => None,
+        }
+    }
+}
+impl Node {
+    fn eval(&self, x: i64, s: i64, f: Option<&Pure>, depth: usize) -> R<i64> {
+        let eval = |n: &Node| n.eval(x, s, f, depth);
+        match self {
+            Self::Const(v) => Ok(*v),
+            Self::Input => Ok(x),
+            Self::Acc => Ok(s),
+            Self::Index(v, i) => v.int_at(eval(i)? as usize),
+            Self::Call(a) => f.unwrap().run(eval(a)?, depth + 1),
+            Self::Binary(op, a, b) => {
+                let (a, b) = (eval(a)?, eval(b)?);
+                match op {
+                    Op::Add => a.checked_add(b),
+                    Op::Sub => a.checked_sub(b),
+                    Op::Mul => a.checked_mul(b),
+                    Op::Div | Op::Rem if b == 0 => return Err("division by zero".into()),
+                    Op::Div => a.checked_div(b),
+                    Op::Rem => a.checked_rem(b),
+                }
+                .ok_or_else(|| "integer overflow".into())
+            }
+        }
+    }
+}
+pub struct Pure {
+    cases: Vec<(Node, Node, Node)>,
+    last: Node,
+}
+impl Pure {
+    pub fn compile(vm: &Vm, n: &str, f: &Function) -> Option<Self> {
+        let [(arg, t)] = f.0.as_slice() else {
+            return None;
+        };
+        if !matches!(t.as_str(), "" | "Int") || !matches!(f.1.as_str(), "" | "Int") {
+            return None;
+        }
+        let ctx = Context {
+            vm,
+            input: arg,
+            acc: None,
+            function: Some(n),
+        };
+        let ((_, Stmt::Return(last)), guards) = f.2.split_last()? else {
+            return None;
+        };
+        let mut cases = vec![];
+        for (_, stmt) in guards {
+            let Stmt::If(Expr::Binary(op, a, b), yes, no) = stmt else {
+                return None;
+            };
+            if op != "<=" || !no.is_empty() {
+                return None;
+            }
+            let [(_, Stmt::Return(v))] = yes.as_slice() else {
+                return None;
+            };
+            cases.push((ctx.lower(a)?, ctx.lower(b)?, ctx.lower(v)?))
+        }
+        Some(Self {
+            cases,
+            last: ctx.lower(last)?,
+        })
+    }
+    pub fn run(&self, x: i64, depth: usize) -> R<i64> {
+        if depth > 128 {
+            return Err("call depth exceeded".into());
+        }
+        let eval = |n: &Node| n.eval(x, 0, Some(self), depth);
+        for (a, b, v) in &self.cases {
+            if eval(a)? <= eval(b)? {
+                return eval(v);
+            }
+        }
+        eval(&self.last)
+    }
+}
+impl Vm {
+    pub(crate) fn read(&self, n: &str) -> Option<&Binding> {
+        self.scopes[self.base..]
+            .iter()
+            .rev()
+            .flat_map(|s| s.iter().rev())
+            .find(|(k, _)| k.as_ref() == n)
+            .map(|(_, v)| v)
+    }
+    pub fn integer_loop(
+        &mut self,
+        input: &str,
+        range: std::ops::Range<i64>,
+        body: &Block,
+    ) -> R<bool> {
+        let [(line, Stmt::Set(n, e))] = body.as_slice() else {
+            return Ok(false);
+        };
+        let Some((Value::Int(initial), true, _)) = self.read(n) else {
+            return Ok(false);
+        };
+        if input == n {
+            return Ok(false);
+        }
+        let ctx = Context {
+            vm: self,
+            input,
+            acc: Some(n),
+            function: None,
+        };
+        let Some(node) = ctx.lower(e) else {
+            return Ok(false);
+        };
+        let mut total = *initial;
+        for i in range {
+            match node.eval(i, total, None, 0) {
+                Ok(v) => total = v,
+                Err(_) => return Ok(false), // Re-run normally to preserve errors and mixed numeric semantics.
+            }
+        }
+        self.assign(n, Value::Int(total))
+            .map_err(|e| format!("line {line}: {e}"))?;
+        Ok(true)
+    }
+}

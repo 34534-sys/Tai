@@ -1,0 +1,14 @@
+fn key19(i: Int) -> Int = (i * 17) % 127
+fn amount19(i: Int) -> Int = (i % 501) - 250
+keys = parallel_map(0, 2000000, key19)
+amounts = parallel_map(0, 2000000, amount19)
+sales = dataframe({"bucket": keys, "price": amounts})
+set_workers(0)
+start = clock_ms()
+result = sales
+    |> group_by(bucket)
+    |> summarize(n = count(), total = sum(price), avg = mean(price), lo = min(price), hi = max(price))
+print(clock_ms() - start)
+for i in 0..nrow(result) {
+    print(result.bucket[i], result.n[i], result.total[i], result.avg[i], result.lo[i], result.hi[i])
+}

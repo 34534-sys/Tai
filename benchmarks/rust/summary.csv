@@ -1,0 +1,10 @@
+case,engine,wall_ms,peak_MiB,warm_ms
+sum,Nora,14.3273,1.53125,7.992
+sum,Rust,5.8737,1.515625,0.462542
+fib,Nora,17.7415,1.546875,11.601
+fib,Rust,6.2383,1.515625,0.910459
+index,Nora,15.0757,1.546875,9.493
+index,Rust,5.5549,1.515625,0.247167
+matrix,Nora,11.3523,4.59375,4.939
+matrix,Rust,10.2502,4.546875,4.625
+matrix,Rust_plain,20.5404,4.546875,14.86425

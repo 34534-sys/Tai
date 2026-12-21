@@ -1,0 +1,14 @@
+paths = args()
+start = clock_ms()
+stores = read_csv(paths[1])
+result = scan_csv(paths[0])
+    |> left_join(stores, store, market)
+    |> fill_na(region, "Unknown")
+    |> group_by(region)
+    |> summarize(total = sum(price), orders = count())
+    |> arrange(region)
+print(clock_ms() - start)
+keys = result.region
+values = result.total
+counts = result.orders
+for i in 0..nrow(result) { print(keys[i], values[i], counts[i]) }

@@ -1,0 +1,1481 @@
+use super::*;
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+
+// Identifiers become numeric slots. Only escaped literals and parser operators
+// cross the source boundary. Unknown types retain runtime checks.
+#[derive(Default)]
+struct Lower {
+    full_runtime: std::cell::Cell<bool>,
+    uses_frame: std::cell::Cell<bool>,
+    uses_stats: std::cell::Cell<bool>,
+    int_variants: HashMap<String, usize>,
+    formulas: HashMap<String, Function>,
+    scalar: Option<usize>,
+    mappers: std::collections::HashSet<String>,
+    uses_sqlite: std::cell::Cell<bool>,
+    uses_html: std::cell::Cell<bool>,
+    uses_ui: std::cell::Cell<bool>,
+    uses_web: std::cell::Cell<bool>,
+    uses_data: std::cell::Cell<bool>,
+    uses_args: std::cell::Cell<bool>,
+    scopes: Vec<HashMap<String, (usize, String, bool)>>,
+    packed: std::collections::HashSet<usize>,
+    next: usize,
+    defs: HashMap<String, (usize, Vec<String>, String)>,
+    schemas: HashMap<String, Vec<(String, String)>>,
+    functions: String,
+    returns: Option<String>,
+}
+// Only these functions can report exactly the three scalar errors below.
+// Retain the ordinary entry point for callers that need String diagnostics.
+fn scalar_body(name: &str, block: &Block) -> bool {
+    fn int(name: &str, e: &Expr) -> bool {
+        match e {
+            Expr::Lit(Value::Int(_)) | Expr::Name(_) => true,
+            Expr::Call(n, args) => n == name && args.iter().all(|a| int(name, a)),
+            Expr::Binary(op, a, b) => {
+                matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") && int(name, a) && int(name, b)
+            }
+            _ => false,
+        }
+    }
+    block.iter().all(|(_, s)| match s {
+        Stmt::Return(e) => int(name, e),
+        Stmt::If(Expr::Binary(op, a, b), yes, no) => {
+            matches!(op.as_str(), "<" | "<=" | ">" | ">=" | "==" | "!=")
+                && int(name, a)
+                && int(name, b)
+                && scalar_body(name, yes)
+                && scalar_body(name, no)
+        }
+        _ => false,
+    })
+}
+// Infer a formula separately at each call. No external bindings or calls
+// are permitted in a formula, so inference never expands a recursive graph.
+fn formula(e: &Expr) -> bool {
+    match e {
+        Expr::Lit(_) | Expr::Name(_) => true,
+        Expr::Binary(_, a, b) => formula(a) && formula(b),
+        Expr::Not(x) => formula(x),
+        _ => false,
+    }
+}
+fn result_type(f: &Function, types: &[String]) -> R<String> {
+    let mut local = Lower::default();
+    local.scopes.push(HashMap::new());
+    for ((name, ty), actual) in f.0.iter().zip(types) {
+        local.declare(name, if ty.is_empty() { actual } else { ty }, false)?;
+    }
+    let Stmt::Return(e) = &f.2[0].1 else {
+        unreachable!()
+    };
+    let (_, t) = local.expression(e)?;
+    fits(&t, &f.1)?;
+    Ok(t)
+}
+fn fits(t: &str, expected: &str) -> R<()> {
+    if t.is_empty()
+        || expected.is_empty()
+        || t == expected
+        || (collection(t).0 == collection(expected).0
+            && (!t.contains('<') || !expected.contains('<')))
+        || (expected == "number" && matches!(t, "Int" | "Float32" | "Float64"))
+    {
+        Ok(())
+    } else {
+        Err(format!("expected {expected}, got {t}"))
+    }
+}
+// Cancel the outer constructor only for whole expressions emitted by this backend.
+// Dynamic values still require a checked extraction.
+fn integer(expr: &str) -> String {
+    if let Some(inner) = expr
+        .strip_prefix("Value::Int(")
+        .and_then(|v| v.strip_suffix(')'))
+    {
+        format!("({inner})")
+    } else {
+        format!("({expr}).int()?")
+    }
+}
+fn checked(code: &str, t: &str) -> String {
+    if t.is_empty() {
+        code.to_owned()
+    } else {
+        format!("typed({code},{t:?})?")
+    }
+}
+fn builtin(n: &str, args: &[String]) -> R<String> {
+    let (signature, result): (&[&str], &str) =
+        if n == "predict" && args.first().is_some_and(|a| a == "Model" || a.is_empty()) {
+            if args[0].is_empty() {
+                (&["", ""], "")
+            } else {
+                (&["Model", ""], "Tensor")
+            }
+        } else if let Some(sig) = nn::signature(n, args.len())
+            .or_else(|| sqlite::signature(n))
+            .or_else(|| html::signature(n, args.len()))
+            .or_else(|| data::signature(n))
+            .or_else(|| stats::signature(n))
+            .or_else(|| frame::signature(n))
+        {
+            sig
+        } else {
+            match n {
+                "print" => return Ok("Unit".into()),
+                "len" => (&[""], "Int"),
+                "has" => (&["", "String"], "Bool"),
+                "push" => (&["Array", ""], "Array"),
+                "set_at" => (&["Array", "Int", ""], "Array"),
+                "put" => (&["Dict", "String", ""], "Dict"),
+                "matrix" => (&["Array"], "Matrix"),
+                "at" => (&["Matrix", "Int", "Int"], "Float32"),
+                "zeros" => (&["Int", "Int"], "Matrix"),
+                "fill" => (&["Int", "Int", "number"], "Matrix"),
+                "cpu_count" | "workers" => (&[], "Int"),
+                "set_workers" => (&["Int"], "Unit"),
+                "step" => (&["Tensor", "number"], "Float64"),
+                "parameter" => (&[""], "Tensor"),
+                "grad" | "detach" | "tensor_sum" | "tensor_mean" => (&["Tensor"], "Tensor"),
+                "backward" | "zero_grad" => (&["Tensor"], "Unit"),
+                "update" => (&["Tensor", "number"], "Unit"),
+                "mse" => (&["Tensor", "Tensor"], "Tensor"),
+                "set_device" => (&["String"], "Unit"),
+                "metal_available" => (&[], "Bool"),
+                "device" | "last_backend" => (&[], "String"),
+                "to_cpu" | "to_metal" => (&["Tensor"], "Tensor"),
+                "tensor" => (&["Array"], "Tensor"),
+                "shape" => (&["Tensor"], "Array<Int>"),
+                "flatten" => (&["Tensor"], "Array<Float64>"),
+                "reshape" => (&["Tensor", "Array"], "Tensor"),
+                "tensor_at" => (&["Tensor", "Array"], "Float32"),
+                "tensor_fill" => (&["Array", "number"], "Tensor"),
+                "transpose" | "relu" => (&["Tensor"], "Tensor"),
+                "matmul" if args.iter().any(|t| t == "Tensor") => (&["Tensor", "Tensor"], "Tensor"),
+                "matmul" if args.iter().all(String::is_empty) => (&["", ""], ""),
+                "matmul" => (&["Matrix", "Matrix"], "Matrix"),
+                "dot" => (&["Array", "Array"], "Float64"),
+                "vadd" => (&["Array", "Array"], "Array"),
+                "sum" => (&[""], "Float64"),
+                "seed" => (&["Int"], "Unit"),
+                "clock_ms" | "random" => (&[], "Float64"),
+                "pow" => (&["number", "number"], "Float64"),
+                "f32" => (&["number"], "Float32"),
+                _ if math::BUILTINS.contains(&n) => (&["number"], "Float64"),
+                _ => return Err(format!("unknown function '{n}'")),
+            }
+        };
+    if args.len() != signature.len() {
+        return Err(format!("{n} expects {} arguments", signature.len()));
+    }
+    let scan = args.first().is_some_and(|a| a == "CsvScan");
+    let deferred = frame::deferred(n);
+    for (i, (a, t)) in args.iter().zip(signature).enumerate() {
+        if i == 0 && scan && (deferred || n == "summarize") {
+            continue;
+        }
+        if ((n == "group_by" && i == 1) || (frame::is_join(n) && i == 2))
+            && collection(a).0 == "Array"
+        {
+            continue;
+        }
+        fits(a, t)?
+    }
+    if let Some(t) = args.first()
+        && !t.is_empty()
+    {
+        let t = collection(t).0;
+        if n == "parameter" && !matches!(t, "Int" | "Float32" | "Float64" | "Tensor" | "Array") {
+            return Err("parameter expects a number, array or Tensor".into());
+        }
+        if n == "has" && matches!(t, "String" | "Array") {
+            return Err(format!("has cannot accept {t}"));
+        }
+        if n == "sum" && !matches!(t, "Array" | "Matrix" | "Tensor") {
+            return Err("sum expects Array, Matrix or Tensor".into());
+        }
+        if matches!(n, "len" | "has")
+            && matches!(
+                t,
+                "Int"
+                    | "Float32"
+                    | "Float64"
+                    | "Bool"
+                    | "Unit"
+                    | "ReadTask"
+                    | "Database"
+                    | "Matrix"
+                    | "Tensor"
+                    | "Model"
+                    | "Layer"
+                    | "CsvScan"
+            )
+        {
+            return Err(format!("{n} cannot accept {t}"));
+        }
+    }
+    if deferred && scan {
+        return Ok("CsvScan".into());
+    }
+    if deferred && args[0].is_empty() {
+        return Ok(String::new());
+    }
+    Ok(result.into())
+}
+impl Lower {
+    fn var(&self, n: &str) -> Option<&(usize, String, bool)> {
+        self.scopes.iter().rev().find_map(|s| s.get(n))
+    }
+    fn declare(&mut self, n: &str, t: &str, m: bool) -> R<usize> {
+        self.next += 1;
+        if self
+            .scopes
+            .last_mut()
+            .unwrap()
+            .insert(n.into(), (self.next, t.into(), m))
+            .is_some()
+        {
+            return Err(format!("duplicate variable '{n}'"));
+        }
+        Ok(self.next)
+    }
+    fn valid(&self, t: &str) -> R<()> {
+        if t.contains('<') {
+            return self.valid(collection(t).1);
+        }
+        if matches!(
+            t,
+            "" | "String"
+                | "Int"
+                | "Unit"
+                | "ReadTask"
+                | "Database"
+                | "Array"
+                | "Dict"
+                | "Bool"
+                | "Float32"
+                | "Float64"
+                | "Matrix"
+                | "Tensor"
+                | "Model"
+                | "Layer"
+                | "DataFrame"
+                | "CsvScan"
+                | "Missing"
+        ) || self.schemas.contains_key(t)
+        {
+            Ok(())
+        } else {
+            Err(format!("unknown type {t}"))
+        }
+    }
+    fn validate_literal(&self, e: &Expr, expected: &str) -> R<()> {
+        let elem = collection(expected).1;
+        if !elem.is_empty() {
+            match e {
+                Expr::Array(xs) => {
+                    for x in xs {
+                        fits(&self.expression(x)?.1, elem)?
+                    }
+                }
+                Expr::Dict(xs) => {
+                    for (_, x) in xs {
+                        fits(&self.expression(x)?.1, elem)?
+                    }
+                }
+                _ => (),
+            }
+        }
+        Ok(())
+    }
+    fn expression(&self, e: &Expr) -> R<(String, String)> {
+        use Expr::*;
+        // Default to the complete runtime for any new expression or builtin.
+        match e {
+            Lit(_) | Name(_) | Not(_) | Binary(..) => (),
+            Call(n, _) if n == "print" || self.defs.contains_key(n) => (),
+            _ => self.full_runtime.set(true),
+        }
+        let pair = |c: String, t: &str| Ok((c, t.to_owned()));
+        match e {
+            Lit(v) => pair(
+                match v {
+                    Value::Int(i) => format!("Value::Int({i}i64)"),
+                    Value::Bool(b) => format!("Value::Bool({b})"),
+                    Value::F64(x) => format!("Value::F64(f64::from_bits({}))", x.to_bits()),
+                    Value::String(s) => format!("Value::String(Rc::new({s:?}.into()))"),
+                    _ => unreachable!(),
+                },
+                v.ty(),
+            ),
+            Name(n) => {
+                let (i, t, _) = self
+                    .var(n)
+                    .ok_or_else(|| format!("unknown variable '{n}'"))?;
+                if t == "Int" {
+                    return pair(format!("Value::Int(v{i})"), t);
+                }
+                if self.packed.contains(i) {
+                    return pair(format!("Value::Array(v{i}.clone())"), t);
+                }
+                pair(format!("v{i}.clone()"), t)
+            }
+            Not(e) => {
+                let (x, t) = self.expression(e)?;
+                fits(&t, "Bool")?;
+                pair(format!("Value::Bool(!boolean({x})?)"), "Bool")
+            }
+            Array(items) => {
+                let parts = items
+                    .iter()
+                    .map(|x| self.expression(x).map(|p| p.0))
+                    .collect::<R<Vec<_>>>()?;
+                pair(
+                    format!("Value::Array(Rc::new(vec![{}].into()))", parts.join(",")),
+                    "Array",
+                )
+            }
+            Dict(items) => {
+                let mut parts = vec![];
+                let mut seen = std::collections::HashSet::new();
+                for (k, v) in items {
+                    if !seen.insert(k) {
+                        return Err(format!("duplicate key {k}"));
+                    }
+                    parts.push(format!("({k:?}.to_owned(),{})", self.expression(v)?.0))
+                }
+                pair(
+                    format!(
+                        "Value::Object(Rc::new((\"Dict\".into(),Fields::from([{}]))))",
+                        parts.join(",")
+                    ),
+                    "Dict",
+                )
+            }
+            Field(a, k) => {
+                let (x, t) = self.expression(a)?;
+                let ty = if t.is_empty() || t == "DataFrame" || collection(&t).0 == "Dict" {
+                    collection(&t).1
+                } else {
+                    &self
+                        .schemas
+                        .get(&t)
+                        .and_then(|s| s.iter().find(|(n, _)| n == k))
+                        .ok_or_else(|| format!("{t} has no field {k}"))?
+                        .1
+                };
+                pair(
+                    format!("index({x},Value::String(Rc::new({k:?}.into())))?"),
+                    ty,
+                )
+            }
+            Index(a, i) => {
+                let (x, t) = self.expression(a)?;
+                let (y, u) = self.expression(i)?;
+                if let Name(n) = &**a
+                    && let Some((id, _, _)) = self.var(n)
+                    && self.packed.contains(id)
+                {
+                    fits(&u, "Int")?;
+                    let y = integer(&y);
+                    return pair(format!("Value::Int(v{id}.int_at(({y}) as usize)?)"), "Int");
+                }
+                match collection(&t).0 {
+                    "Array" | "String" => fits(&u, "Int")?,
+                    "" => (),
+                    "Dict" | "DataFrame" => fits(&u, "String")?,
+                    _ if self.schemas.contains_key(&t) => fits(&u, "String")?,
+                    _ => return Err(format!("cannot index {t}")),
+                }
+                pair(
+                    format!("index({x},{y})?"),
+                    if t == "String" {
+                        "String"
+                    } else {
+                        collection(&t).1
+                    },
+                )
+            }
+            Binary(op, a, b) => {
+                let (x, t) = self.expression(a)?;
+                let (y, u) = self.expression(b)?;
+                let op = op.as_str();
+                if matches!(op, "&&" | "||") {
+                    fits(&t, "Bool")?;
+                    fits(&u, "Bool")?;
+                    return pair(
+                        format!("Value::Bool(boolean({x})? {op} boolean({y})?)"),
+                        "Bool",
+                    );
+                }
+                let cmp = matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=");
+                if t == "Int" && u == "Int" {
+                    let (x, y) = (integer(&x), integer(&y));
+                    if cmp && self.scalar.is_some() {
+                        return pair(format!("({x} {op} {y})"), "Bool");
+                    }
+                    if cmp {
+                        return pair(format!("Value::Bool({x} {op} {y})"), "Bool");
+                    }
+                    if matches!(op, "/" | "%") {
+                        let method = if op == "/" {
+                            "checked_div"
+                        } else {
+                            "checked_rem"
+                        };
+                        return pair(
+                            format!(
+                                "Value::Int({{let lhs={x};let rhs={y};if rhs==0{{return Err(ScalarError::Zero.into())}}lhs.{method}(rhs).ok_or(ScalarError::Overflow)?}})"
+                            ),
+                            "Int",
+                        );
+                    }
+                    let method = match op {
+                        "+" => "checked_add",
+                        "-" => "checked_sub",
+                        "*" => "checked_mul",
+                        "/" => "checked_div",
+                        "%" => "checked_rem",
+                        _ => unreachable!(),
+                    };
+                    return pair(
+                        format!("Value::Int(({x}).{method}({y}).ok_or(ScalarError::Overflow)?)"),
+                        "Int",
+                    );
+                }
+                self.full_runtime.set(true);
+                let ty = if matches!(op, "==" | "!=") {
+                    "Bool"
+                } else if t == "Tensor" || u == "Tensor" {
+                    if !matches!(op, "+" | "-" | "*" | "/") {
+                        return Err("invalid tensor operator".into());
+                    }
+                    if t != "Tensor" {
+                        fits(&t, "number")?
+                    }
+                    if u != "Tensor" {
+                        fits(&u, "number")?
+                    }
+                    "Tensor"
+                } else if t.is_empty() || u.is_empty() {
+                    if cmp { "Bool" } else { "" }
+                } else if op == "+" && t == "String" && u == t {
+                    "String"
+                } else {
+                    fits(&t, "number")?;
+                    fits(&u, "number")?;
+                    if cmp {
+                        "Bool"
+                    } else if t == "Float64" || u == "Float64" {
+                        "Float64"
+                    } else {
+                        "Float32"
+                    }
+                };
+                pair(format!("({x}).binary({op:?},{y})?"), ty)
+            }
+            Call(n, args) => {
+                if matches!(n.as_str(), "window" | "window_test") {
+                    let (config, script, key) = window_args(n, args)?;
+                    let (id, sig, ret) = self.defs.get(key).ok_or("unknown window handler")?;
+                    if self.schemas.contains_key(key) || sig != &["Dict"] || ret != "Dict" {
+                        return Err("window handler must be fn handler(event: Dict) -> Dict".into());
+                    }
+                    self.uses_ui.set(true);
+                    self.uses_data.set(true);
+                    let (cfg, t) = self.expression(config)?;
+                    fits(&t, "Dict")?;
+                    let events = if let Some(e) = script {
+                        let (x, t) = self.expression(e)?;
+                        fits(&t, "Array")?;
+                        format!("Some({x})")
+                    } else {
+                        "None".into()
+                    };
+                    return pair(
+                        format!("ui::run({cfg}, {events}, |event|f{id}(vm,depth+1,event))?"),
+                        "Dict",
+                    );
+                }
+                if matches!(n.as_str(), "serve" | "serve_n") {
+                    let (port, count, key) = server_args(n, args)?;
+                    let (id, sig, ret) = self.defs.get(key).ok_or("unknown HTTP handler")?;
+                    if self.schemas.contains_key(key) || sig != &["Dict"] || ret != "Dict" {
+                        return Err("HTTP handler must be fn handler(req: Dict) -> Dict".into());
+                    }
+                    self.uses_web.set(true);
+                    self.uses_data.set(true);
+                    let (p, t) = self.expression(port)?;
+                    fits(&t, "Int")?;
+                    let count = if let Some(e) = count {
+                        let (x, t) = self.expression(e)?;
+                        fits(&t, "Int")?;
+                        format!("Some({})", integer(&x))
+                    } else {
+                        "None".into()
+                    };
+                    return pair(
+                        format!(
+                            "web::serve({}, {count},|req|f{id}(vm,depth+1,req))?",
+                            integer(&p)
+                        ),
+                        "Unit",
+                    );
+                }
+                if n == "parallel_map" {
+                    let [a, b, Name(key)] = args.as_slice() else {
+                        return Err("expected parallel_map(start, end, function)".into());
+                    };
+                    if !self.mappers.contains(key) {
+                        return Err(
+                            "parallel_map requires a pure arithmetic Int -> Int function".into(),
+                        );
+                    }
+                    let id = self
+                        .int_variants
+                        .get(key)
+                        .copied()
+                        .unwrap_or(self.defs[key].0);
+                    let (x, t) = self.expression(a)?;
+                    let (y, u) = self.expression(b)?;
+                    fits(&t, "Int")?;
+                    fits(&u, "Int")?;
+                    return pair(
+                        format!(
+                            "parallel::map({}, {},vm.workers,||{{let mut local=Vm::default();move|i|f{id}(&mut local,1,i)}})?",
+                            integer(&x),
+                            integer(&y)
+                        ),
+                        "Array<Int>",
+                    );
+                }
+                if n == "len"
+                    && let [Name(key)] = args.as_slice()
+                    && let Some((id, _, _)) = self.var(key)
+                    && self.packed.contains(id)
+                {
+                    return pair(format!("Value::Int(v{id}.len() as i64)"), "Int");
+                }
+                if matches!(n.as_str(), "sum" | "mean")
+                    && !self.defs.contains_key(n)
+                    && let Some((base, key)) = column_read(args)
+                    && let Some((id, ty, _)) = self.var(base)
+                    && ty == "DataFrame"
+                {
+                    let call = if n == "sum" {
+                        format!("df.sum_column({key:?})?")
+                    } else {
+                        self.uses_stats.set(true);
+                        format!("stats::mean_column(df,{key:?})?")
+                    };
+                    return pair(
+                        format!(
+                            "{{let Value::Frame(df)=&v{id} else {{return Err(\"expected DataFrame\".into())}};{call}}}"
+                        ),
+                        "Float64",
+                    );
+                }
+                let (mut parts, types): (Vec<_>, Vec<_>) = args
+                    .iter()
+                    .map(|e| self.expression(e))
+                    .collect::<R<Vec<_>>>()?
+                    .into_iter()
+                    .unzip();
+                if let Some((id, sig, ret)) = self.defs.get(n) {
+                    if parts.len() != sig.len() {
+                        return Err(format!("{n} expects {} arguments", sig.len()));
+                    }
+                    for (((x, t), u), a) in parts.iter_mut().zip(&types).zip(sig).zip(args) {
+                        self.validate_literal(a, u)?;
+                        fits(t, u)?;
+                        if t.is_empty() || u.contains('<') {
+                            *x = checked(x, u)
+                        }
+                    }
+                    if let Some(schema) = self.schemas.get(n) {
+                        let kv = schema
+                            .iter()
+                            .zip(parts)
+                            .map(|((k, _), v)| format!("({k:?}.to_owned(),{v})"))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        return pair(
+                            format!("Value::Object(Rc::new(({n:?}.into(),Fields::from([{kv}]))))"),
+                            n,
+                        );
+                    }
+                    let inferred = if let Some(f) = self.formulas.get(n) {
+                        result_type(f, &types).map_err(|e| format!("in {n}: {e}"))?
+                    } else {
+                        String::new()
+                    };
+                    let specialized = self
+                        .int_variants
+                        .get(n)
+                        .filter(|_| types.iter().all(|t| t == "Int"));
+                    let id = specialized.unwrap_or(id);
+                    for (v, t) in parts.iter_mut().zip(sig) {
+                        if specialized.is_some() || t == "Int" {
+                            *v = integer(v)
+                        }
+                    }
+                    let stmts = parts
+                        .iter()
+                        .enumerate()
+                        .map(|(i, x)| format!("let a{i}={x};"))
+                        .collect::<String>();
+                    let params = (0..parts.len())
+                        .map(|i| format!(",a{i}"))
+                        .collect::<String>();
+                    let call = if self.scalar == Some(*id) {
+                        format!("{{{stmts} scalar{id}(depth+1{params})?}}")
+                    } else {
+                        format!("{{{stmts} f{id}(vm,depth+1{params})?}}")
+                    };
+                    if specialized.is_some() || ret == "Int" {
+                        pair(format!("Value::Int({call})"), "Int")
+                    } else if ret.is_empty() {
+                        pair(call, &inferred)
+                    } else {
+                        pair(call, ret)
+                    }
+                } else {
+                    let ty = builtin(n, &types)?;
+                    if nn::signature(n, parts.len()).is_some()
+                        || (n == "predict" && types[0] == "Model")
+                    {
+                        return pair(
+                            format!(
+                                "{{let inputs=[{}]; nn::call({n:?},&inputs,vm)?}}",
+                                parts.join(",")
+                            ),
+                            &ty,
+                        );
+                    }
+                    if n == "predict" && types[0].is_empty() {
+                        self.uses_stats.set(true);
+                        return pair(
+                            format!(
+                                "{{let inputs=[{}]; if matches!(inputs[0],Value::Model(_)){{nn::call({n:?},&inputs,vm)?}}else{{stats::call({n:?},&inputs)?}}}}",
+                                parts.join(",")
+                            ),
+                            &ty,
+                        );
+                    }
+                    if sqlite::signature(n).is_some() {
+                        self.uses_sqlite.set(true);
+                        return pair(
+                            format!(
+                                "{{let inputs=[{}]; sqlite::call({n:?},&inputs)?}}",
+                                parts.join(",")
+                            ),
+                            &ty,
+                        );
+                    }
+                    if html::known(n) {
+                        self.uses_html.set(true);
+                        return pair(
+                            format!(
+                                "{{let inputs=[{}]; html::call({n:?},&inputs)?}}",
+                                parts.join(",")
+                            ),
+                            &ty,
+                        );
+                    }
+                    if frame::signature(n).is_some() {
+                        self.uses_frame.set(true);
+                        self.uses_data.set(true);
+                        return pair(
+                            format!(
+                                "{{let inputs=[{}];frame::call({n:?},&inputs,vm.workers)?}}",
+                                parts.join(",")
+                            ),
+                            &ty,
+                        );
+                    }
+                    if stats::signature(n).is_some() {
+                        self.uses_stats.set(true);
+                        return pair(
+                            format!(
+                                "{{let inputs=[{}];stats::call({n:?},&inputs)?}}",
+                                parts.join(",")
+                            ),
+                            &ty,
+                        );
+                    }
+                    if data::signature(n).is_some() {
+                        self.uses_data.set(true)
+                    }
+                    if n == "args" {
+                        self.uses_args.set(true)
+                    }
+                    if n == "attempt" {
+                        return pair(
+                            format!("data::result((||->R<Value>{{Ok({})}})())", parts[0]),
+                            "Dict",
+                        );
+                    }
+                    if data::signature(n).is_some() {
+                        return pair(
+                            format!(
+                                "{{let inputs=[{}];data::call({n:?},&inputs,&vm.args)?}}",
+                                parts.join(",")
+                            ),
+                            &ty,
+                        );
+                    }
+                    pair(
+                        format!(
+                            "{{let args:Vec<Value>=vec![{}];vm.standard({n:?},&args)?}}",
+                            parts.join(",")
+                        ),
+                        &ty,
+                    )
+                }
+            }
+        }
+    }
+    fn block(&mut self, b: &Block) -> R<String> {
+        let mut out = String::new();
+        for (line, s) in b {
+            let part = self.statement(s).map_err(|e| format!("line {line}: {e}"))?;
+            out.push_str(&part);
+            out.push('\n')
+        }
+        Ok(out)
+    }
+    fn nested(&mut self, b: &Block) -> R<String> {
+        self.scopes.push(HashMap::new());
+        let code = self.block(b)?;
+        self.scopes.pop();
+        Ok(code)
+    }
+    fn condition(&self, e: &Expr) -> R<String> {
+        let (x, t) = self.expression(e)?;
+        fits(&t, "Bool")?;
+        if self.scalar.is_some() {
+            return Ok(x);
+        }
+        Ok(format!("boolean({x})?"))
+    }
+    fn emit_function(&mut self, n: &str, f: &Function, id: usize) -> R<()> {
+        self.valid(&f.1)?;
+
+        self.defs.insert(
+            n.to_owned(),
+            (id, f.0.iter().map(|a| a.1.clone()).collect(), f.1.clone()),
+        );
+        let outer = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let mut params = String::new();
+        let mut inputs = String::new();
+        for (k, t) in &f.0 {
+            self.valid(t)?;
+            let slot = self.declare(k, t, false)?;
+            let kind = if t == "Int" { "i64" } else { "Value" };
+            inputs.push_str(&format!(",v{slot}"));
+            params.push_str(&format!(",v{slot}:{kind}"))
+        }
+        self.returns = Some(f.1.clone());
+        let scalar = f.1 == "Int" && f.0.iter().all(|p| p.1 == "Int") && scalar_body(n, &f.2);
+        self.scalar = scalar.then_some(id);
+        let code = self.block(&f.2)?;
+        self.scalar = None;
+        self.scopes = outer;
+        self.returns = None;
+        if !matches!(f.1.as_str(), "" | "Unit") && !returns(&f.2) {
+            return Err(format!("{n} may finish without returning {}", f.1));
+        }
+        let (kind, tail) = if f.1 == "Int" {
+            ("i64", "unreachable!()")
+        } else {
+            ("Value", "Ok(Value::Unit)")
+        };
+        if scalar {
+            self.functions.push_str(&format!("fn f{id}(_vm:&mut Vm,depth:usize{params})->R<i64>{{scalar{id}(depth{inputs}).map_err(String::from)}}\nfn scalar{id}(depth:usize{params})->Result<i64,ScalarError>{{if depth>128{{return Err(ScalarError::Depth)}} {code} {tail}}}\n"));
+            return Ok(());
+        }
+        self.functions.push_str(&format!("fn f{id}(vm:&mut Vm,depth:usize{params})->R<{kind}>{{if depth>128{{return Err(\"call depth exceeded\".into())}} {code} {tail}}}\n"));
+        Ok(())
+    }
+    fn statement(&mut self, s: &Stmt) -> R<String> {
+        use Stmt::*;
+        match s {
+            Bind(..) | Set(..) | Return(_) | Eval(_) | If(..) | While(..) | For(..) => (),
+            Def(_, f) if !f.1.is_empty() && f.0.iter().all(|p| !p.1.is_empty()) => (),
+            _ => self.full_runtime.set(true),
+        }
+        match s {
+            Import(_) => Err("unresolved import".into()),
+            Struct(n, fields) => {
+                if self.valid(n).is_ok() || self.defs.contains_key(n) || reserved(n) {
+                    return Err(format!("duplicate or reserved name {n}"));
+                }
+                self.schemas.insert(n.clone(), fields.clone());
+                for (_, t) in fields {
+                    self.valid(t)?
+                }
+                self.defs.insert(
+                    n.clone(),
+                    (0, fields.iter().map(|p| p.1.clone()).collect(), n.clone()),
+                );
+                Ok(String::new())
+            }
+            Def(n, f) => {
+                if ir::Plan::mapper(f).is_some() {
+                    self.mappers.insert(n.clone());
+                }
+                if self.defs.contains_key(n) || reserved(n) {
+                    return Err(format!("duplicate or reserved name {n}"));
+                }
+                let id = self.defs.len() * 2 + 1;
+                self.emit_function(n, f, id)?;
+                if (f.1.is_empty() || f.0.iter().any(|p| p.1.is_empty()))
+                    && matches!(f.1.as_str(), "" | "Int")
+                    && f.0.iter().all(|p| matches!(p.1.as_str(), "" | "Int"))
+                    && returns(&f.2)
+                    && (scalar_body(n, &f.2) || self.mappers.contains(n))
+                {
+                    let mut ints = f.clone();
+                    for (_, ty) in &mut ints.0 {
+                        *ty = "Int".into()
+                    }
+                    ints.1 = "Int".into();
+                    let general = self.defs[n].clone();
+                    self.emit_function(n, &ints, id + 1)?;
+                    self.defs.insert(n.clone(), general);
+                    self.int_variants.insert(n.clone(), id + 1);
+                }
+                if let [(_, Stmt::Return(e))] = f.2.as_slice()
+                    && formula(e)
+                    && (f.1.is_empty() || f.0.iter().any(|p| p.1.is_empty()))
+                {
+                    self.formulas.insert(n.clone(), f.clone());
+                }
+                Ok(String::new())
+            }
+            Bind(n, mutable, ty, e) => {
+                self.valid(ty)?;
+                if !mutable && ty.is_empty() && self.var(n).is_some() {
+                    return self.assign(n, e);
+                }
+                let (mut x, t) = self.expression(e)?;
+                fits(&t, ty)?;
+                self.validate_literal(e, ty)?;
+                if t.is_empty() || ty.contains('<') {
+                    x = checked(&x, ty)
+                }
+                let slot = self.declare(n, if ty.is_empty() { &t } else { ty }, *mutable)?;
+                if t == "Int" || ty == "Int" {
+                    x = integer(&x)
+                }
+                if !mutable
+                    && let Expr::Array(items) = e
+                    && !items.is_empty()
+                    && items.iter().all(|e| matches!(e, Expr::Lit(Value::Int(_))))
+                {
+                    let nums = items
+                        .iter()
+                        .map(|e| match e {
+                            Expr::Lit(Value::Int(i)) => format!("{i}i64"),
+                            _ => unreachable!(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    self.packed.insert(slot);
+                    x = format!("Rc::new(Buffer::Int(vec![{nums}]))");
+                }
+                Ok(format!(
+                    "let {}v{slot}={x};",
+                    if *mutable { "mut " } else { "" }
+                ))
+            }
+            Set(n, e) => self.assign(n, e),
+            Eval(e) => Ok(format!("let _={};", self.expression(e)?.0)),
+            Return(e) => {
+                let target = self.returns.as_ref().ok_or("return outside function")?;
+                let (mut x, t) = self.expression(e)?;
+                fits(&t, target)?;
+                self.validate_literal(e, target)?;
+                if t.is_empty() || target.contains('<') {
+                    x = checked(&x, target)
+                }
+                if target == "Int" {
+                    x = integer(&x)
+                }
+                Ok(format!("return Ok({x});"))
+            }
+            If(c, a, b) => Ok(format!(
+                "if {}{{{}}}else{{{}}}",
+                self.condition(c)?,
+                self.nested(a)?,
+                self.nested(b)?
+            )),
+            While(c, b) => Ok(format!(
+                "while {}{{{}}}",
+                self.condition(c)?,
+                self.nested(b)?
+            )),
+            Each(n, source, b) => {
+                let (expr, item, stream) = if let Some(path) = source.csv_path()? {
+                    let (x, t) = self.expression(path)?;
+                    fits(&t, "String")?;
+                    self.uses_data.set(true);
+                    (x, "Array<String>".to_string(), true)
+                } else {
+                    let (x, t) = self.expression(source)?;
+                    fits(&t, "Array")?;
+                    (x, collection(&t).1.to_owned(), false)
+                };
+                self.scopes.push(HashMap::new());
+                let id = self.declare(n, &item, false)?;
+                let code = self.block(b)?;
+                self.scopes.pop();
+                if stream {
+                    Ok(format!(
+                        "for row in data::rows({expr})?{{let v{id}=row?;{code}}}"
+                    ))
+                } else {
+                    let value = if item == "Int" {
+                        "entry.int()?"
+                    } else {
+                        "entry"
+                    };
+                    Ok(format!(
+                        "{{let Value::Array(items)=({expr}) else{{return Err(\"for expects Array\".into())}};for entry in items.iter(){{let v{id}={value};{code}}}}}"
+                    ))
+                }
+            }
+            For(n, a, z, b) => {
+                let (x, t) = self.expression(a)?;
+                let (y, u) = self.expression(z)?;
+                fits(&t, "Int")?;
+                fits(&u, "Int")?;
+                if let Some(plan) = ir::Plan::build(n, b, &|name| {
+                    let (_, ty, m) = self.var(name)?;
+                    Some((
+                        match ty.as_str() {
+                            "Int" => "Int",
+                            "Float64" => "Float64",
+                            _ => "other",
+                        },
+                        *m,
+                    ))
+                }) {
+                    return Ok(plan.emit(&x, &y, |name| self.var(name).unwrap().0));
+                }
+                self.scopes.push(HashMap::new());
+                let i = self.declare(n, "Int", false)?;
+                let code = self.block(b)?;
+                self.scopes.pop();
+                Ok(format!(
+                    "for i in ({x}).int()?..({y}).int()?{{let v{i}=i;{code}}}"
+                ))
+            }
+        }
+    }
+    fn assign(&self, n: &str, e: &Expr) -> R<String> {
+        let (i, ty, m) = self.var(n).ok_or_else(|| format!("unknown variable {n}"))?;
+        if !m {
+            return Err(format!("'{n}' is immutable, declare with var"));
+        }
+        let (x, t) = self.expression(e)?;
+        fits(&t, ty)?;
+        self.validate_literal(e, ty)?;
+        if let Some((op, args)) = e.update_of(n, ty) {
+            let elem = collection(ty).1;
+            if !elem.is_empty() {
+                fits(&self.expression(args.last().unwrap())?.1, elem)?
+            }
+            let inputs = args
+                .iter()
+                .map(|a| self.expression(a).map(|v| v.0))
+                .collect::<R<Vec<_>>>()?
+                .join(",");
+            return Ok(format!(
+                "{{let inputs=[{inputs}];inputs.last().unwrap().check({elem:?})?;v{i}.update({op:?},&inputs)?;}}"
+            ));
+        }
+        if ty == "Int" {
+            return Ok(format!("v{i}={};", integer(&x)));
+        }
+        if ty.contains('<') {
+            return Ok(format!("v{i}=typed({x},{ty:?})?;"));
+        }
+        Ok(if t.is_empty() || ty.is_empty() {
+            format!("{{let tmp={x};tmp.check(v{i}.ty())?;v{i}=tmp;}}")
+        } else {
+            format!("v{i}={x};")
+        })
+    }
+}
+fn reserved(n: &str) -> bool {
+    matches!(
+        n,
+        "csv_rows" | "parallel_map" | "serve" | "serve_n" | "window" | "window_test"
+    ) || sqlite::signature(n).is_some()
+        || html::known(n)
+        || data::signature(n).is_some()
+        || math::BUILTINS.contains(&n)
+        || matches!(n, "len" | "put" | "push" | "set_at" | "has" | "print")
+}
+fn returns(b: &Block) -> bool {
+    b.iter().any(|(_, s)| match s {
+        Stmt::Return(_) => true,
+        Stmt::If(_, a, b) => returns(a) && returns(b),
+        _ => false,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Runtime {
+    Scalar,
+    Full,
+    Ui,
+}
+fn source(block: &Block) -> R<(String, Runtime)> {
+    let mut lower = Lower::default();
+    let body = lower.nested(block)?;
+    let runtime = if lower.uses_ui.get() {
+        Runtime::Ui
+    } else if lower.full_runtime.get() {
+        Runtime::Full
+    } else {
+        Runtime::Scalar
+    };
+    let full = runtime != Runtime::Scalar;
+    let init = if lower.uses_args.get() {
+        "std::env::args().skip(1).collect()"
+    } else {
+        "vec![]"
+    };
+    let code = format!(
+        r#"#![allow(dead_code,unused,unreachable_code)]
+use std::rc::Rc;
+enum ScalarError {{ Depth, Overflow, Zero }}
+impl From<ScalarError> for String {{
+    #[cold] fn from(e:ScalarError)->Self {{ match e {{ ScalarError::Depth=>"call depth exceeded", ScalarError::Zero=>"division by zero", ScalarError::Overflow=>"integer overflow" }}.into() }}
+}}
+#[derive(Default)]
+struct Vm{{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant>}}
+{}
+{}
+mod frame{{ {} }}
+mod stats{{ {} }}
+mod math{{ {} }}
+mod metal{{ {} }}
+mod nn{{ {} }}
+mod tensor{{ {} }}
+mod autograd{{ {} }}
+mod parallel{{ {} }}
+mod sqlite{{ {} }}
+mod html{{ {} }}
+mod ui{{ {} }}
+mod web{{ {} }}
+mod data{{ {} }}
+fn boolean(x:Value)->R<bool>{{if let Value::Bool(b)=x{{Ok(b)}}else{{Err("expected Bool".into())}}}}
+fn typed(x:Value,t:&str)->R<Value>{{x.check(t)?;Ok(x)}}
+{}
+fn run(vm:&mut Vm,depth:usize)->R<()>{{ {} Ok(())}}
+fn main(){{if let Err(e)=run(&mut Vm{{args:{init},..Vm::default()}},0){{eprintln!("error: {{e}}");std::process::exit(1)}}}}
+"#,
+        include_str!("output.rs"),
+        if full {
+            include_str!("values.rs")
+        } else {
+            include_str!("scalar_runtime.rs")
+        },
+        if lower.uses_frame.get() {
+            include_str!("frame.rs")
+        } else {
+            ""
+        },
+        if lower.uses_stats.get() {
+            include_str!("stats.rs")
+        } else {
+            ""
+        },
+        if full { include_str!("math.rs") } else { "" },
+        if full { include_str!("metal.rs") } else { "" },
+        if full { include_str!("nn.rs") } else { "" },
+        if full { include_str!("tensor.rs") } else { "" },
+        if full {
+            include_str!("autograd.rs")
+        } else {
+            ""
+        },
+        if full {
+            include_str!("parallel.rs")
+        } else {
+            ""
+        },
+        if lower.uses_sqlite.get() {
+            include_str!("sqlite.rs")
+        } else {
+            "pub struct Database;"
+        },
+        if lower.uses_html.get() {
+            include_str!("html.rs")
+        } else {
+            ""
+        },
+        if lower.uses_ui.get() {
+            include_str!("ui.rs")
+        } else {
+            ""
+        },
+        if lower.uses_web.get() {
+            include_str!("web.rs")
+        } else {
+            ""
+        },
+        if lower.uses_data.get() {
+            include_str!("data.rs")
+        } else {
+            ""
+        },
+        lower.functions,
+        body
+    );
+    Ok((code, runtime))
+}
+pub fn validate(block: &Block) -> R<()> {
+    Lower::default().nested(block).map(drop)
+}
+pub fn command(args: &[String], project_build: bool) -> R<()> {
+    let file = args.get(1).ok_or("expected FILE.tai")?;
+    let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
+
+    if args[0] == "check" {
+        if args.len() != 2 {
+            return Err("usage: tai check FILE.tai".into());
+        }
+        validate(&block).map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+        println!("checked {file}");
+        return Ok(());
+    }
+    let (code, runtime) =
+        source(&block).map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+    let mut app = false;
+    let mut release = false;
+    let mut dst = PathBuf::from(file).with_extension("");
+    let mut iter = args[2..].iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--release" => release = true,
+            "--app" => app = true,
+            "-o" => dst = iter.next().ok_or("missing output path")?.into(),
+            _ => return Err(format!("unknown option {arg}")),
+        }
+    }
+    if app {
+        if !cfg!(target_os = "macos") {
+            return Err("--app requires macOS".into());
+        }
+        if runtime != Runtime::Ui {
+            return Err("--app requires a Tai window".into());
+        }
+        if dst.extension().is_none_or(|x| x != "app") {
+            dst.as_mut_os_string().push(".app")
+        }
+    }
+    let cache = if project_build && !app {
+        Some(Cache::new(&dst, &code, release, runtime)?)
+    } else {
+        None
+    };
+    if cache.as_ref().is_some_and(|c| c.hit) {
+        println!("fresh {}", dst.display());
+        return Ok(());
+    }
+    if cache.is_none() && (dst.exists() || dst.is_symlink()) {
+        return Err(format!(
+            "{} already exists, choose a new -o path",
+            dst.display()
+        ));
+    }
+    let parent = dst.parent().ok_or("invalid output path")?;
+    let tmp = parent.join(format!(".tai-build-{}", std::process::id()));
+    fs::create_dir(&tmp).map_err(|e| e.to_string())?;
+    let result = if app {
+        bundle(&code, &tmp, &dst, release)
+    } else {
+        compile(&code, &tmp, &dst, release, cache.as_ref(), runtime)
+    };
+    let _ = fs::remove_dir_all(&tmp);
+    result?;
+    println!("built {}", dst.display());
+    Ok(())
+}
+fn compile(
+    code: &str,
+    tmp: &std::path::Path,
+    dst: &std::path::Path,
+    release: bool,
+    cache: Option<&Cache>,
+    _runtime: Runtime,
+) -> R<()> {
+    let binary = tmp.join("program");
+    let mut command = Command::new("rustc");
+    #[cfg(target_os = "macos")]
+    if _runtime != Runtime::Scalar {
+        if _runtime == Runtime::Ui {
+            let object = tmp.join("tai-ui.o");
+            fs::write(&object, UI_OBJECT).map_err(|e| e.to_string())?;
+            command
+                .arg("-C")
+                .arg(format!("link-arg={}", object.display()));
+        }
+        let object = tmp.join("tai-metal.o");
+        fs::write(&object, METAL_OBJECT).map_err(|e| e.to_string())?;
+        command
+            .arg("-lobjc")
+            .arg("-C")
+            .arg(format!("link-arg={}", object.display()));
+    }
+    let mut child = command
+        .args([
+            "--edition=2024",
+            "--crate-name=tai_app",
+            "-Cpanic=abort",
+            "-Cstrip=symbols",
+            if release {
+                "-Copt-level=3"
+            } else {
+                "-Copt-level=0"
+            },
+            "-",
+            "-o",
+        ])
+        .arg(&binary)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("rustc required for native build: {e}"))?;
+    let written = child.stdin.take().unwrap().write_all(code.as_bytes());
+    let status = child.wait().map_err(|e| e.to_string())?;
+    written.map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("native build failed".into());
+    }
+    if let Some(c) = cache {
+        c.publish(&binary, dst)?
+    } else {
+        fs::hard_link(&binary, dst).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+const UI_OBJECT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tai-ui.o"));
+#[cfg(target_os = "macos")]
+const METAL_OBJECT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tai-metal.o"));
+struct Cache {
+    stamp: PathBuf,
+    key: String,
+    previous: Option<String>,
+    hit: bool,
+}
+fn digest_file(file: &std::path::Path) -> R<String> {
+    use sha2::{Digest, Sha256};
+    let mut f = fs::File::open(file).map_err(|e| e.to_string())?;
+    let mut h = Sha256::new();
+    std::io::copy(&mut f, &mut h).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", h.finalize()))
+}
+// Ask rustup on each invocation so directory and environment overrides still apply.
+// Only use file identities for standard macOS rustup layouts. Wrappers need -vV.
+#[cfg(target_os = "macos")]
+fn rustup_identity() -> Option<Vec<u8>> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let proxy = std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join("rustc"))
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })?;
+    let manager = proxy.canonicalize().ok()?;
+    if !proxy.is_symlink() || manager.file_name()? != "rustup" {
+        return None;
+    }
+    let result = Command::new(&manager)
+        .args(["which", "rustc"])
+        .output()
+        .ok()?;
+    if !result.status.success() {
+        return None;
+    }
+    let path = PathBuf::from(std::str::from_utf8(&result.stdout).ok()?.trim_end());
+    if !path.is_absolute() || !path.ends_with("bin/rustc") || path.is_symlink() {
+        return None;
+    }
+    let lib = path.parent()?.parent()?.join("lib");
+    let mut drivers = vec![];
+    for entry in fs::read_dir(&lib).ok()? {
+        let file = entry.ok()?.path();
+        let name = file.file_name()?.to_str()?;
+        if name.starts_with("librustc_driver-") && name.ends_with(".dylib") {
+            drivers.push(file);
+        }
+    }
+    if drivers.len() != 1 {
+        return None;
+    }
+    let mut id = b"rustup-mac-v1".to_vec();
+    for file in [manager, path, drivers.pop()?, lib.join("libLLVM.dylib")] {
+        let m = file.metadata().ok()?;
+        if !m.is_file() {
+            return None;
+        }
+        id.extend_from_slice(file.as_os_str().as_encoded_bytes());
+        id.push(0);
+        for n in [
+            m.dev(),
+            m.ino(),
+            m.len(),
+            m.ctime() as u64,
+            m.ctime_nsec() as u64,
+            m.mtime() as u64,
+            m.mtime_nsec() as u64,
+        ] {
+            id.extend_from_slice(&n.to_le_bytes());
+        }
+    }
+    Some(id)
+}
+fn compiler_identity() -> R<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    if let Some(id) = rustup_identity() {
+        return Ok(id);
+    }
+    let info = Command::new("rustc")
+        .arg("-vV")
+        .output()
+        .map_err(|e| format!("rustc required: {e}"))?;
+    if !info.status.success() {
+        return Err("cannot determine rustc version".into());
+    }
+    Ok(info.stdout)
+}
+impl Cache {
+    fn new(dst: &std::path::Path, code: &str, release: bool, _runtime: Runtime) -> R<Self> {
+        use sha2::{Digest, Sha256};
+        let stamp = dst.with_extension("tai-cache");
+        if dst.is_symlink() || stamp.is_symlink() {
+            return Err("build output cannot be a symlink".into());
+        }
+        let mut hash = Sha256::new();
+        hash.update(env!("CARGO_PKG_VERSION"));
+        hash.update([release as u8]);
+        hash.update(compiler_identity()?);
+        hash.update(code.as_bytes());
+        #[cfg(target_os = "macos")]
+        if _runtime != Runtime::Scalar {
+            hash.update(METAL_OBJECT);
+        }
+        #[cfg(target_os = "macos")]
+        if _runtime == Runtime::Ui {
+            hash.update(UI_OBJECT);
+        }
+        let key = format!("{:x}", hash.finalize());
+        let old = if stamp.exists() {
+            fs::read_to_string(&stamp).map_err(|e| e.to_string())?
+        } else {
+            String::new()
+        };
+        if stamp.exists() && !old.starts_with("tai-build-v1 ") {
+            return Err(format!("unrecognized cache file {}", stamp.display()));
+        }
+        let previous = if dst.exists() {
+            Some(digest_file(dst)?)
+        } else {
+            None
+        };
+        let mut hit = false;
+        if let Some(id) = &previous {
+            if old.split_whitespace().nth(2) != Some(id) {
+                return Err(format!(
+                    "{} is not an unchanged Tai build, choose -o PATH",
+                    dst.display()
+                ));
+            }
+            hit = old == format!("tai-build-v1 {key} {id}\n");
+        }
+        Ok(Self {
+            stamp,
+            key,
+            previous,
+            hit,
+        })
+    }
+    fn publish(&self, binary: &std::path::Path, dst: &std::path::Path) -> R<()> {
+        let id = digest_file(binary)?;
+        if let Some(old) = &self.previous {
+            if dst.is_symlink() || digest_file(dst)? != *old {
+                return Err("output changed during build".into());
+            }
+            fs::rename(binary, dst).map_err(|e| e.to_string())?;
+        } else {
+            fs::hard_link(binary, dst).map_err(|e| e.to_string())?
+        }
+        project::replace(&self.stamp, &format!("tai-build-v1 {} {id}\n", self.key))
+    }
+}
+
+// Build in a private staging directory. Publish only a complete signed bundle,
+// without overwriting another application or a pre-existing symlink.
+fn bundle(code: &str, tmp: &std::path::Path, dst: &std::path::Path, release: bool) -> R<()> {
+    use sha2::{Digest, Sha256};
+    let name = dst
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("invalid app name")?;
+    if name.trim().is_empty() || name.chars().any(char::is_control) {
+        return Err("invalid app name".into());
+    }
+    let id = format!("local.tai.app-{:x}", Sha256::digest(name.as_bytes()));
+    let escaped = name
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let compiler_version = env!("CARGO_PKG_VERSION");
+    let info = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>TaiApp</string>
+<key>CFBundleIdentifier</key><string>{id}</string>
+<key>CFBundleName</key><string>{escaped}</string>
+<key>CFBundleDisplayName</key><string>{escaped}</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>{compiler_version}</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>"#
+    );
+    let stage = tmp.join("TaiApp.app");
+    let contents = stage.join("Contents");
+    let mac = contents.join("MacOS");
+    fs::create_dir_all(&mac).map_err(|e| e.to_string())?;
+    fs::write(contents.join("Info.plist"), info).map_err(|e| e.to_string())?;
+    compile(code, tmp, &mac.join("TaiApp"), release, None, Runtime::Ui)?;
+    // The staged executable has another hard link; drop it before codesign.
+    fs::remove_file(tmp.join("program")).map_err(|e| e.to_string())?;
+    let output = Command::new("/usr/bin/codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(&stage)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    fs::create_dir(dst).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::rename(contents, dst.join("Contents")) {
+        let _ = fs::remove_dir(dst);
+        return Err(e.to_string());
+    }
+    Ok(())
+}

@@ -1,0 +1,170 @@
+{
+  "Summarize CSV by group": {
+    "prefix": "dfsum",
+    "description": "Filter a CSV and summarize a numeric column by group",
+    "body": [
+      "data = read_csv(\"${1:sales.csv}\")",
+      "result = data",
+      "    |> filter(${2:price} > ${3:100})",
+      "    |> group_by(${4:category})",
+      "    |> summarize(total = sum($2), orders = count(), average = mean($2))",
+      "    |> arrange($4)",
+      "print(result)"
+    ]
+  },
+  "New DataFrame": {
+    "prefix": "dfnew",
+    "body": [
+      "${1:data} = dataframe({\"${2:x}\": [1, 2], \"${3:y}\": [3, 4]})",
+      "print($1)"
+    ]
+  },
+  "Stream CSV by group": {
+    "prefix": "dfscan",
+    "description": "Summarize a CSV in bounded batches",
+    "body": [
+      "result = scan_csv(\"${1:sales.csv}\")",
+      "    |> select(${2:category}, ${3:price})",
+      "    |> filter($3 > ${4:100})",
+      "    |> group_by($2)",
+      "    |> summarize(total = sum($3), orders = count(), average = mean($3))",
+      "    |> arrange($2)",
+      "print(result)"
+    ]
+  },
+  "Join and summarize": {
+    "prefix": "dfjoin",
+    "description": "Left join a CSV with a lookup table and summarize by group",
+    "body": [
+      "lookup = read_csv(\"${1:customers.csv}\")",
+      "result = scan_csv(\"${2:orders.csv}\")",
+      "    |> left_join(lookup, ${3:customer})",
+      "    |> fill_na(${4:region}, \"Unknown\")",
+      "    |> group_by($4)",
+      "    |> summarize(total = sum(${5:amount}), orders = count())",
+      "print(result)"
+    ]
+  },
+  "Tensor projection": {
+    "prefix": "tproj",
+    "description": "Float32 matrix product with broadcast bias and ReLU",
+    "body": [
+      "x = tensor([[1, 2], [3, 4]])",
+      "weights = tensor([[5, 6], [7, 8]])",
+      "bias = tensor([-20, 1])",
+      "output = relu(x @ weights + bias)",
+      "print(output)"
+    ]
+  },
+  "Train a scalar weight": {
+    "prefix": "ttrain",
+    "description": "Learn y = 2x with automatic differentiation",
+    "body": [
+      "x = tensor([1, 2, 3, 4])",
+      "y = tensor([2, 4, 6, 8])",
+      "w = parameter(0.5)",
+      "for epoch in 0..100 {",
+      "    step(mse(x * w, y), 0.01)",
+      "}",
+      "print(w)"
+    ]
+  },
+  "Train a sequential model": {
+    "prefix": "tnet",
+    "description": "Train an XOR classifier using Adam",
+    "body": [
+      "seed(42)",
+      "x = tensor([[0, 0], [0, 1], [1, 0], [1, 1]])",
+      "y = tensor([[0], [1], [1], [0]])",
+      "",
+      "model = sequential([",
+      "    dense(2, 8), tanh(),",
+      "    dense(8, 1), sigmoid()",
+      "])",
+      "train(model, x, y, epochs = 500, optimizer = \"adam\", lr = 0.03, device = \"${1|auto,cpu,metal|}\")",
+      "out = predict(model, x)",
+      "print(model)",
+      "print(out)",
+      "print(\"Accuracy\", accuracy(out, y))",
+      "print(\"MSE\", sum(mse(out, y)))",
+      "assert_eq(accuracy(out, y), 1.0)"
+    ]
+  },
+  "Metal tensor multiplication": {
+    "prefix": "tmetal",
+    "description": "Run a tensor product on Metal when available",
+    "body": [
+      "print(\"Metal available\", metal_available())",
+      "if metal_available() {",
+      "    set_device(\"metal\")",
+      "}",
+      "x = tensor([[1, 2], [3, 4]])",
+      "y = tensor([[5, 6], [7, 8]])",
+      "result = x @ y",
+      "print(\"Backend\", last_backend())",
+      "print(result)",
+      "assert_eq(result, tensor([[19, 22], [43, 50]]))",
+      "set_device(\"auto\")"
+    ]
+  },
+  "Local JSON API": {
+    "prefix": "tapi",
+    "description": "Start a local HTTP API",
+    "body": [
+      "fn ${1:api}(req: Dict) -> Dict {",
+      "    if req.path == \"/health\" {",
+      "        return json_response(200, {\"ok\": true})",
+      "    }",
+      "    return json_response(404, {\"error\": \"not found\"})",
+      "}",
+      "",
+      "serve(${2:8080}, $1)"
+    ]
+  },
+  "Tai HTML page": {
+    "prefix": "tpage",
+    "description": "Serve a local HTML page",
+    "body": [
+      "fn ${1:site}(req: Dict) -> Dict {",
+      "    title = \"${2:Hello Tai}\"",
+      "    body = element(\"main\", [element(\"h1\", title), element(\"p\", \"${3:Welcome}\")])",
+      "    return html_response(200, html_page(title, body))",
+      "}",
+      "",
+      "serve(${4:8082}, $1)"
+    ]
+  },
+  "Tai component": {
+    "prefix": "tcomponent",
+    "description": "Reusable component with Declarative Shadow DOM",
+    "body": [
+      "fn ${1:card}(title: String) -> Dict {",
+      "    return component(\"tai-$1\", \"${2:/style.css}\", element(\"strong\", title))",
+      "}"
+    ]
+  },
+  "SQLite table": {
+    "prefix": "tdb",
+    "description": "SQLite with bound parameters and a DataFrame",
+    "body": [
+      "db = db_open(\"${1::memory:}\")",
+      "db_execute(db, \"CREATE TABLE IF NOT EXISTS items (name TEXT, price REAL)\", [])",
+      "db_execute(db, \"INSERT INTO items VALUES (?, ?)\", [\"Coffee\", 65.0])",
+      "items = db_frame(db, \"SELECT name, price FROM items WHERE price > ?\", [${2:0}])",
+      "print(items.price)",
+      "db_close(db)"
+    ]
+  },
+  "Native Mac window": {
+    "prefix": "twindow",
+    "description": "AppKit text field and button with a Tai callback",
+    "body": [
+      "fn ${1:greet}(event: Dict) -> Dict {",
+      "    if event.action == \"open\" { return {\"message\":\"Enter your name\"} }",
+      "    return {\"message\":\"Hello \" + event.text}",
+      "}",
+      "",
+      "window({\"title\":\"${2:Hello Tai}\", \"placeholder\":\"Name\", \"buttons\":[\"${3:Greet}\"]}, $1)"
+    ]
+  }
+}

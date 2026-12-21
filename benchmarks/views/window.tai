@@ -1,0 +1,6 @@
+fn identity(i:Int) -> Int = i
+df = dataframe({"id":parallel_map(0,2000000,identity)})
+a = df |> filter(id >= 100000)
+b = a |> filter(id < 1900000)
+c = b |> head(1500000)
+print(nrow(a), nrow(b), nrow(c), sum(c.id))

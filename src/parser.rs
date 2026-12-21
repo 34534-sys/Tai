@@ -1,0 +1,595 @@
+use super::*;
+pub type Block = Vec<(usize, Stmt)>;
+#[derive(Clone)]
+pub struct Function(pub Vec<(Rc<str>, String)>, pub String, pub Block);
+#[derive(Clone)]
+pub enum Stmt {
+    Import(String),
+    Struct(String, Vec<(String, String)>),
+    Def(String, Function),
+    Bind(String, bool, String, Expr),
+    Set(String, Expr),
+    If(Expr, Block, Block),
+    While(Expr, Block),
+    Each(Rc<str>, Expr, Block),
+    For(Rc<str>, Expr, Expr, Block),
+    Return(Expr),
+    Eval(Expr),
+}
+#[derive(Clone)]
+pub enum Expr {
+    Dict(Vec<(String, Expr)>),
+    Field(Box<Expr>, String),
+    Not(Box<Expr>),
+    Lit(Value),
+    Name(String),
+    Call(String, Vec<Expr>),
+    Array(Vec<Expr>),
+    Index(Box<Expr>, Box<Expr>),
+    Binary(String, Box<Expr>, Box<Expr>),
+}
+struct Parser {
+    depth: usize,
+    tokens: Vec<(usize, String)>,
+    i: usize,
+}
+fn ident(c: char) -> bool {
+    c == '_' || c.is_alphabetic()
+}
+pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
+    let mut tokens = vec![];
+    for (n, line) in src.lines().enumerate() {
+        let mut it = line.chars().peekable();
+        while let Some(c) = it.next() {
+            if c.is_whitespace() {
+                continue;
+            }
+            if c == '#' || (c == '/' && it.peek() == Some(&'/')) {
+                break;
+            }
+            let mut s = c.to_string();
+            if ident(c) {
+                while let Some(x) = it.next_if(|x| ident(*x) || x.is_ascii_digit()) {
+                    s.push(x)
+                }
+            } else if c.is_ascii_digit() {
+                while let Some(x) = it.next_if(char::is_ascii_digit) {
+                    s.push(x)
+                }
+                if it.peek() == Some(&'.') && it.clone().nth(1).is_some_and(|x| x.is_ascii_digit())
+                {
+                    s.push(it.next().unwrap());
+                    while let Some(x) = it.next_if(char::is_ascii_digit) {
+                        s.push(x)
+                    }
+                }
+                if let Some(x) = it.next_if(|c| matches!(c, 'e' | 'E')) {
+                    s.push(x);
+                    if let Some(x) = it.next_if(|c| matches!(c, '+' | '-')) {
+                        s.push(x)
+                    }
+                    while let Some(x) = it.next_if(char::is_ascii_digit) {
+                        s.push(x)
+                    }
+                }
+            } else if c == '"' {
+                loop {
+                    match it.next() {
+                        Some('"') => break,
+                        Some('\\') => s.push(match it.next() {
+                            Some('n') => '\n',
+                            Some('r') => '\r',
+                            Some('t') => '\t',
+                            Some(x @ ('"' | '\\')) => x,
+                            _ => return Err(format!("line {}: invalid escape", n + 1)),
+                        }),
+                        Some(x) => s.push(x),
+                        None => return Err(format!("line {}: unclosed string", n + 1)),
+                    }
+                }
+            } else if let Some(x) = it.next_if(|x| {
+                matches!(
+                    (c, *x),
+                    ('+' | '-' | '<' | '>' | '=' | '!', '=')
+                        | ('-', '>')
+                        | ('.', '.')
+                        | ('&', '&')
+                        | ('|', '|' | '>')
+                )
+            }) {
+                s.push(x)
+            }
+            tokens.push((n + 1, s))
+        }
+    }
+    tokens.push((src.lines().count().max(1), String::new()));
+    Ok(tokens)
+}
+pub fn parse(src: &str) -> R<Block> {
+    let tokens = lex(src)?;
+    let mut p = Parser {
+        tokens,
+        i: 0,
+        depth: 0,
+    };
+    p.block(false)
+        .map_err(|e| format!("line {}: {e}", p.line()))
+}
+impl Parser {
+    fn line(&self) -> usize {
+        self.tokens[self.i].0
+    }
+    fn peek(&self) -> &str {
+        &self.tokens[self.i].1
+    }
+    fn pop(&mut self) -> String {
+        let x = self.peek().to_owned();
+        if !x.is_empty() {
+            self.i += 1
+        }
+        x
+    }
+    fn take(&mut self, s: &str) -> bool {
+        if self.peek() == s {
+            self.pop();
+            true
+        } else {
+            false
+        }
+    }
+    fn need(&mut self, s: &str) -> R<()> {
+        if self.take(s) {
+            Ok(())
+        } else {
+            Err(format!("expected '{s}', found '{}'", self.peek()))
+        }
+    }
+    fn name(&mut self) -> R<String> {
+        if self.peek().starts_with(ident)
+            && !matches!(
+                self.peek(),
+                "true"
+                    | "false"
+                    | "fn"
+                    | "return"
+                    | "if"
+                    | "for"
+                    | "var"
+                    | "else"
+                    | "in"
+                    | "while"
+                    | "import"
+                    | "struct"
+                    | "use"
+            )
+        {
+            Ok(self.pop())
+        } else {
+            Err("expected identifier".into())
+        }
+    }
+    fn ty(&mut self) -> R<String> {
+        let mut ty = self.name()?;
+        if matches!(ty.as_str(), "Array" | "Dict") && self.take("<") {
+            let elem = self.name()?;
+            if self.peek() == ">=" {
+                self.tokens[self.i].1 = "=".into()
+            } else {
+                self.need(">")?
+            }
+            ty = format!("{ty}<{elem}>");
+        }
+        Ok(ty)
+    }
+    fn body(&mut self) -> R<Block> {
+        self.need("{")?;
+        self.enter()?;
+        let result = self.block(true);
+        self.depth -= 1;
+        result
+    }
+    fn block(&mut self, nested: bool) -> R<Block> {
+        let mut b = vec![];
+        while self.peek() != "" && self.peek() != "}" {
+            let line = self.line();
+            let s = if self.take("import") || self.take("use") {
+                if nested {
+                    return Err("imports must be top level".into());
+                }
+                Stmt::Import(self.name()?)
+            } else if self.take("struct") {
+                if nested {
+                    return Err("structs must be top level".into());
+                }
+                let n = self.name()?;
+                self.need("{")?;
+                let mut fields = vec![];
+                while !self.take("}") {
+                    let key = self.name()?;
+                    if fields.iter().any(|(k, _)| k == &key) {
+                        return Err("duplicate field".into());
+                    }
+                    self.need(":")?;
+                    fields.push((key, self.ty()?));
+                    self.take(",");
+                }
+                Stmt::Struct(n, fields)
+            } else if self.take("fn") {
+                if nested {
+                    return Err("functions must be top level".into());
+                }
+                let name = self.name()?;
+                self.need("(")?;
+                let mut args = vec![];
+                while !self.take(")") {
+                    let a: Rc<str> = self.name()?.into();
+                    let ty = if self.take(":") {
+                        self.ty()?
+                    } else {
+                        String::new()
+                    };
+                    if args.iter().any(|(x, _)| x == &a) {
+                        return Err("duplicate parameter".into());
+                    }
+                    args.push((a, ty));
+                    if !self.take(",") {
+                        self.need(")")?;
+                        break;
+                    }
+                }
+                let ty = if self.take("->") {
+                    self.ty()?
+                } else {
+                    String::new()
+                };
+                let body = if self.take("=") {
+                    vec![(self.line(), Stmt::Return(self.expr(0)?))]
+                } else {
+                    self.body()?
+                };
+                Stmt::Def(name, Function(args, ty, body))
+            } else if self.take("if") {
+                Stmt::If(
+                    self.expr(0)?,
+                    self.body()?,
+                    if self.take("else") {
+                        self.body()?
+                    } else {
+                        vec![]
+                    },
+                )
+            } else if self.take("while") {
+                Stmt::While(self.expr(0)?, self.body()?)
+            } else if self.take("for") {
+                let name = self.name()?;
+                self.need("in")?;
+                let a = self.expr(0)?;
+                if self.take("..") {
+                    Stmt::For(name.into(), a, self.expr(0)?, self.body()?)
+                } else {
+                    Stmt::Each(name.into(), a, self.body()?)
+                }
+            } else if self.take("return") {
+                Stmt::Return(self.expr(0)?)
+            } else if self.peek() == "var"
+                || matches!(self.tokens[self.i + 1].1.as_str(), "=" | ":" | "+=" | "-=")
+            {
+                let mutable = self.take("var");
+                let name = self.name()?;
+                if !mutable && matches!(self.peek(), "+=" | "-=") {
+                    let op = self.pop();
+                    Stmt::Set(
+                        name.clone(),
+                        Expr::Binary(
+                            op[..1].into(),
+                            Box::new(Expr::Name(name)),
+                            Box::new(self.expr(0)?),
+                        ),
+                    )
+                } else {
+                    let ty = if self.take(":") {
+                        self.ty()?
+                    } else {
+                        String::new()
+                    };
+                    self.need("=")?;
+                    Stmt::Bind(name, mutable, ty, self.expr(0)?)
+                }
+            } else {
+                Stmt::Eval(self.expr(0)?)
+            };
+            if !self.take(";")
+                && !matches!(self.peek(), "" | "}")
+                && self.tokens[self.i - 1].0 == self.line()
+                && self.tokens[self.i - 1].1 != "}"
+            {
+                return Err("expected newline or ';'".into());
+            }
+            b.push((line, s))
+        }
+        if nested {
+            self.need("}")?
+        } else if self.peek() == "}" {
+            return Err("unexpected '}'".into());
+        }
+        Ok(b)
+    }
+    fn arguments(&mut self, n: &str, offset: usize) -> R<Vec<Expr>> {
+        if n != "train" {
+            return self.list(")");
+        }
+        let mut args = vec![];
+        let mut options = vec![];
+        while !self.take(")") {
+            if self.tokens.get(self.i + 1).is_some_and(|t| t.1 == "=") {
+                if args.len() + offset != 3 {
+                    return Err("expected train(model, inputs, targets, options...)".into());
+                }
+                let key = self.name()?;
+                if options.iter().any(|(k, _)| k == &key) {
+                    return Err(format!("duplicate training option '{key}'"));
+                }
+                self.need("=")?;
+                options.push((key, self.expr(0)?))
+            } else {
+                if !options.is_empty() {
+                    return Err("positional argument after training option".into());
+                }
+                args.push(self.expr(0)?);
+            }
+            if !self.take(",") {
+                self.need(")")?;
+                break;
+            }
+        }
+        if !options.is_empty() {
+            args.push(Expr::Dict(options))
+        }
+        Ok(args)
+    }
+    fn list(&mut self, end: &str) -> R<Vec<Expr>> {
+        let mut v = vec![];
+        while !self.take(end) {
+            v.push(self.expr(0)?);
+            if !self.take(",") {
+                self.need(end)?;
+                break;
+            }
+        }
+        Ok(v)
+    }
+    fn enter(&mut self) -> R<()> {
+        if self.depth >= 64 {
+            return Err("syntax nesting exceeds 64 levels".into());
+        }
+        self.depth += 1;
+        Ok(())
+    }
+    fn expr(&mut self, min: u8) -> R<Expr> {
+        self.enter()?;
+        let result = self.inner(min);
+        self.depth -= 1;
+        result
+    }
+    fn column_name(&mut self) -> R<Expr> {
+        let name = if self.peek().starts_with('"') {
+            self.pop()[1..].to_string()
+        } else {
+            self.name()?
+        };
+        Ok(Expr::Lit(Value::String(Rc::new(name))))
+    }
+    fn pipe(&mut self, input: Expr) -> R<Expr> {
+        let op = self.name()?;
+        self.need("(")?;
+        let mut args = vec![input];
+        match op.as_str() {
+            "inner_join" | "left_join" | "semi_join" | "anti_join" => {
+                args.push(self.expr(0)?);
+                self.need(",")?;
+                let mut keys = vec![self.column_name()?];
+                while self.take(",") {
+                    keys.push(self.column_name()?);
+                }
+                args.push(Expr::Array(keys));
+            }
+            "drop_na" => args.push(self.column_name()?),
+            "fill_na" => {
+                args.push(self.column_name()?);
+                self.need(",")?;
+                args.push(self.expr(0)?);
+            }
+            "select" | "group_by" => {
+                let mut cols = vec![self.column_name()?];
+                while self.take(",") {
+                    cols.push(self.column_name()?);
+                }
+                if op == "group_by" && cols.len() == 1 {
+                    args.push(cols.remove(0))
+                } else {
+                    args.push(Expr::Array(cols));
+                }
+            }
+            "arrange" => args.push(self.column_name()?),
+            "filter" => {
+                args.push(self.column_name()?);
+                if !matches!(self.peek(), ">" | ">=" | "<" | "<=" | "==" | "!=") {
+                    return Err("expected comparison after filter column".into());
+                }
+                args.push(Expr::Lit(Value::String(Rc::new(self.pop()))));
+                args.push(self.expr(0)?);
+            }
+            "mutate" => {
+                args.push(self.column_name()?);
+                self.need("=")?;
+                args.push(self.column_name()?);
+                if !matches!(self.peek(), "+" | "-" | "*" | "/" | "%") {
+                    return Err("expected arithmetic operator".into());
+                }
+                args.push(Expr::Lit(Value::String(Rc::new(self.pop()))));
+                args.push(if self.peek().starts_with(ident) {
+                    self.column_name()?
+                } else {
+                    self.expr(0)?
+                });
+            }
+            "summarize" => {
+                let mut fields = Vec::new();
+                loop {
+                    let alias = self.column_name()?;
+                    self.need("=")?;
+                    let fun = self.name()?;
+                    if !matches!(fun.as_str(), "count" | "sum" | "mean" | "min" | "max") {
+                        return Err(format!("unknown aggregation '{fun}'"));
+                    }
+                    self.need("(")?;
+                    let key = if fun == "count" {
+                        Expr::Lit(Value::String(Rc::new(String::new())))
+                    } else {
+                        self.column_name()?
+                    };
+                    self.need(")")?;
+                    fields.push(Expr::Array(vec![
+                        alias,
+                        Expr::Lit(Value::String(Rc::new(fun))),
+                        key,
+                    ]));
+                    if !self.take(",") {
+                        break;
+                    }
+                }
+                args.push(Expr::Array(fields))
+            }
+            _ => {
+                args.extend(self.arguments(&op, 1)?);
+                return Ok(Expr::Call(op, args));
+            }
+        }
+        self.need(")")?;
+        Ok(Expr::Call(op, args))
+    }
+    fn inner(&mut self, min: u8) -> R<Expr> {
+        let mut a = if self.take("{") {
+            let mut entries = vec![];
+            while !self.take("}") {
+                if !self.peek().starts_with('"') {
+                    return Err("expected string key".into());
+                }
+                let key = self.pop()[1..].to_owned();
+                self.need(":")?;
+                entries.push((key, self.expr(0)?));
+                if !self.take(",") {
+                    self.need("}")?;
+                    break;
+                }
+            }
+            Expr::Dict(entries)
+        } else if self.take("(") {
+            let e = self.expr(0)?;
+            self.need(")")?;
+            e
+        } else if self.take("[") {
+            Expr::Array(self.list("]")?)
+        } else if self.take("!") {
+            Expr::Not(Box::new(self.expr(7)?))
+        } else if self.take("-") {
+            Expr::Binary(
+                "-".into(),
+                Box::new(Expr::Lit(Value::Int(0))),
+                Box::new(self.expr(7)?),
+            )
+        } else if self.peek().starts_with('"') {
+            Expr::Lit(Value::String(Rc::new(self.pop()[1..].into())))
+        } else if self.peek().starts_with(|c: char| c.is_ascii_digit()) {
+            let raw = self.pop();
+            if raw.contains(['.', 'e', 'E']) {
+                Expr::Lit(Value::F64(raw.parse().map_err(|_| "invalid float")?))
+            } else {
+                Expr::Lit(Value::Int(raw.parse().map_err(|_| "integer out of range")?))
+            }
+        } else if matches!(self.peek(), "true" | "false") {
+            Expr::Lit(Value::Bool(self.pop() == "true"))
+        } else {
+            let n = self.name()?;
+            if self.take("(") {
+                let args = self.arguments(&n, 0)?;
+                Expr::Call(n, args)
+            } else {
+                Expr::Name(n)
+            }
+        };
+        let mut links = 0;
+        loop {
+            if links >= 128 {
+                return Err("expression too long, split it into variables".into());
+            }
+            links += 1;
+            if self.take(".") {
+                a = Expr::Field(Box::new(a), self.name()?);
+                continue;
+            }
+            if self.take("[") {
+                a = Expr::Index(Box::new(a), Box::new(self.expr(0)?));
+                self.need("]")?;
+                continue;
+            }
+            if min == 0 && self.take("|>") {
+                a = self.pipe(a)?;
+                continue;
+            }
+            let prec = match self.peek() {
+                "||" => 1,
+                "&&" => 2,
+                "==" | "!=" => 3,
+                "<" | ">" | "<=" | ">=" => 4,
+                "+" | "-" => 5,
+                "*" | "/" | "%" | "@" => 6,
+                _ => break,
+            };
+            if prec < min {
+                break;
+            }
+            let op = self.pop();
+            let b = self.expr(prec + 1)?;
+            a = if op == "@" {
+                Expr::Call("matmul".into(), vec![a, b])
+            } else {
+                Expr::Binary(op, Box::new(a), Box::new(b))
+            }
+        }
+        Ok(a)
+    }
+}
+
+impl Expr {
+    pub fn update_of(&self, target: &str, ty: &str) -> Option<(&str, &[Expr])> {
+        match self {
+            Self::Call(op, args)
+                if matches!(op.as_str(), "put" | "push" | "set_at")
+                    && matches!(args.first(),Some(Self::Name(n)) if n==target) =>
+            {
+                Some((op, &args[1..]))
+            }
+            Self::Binary(op, left, right)
+                if ty == "String" && op == "+" && matches!(&**left,Self::Name(n) if n==target) =>
+            {
+                Some((op, std::slice::from_ref(right)))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Expr {
+    pub fn csv_path(&self) -> R<Option<&Expr>> {
+        if let Self::Call(n, args) = self
+            && n == "csv_rows"
+        {
+            let [path] = args.as_slice() else {
+                return Err("csv_rows expects one path".into());
+            };
+            return Ok(Some(path));
+        }
+        Ok(None)
+    }
+}

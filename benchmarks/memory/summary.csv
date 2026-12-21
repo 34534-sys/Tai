@@ -1,0 +1,13 @@
+case,mode,version,wall_ms,peak_MiB
+dict,run,0.0.4,26.021,3.0078
+dict,native,0.0.4,25.085,2.9453
+dict,run,0.0.5,7.166,2.6562
+dict,native,0.0.5,6.564,2.5703
+shared,run,0.0.4,126.438,40.5234
+shared,native,0.0.4,130.197,40.0078
+shared,run,0.0.5,7.338,1.9375
+shared,native,0.0.5,6.538,1.9062
+text,run,0.0.4,383.789,6.8203
+text,native,0.0.4,390.372,6.7031
+text,run,0.0.5,9.25,2.0938
+text,native,0.0.5,7.655,2.0625

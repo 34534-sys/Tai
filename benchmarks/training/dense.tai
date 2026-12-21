@@ -1,0 +1,11 @@
+seed(42)
+mode = args()[0]
+set_device(mode)
+x = tensor_fill([8193, 32], 0.25)
+y = tensor_fill([8193, 8], 0.5)
+model = sequential([dense(32,128), relu(), dense(128,8), sigmoid()])
+start = clock_ms()
+loss = train(model, x, y, epochs=3, batch_size=2048, shuffle=false, lr=0.005)
+print(clock_ms() - start, last_backend())
+print(loss, sum(predict(model, tensor_fill([1,32],0.25))))
+save(model,args()[1])

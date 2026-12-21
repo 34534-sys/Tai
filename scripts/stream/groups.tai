@@ -1,0 +1,12 @@
+q = scan_csv_as(args()[0], {"market":"String", "price":"Float64"})
+r = q |> select(market,category,price,qty)
+    |> filter(qty > 1)
+    |> mutate(total = price * qty)
+    |> group_by(market,category)
+    |> summarize(s=sum(total),n=count(),avg=mean(total))
+a=r.market
+b=r.category
+c=r.s
+d=r.n
+e=r.avg
+for i in 0..nrow(r) {print(a[i],b[i],c[i],d[i],e[i])}

@@ -1,0 +1,10 @@
+rows,mode,median_ms,median_peak_MiB
+50000,read_csv,7.801,5.0
+50000,scan_csv,6.731,2.375
+50000,scan_csv run,7.011,2.578
+500000,read_csv,73.438,29.297
+500000,scan_csv,62.74,2.484
+500000,scan_csv run,65.872,2.648
+5000000,read_csv,737.991,274.797
+5000000,scan_csv,623.365,2.484
+5000000,scan_csv run,646.703,2.656

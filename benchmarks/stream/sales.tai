@@ -1,0 +1,15 @@
+path = args()[0]
+start = clock_ms()
+sales = scan_csv(path)
+totals = sales
+    |> select(category, price)
+    |> filter(price > 500)
+    |> group_by(category)
+    |> summarize(total = sum(price), orders = count(), average = mean(price))
+    |> arrange(category)
+print(clock_ms() - start)
+keys = totals.category
+amounts = totals.total
+counts = totals.orders
+means = totals.average
+for i in 0..nrow(totals) { print(keys[i], amounts[i], counts[i], means[i]) }

@@ -1,0 +1,10 @@
+// Gradient descent for one weight and one sample
+var weight = 0.0
+var loss = 0.0
+rate = 0.0001
+for step in 0..300000 {
+    error = weight * 2.0 - 6.0
+    loss += error * error
+    weight -= rate * error * 2.0
+}
+print(weight, loss)

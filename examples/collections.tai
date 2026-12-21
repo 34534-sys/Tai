@@ -1,0 +1,15 @@
+fn total(scores: Array<Int>) -> Int {
+    var result = 0
+    for i in 0..len(scores) { result += scores[i] }
+    return result
+}
+
+var scores: Array<Int> = [10, 20]
+original = scores
+scores = push(scores, 30)
+scores = set_at(scores, 0, 15)
+
+var report: Dict<Int> = {"before": total(original)}
+report = put(report, "after", total(scores))
+print(report.before, report.after)
+print(original, scores)

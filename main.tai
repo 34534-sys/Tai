@@ -1,0 +1,10 @@
+// เปลี่ยนชื่อแล้วลองรันอีกครั้ง
+name = "Norapol"
+print("สวัสดี " + name)
+
+numbers = [10, 20, 30]
+var total = 0
+for i in 0..len(numbers) {
+    total += numbers[i]
+}
+print("ผลรวม =", total)

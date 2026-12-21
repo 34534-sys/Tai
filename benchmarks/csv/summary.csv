@@ -1,0 +1,5 @@
+method,mode,wall_ms,peak_MiB
+full,native,81.673,42.344
+full,run,99.513,42.422
+stream,native,69.164,1.688
+stream,run,89.435,1.75

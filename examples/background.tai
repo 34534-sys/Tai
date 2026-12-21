@@ -1,0 +1,4 @@
+first = read_async("examples/samples.csv")
+second = read_async("examples/parallel.tai")
+print(sum(matmul(fill(256, 256, 1.0), fill(256, 256, 2.0))))
+print(len(csv_decode(await_text(first))), contains(await_text(second), "parallel_map"))

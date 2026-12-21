@@ -1,0 +1,12 @@
+db = db_open(args()[0])
+db_execute(db, "CREATE TABLE items (id INTEGER PRIMARY KEY, amount INTEGER)", [])
+var rows = []
+for i in 0..50000 { rows = push(rows, [i, i % 1000]) }
+start = clock_ms()
+db_many(db, "INSERT INTO items VALUES (?, ?)", rows)
+mid = clock_ms()
+items = db_frame(db, "SELECT id,amount FROM items ORDER BY id", [])
+total = sum(items.amount)
+finish = clock_ms()
+print(mid - start, finish - mid, nrow(items), total)
+db_close(db)

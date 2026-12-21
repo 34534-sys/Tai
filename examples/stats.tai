@@ -1,0 +1,9 @@
+// tai run examples/stats.tai examples/samples.csv
+rows = csv_decode(read_text(args()[0]))
+x = column(rows, "x")
+y = column(rows, "y")
+print(summary(y))
+print("sd", sd(y), "cor", cor(x, y))
+model = lm(x, y)
+print("slope", model.slope, "intercept", model.intercept)
+print("prediction", predict(model, 5))

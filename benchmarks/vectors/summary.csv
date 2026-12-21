@@ -1,0 +1,6 @@
+name,median_ms,median_peak_MiB
+Tai Core 0.0.11 run,70.588,80.375
+Tai Core 0.0.11 native,41.197,80.047
+Tai Core 0.0.12 run,29.98,32.469
+Tai Core 0.0.12 native,17.524,32.125
+Rust,17.228,32.078

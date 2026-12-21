@@ -1,0 +1,544 @@
+type Fields = std::collections::BTreeMap<String, Value>;
+type R<T> = Result<T, String>;
+#[derive(Clone)]
+enum Value {
+    Model(Rc<nn::Network>),
+    Layer(nn::Kind),
+    Missing,
+    Scan(Rc<Scan>),
+    Frame(Rc<Frame>),
+    Database(Rc<sqlite::Database>),
+    Task(Rc<parallel::ReadTask>),
+    Object(Rc<(String, Fields)>),
+    F32(f32),
+    F64(f64),
+    Matrix(Rc<math::Matrix>),
+    Tensor(Rc<tensor::Tensor>),
+    Tracked(Rc<autograd::Node>),
+    Int(i64),
+    Bool(bool),
+    String(Rc<String>),
+    Array(Rc<Buffer>),
+    Unit,
+}
+// Tracking is execution metadata. Equality sees the same numeric value
+// through tensor literals, aliases, frozen snapshots and nested arrays.
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        use Value::*;
+        match (self, other) {
+            (Tracked(p), Tensor(t)) | (Tensor(t), Tracked(p)) => p.value() == *t,
+            (Tracked(a), Tracked(b)) => a == b,
+            (Tensor(a), Tensor(b)) => a == b,
+            (Model(a), Model(b)) => Rc::ptr_eq(a, b),
+            (Layer(a), Layer(b)) => a == b,
+            (Missing, Missing) | (Unit, Unit) => true,
+            (Scan(a), Scan(b)) => a == b,
+            (Frame(a), Frame(b)) => a == b,
+            (Database(a),Database(b))=>Rc::ptr_eq(a,b),
+            (Task(a), Task(b)) => a == b,
+            (Object(a), Object(b)) => a == b,
+            (F32(a), F32(b)) => a == b,
+            (F64(a), F64(b)) => a == b,
+            (Matrix(a), Matrix(b)) => a == b,
+            (Int(a), Int(b)) => a == b,
+            (Bool(a), Bool(b)) => a == b,
+            (String(a), String(b)) => a == b,
+            (Array(a), Array(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+// Homogeneous vectors own just the numeric lanes. A mixed update widens
+// storage once, without changing the type of any existing element.
+#[derive(Clone)]
+enum Buffer {
+    Int(Vec<i64>),
+    Real(Vec<f64>),
+    Mixed(Vec<Value>),
+    Categories(Vec<u16>, Rc<Vec<Rc<String>>>),
+}
+impl PartialEq for Buffer {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Int(a), Self::Int(b)) => a == b,
+            (Self::Real(a), Self::Real(b)) => a == b,
+            (Self::Mixed(a), Self::Mixed(b)) => a == b,
+            _ => self.len() == other.len() && self.iter().eq(other.iter()),
+        }
+    }
+}
+impl From<Vec<Value>> for Buffer {
+    fn from(v: Vec<Value>) -> Self {
+        if matches!(v.first(), Some(Value::Int(_))) && v.iter().all(|x| matches!(x, Value::Int(_)))
+        {
+            Self::Int(
+                v.iter()
+                    .map(|x| {
+                        if let Value::Int(i) = x {
+                            *i
+                        } else {
+                            unreachable!()
+                        }
+                    })
+                    .collect(),
+            )
+        } else if matches!(v.first(), Some(Value::F64(_)))
+            && v.iter().all(|x| matches!(x, Value::F64(_)))
+        {
+            Self::Real(
+                v.iter()
+                    .map(|x| {
+                        if let Value::F64(i) = x {
+                            *i
+                        } else {
+                            unreachable!()
+                        }
+                    })
+                    .collect(),
+            )
+        } else {
+            Self::Mixed(v)
+        }
+    }
+}
+impl Buffer {
+    fn len(&self) -> usize {
+        match self {
+            Self::Int(v) => v.len(),
+            Self::Real(v) => v.len(),
+            Self::Mixed(v) => v.len(),
+            Self::Categories(ids, _) => ids.len(),
+        }
+    }
+    fn get(&self, i: usize) -> Option<Value> {
+        match self {
+            Self::Int(v) => v.get(i).copied().map(Value::Int),
+            Self::Real(v) => v.get(i).copied().map(Value::F64),
+            Self::Mixed(v) => v.get(i).cloned(),
+            Self::Categories(ids, dict) => ids
+                .get(i)
+                .map(|&id| Value::String(dict[id as usize].clone())),
+        }
+    }
+    fn int_at(&self, i: usize) -> R<i64> {
+        if let Self::Int(v) = self {
+            v.get(i)
+                .copied()
+                .ok_or_else(|| "index out of bounds".into())
+        } else {
+            self.get(i).ok_or("index out of bounds")?.int()
+        }
+    }
+    fn iter(&self) -> impl ExactSizeIterator<Item = Value> + '_ {
+        (0..self.len()).map(|i| self.get(i).unwrap())
+    }
+    fn sum(&self) -> R<f64> {
+        match self {
+            Self::Int(v) => Ok(v.iter().map(|&x| x as f64).sum()),
+            Self::Real(v) => Ok(v.iter().sum()),
+            Self::Mixed(v) => v.iter().map(Value::num).sum(),
+            Self::Categories(_, _) => self.iter().map(|x| x.num()).sum(),
+        }
+    }
+    fn write(items: &mut Rc<Self>, index: Option<usize>, value: &Value) {
+        fn put<T>(v: &mut Vec<T>, index: Option<usize>, x: T) {
+            if let Some(i) = index {
+                v[i] = x
+            } else {
+                v.push(x)
+            }
+        }
+        // Widen directly from the original even when another binding owns it.
+        // Detaching before this step would allocate a redundant numeric copy.
+        if items.len() == 0 {
+            match value {
+                Value::Int(x) => {
+                    *items = Rc::new(Self::Int(vec![*x]));
+                    return;
+                }
+                Value::F64(x) => {
+                    *items = Rc::new(Self::Real(vec![*x]));
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if !matches!(
+            (items.as_ref(), value),
+            (Self::Int(_), Value::Int(_)) | (Self::Real(_), Value::F64(_)) | (Self::Mixed(_), _)
+        ) {
+            let mut v = Vec::with_capacity(items.len() + usize::from(index.is_none()));
+            v.extend(items.iter());
+            put(&mut v, index, value.clone());
+            *items = Rc::new(Self::Mixed(v));
+            return;
+        }
+        match (Rc::make_mut(items), value) {
+            (Self::Int(v), Value::Int(x)) => put(v, index, *x),
+            (Self::Real(v), Value::F64(x)) => put(v, index, *x),
+            (Self::Mixed(v), x) => put(v, index, x.clone()),
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Scan {
+    path: Rc<String>,
+    schema: Fields,
+    steps: Vec<(String, Vec<Value>)>,
+}
+impl PartialEq for Scan {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path && self.schema == other.schema && self.steps == other.steps
+    }
+}
+// A contiguous selection keeps source indices without a per-row allocation.
+enum RowMap {
+    Span(std::ops::Range<usize>),
+    Ids(Vec<usize>),
+}
+impl RowMap {
+    fn len(&self) -> usize {
+        match self {Self::Span(r)=>r.len(), Self::Ids(v)=>v.len()}
+    }
+    fn at(&self, pos:usize)->usize {
+        match self {Self::Span(r)=>r.start+pos, Self::Ids(v)=>v[pos]}
+    }
+}
+#[derive(Clone)]
+struct Frame {
+    columns: Vec<(String, Rc<Buffer>)>,
+    rows: Option<Rc<RowMap>>,
+    group: Vec<String>,
+}
+impl PartialEq for Frame {
+    fn eq(&self, other: &Self) -> bool {
+        self.group == other.group
+            && self.len() == other.len()
+            && self.columns.len() == other.columns.len()
+            && self
+                .columns
+                .iter()
+                .zip(&other.columns)
+                .all(|((x, a), (y, b))| {
+                    x == y
+                        && self
+                            .indices()
+                            .zip(other.indices())
+                            .all(|(i, j)| a.get(i) == b.get(j))
+                })
+    }
+}
+impl Frame {
+    fn len(&self) -> usize {
+        self.rows.as_ref().map_or_else(
+            || self.columns.first().map_or(0, |c| c.1.len()),
+            |x| x.len(),
+        )
+    }
+    fn indices(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        (0..self.len()).map(|i| self.rows.as_ref().map_or(i, |r| r.at(i)))
+    }
+    fn col(&self, key: &str) -> R<&Rc<Buffer>> {
+        self.columns
+            .iter()
+            .find(|c| c.0 == key)
+            .map(|c| &c.1)
+            .ok_or_else(|| format!("missing column '{key}'"))
+    }
+    fn sum_column(&self,key:&str)->R<Value>{
+        let c=self.col(key)?;
+        let total=match (self.rows.as_deref(),c.as_ref()){
+            (None,_)=>c.sum()?,
+            (Some(RowMap::Span(r)),Buffer::Int(v))=>v[r.clone()].iter().map(|&x|x as f64).sum(),
+            (Some(RowMap::Span(r)),Buffer::Real(v))=>v[r.clone()].iter().sum(),
+            (_,Buffer::Int(v))=>self.indices().map(|i|v[i] as f64).sum(),
+            (_,Buffer::Real(v))=>self.indices().map(|i|v[i]).sum(),
+            _=>self.indices().map(|i|c.get(i).unwrap().num()).sum::<R<f64>>()?,
+        };
+        Ok(Value::F64(total))
+    }
+    fn extract(&self, key: &str) -> R<Value> {
+        let c = self.col(key)?;
+        if self.rows.is_none() {
+            return Ok(Value::Array(c.clone()));
+        }
+        let b = match c.as_ref() {
+            Buffer::Int(v) => Buffer::Int(self.indices().map(|i| v[i]).collect()),
+            Buffer::Real(v) => Buffer::Real(self.indices().map(|i| v[i]).collect()),
+            Buffer::Categories(keys, dict) => {
+                Buffer::Categories(self.indices().map(|i| keys[i]).collect(), dict.clone())
+            }
+            Buffer::Mixed(v) => Buffer::Mixed(self.indices().map(|i| v[i].clone()).collect()),
+        };
+        Ok(Value::Array(Rc::new(b)))
+    }
+}
+impl std::fmt::Display for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "DataFrame ({} x {})", self.len(), self.columns.len())?;
+        for (i, (key, _)) in self.columns.iter().enumerate() {
+            write!(f, "{}{key}", if i == 0 { "\n" } else { "\t" })?;
+        }
+        for row in self.indices().take(10) {
+            for (i, (_, c)) in self.columns.iter().enumerate() {
+                write!(
+                    f,
+                    "{}{}",
+                    if i == 0 { "\n" } else { "\t" },
+                    c.get(row).unwrap()
+                )?;
+            }
+        }
+        if self.len() > 10 {
+            write!(f, "\n... {} more rows", self.len() - 10)?;
+        }
+        Ok(())
+    }
+}
+
+fn collection(t: &str) -> (&str, &str) {
+    if let Some((base, inner)) = t.split_once('<') {
+        (base, inner.trim_end_matches('>'))
+    } else {
+        (t, "")
+    }
+}
+impl Value {
+    fn ty(&self) -> &str {
+        match self {
+            Self::Database(_)=>"Database",
+            Self::Task(_) => "ReadTask",
+            Self::Object(x) => &x.0,
+            Self::F32(_) => "Float32",
+            Self::F64(_) => "Float64",
+            Self::Matrix(_) => "Matrix",
+            Self::Model(_) => "Model",
+            Self::Layer(_) => "Layer",
+            Self::Tensor(_) | Self::Tracked(_) => "Tensor",
+            Self::Int(_) => "Int",
+            Self::String(_) => "String",
+            Self::Array(_) => "Array",
+            Self::Bool(_) => "Bool",
+            Self::Scan(_) => "CsvScan",
+            Self::Frame(_) => "DataFrame",
+            Self::Missing => "Missing",
+            Self::Unit => "Unit",
+        }
+    }
+    fn check(&self, t: &str) -> R<()> {
+        let (base, elem) = collection(t);
+        if base == self.ty() && !elem.is_empty() {
+            match self {
+                Self::Array(items) => {
+                    if matches!(
+                        (items.as_ref(), elem),
+                        (Buffer::Int(_), "Int") | (Buffer::Real(_), "Float64")
+                    ) {
+                        return Ok(());
+                    }
+                    for x in items.iter() {
+                        x.check(elem)?
+                    }
+                }
+                Self::Object(o) => {
+                    for x in o.1.values() {
+                        x.check(elem)?
+                    }
+                }
+                _ => return Err(format!("invalid collection {t}")),
+            }
+        }
+        if t.is_empty() || base == self.ty() {
+            Ok(())
+        } else {
+            Err(format!("expected {t}, got {}", self.ty()))
+        }
+    }
+    fn int(&self) -> R<i64> {
+        if let Self::Int(x) = self {
+            Ok(*x)
+        } else {
+            Err("expected Int".into())
+        }
+    }
+    fn show(&self) -> String {
+        self.to_string()
+    }
+    fn binary(self, op: &str, b: Value) -> R<Value> {
+        use Value::*;
+        if matches!(self, Tracked(_)) || matches!(b, Tracked(_)) {
+            return autograd::call(op, &[self, b], 0);
+        }
+        if matches!(self, Tensor(_)) || matches!(b, Tensor(_)) {
+            return tensor::binary(&self, op, &b);
+        }
+        if matches!(self, F32(_) | F64(_)) || matches!(b, F32(_) | F64(_)) {
+            return math::binary(&self, op, &b);
+        }
+        match op {
+            "==" => return Ok(Bool(self == b)),
+            "!=" => return Ok(Bool(self != b)),
+            "+" => {
+                if let (String(a), String(b)) = (&self, &b) {
+                    if b.is_empty() {
+                        return Ok(self);
+                    }
+                    if a.is_empty() {
+                        return Ok(Value::String(b.clone()));
+                    }
+                    let mut result = std::string::String::with_capacity(a.len() + b.len());
+                    result.push_str(a);
+                    result.push_str(b);
+                    return Ok(String(Rc::new(result)));
+                }
+            }
+            _ => (),
+        }
+        let (a, b) = (self.int()?, b.int()?);
+        Ok(Int(match op {
+            "<" => return Ok(Bool(a < b)),
+            ">" => return Ok(Bool(a > b)),
+            "<=" => return Ok(Bool(a <= b)),
+            ">=" => return Ok(Bool(a >= b)),
+            "+" => a.checked_add(b),
+            "-" => a.checked_sub(b),
+            "*" => a.checked_mul(b),
+            "/" | "%" if b == 0 => return Err("division by zero".into()),
+            "/" => a.checked_div(b),
+            _ => a.checked_rem(b),
+        }
+        .ok_or("integer overflow")?))
+    }
+}
+fn index(a: Value, key: Value) -> R<Value> {
+    if let Value::Frame(df) = a {
+        let Value::String(key) = key else {
+            return Err("expected column name".into());
+        };
+        return df.extract(&key);
+    }
+    if let Value::Object(o) = a {
+        let Value::String(k) = key else {
+            return Err("expected string key".into());
+        };
+        return o
+            .1
+            .get(k.as_ref())
+            .cloned()
+            .ok_or_else(|| format!("missing key {k}"));
+    }
+    let i = key.int()? as usize;
+    match a {
+        Value::Array(v) => v.get(i),
+        Value::String(s) => s
+            .chars()
+            .nth(i)
+            .map(|x| Value::String(Rc::new(x.to_string()))),
+        _ => return Err("expected Array or String".into()),
+    }
+    .ok_or_else(|| "index out of bounds".into())
+}
+impl Vm {
+    fn standard(&mut self, n: &str, v: &[Value]) -> R<Value> {
+        if metal::FUNCTIONS.contains(&n) {
+            return metal::call(n, v);
+        }
+        if math::BUILTINS.contains(&n) || math::TRAINING.contains(&n) {
+            return self.builtin(n, v);
+        }
+        match (n, v) {
+            ("print", _) => {
+                print_values(v).map_err(|e| e.to_string())?;
+                Ok(Value::Unit)
+            }
+            ("len", [Value::Object(o)]) => Ok(Value::Int(o.1.len() as i64)),
+            ("put" | "push" | "set_at", [first, rest @ ..]) => {
+                let mut result = first.clone();
+                result.update(n, rest)?;
+                Ok(result)
+            }
+            ("has", [Value::Object(o), Value::String(k)]) => {
+                Ok(Value::Bool(o.1.contains_key(k.as_ref())))
+            }
+            ("put" | "has", _) => Err("invalid dictionary arguments".into()),
+            ("len", [Value::Frame(df)]) => Ok(Value::Int(df.len() as i64)),
+            ("len", [Value::Array(a)]) => Ok(Value::Int(a.len() as i64)),
+            ("len", [Value::String(s)]) => Ok(Value::Int(s.chars().count() as i64)),
+            ("len", _) => Err("len expects one Array or String".into()),
+            _ => Err(format!("unknown function '{n}'")),
+        }
+    }
+}
+
+// Validate before detaching shared storage. Evaluating operands before mutation
+// is essential for expressions like a = push(a, a[0]).
+impl Value {
+    fn update(&mut self, op: &str, args: &[Value]) -> R<()> {
+        match (op, self, args) {
+            ("put", Self::Object(obj), [Self::String(key), value]) if obj.0 == "Dict" => {
+                let fields = &mut Rc::make_mut(obj).1;
+                if let Some(old) = fields.get_mut(key.as_ref()) {
+                    *old = value.clone()
+                } else {
+                    fields.insert(key.to_string(), value.clone());
+                }
+            }
+            ("push", Self::Array(items), [v]) => Buffer::write(items, None, v),
+            ("set_at", Self::Array(items), [Self::Int(i), v]) => {
+                let i = *i as usize;
+                if i >= items.len() {
+                    return Err("index out of bounds".into());
+                }
+                Buffer::write(items, Some(i), v)
+            }
+            ("+", Self::String(s), [Self::String(t)]) => Rc::make_mut(s).push_str(t),
+            _ => return Err(format!("invalid arguments to {op}")),
+        }
+        Ok(())
+    }
+}
+impl std::fmt::Display for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Database(_)=>f.write_str("<Database>"),
+            Self::Task(_) => f.write_str("<ReadTask>"),
+            Self::Object(obj) => {
+                write!(f, "{}{{", obj.0)?;
+                for (i, (key, val)) in obj.1.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{key}: {val}")?;
+                }
+                f.write_str("}")
+            }
+            Self::F32(x) => x.fmt(f),
+            Self::F64(x) => x.fmt(f),
+            Self::Int(x) => x.fmt(f),
+            Self::Bool(x) => x.fmt(f),
+            Self::String(x) => f.write_str(x),
+            Self::Scan(x) => write!(f, "CsvScan({:?}, {} steps)", x.path, x.steps.len()),
+            Self::Frame(x) => x.fmt(f),
+            Self::Missing => f.write_str("NA"),
+            Self::Unit => f.write_str("()"),
+            Self::Model(m) => write!(f, "{m}"),
+            Self::Layer(k) => write!(f, "{k:?}"),
+            Self::Tensor(t) => write!(f, "{t}"),
+            Self::Tracked(t) => write!(f, "{}", t.value()),
+            Self::Matrix(m) => write!(f, "Matrix({} x {})", m.rows, m.cols),
+            Self::Array(xs) => {
+                f.write_str("[")?;
+                for (i, v) in xs.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    v.fmt(f)?;
+                }
+                f.write_str("]")
+            }
+        }
+    }
+}

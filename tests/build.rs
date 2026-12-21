@@ -1,0 +1,205 @@
+use std::{fs, process::Command};
+fn tai() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_tai"))
+}
+#[test]
+fn static_errors() {
+    let path = std::env::temp_dir().join(format!("tai-check-{}.tai", std::process::id()));
+    for (src, msg) in [
+        ("x: Int = false", "expected Int"),
+        ("if false { print(missing) }", "unknown variable"),
+        ("var x = 0\nx = true", "expected Int"),
+        ("x = 0\nx += 1", "immutable"),
+        (
+            "fn f(x:Int)->Int { if x <= 0 {return 1} }",
+            "without returning",
+        ),
+        ("fn f(x:Bool)->Int { return x }", "expected Int"),
+        ("fn f(x:Int)->Int = false", "expected Int"),
+        ("struct P { a: Int }\np=P(2)\np.b", "no field"),
+        ("len(3)", "cannot accept"),
+        ("for i in 0..true {}", "expected Int"),
+        ("x = [1,2]\nx[false]", "expected Int"),
+        ("x: UnknownType = 3", "unknown type"),
+        ("x: Missing = 3", "expected Missing, got Int"),
+        ("return 1", "outside function"),
+    ] {
+        fs::write(&path, format!("print(999)\n{src}")).unwrap();
+        let out = tai().arg("check").arg(&path).output().unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty());
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.contains(msg), "{err}");
+    }
+    fs::remove_file(path).unwrap()
+}
+#[test]
+fn standalone() {
+    let dir = std::env::temp_dir().join(format!("tai-native-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let input = dir.join("main.tai");
+    let output = dir.join("app");
+    fs::write(
+        dir.join("model.tai"),
+        "struct P { name: String, x: Int }\nfn twice(a:Int)->Int {return a*2}",
+    )
+    .unwrap();
+    fs::write(
+        &input,
+        r#"import model
+a = [2, 3, 4]
+var s = 0
+for j in 0..len(a) { s += twice(a[j]) }
+p = P("ไทย", s)
+d = {"p":p}
+while s < 20 { s += 1 }
+print(d.p.name, s, a, false && 1 / 0 == 0)
+print(sum(matmul(fill(4,5,2),fill(5,16,3))))
+fn rec(n:Int)->Int {if n<=1 {return 1} return n*rec(n-1)}
+print(rec(6))
+"#,
+    )
+    .unwrap();
+    let run = tai().arg("run").arg(&input).output().unwrap();
+    assert!(run.status.success(), "{:?}", run.stderr);
+    let build = || {
+        tai()
+            .arg("build")
+            .arg(&input)
+            .arg("--release")
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap()
+    };
+    let res = build();
+    assert!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    assert!(!build().status.success());
+    fs::remove_file(input).unwrap();
+    fs::remove_file(dir.join("model.tai")).unwrap();
+    let native = Command::new(output)
+        .env_clear()
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(native.status.success());
+    assert_eq!(run.stdout, native.stdout);
+    assert_eq!(
+        String::from_utf8(native.stdout).unwrap(),
+        "ไทย 20 [2, 3, 4] false\n1920\n720\n"
+    );
+    fs::remove_dir_all(dir).unwrap()
+}
+#[test]
+fn scalar_diagnostics() {
+    let dir = std::env::temp_dir().join(format!("tai-scalar-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let input = dir.join("scalar.tai");
+    let binary = dir.join("scalar");
+    fs::write(
+        &input,
+        r#"
+fn step(n:Int, x:Int)->Int {
+    if n == 0 { return 100 / x }
+    if n < 0 { return x % 0 }
+    return step(n-1,x*2)
+}
+print(step(parse_int(args()[0]),parse_int(args()[1])))
+"#,
+    )
+    .unwrap();
+    let built = tai()
+        .arg("build")
+        .arg(&input)
+        .args(["--release", "-o"])
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    for (n, x, msg) in [
+        ("2", "5", "5"),
+        ("0", "0", "division by zero"),
+        ("-1", "5", "division by zero"),
+        ("64", "1", "integer overflow"),
+        ("128", "0", "call depth exceeded"),
+        ("127", "0", "division by zero"),
+    ] {
+        let out = Command::new(&binary).args([n, x]).output().unwrap();
+        if msg == "5" {
+            assert!(out.status.success());
+            assert_eq!(out.stdout, b"5\n");
+        } else {
+            assert!(!out.status.success());
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains(msg), "{err}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn scalar_native_and_full_runtime_fallback() {
+    let dir = std::env::temp_dir().join(format!("tai-runtime-choice-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let input = dir.join("main.tai");
+    for (case, source) in [
+        (
+            "scalar",
+            r#"
+fn fib(n:Int)->Int {if n<=1 {return n} return fib(n-1)+fib(n-2)}
+fn greet(who:String)->String {return who}
+var total = 0
+for i in 0..100 {total += i}
+print(greet("สวัสดี"),fib(12),total,3.125,false && 1 / 0 == 0)
+print()
+"#,
+        ),
+        (
+            "fallback",
+            r#"x = [1,2,3]
+print(sum(x), "a" + "b", 1.5 + 2.0)"#,
+        ),
+        ("failure", "print(1 / 0)"),
+    ] {
+        fs::write(&input, source).unwrap();
+        let output = dir.join(case);
+        let run = tai().arg("run").arg(&input).output().unwrap();
+        let build = tai()
+            .arg("build")
+            .arg(&input)
+            .args(["--release", "-o"])
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let app = Command::new(&output).env_clear().output().unwrap();
+        assert_eq!(run.status.success(), case != "failure", "{run:?}");
+        assert_eq!(app.status.success(), run.status.success(), "{app:?}");
+        assert_eq!(app.stdout, run.stdout);
+        if case == "failure" {
+            assert!(String::from_utf8_lossy(&app.stderr).contains("division by zero"));
+        }
+        #[cfg(target_os = "macos")]
+        if case == "scalar" {
+            let deps = Command::new("otool")
+                .arg("-L")
+                .arg(&output)
+                .output()
+                .unwrap();
+            assert!(deps.status.success());
+            assert!(!String::from_utf8_lossy(&deps.stdout).contains("libobjc"));
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

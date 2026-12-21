@@ -1,0 +1,4 @@
+path = args()[0]
+var total = 0
+for row in csv_decode(read_text(path)) { total += parse_int(row[0]) }
+print(total)

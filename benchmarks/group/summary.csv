@@ -1,0 +1,9 @@
+system,processing_ms,wall_ms,peak_MiB
+Tai native,45.08,53.214,22.156
+Python pandas,73.451,514.888,154.93
+Python csv,299.712,333.005,9.727
+Tai run,52.385,61.342,22.422
+R base,159.0,311.948,113.719
+Tai v18,72.32,80.937,29.469
+Tai v19 stream,51.21,59.119,2.484
+Tai v18 stream,62.261,70.363,2.531

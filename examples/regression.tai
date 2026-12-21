@@ -1,0 +1,37 @@
+// Fit y = weight*x + bias to five observations with batch gradient descent.
+// Precompute the moments once to avoid rescanning all rows on every step.
+xs: Array<Float64> = [0.0, 1.0, 2.0, 3.0, 4.0]
+ys: Array<Float64> = [1.1, 2.9, 5.0, 7.1, 8.9]
+var sx = 0.0
+var sy = 0.0
+var sxx = 0.0
+var sxy = 0.0
+for i in 0..len(xs) {
+    x = xs[i]
+    y = ys[i]
+    sx += x
+    sy += y
+    sxx += x * x
+    sxy += x * y
+}
+
+n = f64(len(xs))
+rate = 0.05
+var weight = 0.0
+var bias = 0.0
+for epoch in 0..1000 {
+    dw = 2.0 * (weight * sxx + bias * sx - sxy) / n
+    db = 2.0 * (weight * sx + bias * n - sy) / n
+    weight -= rate * dw
+    bias -= rate * db
+}
+
+var mse = 0.0
+for j in 0..len(xs) {
+    residual = weight * xs[j] + bias - ys[j]
+    mse += residual * residual
+}
+print("weight", weight)
+print("bias", bias)
+print("train MSE", mse / n)
+print("prediction x=5", weight * 5.0 + bias)

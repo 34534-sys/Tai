@@ -1,0 +1,7 @@
+model = load(args()[0])
+data = read_csv("examples/points.csv") |> filter(test == 1)
+inputs = data |> select(x, y)
+labels = data |> select(west, east, north)
+scores = predict(model, inputs)
+print("Held-out accuracy", accuracy(scores, labels))
+print(scores)
