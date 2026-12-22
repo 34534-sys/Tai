@@ -1,2 +1,2 @@
 x = 1
-move_file("ไม่มี: line 1: x.csv", "new")
+move_file("ไม่มี.csv", "new")

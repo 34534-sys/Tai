@@ -134,6 +134,17 @@ fn unusual_names_and_long_paths() {
 }
 
 #[test]
+fn impossible_names_have_one_message() {
+    let dir = Folder::new("impossible");
+    let name = "x".repeat(300);
+    let out = dir.run(
+        &format!("for r in [attempt(make_dir(\"{name}\")), attempt(overwrite_text(\"{name}\", \"\"))] {{ print(ends_with(r.error, \": file name is too long or has a character this system does not allow\")) }}\n"),
+        &[],
+    );
+    assert_eq!(out, "true\ntrue\n");
+}
+
+#[test]
 fn ten_thousand_files_are_listed_in_order() {
     let dir = Folder::new("many");
     fs::create_dir(dir.0.join("d")).unwrap();
@@ -235,6 +246,20 @@ mod unix {
         assert_eq!(dir.read("script"), "#!/bin/sh\n");
         let copied = fs::metadata(dir.0.join("copy")).unwrap().permissions();
         assert_eq!(copied.mode() & 0o777, 0o750);
+    }
+
+    // Windows does not allow ':' in a name.
+    #[test]
+    fn a_path_that_looks_like_a_location_is_not_one() {
+        let dir = Folder::new("location");
+        let code = "x = 1\nmove_file(\"a: line 1: x.csv\", \"new\")\n";
+        let out = dir.command("main.tai", code, &[]).output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            err.contains("line 2: move_file: a: line 1: x.csv: no such file"),
+            "{err}"
+        );
+        assert!(err.contains("[T401]\n  2 | move_file"), "{err}");
     }
 
     #[test]

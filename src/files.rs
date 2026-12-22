@@ -26,6 +26,7 @@ fn reason(e: &io::Error) -> String {
         PermissionDenied => "permission denied",
         NotADirectory => "not a folder",
         IsADirectory => "is a folder",
+        InvalidFilename => "file name is too long or has a character this system does not allow",
         CrossesDevices => "on another disk, use copy_file instead",
         _ => return e.to_string(),
     }
