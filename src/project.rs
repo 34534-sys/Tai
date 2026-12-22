@@ -271,11 +271,14 @@ impl Graph {
         s
     }
     fn resolve(root: &Path, m: &Manifest) -> R<Self> {
+        // Dependency paths are canonical. On Windows current_dir lacks their
+        // verbatim prefix, so normalize the root before checking for cycles.
+        let root = canonical(root)?;
         let mut g = Self {
-            root: root.into(),
+            root: root.clone(),
             ..Self::default()
         };
-        g.visit(root, m, &mut vec![])?;
+        g.visit(&root, m, &mut vec![])?;
         Ok(g)
     }
     pub fn load(file: &Path) -> R<Self> {

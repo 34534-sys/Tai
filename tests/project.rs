@@ -93,8 +93,10 @@ fn prevent_cycles() {
     d.new_lib("b");
     d.run("a", &["add", "../b"], true);
     let before = d.get("b/tai.toml");
+    let lock = d.get("b/tai.lock");
     assert!(d.run("b", &["add", "../a"], false).contains("cyclic"));
     assert_eq!(d.get("b/tai.toml"), before);
+    assert_eq!(d.get("b/tai.lock"), lock);
 }
 fn execute(bin: &Path) -> String {
     let o = Command::new(bin).output().unwrap();
