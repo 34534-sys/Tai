@@ -1,0 +1,3 @@
+line 1: copy_file: missing/new.csv: no such file or folder — help: Check the path. Create a missing folder with make_dir(path) [T401]
+  1 | copy_file("data.csv", "missing/new.csv")
+    | ^

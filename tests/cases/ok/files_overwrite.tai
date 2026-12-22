@@ -1,0 +1,8 @@
+path = args()[0] + "/note.txt"
+overwrite_text(path, "หนึ่ง")
+overwrite_text(path, "two")
+print(read_text(path), list_dir(args()[0]))
+overwrite_text(path, "")
+print(len(read_text(path)))
+r = attempt(overwrite_text(args()[0], "x"))
+print(ends_with(r.error, "is a folder"))

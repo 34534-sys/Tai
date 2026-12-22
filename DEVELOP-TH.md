@@ -76,6 +76,7 @@ demo_dir=$(mktemp -d)
 | Interpreter และค่าขณะรัน | src/main.rs, src/values.rs | การเช็กชนิด ตัวแปร และข้อผิดพลาด |
 | ตรวจชนิดและสร้าง Native | src/compiler.rs | builtin, Lower::expression, source, compile, cache |
 | ฟังก์ชันจัดการไฟล์ JSON CSV | src/data.rs | tests/data.rs |
+| ไฟล์ โฟลเดอร์ และการเรียกโปรแกรมอื่น | src/files.rs, src/process.rs | tests/files.rs, tests/cases.rs |
 | DataFrame และสถิติ | src/frame.rs, src/stats.rs | tests/frame.rs, tests/join.rs, tests/stats.rs |
 | AI และ GPU | src/tensor.rs, src/autograd.rs, src/nn.rs, src/metal.rs, src/metal.m | scripts/check_tensor.py, check_autograd.py, check_network.py, check_metal.py |
 | SQLite และ DataFrame จากฐานข้อมูล | src/sqlite.rs | tests/sqlite.rs, scripts/check_sqlite.py |

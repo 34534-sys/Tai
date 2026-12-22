@@ -1,0 +1,14 @@
+dir = args()[0]
+make_dir(dir + "/old/in")
+write_text(dir + "/old/in/a.txt", "A")
+move_file(dir + "/old", dir + "/new")
+move_file(dir + "/new/in/a.txt", dir + "/b.txt")
+print(list_dir(dir), read_text(dir + "/b.txt"), len(list_files(dir)))
+write_text(dir + "/c.txt", "C")
+for target in ["/c.txt", "/new", "/b.txt"] {
+    r = attempt(move_file(dir + "/b.txt", dir + target))
+    print(r.ok, ends_with(r.error, "already exists"))
+}
+inside = attempt(move_file(dir + "/new", dir + "/new/in/x"))
+print(ends_with(inside.error, "is inside the folder being moved"))
+print(list_dir(dir), read_text(dir + "/c.txt"), list_dir(dir + "/new/in"))

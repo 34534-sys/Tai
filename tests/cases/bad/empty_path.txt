@@ -1,0 +1,3 @@
+line 1: list_dir needs a path, got an empty String [T100]
+  1 | print(list_dir(""))
+    | ^

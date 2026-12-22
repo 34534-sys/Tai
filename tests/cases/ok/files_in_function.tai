@@ -1,0 +1,8 @@
+fn backup(path: String, dir: String) -> String {
+    var n = 1
+    while exists(dir + "/" + file_stem(path) + "-" + str(n) + file_ext(path)) { n += 1 }
+    target = dir + "/" + file_stem(path) + "-" + str(n) + file_ext(path)
+    copy_file(path, target)
+    return file_name(target)
+}
+print(backup("data.csv", args()[0]), backup("data.csv", args()[0]))

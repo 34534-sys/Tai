@@ -13,6 +13,8 @@ struct Lower {
     uses_frame: std::cell::Cell<bool>,
     uses_stats: std::cell::Cell<bool>,
     uses_text: std::cell::Cell<bool>,
+    uses_files: std::cell::Cell<bool>,
+    uses_process: std::cell::Cell<bool>,
     // Every function in the program, so a later one is never mistaken for a builtin.
     declared: std::collections::HashSet<String>,
     int_variants: HashMap<String, usize>,
@@ -127,6 +129,8 @@ fn builtin(n: &str, args: &[String]) -> R<String> {
             .or_else(|| data::signature(n))
             .or_else(|| stats::signature(n))
             .or_else(|| text::signature(n))
+            .or_else(|| files::signature(n))
+            .or_else(|| process::signature(n))
             .or_else(|| frame::signature(n))
         {
             sig
@@ -655,12 +659,23 @@ impl Lower {
                         pair(call, ret)
                     }
                 } else {
-                    if text::signature(n).is_some() && self.declared.contains(n) {
+                    let module = [
+                        ("text", text::signature(n).is_some(), &self.uses_text),
+                        ("files", files::signature(n).is_some(), &self.uses_files),
+                        (
+                            "process",
+                            process::signature(n).is_some(),
+                            &self.uses_process,
+                        ),
+                    ]
+                    .into_iter()
+                    .find(|m| m.1);
+                    if module.is_some() && self.declared.contains(n) {
                         return Err(format!("unknown function '{n}'"));
                     }
                     let ty = builtin(n, &types)?;
-                    if text::signature(n).is_some() {
-                        self.uses_text.set(true);
+                    if let Some((module, _, used)) = module {
+                        used.set(true);
                         // The element type is checked again wherever one is required.
                         let ty = if n == "slice" {
                             collection(&types[0]).0
@@ -669,7 +684,7 @@ impl Lower {
                         };
                         return pair(
                             format!(
-                                "{{let inputs=[{}];text::call({n:?},&inputs)?}}",
+                                "{{let inputs=[{}];{module}::call({n:?},&inputs)?}}",
                                 parts.join(",")
                             ),
                             ty,
@@ -1145,6 +1160,8 @@ struct Vm{{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instan
 mod frame{{ {} }}
 mod stats{{ {} }}
 mod text{{ {} }}
+mod files{{ {} }}
+mod process{{ {} }}
 mod math{{ {} }}
 mod metal{{ {} }}
 mod nn{{ {} }}
@@ -1180,6 +1197,16 @@ fn main(){{if let Err(e)=run(&mut Vm{{args:{init},..Vm::default()}},0){{eprintln
         },
         if lower.uses_text.get() {
             include_str!("text.rs")
+        } else {
+            ""
+        },
+        if lower.uses_files.get() {
+            include_str!("files.rs")
+        } else {
+            ""
+        },
+        if lower.uses_process.get() {
+            include_str!("process.rs")
         } else {
             ""
         },

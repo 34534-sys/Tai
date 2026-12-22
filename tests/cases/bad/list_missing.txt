@@ -1,0 +1,3 @@
+line 1: list_files: missing: no such file or folder — help: Check the path. Create a missing folder with make_dir(path) [T401]
+  1 | for path in list_files("missing") { print(path) }
+    | ^

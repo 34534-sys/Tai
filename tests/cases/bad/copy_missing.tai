@@ -1,0 +1,1 @@
+copy_file("missing.jpg", "new.jpg")

@@ -1,0 +1,3 @@
+line 1: move_file: bad: already exists — help: Choose another name, or check first with if !exists(path) { ... } [T401]
+  1 | move_file("data.csv", "bad")
+    | ^

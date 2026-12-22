@@ -1,0 +1,3 @@
+line 1: expected String, got Int — help: Convert the value with str(value) [T110]
+  1 | print(exists(1))
+    | ^

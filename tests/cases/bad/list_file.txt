@@ -1,0 +1,3 @@
+line 1: list_dir: data.csv: not a folder — help: Give the path of a folder, not a file [T401]
+  1 | print(list_dir("data.csv"))
+    | ^

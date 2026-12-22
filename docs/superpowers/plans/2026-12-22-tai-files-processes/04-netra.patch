@@ -1,0 +1,640 @@
+diff --git a/check.py b/check.py
+index f4f46a0..4613d1a 100644
+--- a/check.py
++++ b/check.py
+@@ -1,12 +1,17 @@
+ #!/usr/bin/env python3
+ """เทียบ Tai กับฟังก์ชันเดิมในโน้ตบุ๊ก: python3 check.py NOTEBOOK.ipynb (ใช้ผลตรวจจับสมมติ ไม่ต้องมี YOLO)"""
+-import csv, json, random, subprocess, sys, tempfile, types
++import csv, json, os, random, subprocess, sys, tempfile, types
+ from collections import Counter
+ from pathlib import Path
+ 
+ HERE = Path(__file__).resolve().parent
+ cells = ["".join(c["source"]) for c in json.load(open(sys.argv[1], encoding="utf-8"))["cells"]]
+-import netra
++TAI = os.environ.get("TAI", "tai")
++
++def tai(*args):
++    done = subprocess.run([TAI, "run", str(HERE / "main.tai"), *map(str, args)], stdout=subprocess.PIPE, text=True)
++    if done.returncode: sys.exit(f"tai {args[0]} ไม่สำเร็จ")
++    return done.stdout
+ 
+ class Boxes(list):
+     def cpu(self): return self
+@@ -36,7 +41,7 @@ env["copy_image"] = lambda src, dst: None  # เทียบเฉพาะ labe
+ names = ["bicycle", "bus", "car", "motorcycle", "person"]
+ total = rounded = 0
+ for n in range(2, 9):
+-    setting = netra.config(n)
++    setting = json.loads(tai("config", n))
+     rng = random.Random(n)
+     with tempfile.TemporaryDirectory() as tmp:
+         tmp = Path(tmp); raw = tmp / "raw"; raw.mkdir(); fake.clear()
+@@ -58,7 +63,7 @@ for n in range(2, 9):
+         expected = {p.stem: p.read_text() for p in (tmp / "py" / "labels").rglob("*.txt")}
+         # ยังไม่คัดสมดุล: เทียบ label ทุกรูปผ่านค่าของรอบเดียวกัน
+         (tmp / "prev.csv").write_text("name,split,image,label\n0_old.jpg,train,/old.jpg,\"4 0.5 0.5 0.1 0.1\n\"\n")
+-        log = netra.tai("label", n, tmp / "d.csv", tmp / "prev.csv", tmp / "out.csv")
++        log = tai("label", n, tmp / "d.csv", tmp / "prev.csv", tmp / "out.csv")
+         got = list(csv.DictReader(open(tmp / "out.csv", encoding="utf-8", newline="")))
+         assert got[0]["name"] == "0_old.jpg" and len({r["name"] for r in got}) == len(got)
+         labels = {Path(r["image"]).stem: r["label"] for r in got[1:]}
+@@ -93,7 +98,7 @@ with tempfile.TemporaryDirectory() as tmp:
+         with open(tmp / "d.csv", "w", newline="") as f:
+             out = csv.writer(f, lineterminator="\n"); out.writerow("image width height class conf x1 y1 x2 y2".split())
+             for path in sorted(set(paths)): out.writerow([path, 640, 480, 0, .9, 10, 10, 200, 200])
+-        netra.tai("label", n, tmp / "d.csv", tmp / f"{n-1}.csv", tmp / f"{n}.csv")
++        tai("label", n, tmp / "d.csv", tmp / f"{n-1}.csv", tmp / f"{n}.csv")
+         rows = list(csv.DictReader(open(tmp / f"{n}.csv", encoding="utf-8", newline="")))
+         files = [Path(r["image"]).name for r in rows]
+         assert len(files) == len(set(files)), "รูปซ้ำข้ามรอบ"
+diff --git b/check_rounds.py b/check_rounds.py
+new file mode 100644
+index 0000000..06563ad
+--- /dev/null
++++ b/check_rounds.py
+@@ -0,0 +1,98 @@
++#!/usr/bin/env python3
++"""จำลองรอบ 1 ถึง 3 ด้วย YOLO และ OpenCV ปลอม: python3 check_rounds.py"""
++import csv, json, os, random, shutil, subprocess, sys, tempfile
++from pathlib import Path
++
++HERE = Path(__file__).resolve().parent
++TAI = os.environ.get("TAI", "tai")
++FAKE = '''
++import random, types
++from pathlib import Path
++class L(list):
++    def tolist(self): return list(self)
++class YOLO:
++    def __init__(self, path):
++        assert path == "yolov8n.pt" or Path(path).exists(), path
++    def predict(self, source, conf, iou, save, verbose):
++        assert Path(source).exists(), source
++        r = random.Random(Path(source).name); c = L(r.choice([0, 1, 2, 3, 4, 4, 2]) for _ in range(r.randrange(4)))
++        box = types.SimpleNamespace(cls=c, conf=L(0.9 for _ in c), xyxy=L(L([10 + i, 10, 200, 200]) for i, _ in enumerate(c)))
++        return [types.SimpleNamespace(boxes=box, orig_shape=(480, 640))]
++    def train(self, data, project, name, epochs, **k):
++        root = Path(data).parent
++        assert root.is_absolute() and f'path: "{root.as_posix()}"' in Path(data).read_text(encoding="utf-8")
++        for split in ("train", "val"):
++            a = {p.stem for p in (root / "images" / split).iterdir()}; b = {p.stem for p in (root / "labels" / split).iterdir()}
++            assert a == b and a, (split, len(a), len(b))
++        out = Path(project) / name / "weights"; out.mkdir(parents=True, exist_ok=True); (out / "best.pt").write_text(str(epochs))
++'''
++CV2 = '''
++class VideoCapture:
++    def __init__(self, path): self.left = 95
++    def read(self):
++        self.left -= 1
++        return self.left >= 0, "frame"
++    def release(self): pass
++def imwrite(path, frame): open(path, "w").write(path)
++'''
++with tempfile.TemporaryDirectory() as tmp:
++    tmp = Path(tmp); work = tmp / "งาน ทดสอบ"; work.mkdir()
++    for name in ("main.tai", "netra.tai", "netra.py"): shutil.copy(HERE / name, work)
++    (tmp / "fake").mkdir(); (tmp / "fake/ultralytics.py").write_text(FAKE); (tmp / "fake/cv2.py").write_text(CV2)
++    env = {**os.environ, "PYTHONPATH": str(tmp / "fake")}
++
++    def tai(*args, ok=True):
++        done = subprocess.run([TAI, "run", "main.tai", *map(str, args), "--python", sys.executable], cwd=work, env=env, capture_output=True, text=True)
++        assert (done.returncode == 0) == ok, done.stdout + done.stderr
++        return done.stdout + done.stderr
++
++    base = work / "Project_Pseudo"
++    merged = lambda n: list(csv.DictReader(open(base / f"round{n}/merged.csv", encoding="utf-8", newline="")))
++    source = tmp / "roboflow"
++    for part, count in (("train", 40), ("valid", 10)):
++        for kind in ("images", "labels"): (source / part / kind).mkdir(parents=True)
++        for i in range(count):
++            (source / part / f"images/{part} {i}.JPG").write_text("x")
++            if i: (source / part / f"labels/{part} {i}.txt").write_text("4 0.5 0.5 0.1 0.1\n")
++    tai("round1", source)
++    rows = merged(1)
++    assert len(rows) == 50 and sum(r["split"] == "val" for r in rows) == 10 and sum(r["label"] == "" for r in rows) == 2
++    tai("round1", source)  # รันซ้ำต้องไม่ลบของเดิม
++    assert (base / "round1/dataset_old_1/data.yaml").exists() and (base / "round1/merged.csv_old_1").exists()
++
++    coco = tmp / "coco"; (coco / "annotations").mkdir(parents=True); (coco / "train2017").mkdir()
++    rng = random.Random(3); names = {1: "person", 2: "bicycle", 3: "car", 4: "motorcycle", 6: "bus", 9: "boat"}
++    images = [{"id": i, "file_name": f"{i:012d}.jpg"} for i in range(4000)]
++    for x in images: (coco / "train2017" / x["file_name"]).write_text(str(x["id"]))
++    boxes = [{"image_id": rng.randrange(4000), "category_id": rng.choice(list(names))} for _ in range(12000)]
++    (coco / "annotations/instances_train2017.json").write_text(json.dumps({"images": images, "annotations": boxes, "categories": [{"id": k, "name": v} for k, v in names.items()]}))
++    has = {(b["image_id"], names[b["category_id"]]) for b in boxes}
++    picked = {}
++    for n in (2, 3):
++        tai("coco", coco, n)
++        folder = base / f"round{n}/Raw_Images_Round{n}"
++        picked[n] = {p.name for p in folder.rglob("*.jpg")}
++        per = {p.name: len(list(p.iterdir())) for p in folder.iterdir()}
++        assert set(per.values()) == {100 if n == 2 else 200} and len(per) == 5, per
++        assert len(picked[n]) == sum(per.values()), "ซ้ำข้าม class"
++        assert all((int(p.stem), p.parent.name) in has for p in folder.rglob("*.jpg"))
++    assert not picked[2] & picked[3], "ซ้ำข้ามรอบ"
++    first = picked[2]; tai("coco", coco, 2)
++    assert first == {p.name for p in (base / "round2/Raw_Images_Round2").rglob("*.jpg")}, "สุ่มแล้วไม่ได้ผลเดิม"
++
++    for n in (2, 3):
++        videos = base / f"round{n}/Videos_Round{n}"; videos.mkdir()
++        for v in range(6): (videos / f"คลิป {n}-{v}.mp4").write_text("v")
++        tai("round", n)
++        rows = merged(n)
++        assert len(list((base / f"round{n}/Frames_Round{n}").iterdir())) == 60
++        assert len(rows) > len(merged(n - 1)) and rows[: len(merged(n - 1))] == merged(n - 1)
++        sides = {}
++        for r in rows:
++            if "_frame" in r["image"]: sides.setdefault(Path(r["image"]).name.rsplit("_frame", 1)[0], set()).add(r["split"])
++        assert sides and all(len(s) == 1 for s in sides.values()), "วิดีโออยู่ทั้งสองฝั่ง"
++        assert (base / f"runs/train_round{n}/weights/best.pt").read_text() == "15"
++        print(f"รอบ {n}: {len(rows)} รูป")
++    (base / "runs/train_round1/weights/best.pt").unlink()
++    assert "netra.py detect" in tai("round", 2, ok=False), "ต้องหยุดเมื่อ Python ล้ม"
++print("ผ่าน: รอบ 1 ถึง 3, COCO ไม่ซ้ำ, รันซ้ำไม่ลบของเดิม และหยุดเมื่อ Python ล้ม")
+diff --git a/main.tai b/main.tai
+index 12b27df..63213c1 100644
+--- a/main.tai
++++ b/main.tai
+@@ -1,6 +1,8 @@
+-// tai run main.tai config ROUND
+-// tai run main.tai yaml DATASET_FOLDER
+-// tai run main.tai label ROUND DETECTIONS.csv PREVIOUS.csv OUTPUT.csv
++// tai run main.tai round1 ROBOFLOW_FOLDER         เตรียมชุดรอบ 1 และเทรน
++// tai run main.tai coco COCO_FOLDER ROUND         สุ่มรูป COCO ให้รอบนั้น
++// tai run main.tai round ROUND                    แตกวิดีโอ ตรวจจับ label รวมชุด และเทรน
++// คำสั่งย่อยที่ใช้ตรวจสอบ: config ROUND, yaml FOLDER, label ROUND DETECTIONS.csv PREVIOUS.csv OUTPUT.csv
++// ข้อมูลอยู่ใน Project_Pseudo ของโฟลเดอร์ที่รัน เลือกที่อื่นด้วย --dir FOLDER และเลือก Python ด้วย --python PATH
+ import netra
+ 
+ fn label(options: Array<String>) -> Unit {
+@@ -24,12 +26,104 @@ fn label(options: Array<String>) -> Unit {
+     print("ชุดข้อมูลรวม " + str(len(rows) - 1) + " รูป")
+ }
+ 
+-options = args()
++// ให้ Python แตกวิดีโอ ตรวจจับ หรือเทรน แล้วหยุดทันทีถ้าไม่สำเร็จ
++fn python(program: String, options: Array<String>) -> Unit {
++    var all = ["netra.py"]
++    for x in options { all = push(all, x) }
++    if run_live(program, all) != 0 { fail("netra.py " + options[0] + " ไม่สำเร็จ") }
++}
++
++// YOLO หาโฟลเดอร์จาก path ใน data.yaml จึงต้องเป็น path เต็ม
++fn full_path(program: String, path: String) -> String {
++    r = run(program, ["-X", "utf8", "-c", "import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_posix())", path])
++    if r.code != 0 { fail("หา path เต็มไม่ได้: " + r.error) }
++    return trim(r.output)
++}
++
++fn train(program: String, base: String, n: Int, start: String) -> Unit {
++    data = build_dataset(base + "/round" + str(n))
++    python(program, ["train", data, start, base + "/runs", str(n), str(round_config(n).epochs)])
++}
++
++fn weights(base: String, n: Int) -> String = base + "/runs/train_round" + str(n) + "/weights/best.pt"
++
++fn start_round(program: String, base: String, source: String) -> Unit {
++    folder = base + "/round1"
++    make_dir(folder)
++    rows = first_round(source)
++    set_aside(folder + "/merged.csv")
++    write_text(folder + "/merged.csv", csv_encode(rows))
++    print("ชุดรอบ 1: " + str(len(rows) - 1) + " รูป")
++    train(program, base, 1, "yolov8n.pt")
++}
++
++fn add_coco(base: String, source: String, n: Int) -> Unit {
++    if n < 2 { fail("รอบ 1 ไม่ใช้รูป COCO") }
++    data = json_decode(read_text(source + "/annotations/instances_train2017.json"))
++    chosen = choose_coco(data, n)
++    var files: Dict = {}
++    for image in data.images { files = put(files, str(image.id), image.file_name) }
++    folder = base + "/round" + str(n) + "/Raw_Images_Round" + str(n)
++    set_aside(folder)
++    for name in coco_names() {
++        make_dir(folder + "/" + name)
++        for id in chosen[name] { copy_file(source + "/train2017/" + files[id], folder + "/" + name + "/" + files[id]) }
++        print(name + " " + str(len(chosen[name])) + " / " + str(round_config(n).coco / len(coco_names())))
++    }
++}
++
++fn next_round(program: String, base: String, n: Int) -> Unit {
++    config = round_config(n)
++    if n == 1 { fail("รอบ 1 ใช้คำสั่ง round1 ROBOFLOW_FOLDER") }
++    folder = base + "/round" + str(n)
++    videos = folder + "/Videos_Round" + str(n)
++    frames = folder + "/Frames_Round" + str(n)
++    // แตกลงโฟลเดอร์ชั่วคราวก่อน ถ้าหยุดกลางทาง รอบหน้าจะไม่เข้าใจผิดว่าแตกครบแล้ว
++    if is_dir(videos) && !exists(frames) {
++        set_aside(frames + "_part")
++        python(program, ["frames", videos, frames + "_part", str(config.frame_skip)])
++        move_file(frames + "_part", frames)
++    }
++    images = images_in(folder + "/Raw_Images_Round" + str(n))
++    var list = images
++    for path in images_in(frames) { list = push(list, path) }
++    if len(list) == 0 { fail("ไม่พบรูปของรอบ " + str(n) + " ใน " + folder) }
++    overwrite_text(folder + "/images.txt", join(list, "\n") + "\n")
++    detections = folder + "/detections.csv"
++    set_aside(detections)
++    python(program, ["detect", folder + "/images.txt", weights(base, n - 1), str(config.base_conf), detections])
++    merged = folder + "/merged.csv"
++    set_aside(merged)
++    label(["label", str(n), detections, base + "/round" + str(n - 1) + "/merged.csv", merged])
++    train(program, base, n, weights(base, n - 1))
++}
++
++var options: Array<String> = []
++var base = "Project_Pseudo"
++var program = "python3"
++var skip = ""
++for x in args() {
++    if skip == "--dir" { base = x } else if skip == "--python" { program = x }
++    if skip != "" {
++        skip = ""
++        continue
++    }
++    if x == "--dir" || x == "--python" { skip = x } else { options = push(options, x) }
++}
+ var command = ""
+ if len(options) > 0 { command = options[0] + str(len(options)) }
+-if command != "config2" && command != "yaml2" && command != "label5" {
+-    fail("ใช้ config ROUND, yaml FOLDER หรือ label ROUND DETECTIONS.csv PREVIOUS.csv OUTPUT.csv")
++if command == "round12" {
++    start_round(program, full_path(program, base), full_path(program, options[1]))
++} else if command == "coco3" {
++    add_coco(full_path(program, base), full_path(program, options[1]), parse_int(options[2]))
++} else if command == "round2" {
++    next_round(program, full_path(program, base), parse_int(options[1]))
++} else if command == "config2" {
++    print(json_encode(round_config(parse_int(options[1]))))
++} else if command == "yaml2" {
++    print(data_yaml(options[1]))
++} else if command == "label5" {
++    label(options)
++} else {
++    fail("ใช้ round1 ROBOFLOW_FOLDER, coco COCO_FOLDER ROUND หรือ round ROUND")
+ }
+-if command == "config2" { print(json_encode(round_config(parse_int(options[1])))) }
+-if command == "yaml2" { print(data_yaml(options[1])) }
+-if command == "label5" { label(options) }
+diff --git a/netra.py b/netra.py
+index 611d5b6..8f76a28 100644
+--- a/netra.py
++++ b/netra.py
+@@ -1,147 +1,22 @@
+ #!/usr/bin/env python3
+-"""งานที่ Tai ยังทำเองไม่ได้: รัน YOLO, อ่านวิดีโอ และจัดไฟล์รูป กติกาทั้งหมดอยู่ใน netra.tai
++"""งานที่ต้องใช้ YOLO และ OpenCV เท่านั้น main.tai เป็นผู้เรียก กติกาและการจัดไฟล์อยู่ใน Tai
+ 
+-python netra.py round1 ROBOFLOW_FOLDER         เตรียมชุดรอบ 1 และเทรน
+-python netra.py coco COCO_FOLDER ROUND         สุ่มรูป COCO ให้รอบนั้น
+-python netra.py round ROUND                    แตกวิดีโอ ตรวจจับ label รวมชุด และเทรน
++python netra.py frames VIDEO_FOLDER OUTPUT_FOLDER SKIP
++python netra.py detect IMAGES.txt MODEL.pt CONF OUTPUT.csv
++python netra.py train DATA.yaml START.pt RUNS_FOLDER ROUND EPOCHS
+ """
+ import csv
+-import json
+-import os
+-import random
+-import shutil
+-import subprocess
+ import sys
+ from pathlib import Path
+ 
+-HERE = Path(__file__).resolve().parent
+-BASE = Path(os.environ.get("NETRA_DIR", HERE / "Project_Pseudo")).resolve()
+-TAI = os.environ.get("TAI", "tai")
+-IMAGES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+-HEADER = ["name", "split", "image", "label"]
+ 
+-
+-def tai(*args):
+-    done = subprocess.run([TAI, "run", str(HERE / "main.tai"), *map(str, args)], stdout=subprocess.PIPE, text=True)
+-    if done.returncode:
+-        sys.exit(f"tai {args[0]} ไม่สำเร็จ")
+-    return done.stdout
+-
+-
+-def config(n):
+-    return json.loads(tai("config", n))
+-
+-
+-def folder(n):
+-    return BASE / f"round{n}"
+-
+-
+-def weights(n):
+-    return BASE / "runs" / f"train_round{n}" / "weights" / "best.pt"
+-
+-
+-def images_in(*folders):
+-    return sorted(p for f in folders if f.exists() for p in f.rglob("*") if p.is_file() and p.suffix.lower() in IMAGES)
+-
+-
+-def fresh(path):
+-    # Tai เขียนเฉพาะไฟล์ใหม่ จึงย้ายผลเก่าไปเป็น .old ก่อน
+-    if path.exists():
+-        path.replace(path.with_name(path.name + ".old"))
+-    return path
+-
+-
+-def link(source, target):
+-    # ใช้ลิงก์เพื่อไม่ต้องเก็บรูปซ้ำทุกรอบ ถ้าระบบไม่รองรับจึงคัดลอก
+-    try:
+-        os.symlink(source, target)
+-    except OSError:
+-        shutil.copy2(source, target)
+-
+-
+-def build_dataset(n):
+-    """สร้างโฟลเดอร์ YOLO จาก merged.csv"""
+-    target = folder(n) / "dataset"
+-    if target.exists():
+-        shutil.rmtree(target)
+-    for kind in ("images", "labels"):
+-        for split in ("train", "val"):
+-            (target / kind / split).mkdir(parents=True)
+-    with open(folder(n) / "merged.csv", encoding="utf-8", newline="") as f:
+-        for row in csv.DictReader(f):
+-            name = Path(row["name"])
+-            link(row["image"], target / "images" / row["split"] / name)
+-            (target / "labels" / row["split"] / f"{name.stem}.txt").write_text(row["label"], encoding="utf-8")
+-    (target / "data.yaml").write_text(tai("yaml", target), encoding="utf-8")
+-    return target / "data.yaml"
+-
+-
+-def train(n, start, **extra):
+-    from ultralytics import YOLO
+-
+-    YOLO(str(start)).train(
+-        data=str(build_dataset(n)), epochs=config(n)["epochs"], imgsz=640, batch=16,
+-        project=str(BASE / "runs"), name=f"train_round{n}", exist_ok=True, **extra)
+-
+-
+-def round1(source):
+-    """ใช้ชุดที่โหลดจาก Roboflow (รูปแบบ yolov8) โฟลเดอร์ test ไม่ถูกนำมาใช้ เหมือนโน้ตบุ๊ก"""
+-    source = Path(source).resolve()
+-    folder(1).mkdir(parents=True, exist_ok=True)
+-    rows = []
+-    for part, split in (("train", "train"), ("valid", "val")):
+-        for image in images_in(source / part / "images"):
+-            label = source / part / "labels" / f"{image.stem}.txt"
+-            text = label.read_text(encoding="utf-8") if label.exists() else ""
+-            rows.append([f"{len(rows)}_{image.name}", split, str(image), text])
+-    if not rows:
+-        sys.exit(f"ไม่พบรูปใน {source}/train/images หรือ {source}/valid/images")
+-    with open(folder(1) / "merged.csv", "w", encoding="utf-8", newline="") as f:
+-        csv.writer(f, lineterminator="\n").writerows([HEADER, *rows])
+-    print("ชุดรอบ 1:", len(rows), "รูป")
+-    train(1, "yolov8n.pt", patience=10, pretrained=True)
+-
+-
+-def coco(source, n):
+-    """เลือกรูปจำนวนเท่ากันทุก class จาก train2017 โดยไม่ซ้ำกับ class อื่นหรือรอบก่อน"""
+-    source = Path(source).resolve()
+-    names = ["person", "car", "bus", "bicycle", "motorcycle"]
+-    plan = [config(i)["coco"] // len(names) for i in range(2, n + 1)]
+-    with open(source / "annotations" / "instances_train2017.json", encoding="utf-8") as f:
+-        data = json.load(f)
+-    files = {x["id"]: x["file_name"] for x in data["images"]}
+-    ids = {x["name"]: x["id"] for x in data["categories"]}
+-    random.seed(42)
+-    order = {}
+-    for name in names:
+-        order[name] = sorted({x["image_id"] for x in data["annotations"] if x["category_id"] == ids[name]})
+-        random.shuffle(order[name])
+-    # ไล่เลือกตั้งแต่รอบ 2 ทุกครั้ง จึงได้ผลเดิมเสมอและรู้ว่ารอบก่อนใช้รูปไหนแล้ว
+-    used = set()
+-    for each in plan:
+-        chosen = {}
+-        for name in names:
+-            chosen[name] = [i for i in order[name] if i not in used][:each]
+-            used.update(chosen[name])
+-    for name in names:
+-        target = folder(n) / f"Raw_Images_Round{n}" / name
+-        target.mkdir(parents=True, exist_ok=True)
+-        for i in chosen[name]:
+-            shutil.copy2(source / "train2017" / files[i], target / files[i])
+-        print(name, len(chosen[name]), "/", plan[-1])
+-
+-
+-def frames(n, skip):
+-    """แตกวิดีโอเป็นรูป ข้ามวิดีโอที่แตกไว้แล้ว"""
+-    target = folder(n) / f"Frames_Round{n}"
+-    videos = sorted((folder(n) / f"Videos_Round{n}").glob("*.mp4"))
+-    if not videos or (target.exists() and any(target.iterdir())):
+-        return
++def frames(videos, target, skip):
+     import cv2
+ 
+-    target.mkdir(parents=True, exist_ok=True)
++    target = Path(target)
++    target.mkdir(parents=True)
+     saved = 0
+-    for path in videos:
++    for path in sorted(Path(videos).glob("*.mp4")):
+         # ชื่อวิดีโออยู่ในชื่อเฟรม เพื่อให้ Tai แบ่ง train/val ทั้งวิดีโอ
+         title = path.stem.replace("*", "_")
+         video = cv2.VideoCapture(str(path))
+@@ -150,7 +25,7 @@ def frames(n, skip):
+             ok, frame = video.read()
+             if not ok:
+                 break
+-            if index % skip == 0:
++            if index % int(skip) == 0:
+                 cv2.imwrite(str(target / f"{title}_frame{index:06d}.jpg"), frame)
+                 saved += 1
+             index += 1
+@@ -158,20 +33,15 @@ def frames(n, skip):
+     print("เฟรมจากวิดีโอ:", saved)
+ 
+ 
+-def detect(n, conf):
+-    """รันโมเดลของรอบก่อน แล้วเขียนกล่องที่พบลง CSV ให้ Tai"""
++def detect(images, model, conf, output):
+     from ultralytics import YOLO
+ 
+-    images = images_in(folder(n) / f"Raw_Images_Round{n}", folder(n) / f"Frames_Round{n}")
+-    if not images:
+-        sys.exit(f"ไม่พบรูปของรอบ {n} ใน {folder(n)}")
+-    model = YOLO(str(weights(n - 1)))
+-    output = folder(n) / "detections.csv"
++    model = YOLO(model)
+     with open(output, "w", encoding="utf-8", newline="") as f:
+         out = csv.writer(f, lineterminator="\n")
+         out.writerow("image width height class conf x1 y1 x2 y2".split())
+-        for image in images:
+-            found = model.predict(source=str(image), conf=conf, iou=0.45, save=False, verbose=False)[0]
++        for image in Path(images).read_text(encoding="utf-8").splitlines():
++            found = model.predict(source=image, conf=float(conf), iou=0.45, save=False, verbose=False)[0]
+             height, width = found.orig_shape[:2]
+             boxes = [] if found.boxes is None else list(zip(
+                 found.boxes.cls.tolist(), found.boxes.conf.tolist(), found.boxes.xyxy.tolist()))
+@@ -179,28 +49,21 @@ def detect(n, conf):
+                 out.writerow([image, width, height, int(c), score, *xyxy])
+             if not boxes:
+                 out.writerow([image, width, height, -1, 0, 0, 0, 0, 0])
+-    return output
+-
+ 
+-def label(n, detections):
+-    merged = fresh(folder(n) / "merged.csv")
+-    print(tai("label", n, detections, folder(n - 1) / "merged.csv", merged), end="")
+ 
++def train(data, start, runs, n, epochs):
++    from ultralytics import YOLO
+ 
+-def run_round(n):
+-    setting = config(n)
+-    frames(n, setting["frame_skip"])
+-    label(n, detect(n, setting["base_conf"]))
+-    train(n, weights(n - 1))
++    # เฉพาะรอบ 1 ใช้ค่าหยุดเร็วและน้ำหนักเริ่มต้นตามโน้ตบุ๊ก
++    extra = {"patience": 10, "pretrained": True} if n == "1" else {}
++    YOLO(start).train(
++        data=str(Path(data).resolve()), epochs=int(epochs), imgsz=640, batch=16,
++        project=str(Path(runs).resolve()), name=f"train_round{n}", exist_ok=True, **extra)
+ 
+ 
+ if __name__ == "__main__":
+-    args = sys.argv[1:]
+-    if len(args) == 2 and args[0] == "round1":
+-        round1(args[1])
+-    elif len(args) == 3 and args[0] == "coco":
+-        coco(args[1], int(args[2]))
+-    elif len(args) == 2 and args[0] == "round":
+-        run_round(int(args[1]))
+-    else:
++    jobs = {"frames": (frames, 3), "detect": (detect, 4), "train": (train, 5)}
++    job, count = jobs.get(sys.argv[1] if len(sys.argv) > 1 else "", (None, 0))
++    if job is None or len(sys.argv) != count + 2:
+         sys.exit(__doc__)
++    job(*sys.argv[2:])
+diff --git a/netra.tai b/netra.tai
+index 9c53139..8144d2a 100644
+--- a/netra.tai
++++ b/netra.tai
+@@ -30,11 +30,6 @@ fn clamp(x: Float64, low: Float64, high: Float64) -> Float64 {
+     return x
+ }
+ 
+-fn file_name(path: String) -> String {
+-    parts = split(path, "/")
+-    return parts[len(parts) - 1]
+-}
+-
+ // เฟรมทุกภาพจากวิดีโอเดียวกันได้ชื่อกลุ่มเดียวกัน รูปอื่นคืนข้อความว่าง
+ // netra.py ตั้งชื่อเฟรมเป็น ชื่อวิดีโอ_frame000010.jpg ในโฟลเดอร์ Frames_RoundN
+ fn video_of(path: String) -> String {
+@@ -301,3 +296,107 @@ fn data_yaml(folder: String) -> String {
+     for name in class_names() { text = text + "- " + name + "\n" }
+     return text + "nc: " + str(len(class_names())) + "\n"
+ }
++
++// ---------- จัดไฟล์ ----------
++
++fn is_image(path: String) -> Bool {
++    kind = lower(file_ext(path))
++    return kind == ".jpg" || kind == ".jpeg" || kind == ".png" || kind == ".bmp" || kind == ".webp"
++}
++
++// ไฟล์รูปทุกชั้น ถ้าไม่มีโฟลเดอร์ได้รายการว่าง
++fn images_in(folder: String) -> Array<String> {
++    var found: Array<String> = []
++    if is_dir(folder) {
++        for path in list_files(folder) { if is_image(path) { found = push(found, path) } }
++    }
++    return found
++}
++
++// ย้ายผลเก่าไปชื่อที่ยังว่าง แทนการลบ
++fn set_aside(path: String) -> Unit {
++    if exists(path) {
++        var n = 1
++        while exists(path + "_old_" + str(n)) { n += 1 }
++        move_file(path, path + "_old_" + str(n))
++    }
++}
++
++// สร้างโฟลเดอร์ YOLO จาก merged.csv
++fn build_dataset(folder: String) -> String {
++    target = folder + "/dataset"
++    set_aside(target)
++    for kind in ["images", "labels"] {
++        for part in ["train", "val"] { make_dir(target + "/" + kind + "/" + part) }
++    }
++    rows = read_merged(folder + "/merged.csv")
++    for i in 1..len(rows) {
++        row = rows[i]
++        copy_file(row[2], target + "/images/" + row[1] + "/" + row[0])
++        write_text(target + "/labels/" + row[1] + "/" + file_stem(row[0]) + ".txt", row[3])
++    }
++    write_text(target + "/data.yaml", data_yaml(target))
++    return target + "/data.yaml"
++}
++
++// ชุดรอบ 1 จาก Roboflow (รูปแบบ yolov8) โฟลเดอร์ test ไม่ถูกนำมาใช้ เหมือนโน้ตบุ๊ก
++fn first_round(source: String) -> Array {
++    var rows = [["name", "split", "image", "label"]]
++    for part in ["train", "valid"] {
++        var side = "train"
++        if part == "valid" { side = "val" }
++        for image in images_in(source + "/" + part + "/images") {
++            label = source + "/" + part + "/labels/" + file_stem(image) + ".txt"
++            var text = ""
++            if exists(label) { text = read_text(label) }
++            rows = push(rows, [str(len(rows) - 1) + "_" + file_name(image), side, image, text])
++        }
++    }
++    if len(rows) == 1 { fail("ไม่พบรูปใน " + source + "/train/images หรือ " + source + "/valid/images") }
++    return rows
++}
++
++// ---------- เลือกรูป COCO ----------
++
++fn coco_names() -> Array<String> = ["person", "car", "bus", "bicycle", "motorcycle"]
++
++// เลขรูปที่มี class นี้ รูปละครั้ง อ่านทีละ class เพื่อให้ push ต่อท้ายรายการเดิมโดยไม่คัดลอกใหม่
++fn coco_images(data: Dict, name: String) -> Array<String> {
++    var class_id = -1
++    for item in data.categories { if item.name == name { class_id = item.id } }
++    if class_id < 0 { fail("ไฟล์ COCO ไม่มี class " + name) }
++    var found: Array<String> = []
++    var seen: Dict = {}
++    for box in data.annotations {
++        if box.category_id != class_id { continue }
++        id = str(box.image_id)
++        if has(seen, id) { continue }
++        seen = put(seen, id, true)
++        found = push(found, id)
++    }
++    return found
++}
++
++// เลือกจำนวนเท่ากันทุก class โดยไม่ซ้ำ class อื่นหรือรอบก่อน
++// ไล่ตั้งแต่รอบ 2 ทุกครั้ง จึงได้ผลเดิมเสมอและรู้ว่ารอบก่อนใช้รูปไหนแล้ว
++fn choose_coco(data: Dict, round: Int) -> Dict {
++    seed(42)
++    var order: Dict = {}
++    for name in coco_names() { order = put(order, name, shuffle(coco_images(data, name))) }
++    var used: Dict = {}
++    var chosen: Dict = {}
++    for n in 2..round + 1 {
++        each = round_config(n).coco / len(coco_names())
++        for name in coco_names() {
++            var picked = []
++            for id in order[name] {
++                if len(picked) >= each { break }
++                if has(used, id) { continue }
++                used = put(used, id, true)
++                picked = push(picked, id)
++            }
++            chosen = put(chosen, name, picked)
++        }
++    }
++    return chosen
++}

@@ -1,0 +1,3 @@
+for path in ["รูป/แมว.ดำ.jpg", "a/b/", ".env", "..", "...x", "a.", "/", "no", "x.TAR.gz"] {
+    print("[" + file_name(path) + "] [" + file_stem(path) + "] [" + file_ext(path) + "]")
+}

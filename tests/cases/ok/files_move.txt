@@ -1,0 +1,6 @@
+[b.txt, new] A 1
+false true
+false true
+false true
+true
+[b.txt, c.txt, new] C []

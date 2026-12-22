@@ -1,0 +1,166 @@
+diff --git a/DEVELOP-TH.md b/DEVELOP-TH.md
+index 5006ea5..05783f8 100644
+--- a/DEVELOP-TH.md
++++ b/DEVELOP-TH.md
+@@ -76,6 +76,7 @@ demo_dir=$(mktemp -d)
+ | Interpreter และค่าขณะรัน | src/main.rs, src/values.rs | การเช็กชนิด ตัวแปร และข้อผิดพลาด |
+ | ตรวจชนิดและสร้าง Native | src/compiler.rs | builtin, Lower::expression, source, compile, cache |
+ | ฟังก์ชันจัดการไฟล์ JSON CSV | src/data.rs | tests/data.rs |
++| ไฟล์ โฟลเดอร์ และการเรียกโปรแกรมอื่น | src/files.rs, src/process.rs | tests/files.rs, tests/cases.rs |
+ | DataFrame และสถิติ | src/frame.rs, src/stats.rs | tests/frame.rs, tests/join.rs, tests/stats.rs |
+ | AI และ GPU | src/tensor.rs, src/autograd.rs, src/nn.rs, src/metal.rs, src/metal.m | scripts/check_tensor.py, check_autograd.py, check_network.py, check_metal.py |
+ | SQLite และ DataFrame จากฐานข้อมูล | src/sqlite.rs | tests/sqlite.rs, scripts/check_sqlite.py |
+diff --git a/LANGUAGE-TH.md b/LANGUAGE-TH.md
+index 736148d..bb362ff 100644
+--- a/LANGUAGE-TH.md
++++ b/LANGUAGE-TH.md
+@@ -56,6 +56,54 @@ for n in 0..10 {
+ - `slice` นับสระและวรรณยุกต์แยกจากพยัญชนะเหมือน `len` การตัดกลางคำไทยจึงอาจแยกวรรณยุกต์ออกจากตัวอักษร
+ - แปลงข้อความเป็นตัวเลขด้วย `parse_int("12")` หรือ `parse_float("1.5")`
+ 
++## ไฟล์และโฟลเดอร์
++
++```tai
++make_dir("ผลลัพธ์")
++for path in list_files("รูป") {
++    if ends_with(path, ".jpg") { copy_file(path, "ผลลัพธ์/" + file_name(path)) }
++}
++```
++
++| คำสั่ง | ผล |
++|---|---|
++| `exists(path)`, `is_dir(path)` | true หรือ false |
++| `list_dir(path)` | ชื่อทุกอย่างในโฟลเดอร์ชั้นเดียว |
++| `list_files(path)` | path ของไฟล์ทุกชั้น เรียงลำดับเหมือนกันทุกระบบ |
++| `file_name("รูป/แมว.jpg")` | แมว.jpg |
++| `file_stem("รูป/แมว.jpg")` | แมว |
++| `file_ext("รูป/แมว.jpg")` | .jpg ถ้าไม่มีนามสกุลได้ข้อความว่าง |
++| `make_dir(path)` | สร้างรวมโฟลเดอร์แม่ มีอยู่แล้วก็ไม่ผิด |
++| `copy_file(from, to)` | คัดลอกหนึ่งไฟล์ |
++| `move_file(from, to)` | ย้ายหรือเปลี่ยนชื่อไฟล์หรือโฟลเดอร์ |
++| `overwrite_text(path, text)` | เขียนข้อความแทนของเดิม |
++
++- `copy_file`, `move_file` และ `write_text` ไม่ทับของเดิม ถ้าปลายทางมีอยู่แล้วจะแจ้ง T401 มีเพียง `overwrite_text` ที่แทนข้อมูลเดิมได้
++- Tai ไม่มีคำสั่งลบ ถ้าต้องเริ่มใหม่ให้ย้ายของเดิมไปชื่ออื่น
++- `move_file` ข้ามดิสก์ไม่ได้ ให้ใช้ `copy_file` แล้วลบต้นฉบับเองเมื่อตรวจแล้ว
++- ใช้ `/` คั่น path ได้ทุกระบบ รวม Windows
++- ถ้าเครื่องดับกลางคำสั่ง อาจเหลือโฟลเดอร์ชื่อขึ้นต้น `.tai-` ลบได้เมื่อไม่มีโปรแกรม Tai ทำงานอยู่
++
++## เรียกโปรแกรมอื่น
++
++```tai
++r = run("python3", ["--version"])
++if r.code != 0 { fail(r.error) }
++print(r.output)
++```
++
++| คำสั่ง | ผล |
++|---|---|
++| `run(program, args)` | รอจนจบแล้วคืน `code`, `output` และ `error` แต่ละช่องไม่เกิน 64 MB |
++| `run_live(program, args)` | แสดงผลใน Terminal ทันทีและคืนรหัสจบ เหมาะกับงานนาน |
++
++- รหัสจบ 0 คือสำเร็จ รหัสอื่นไม่ทำให้ Tai หยุด ต้องตรวจเอง
++- ไม่ผ่าน shell ทุกตัวใน `args` ถึงโปรแกรมตามที่เขียน จึงใช้ `|`, `>`, `*` หรือ `$HOME` ไม่ได้
++- ข้อความจากผู้ใช้ที่ขึ้นต้นด้วย `-` ยังถูกโปรแกรมปลายทางอ่านเป็นตัวเลือกได้ ให้ตรวจก่อนส่ง
++- Tai มีสิทธิ์เท่ากับผู้ที่รัน อย่านำ path หรือ argument จากคำขอเว็บมาใช้โดยไม่เทียบกับรายการที่อนุญาต
++- เมื่อใช้ใน `serve` เว็บจะไม่ตอบคำขออื่นจนกว่าโปรแกรมนั้นจบ
++- บน Windows คำสั่งที่เป็นไฟล์ `.cmd` ต้องใส่นามสกุลด้วย เช่น `npm.cmd`
++
+ ## แทรกตัวแปรในข้อความ
+ 
+ `f"Hello {name}"` แปลงค่าผ่าน str ใช้ชื่อเดียวในแต่ละช่อง หากต้องคำนวณให้เก็บผลในตัวแปรก่อน ใช้ {{ และ }} ในข้อความแบบ f เพื่อแสดงวงเล็บปีกกา ข้อความธรรมดาเช่น `"{name}"` ยังคงแสดง {name} ตามเดิม
+@@ -73,6 +121,8 @@ for n in 0..10 {
+ | T202 | ตรวจตัวหารก่อนคำนวณ |
+ | T203 | ตรวจค่า Int ทั้งขั้นกลางและผลลัพธ์ว่าไม่เกินช่วง |
+ | T301 | เปิดโมดูลที่ระบุในข้อความจากตัวแก้ไขแล้วแก้ที่ไฟล์นั้น |
++| T401 | ตรวจ path และดูว่าปลายทางมีอยู่แล้วหรือไม่ |
++| T402 | ตรวจชื่อโปรแกรม หรือใส่ path เต็ม |
+ | T100 | อ่านสาเหตุเพิ่มเติม เช่น ข้อความที่ลืมปิดเครื่องหมายคำพูด |
+ 
+ Terminal แสดง tab เป็นช่องว่าง 4 ช่อง ส่วน LSP ใช้ UTF-16 การชี้ตำแหน่งเมื่อไม่มีช่วงคำชัดเจนอาจชี้ต้นบรรทัด ตรวจโค้ดด้วย check ก่อน build ได้ แต่ข้อผิดพลาดที่ขึ้นกับข้อมูลจริงบางอย่างจะปรากฏเมื่อรันเท่านั้น ข้อความในโปรแกรม Native อาจสั้นกว่า Interpreter
+diff --git a/README.md b/README.md
+index 50f7b87..62e8d7b 100644
+--- a/README.md
++++ b/README.md
+@@ -771,6 +771,7 @@ tai build examples/predict.tai --native --release -o predict
+ - args() ให้รายการอาร์กิวเมนต์หลังชื่อไฟล์ ใช้พาธสัมพัทธ์จากไดเรกทอรีทำงานของโปรเซส
+ - read_text(path) อ่าน UTF-8 ทั้งไฟล์ write_text(path, text) สร้างไฟล์ใหม่เท่านั้น หากมีอยู่แล้วให้ใช้ชื่ออื่น เมื่อเขียนล้มเหลวกลางทางอาจเหลือไฟล์บางส่วน
+ - for row in csv_rows(path) อ่านทีละระเบียน แต่ละแถวเป็น Array<String> รวมแถวหัวตาราง ใช้หน่วยความจำตามขนาดระเบียนและข้อมูลที่โค้ดเลือกเก็บไว้ รองรับ UTF-8 BOM จุลภาค เครื่องหมายคำพูดซ้อน และหลายบรรทัดภายในช่อง
++- จัดไฟล์ด้วย list_files, copy_file, move_file และเรียกโปรแกรมอื่นด้วย run ดู[คู่มือภาษา](LANGUAGE-TH.md#ไฟล์และโฟลเดอร์) และ[ตัวอย่างจัดไฟล์](examples/organize.tai)
+ - csv_decode(text) โหลดทุกแถวลงหน่วยความจำ csv_encode(rows) สร้างข้อความ CSV ปิดท้ายแถวด้วย CRLF ช่องที่เริ่มด้วยเครื่องหมายสูตรจะถูกเก็บตามต้นฉบับ ควรตรวจข้อมูลก่อนเปิดในโปรแกรมตารางคำนวณ
+ - json_decode(text) และ json_encode(value) รองรับ Dict, Array, String, Bool, Int และทศนิยมจำกัดที่เป็นจำนวนจริง JSON null แทนด้วย Unit ทศนิยมอ่านกลับเป็น Float64 โครงสร้าง Struct เขียนเป็นวัตถุ JSON และอ่านกลับเป็น Dict ปฏิเสธคีย์ซ้ำ จำนวนเต็มนอกช่วง i64 และข้อมูลที่ซ้อนลึกเกิน 64 ชั้น
+ - trim, upper, lower, split, join, contains, str, parse_int, parse_float ใช้จัดการข้อความและแปลงตัวเลข
+diff --git a/examples/organize.tai b/examples/organize.tai
+new file mode 100644
+index 0000000..04bc26a
+--- /dev/null
++++ b/examples/organize.tai
+@@ -0,0 +1,31 @@
++// จัดไฟล์ตามนามสกุล: tai run examples/organize.tai ต้นทาง ปลายทาง
++// คัดลอกเท่านั้น ต้นฉบับอยู่ที่เดิม และไม่ทับไฟล์ที่มีอยู่แล้ว
++fn free_name(folder: String, path: String) -> String {
++    var target = folder + "/" + file_name(path)
++    var n = 2
++    while exists(target) {
++        target = folder + "/" + file_stem(path) + "-" + str(n) + file_ext(path)
++        n += 1
++    }
++    return target
++}
++
++options = args()
++if len(options) != 2 { fail("ใช้ tai run organize.tai ต้นทาง ปลายทาง") }
++source = options[0]
++output = options[1]
++if exists(output) { fail("มี " + output + " อยู่แล้ว เลือกชื่อโฟลเดอร์ใหม่") }
++
++for path in list_files(source) {
++    kind = lower(file_ext(path))
++    var group = "อื่นๆ"
++    if kind == ".jpg" || kind == ".jpeg" || kind == ".png" {
++        group = "รูป"
++    } else if kind == ".csv" || kind == ".txt" {
++        group = "ข้อมูล"
++    }
++    make_dir(output + "/" + group)
++    target = free_name(output + "/" + group, path)
++    copy_file(path, target)
++    print(group + ": " + file_name(target))
++}
+diff --git a/tests/files.rs b/tests/files.rs
+index 597a239..577a0fa 100644
+--- a/tests/files.rs
++++ b/tests/files.rs
+@@ -95,6 +95,32 @@ fn two_processes_never_share_a_name() {
+     }
+ }
+ 
++#[test]
++fn organize_example_keeps_every_file() {
++    let dir = Folder::new("organize");
++    fs::create_dir_all(dir.0.join("in/ย่อย")).unwrap();
++    for (name, body) in [
++        ("in/a.JPG", "1"),
++        ("in/ย่อย/a.JPG", "2"),
++        ("in/b.csv", "3"),
++        ("in/c", "4"),
++    ] {
++        dir.write(name, body);
++    }
++    let code = include_str!("../examples/organize.tai");
++    assert_eq!(
++        dir.run(code, &["in", "out"]),
++        "รูป: a.JPG\nข้อมูล: b.csv\nอื่นๆ: c\nรูป: a-2.JPG\n"
++    );
++    assert_eq!(dir.read("out/รูป/a.JPG") + &dir.read("out/รูป/a-2.JPG"), "12");
++    assert_eq!(dir.read("in/ย่อย/a.JPG"), "2");
++    let again = dir
++        .command("main.tai", code, &["in", "out"])
++        .output()
++        .unwrap();
++    assert!(!again.status.success());
++}
++
+ #[test]
+ fn unusual_names_and_long_paths() {
+     let dir = Folder::new("names");

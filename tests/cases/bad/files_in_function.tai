@@ -1,0 +1,4 @@
+fn save(path: String) -> Unit {
+    copy_file("data.csv", path)
+}
+save("bad")

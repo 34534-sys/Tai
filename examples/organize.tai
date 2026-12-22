@@ -1,0 +1,31 @@
+// จัดไฟล์ตามนามสกุล: tai run examples/organize.tai ต้นทาง ปลายทาง
+// คัดลอกเท่านั้น ต้นฉบับอยู่ที่เดิม และไม่ทับไฟล์ที่มีอยู่แล้ว
+fn free_name(folder: String, path: String) -> String {
+    var target = folder + "/" + file_name(path)
+    var n = 2
+    while exists(target) {
+        target = folder + "/" + file_stem(path) + "-" + str(n) + file_ext(path)
+        n += 1
+    }
+    return target
+}
+
+options = args()
+if len(options) != 2 { fail("ใช้ tai run organize.tai ต้นทาง ปลายทาง") }
+source = options[0]
+output = options[1]
+if exists(output) { fail("มี " + output + " อยู่แล้ว เลือกชื่อโฟลเดอร์ใหม่") }
+
+for path in list_files(source) {
+    kind = lower(file_ext(path))
+    var group = "อื่นๆ"
+    if kind == ".jpg" || kind == ".jpeg" || kind == ".png" {
+        group = "รูป"
+    } else if kind == ".csv" || kind == ".txt" {
+        group = "ข้อมูล"
+    }
+    make_dir(output + "/" + group)
+    target = free_name(output + "/" + group, path)
+    copy_file(path, target)
+    print(group + ": " + file_name(target))
+}

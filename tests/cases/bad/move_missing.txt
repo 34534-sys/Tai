@@ -1,0 +1,3 @@
+line 2: move_file: ไม่มี: line 1: x.csv: no such file or folder — help: Check the path. Create a missing folder with make_dir(path) [T401]
+  2 | move_file("ไม่มี: line 1: x.csv", "new")
+    | ^

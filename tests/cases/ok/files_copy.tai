@@ -1,0 +1,6 @@
+dir = args()[0]
+copy_file("data.csv", dir + "/สำเนา 1.csv")
+print(read_text(dir + "/สำเนา 1.csv") == read_text("data.csv"))
+again = attempt(copy_file("data.csv", dir + "/สำเนา 1.csv"))
+print(again.ok, ends_with(again.error, "already exists"))
+print(list_dir(dir))

@@ -1,0 +1,6 @@
+dir = args()[0]
+make_dir(dir + "/a/b/c")
+make_dir(dir + "/a/b/c")
+write_text(dir + "/f", "")
+r = attempt(make_dir(dir + "/f"))
+print(is_dir(dir + "/a/b/c"), r.ok, ends_with(r.error, "already exists"))

@@ -1,0 +1,1 @@
+print(len(list_files("bad")) > 0)

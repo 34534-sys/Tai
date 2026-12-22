@@ -7,7 +7,7 @@ pub struct Symbol {
     pub def: Option<(usize, usize)>,
 }
 pub type Symbols = BTreeMap<String, Symbol>;
-const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter";
+const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file overwrite_text run run_live write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter";
 fn info(name: &str) -> String {
     let usage = match name {
         "step" => "step(loss, learning_rate) -> Float64 (updates all connected parameters)",
@@ -80,6 +80,15 @@ fn info(name: &str) -> String {
         "train" => {
             "train(model, x, y, epochs = 100, batch_size = 32, optimizer = \"adam\", lr = 0.01, device = \"auto\") -> Float64"
         }
+        "copy_file" => "copy_file(from: String, to: String) -> Unit (never replaces a file)",
+        "move_file" => "move_file(from: String, to: String) -> Unit (never replaces a file)",
+        "overwrite_text" => {
+            "overwrite_text(path: String, text: String) -> Unit (replaces the file)"
+        }
+        "run" => "run(program: String, args: Array<String>) -> Dict with code, output and error",
+        "run_live" => {
+            "run_live(program: String, args: Array<String>) -> Int (output goes to the terminal)"
+        }
         "dense" => "dense(inputs, outputs) -> Layer",
         "sequential" => "sequential([dense(2, 8), relu(), dense(8, 1)]) -> Model",
         "load" => "load(path) -> Model",
@@ -92,6 +101,8 @@ fn info(name: &str) -> String {
                 .or_else(|| frame::signature(name))
                 .or_else(|| stats::signature(name))
                 .or_else(|| text::signature(name))
+                .or_else(|| files::signature(name))
+                .or_else(|| process::signature(name))
             {
                 let arglist = args
                     .iter()
@@ -199,6 +210,40 @@ fn occurrence(spans: &[(usize, &str)], word: &str) -> Option<usize> {
     }
     None
 }
+// Code and help for an error from a file operation (T401) or another program (T402).
+// Also returns where the operation starts: a path after it may contain "line 9:".
+fn outside(error: &str) -> Option<(&'static str, &'static str, usize)> {
+    let mut rest = &error[error.find("line ")?..];
+    while let Some(tail) = rest.strip_prefix("line ") {
+        rest = tail.split_once(": ")?.1;
+    }
+    let start = error.len() - rest.len();
+    let mut parts = rest.split(": ");
+    let name = parts.next()?;
+    parts.next()?;
+    let ends = |why: &str| error.ends_with(&format!(": {why}"));
+    if process::signature(name).is_some() {
+        let hint = if ends("program not found") {
+            "Check the spelling, or give the full path of the program"
+        } else {
+            ""
+        };
+        return Some(("T402", hint, start));
+    }
+    files::signature(name)?;
+    let hint = if ends("already exists") {
+        "Choose another name, or check first with if !exists(path) { ... }"
+    } else if ends("no such file or folder") {
+        "Check the path. Create a missing folder with make_dir(path)"
+    } else if ends("is a folder") {
+        "Give the path of a file. Use list_files(path) for the files in a folder"
+    } else if ends("not a folder") {
+        "Give the path of a folder, not a file"
+    } else {
+        ""
+    };
+    Some(("T401", hint, start))
+}
 pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
     // A dependency already supplied its own location. A quick fix must
     // never replace text in the importing document.
@@ -213,8 +258,11 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
             replacement: None,
         };
     }
+    // Paths and program names may hold any words, so look at the operation first.
+    let outside = outside(error);
+    let places = &error[..outside.map_or(error.len(), |o| o.2)];
     let mut line = 0;
-    for fragment in error.split("line ").skip(1) {
+    for fragment in places.split("line ").skip(1) {
         if let Some((n, _)) = fragment.split_once(':')
             && let Ok(n) = n.parse::<usize>()
         {
@@ -226,7 +274,9 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
     let mut start = raw.len() - raw.trim_start().len();
     let mut end = raw.trim_end().len().max(start);
     let detail = error.rsplit_once(": ").map_or(error, |(_, tail)| tail);
-    let code = if detail.starts_with("unknown variable") {
+    let code = if let Some((code, ..)) = outside {
+        code
+    } else if detail.starts_with("unknown variable") {
         "T101"
     } else if detail.starts_with("unknown function") {
         "T102"
@@ -275,7 +325,9 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
         }
     }
     if replacement.is_none() {
-        let hint = if detail.contains("formatted string") {
+        let hint = if let Some((_, hint, _)) = outside {
+            hint
+        } else if detail.contains("formatted string") {
             r#"Use f"Hi {name}" with a variable name. Write {{ and }} for literal braces"#
         } else if detail == "invalid escape" {
             r#"Use \\ for a backslash or \n for a new line"#

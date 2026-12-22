@@ -57,12 +57,20 @@ fn correct_programs_agree_in_every_mode() {
             let (files, dir) = (&files, &dir);
             s.spawn(move || {
                 for case in files.iter().skip(worker).step_by(4) {
-                    let run = passed(case, tai().arg("run").arg(case).output().unwrap());
+                    let stem = case.file_stem().unwrap().to_str().unwrap();
+                    // args()[0] is an empty folder of its own for every run.
+                    let folder = |mode: &str| {
+                        let path = dir.join(format!("{stem}-{mode}-files"));
+                        fs::create_dir(&path).unwrap();
+                        path
+                    };
+                    let mut first = tai();
+                    first.arg("run").arg(case).arg(folder("run"));
+                    let run = passed(case, first.output().unwrap());
                     expect(case, &run);
                     let checked = tai().arg("check").arg(case).output().unwrap();
                     passed(case, checked);
                     for mode in ["embed", "native"] {
-                        let stem = case.file_stem().unwrap().to_str().unwrap();
                         let exe =
                             dir.join(format!("{stem}-{mode}{}", std::env::consts::EXE_SUFFIX));
                         let mut build = tai();
@@ -71,7 +79,7 @@ fn correct_programs_agree_in_every_mode() {
                             build.arg("--native");
                         }
                         passed(case, build.output().unwrap());
-                        let out = passed(case, command(&exe).output().unwrap());
+                        let out = passed(case, command(&exe).arg(folder(mode)).output().unwrap());
                         assert_eq!(out, run, "{case:?} {mode}");
                         fs::remove_file(exe).unwrap();
                     }

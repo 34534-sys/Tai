@@ -20,7 +20,9 @@ mod web;
 include!("values.rs");
 include!("output.rs");
 mod compiler;
+mod files;
 mod parser;
+mod process;
 mod project;
 mod stats;
 mod text;
@@ -217,6 +219,12 @@ impl Vm {
                     }
                     if text::signature(n).is_some() {
                         return text::call(n, &v);
+                    }
+                    if files::signature(n).is_some() {
+                        return files::call(n, &v);
+                    }
+                    if process::signature(n).is_some() {
+                        return process::call(n, &v);
                     }
                     return self.standard(n, &v);
                 }

@@ -1,0 +1,3 @@
+line 1: overwrite_text: bad: is a folder — help: Give the path of a file. Use list_files(path) for the files in a folder [T401]
+  1 | overwrite_text("bad", "x")
+    | ^
