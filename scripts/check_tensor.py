@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as folder:
     app=p.with_suffix('')
     p.write_text('\n'.join(code)+'\n')
     subprocess.run([cli,'check',p],check=True)
-    subprocess.run([cli,'build',p,'--release','-o',app],check=True)
+    subprocess.run([cli,'build',p,'--native', '--release','-o',app],check=True)
     for cmd in [[cli,'run',p],[app]]:
         lines=subprocess.check_output(cmd,text=True).splitlines()
         assert len(lines)==len(answers)*2

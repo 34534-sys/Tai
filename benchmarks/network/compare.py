@@ -7,7 +7,7 @@ rows=[]
 with tempfile.TemporaryDirectory() as tmp:
     app=Path(tmp)/'train'
     init=Path(tmp)/'initial.taim'
-    subprocess.run([cli,'build',root/'train.tai','--release','-o',app],check=True)
+    subprocess.run([cli,'build',root/'train.tai','--native', '--release','-o',app],check=True)
     ref=json.loads(subprocess.check_output([app,init],text=True).splitlines()[1])
     commands={'Native':[app],'Run':[cli,'run',root/'train.tai'],'NumPy':[sys.executable,root/'train.py',init]}
     order=list(commands)

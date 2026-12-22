@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as d:
     src=Path(d)/'api.tai'
     exe=Path(d)/'api'
     src.write_text((root.parents[1]/'examples/dashboard.tai').read_text().replace('serve(8082, dashboard)',f'serve_n(0, {count+50}, dashboard)'))
-    subprocess.run([tai,'build',src,'--release','-o',exe],check=True)
+    subprocess.run([tai,'build',src,'--native', '--release','-o',exe],check=True)
     cmds={'native':[exe], 'run':[tai,'run',src]}
     rows=[]
     for i in range(6):

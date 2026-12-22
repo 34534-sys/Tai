@@ -1,12 +1,15 @@
 """python3 benchmarks/training/phases.py candidate baseline"""
 import csv, statistics, subprocess as sp, sys, tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
 here=Path(__file__).resolve().parent
 rows=[]
 with tempfile.TemporaryDirectory() as d:
     for name,exe in zip(('candidate','baseline'),sys.argv[1:]):
         app=Path(d)/name
-        sp.run([exe,'build',here/'phases.tai','--release','-o',app],check=True)
+        sp.run([exe,'build',here/'phases.tai',*native_flags(exe),'-o',app],check=True)
         for mode in ['cpu','metal']:
             lines=sp.check_output([app,mode],text=True).splitlines()
             assert len(lines)==12

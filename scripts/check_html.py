@@ -52,11 +52,11 @@ with tempfile.TemporaryDirectory() as tmp:
     exe=Path(tmp)/"page"
     src.write_text((root/"examples/dashboard.tai").read_text().replace("serve(8082, dashboard)","serve_n(0, 8, dashboard)"))
     verify([tai,"run",src])
-    sp.run([tai,"build",src,"--release","-o",exe],check=True)
+    sp.run([tai,"build",src,"--native", "--release","-o",exe],check=True)
     verify([exe])
     src.write_text('print(html_page("Tai", element("h1", "1 < 2")))\n')
     static=Path(tmp)/"static"
-    sp.run([tai,"build",src,"--release","-o",static],check=True)
+    sp.run([tai,"build",src,"--native", "--release","-o",static],check=True)
     output=sp.check_output([static])
     assert b"<h1>1 &lt; 2</h1>" in output and output==sp.check_output([tai,"run",src])
     print("HTML and CSS verified, 8 requests and static rendering in both modes")

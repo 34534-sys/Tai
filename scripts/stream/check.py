@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 pair = reference.setdefault((market, category), [0, 0])
                 pair[0] += price * qty
                 pair[1] += 1
-    subprocess.run([cli, "build", src, "--release", "-o", binary], check=True)
+    subprocess.run([cli, "build", src, "--native", "--release", "-o", binary], check=True)
     for cmd in [[binary], [cli, "run", src]]:
         lines = subprocess.check_output([*cmd, data], text=True).splitlines()
         if len(lines) != len(reference):

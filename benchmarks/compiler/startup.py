@@ -2,6 +2,9 @@
 import csv, statistics, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
+
 rows = []
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
@@ -11,7 +14,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert len(sys.argv)==3
     for name, exe in zip(['candidate','baseline'],sys.argv[1:]):
         app = root / name
-        sp.run([exe,'build',src,'--release','-o',app],check=True)
+        sp.run([exe,'build',src,*native_flags(exe),'-o',app],check=True)
         commands[name+' native']=[app]
         commands[name+' run']=[exe,'run',src]
     for i in range(-2,32):

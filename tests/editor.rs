@@ -30,3 +30,33 @@ fn format_is_stable_and_preserves_invalid_input() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "x=(");
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn shortcut_and_actionable_errors() {
+    let path = std::env::temp_dir().join(format!("tai-alpha-{}.tai", std::process::id()));
+    let call = |src: &str| {
+        fs::write(&path, src).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_tai"))
+            .arg(&path)
+            .arg("hello")
+            .output()
+            .unwrap()
+    };
+    let out = call("print(args()[0])");
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"hello\n");
+    for (src, hint) in [
+        ("pritn(42)", "did you mean 'print'"),
+        ("print(missing)", "Define the name"),
+        ("x = 1\nx += 1", "var total"),
+        ("print(1 / 0)", "n != 0"),
+        ("print(1", "Close the expression"),
+        ("if 1 { print(1) }", "comparison"),
+    ] {
+        let out = call(src);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(err.contains(hint) && err.contains('^'), "{err}");
+    }
+    fs::remove_file(path).unwrap();
+}

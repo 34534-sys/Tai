@@ -2,9 +2,13 @@
 import csv, re, statistics, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
+
 here = Path(__file__).resolve().parent
 bins = [Path(p).resolve() for p in sys.argv[1:]]
 assert len(bins) == 2
+flags = [native_flags(exe) for exe in bins]
 rows = []
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
@@ -17,7 +21,7 @@ with tempfile.TemporaryDirectory() as temp:
             main.write_text(f"print({trial})\n")
             for task in ["rebuild"] + ["fresh"] * 4:
                 start = time.perf_counter_ns()
-                p = sp.run(["/usr/bin/time","-l",bins[i],"build","--release"],
+                p = sp.run(["/usr/bin/time","-l",bins[i],"build",*flags[i]],
                            cwd=cwd, text=True, capture_output=True, check=True)
                 ms = (time.perf_counter_ns() - start) / 1e6
                 assert p.stdout.startswith("built " if task=="rebuild" else "fresh "), p

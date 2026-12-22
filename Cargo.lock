@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "tai"
-version = "0.0.30"
+version = "0.1.0-alpha.1"
 dependencies = [
  "libsqlite3-sys",
  "libsui",

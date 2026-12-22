@@ -7,7 +7,7 @@ cli=Path(sys.argv[1]).resolve()
 rows=[]
 with tempfile.TemporaryDirectory() as tmp:
     exe=Path(tmp)/'xor'
-    subprocess.run([cli,'build',root/'train.tai','--release','-o',exe],check=True)
+    subprocess.run([cli,'build',root/'train.tai','--native', '--release','-o',exe],check=True)
     commands={'Native':[exe], 'Run':[cli,'run',root/'train.tai'], 'NumPy':[sys.executable,root/'train.py']}
     for epochs in [500,10000]:
         order=list(commands)

@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
     script = root/'columns.tai'
     script.write_text(source)
     app = root/'columns'
-    subprocess.run([tai,'build',script,'--release','-o',app],check=True)
+    subprocess.run([tai,'build',script,'--native', '--release','-o',app],check=True)
     rng = random.Random(20261220)
     for n in [4095,4096,4097,65535,65536,65537,131071,131072,131073]:
         with (root/'input.csv').open('w') as f:

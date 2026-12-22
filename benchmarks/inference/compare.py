@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
     names = ["typed", "inferred"]
     for name, code in zip(names, [source, short]):
         src.write_text(code)
-        subprocess.run([cli, "build", src, "--release", "-o", work/name], check=True)
+        subprocess.run([cli, "build", src, "--native", "--release", "-o", work/name], check=True)
     print("Identical executables:", (work/"typed").read_bytes() == (work/"inferred").read_bytes())
     for i in range(21):
         for name in names:

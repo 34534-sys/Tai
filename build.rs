@@ -3,6 +3,9 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
+    // Embedding adds a segment and section to the Mach-O load commands.
+    // Reserve space so a release link cannot place __text under those commands.
+    println!("cargo:rustc-link-arg=-Wl,-headerpad,0x1000");
     for name in ["metal", "ui"] {
         println!("cargo:rerun-if-changed=src/{name}.m");
         let obj = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join(format!("tai-{name}.o"));

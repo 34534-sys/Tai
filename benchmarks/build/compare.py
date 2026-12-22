@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
             f"fn demo_double(x:Int)->Int {{return x*2+{i}}}\n")
         for status in ["built", "fresh"]:
             start = time.perf_counter_ns()
-            msg = subprocess.check_output([tai, "build", "--release"], cwd=root, text=True)
+            msg = subprocess.check_output([tai, "build", "--native", "--release"], cwd=root, text=True)
             ms = (time.perf_counter_ns()-start)/1e6
             assert msg.startswith(status + " "), msg
             result = subprocess.check_output([root / "build/release/demo"], text=True)

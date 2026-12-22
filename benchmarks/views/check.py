@@ -32,6 +32,6 @@ with tempfile.TemporaryDirectory() as folder:
     native = Path(folder)/'views'
     source.write_text('\n'.join(lines)+'\n')
     assert sp.check_output([cli,'run',source],text=True).strip()=='262211'
-    sp.run([cli,'build',source,'--release','-o',native],check=True)
+    sp.run([cli,'build',source,'--native', '--release','-o',native],check=True)
     assert sp.check_output([native],text=True).strip()=='262211'
 print(cases, 'view checks passed in both modes')

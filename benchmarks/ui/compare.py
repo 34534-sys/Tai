@@ -1,6 +1,9 @@
 """macOS GUI session. Run python3 benchmarks/ui/compare.py ./tai [previous-tai]."""
 from pathlib import Path
 import csv, re, shutil, statistics, subprocess as sp, sys, tempfile, time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
 root=Path(__file__).resolve().parents[2]
 tai=Path(sys.argv[1]).resolve()
 before=Path(sys.argv[2]).resolve() if len(sys.argv)>2 else None
@@ -29,7 +32,7 @@ if args()[0] == "click" {
 }
 print("ok")
 ''').replace("if len(args()) == 1 { return args()[0] }",'if len(args()) == 1 { return ":memory:" }'))
-    sp.run([tai,"build",src,"--release","-o",d/"studio"],check=True)
+    sp.run([tai,"build",src,*native_flags(tai),"-o",d/"studio"],check=True)
     cases={"native open":[d/"studio","open"],"run open":[tai,"run",src,"open"],
            "native click":[d/"studio","click"],"run click":[tai,"run",src,"click"]}
     for i in range(-1,8):
@@ -39,7 +42,7 @@ print("ok")
     fib=root/"examples/fibonacci.tai"
     expected=sp.check_output([tai,"run",fib],text=True).strip()
     for name,cli in baseline.items():
-        sp.run([*cli,"build",fib,"--release","-o",d/name],check=True)
+        sp.run([*cli,"build",fib,*native_flags(cli[0]),"-o",d/name],check=True)
     for i in range(-1,30):
         for name in list(baseline)[::(-1 if i%2 else 1)]:
             measure(name+" CLI",[*baseline[name],"run",fib],i,expected)

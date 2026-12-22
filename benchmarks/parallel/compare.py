@@ -5,7 +5,7 @@ root=Path(__file__).resolve().parent
 cli=sys.argv[1]
 with tempfile.TemporaryDirectory() as work,(root/'raw.csv').open('w') as raw,(root/'summary.csv').open('w') as summary:
     app=Path(work)/'bench'
-    subprocess.run([cli,'build',root/'matmul.tai','--release','-o',app],check=True)
+    subprocess.run([cli,'build',root/'matmul.tai','--native', '--release','-o',app],check=True)
     w,s=csv.writer(raw),csv.writer(summary)
     w.writerow(['size','workers','round','repetitions','ms_each','rss_bytes'])
     s.writerow(['size','workers','ms_each','peak_MiB'])

@@ -28,7 +28,7 @@ for row in csv_rows("input.csv") {
 if i != len(a) { fail("row count mismatch") }
 ''')
     app=folder/'verify'
-    subprocess.run([cli,'build',src,'--release','-o',app],check=True)
+    subprocess.run([cli,'build',src,'--native', '--release','-o',app],check=True)
     for cmd in [[cli,'run',src],[app]]:
         subprocess.run(cmd,cwd=tmp,check=True)
         with (folder/'output.csv').open(newline='',encoding='utf-8') as f:

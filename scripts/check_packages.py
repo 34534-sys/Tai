@@ -31,14 +31,15 @@ with tempfile.TemporaryDirectory() as name:
     run(relocated,"lock","--check")
     assert "1 passed" in run(relocated,"test")
     assert run(relocated,"run")==expected
-    assert "built " in run(relocated,"build","--release")
-    assert "fresh " in run(relocated,"build","--release")
-    assert sp.check_output([relocated/"build/release/report"],cwd=tmp,text=True)==expected
+    for flags in ([], ["--native"]):
+        assert "built " in run(relocated,"build",*flags,"--release")
+        assert "fresh " in run(relocated,"build",*flags,"--release")
+        assert sp.check_output([relocated/"build/release/report"],cwd=tmp,text=True)==expected
     for name in ("samples","labels","statslib"):
         run(relocated/"vendor"/name,"lock","--check")
     copied_lock=(relocated/"tai.lock").read_bytes()
     (relocated/"vendor/samples/src/lib.tai").write_text("fn readings() = [0]\n")
-    for args in (["lock","--check"],["run"],["build","--release"],["vendor"]):
+    for args in (["lock","--check"],["run"],["build","--release"],["build","--native","--release"],["vendor"]):
         assert "samples" in run(relocated,*args,ok=False)
     assert (relocated/"tai.lock").read_bytes()==copied_lock
-    print("Offline project verified: transitive imports, relocation, tests, native cache and changed source")
+    print("Offline project verified: transitive imports, relocation, tests, embedded and native cache and changed source")

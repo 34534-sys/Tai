@@ -2,6 +2,9 @@
 from pathlib import Path
 import csv, re, statistics, subprocess as sp, sys, tempfile, time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
+
 here = Path(__file__).resolve().parent
 current = Path(sys.argv[1]).resolve()
 versions = {"current":current}
@@ -61,9 +64,9 @@ with tempfile.TemporaryDirectory() as temp:
             binary=target/"build/release/app"
             if binary.exists():
                 binary.unlink()
-            measure(exe,target,label,"cold build",i,["build","--release"],"built ")
+            measure(exe,target,label,"cold build",i,["build",*native_flags(exe)],"built ")
             assert sp.check_output([binary],text=True)=="84\n"
-            measure(exe,target,label,"warm build",i,["build","--release"],"fresh ")
+            measure(exe,target,label,"warm build",i,["build",*native_flags(exe)],"fresh ")
             assert sp.check_output([binary],text=True)=="84\n"
 with (here/"raw.csv").open("w",newline="") as f:
     csv.writer(f).writerows([["version","operation","trial","wall_ms","peak_MiB"],*samples])

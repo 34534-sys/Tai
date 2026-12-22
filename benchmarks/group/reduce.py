@@ -6,6 +6,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
+
 root = Path(__file__).resolve().parent
 source = (root/'reduce.tai').read_text()
 commands = {}
@@ -24,7 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
         app=Path(tmp)/name
         src=app.with_suffix('.tai')
         src.write_text(source.replace('set_workers(0)',f'set_workers({workers})'))
-        subprocess.run([cli,'build',src,'--release','-o',app],check=True)
+        subprocess.run([cli,'build',src,*native_flags(cli),'-o',app],check=True)
         commands[name]=app
     order=list(commands)
     for run in range(11):

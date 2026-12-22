@@ -1,4 +1,6 @@
-# Tai Core 0.0.30
+# Tai Core 0.1.0-alpha.1
+
+เริ่มจาก [คู่มือติดตั้งและเขียนแอปแรก](START-TH.md) บน Mac Apple Silicon รันไฟล์ได้ด้วย `tai main.tai` หรือ `tai run main.tai` ชุด Alpha นี้ใช้ทดสอบในเครื่อง
 
 ตั้งแต่ 0.0.8 ภาษาใช้ชื่อ **Tai** ชื่อคำสั่งคือ `tai` และใช้ไฟล์ `.tai` สำหรับโค้ดใหม่ ชุดทดลองนี้รองรับไฟล์ `.nora` จากรุ่นก่อนด้วย หากมีโมดูลชื่อเดียวกัน ระบบจะเลือกนามสกุลเดียวกับไฟล์ที่ import ก่อน ส่วนรายงานการทดสอบเก่ายังคงชื่อที่ใช้ในวันที่วัดผล
 
@@ -28,6 +30,20 @@ print(total) // 14
 - ประกาศ fn ก่อนเรียก ระบุชนิดพารามิเตอร์เมื่อระบบอนุมานไม่ได้ ฟังก์ชันเห็นเฉพาะตัวแปรในตัวเองและพารามิเตอร์ เรียกซ้อนได้ลึกสุด 128 ชั้น
 - รุ่นทดลองนี้ใช้กับโค้ดที่ไว้ใจได้ รองรับการฝึกโมเดลเบื้องต้น ยังไม่มี Web/UI ครบชุด
 
+## สร้างโปรแกรมด้วย Tai รุ่นพัฒนา
+
+ตรวจด้วย `tai --help` ว่ามีตัวเลือก `--native` หากใช้ ZIP บน Mac ให้เปิด Terminal ในโฟลเดอร์ที่แตกแล้วและใช้ `./tai` แทน `tai`
+
+| คำสั่ง | เหมาะกับงาน |
+|---|---|
+| `tai run main.tai` | แก้แล้วรันจากไฟล์โดยตรง |
+| `tai build main.tai -o demo` | ฝังตัวรันและซอร์ส Tai รวมโมดูลที่นำเข้า สร้างได้แม้ไม่มี Rust |
+| `tai build main.tai --native --release -o fast` | แปลงเป็น Rust แล้วคอมไพล์แบบปรับประสิทธิภาพ ต้องมี rustc และตัวลิงก์ตอนสร้าง |
+
+เรียก `./demo` บน macOS หรือ Linux และ `.\demo.exe` ใน PowerShell บน Windows ทั้งสองวิธีสร้างไฟล์สำหรับระบบและสถาปัตยกรรมเดียวกับเครื่องที่ใช้สร้าง ไฟล์ข้อมูลเช่น CSV และ SQLite ให้จัดส่งแยกต่างหาก การฝังไม่ได้ซ่อนซอร์สโค้ด อย่าใส่ข้อมูลลับในโปรแกรม
+
+สำหรับโปรเจกต์ที่มี tai.toml ใช้ `tai build` แล้วรันจาก build/debug หรือ `tai build --native --release` แล้วรันจาก build/release การใช้ `--release` เพียงอย่างเดียวเลือกโฟลเดอร์ release แต่ไม่ได้เรียก rustc โปรแกรมหน้าต่างบน Mac ใช้ `--app` ได้ทั้งสองแบบ การลงนามแบบ ad hoc สำหรับทดสอบในเครื่องไม่ใช่การรับรองโดย Apple
+
 ## ระบบที่รองรับ
 
 แกนภาษาเหมือนกันทุกระบบ รันได้บน macOS, Linux และ Windows ส่วนที่ต่างกันมีดังนี้
@@ -45,6 +61,22 @@ print(total) // 14
 - `tai build` แบบ Native ของโปรแกรมที่ใช้ SQLite หรือ window ทำได้เฉพาะ macOS ในตอนนี้ และ `--app` ใช้ได้เฉพาะ macOS
 
 ตรวจฝั่งนักพัฒนา: `bash scripts/check_targets.sh` ตรวจชนิดสำหรับ Linux และ Windows จากเครื่องไหนก็ได้ `cargo test --test examples` เทียบผลตัวอย่างกับ tests/golden (สร้างใหม่ด้วย `TAI_BLESS=1`) และ CI (.github/workflows/ci.yml) รัน fmt, clippy -D warnings และ test ครบทั้งสามระบบเมื่อเปิดใช้ GitHub Actions ของบัญชีแล้ว (ตอนนี้ยังปิดอยู่)
+
+## ทดลองทำโปรเจกต์แรกด้วย Point Studio
+
+เริ่มจากโฟลเดอร์ที่ต้องการเก็บโปรเจกต์ ใช้ Tai รุ่นพัฒนาที่มี --studio ใน `tai --help`
+
+```sh
+tai new demo --studio
+cd demo
+tai test
+tai run
+tai run -- web 0
+```
+
+เปิดลิงก์ใน Terminal เพื่อดูผลและตาราง เปลี่ยนเส้นทางเป็น /results เพื่อดู JSON กด Control+C เพื่อหยุดเว็บ แล้วใช้ `tai run -- app` และค้นหาคำว่า “เหนือ” ทั้งสองหน้าจอใช้ผลรอบล่าสุดจาก SQLite หากแก้ points.csv ให้รัน `tai run` อีกครั้งก่อนโหลดหน้าใหม่
+
+คำสั่ง `tai build -o studio` ฝังโปรแกรมและตัวรัน ใช้ `./studio` จากโฟลเดอร์ที่มี points.csv ได้โดยไม่ต้องติดตั้ง Rust บนเครื่องปลายทาง สำหรับ Native บน Mac ใช้ `tai build --native --release -o studio_fast` ดูรายละเอียดใน README.md ที่สร้างในโปรเจกต์
 
 ## 0.0.30 • เลือกอุปกรณ์เฉพาะตอนฝึกโมเดล
 
@@ -90,7 +122,7 @@ tmp=$(mktemp -d)
 tai vendor "$tmp/รายงาน ทดสอบ"
 cd "$tmp/รายงาน ทดสอบ"
 tai lock --check
-tai build --release
+tai build --native --release
 ./build/release/report
 ```
 
@@ -108,7 +140,7 @@ report 0.1.0
 - `tai lock --check` ตรวจ tai.lock โดยไม่แก้ไฟล์ ใช้ใน CI ได้ เมื่อไม่พบล็อกหรือข้อมูลไม่ตรงจะจบด้วยรหัสผิดพลาด ตรวจการแก้ไขของไลบรารีก่อนใช้ `tai lock` เพื่อยอมรับการเปลี่ยนแปลง ล็อกนี้ครอบคลุมแพ็กเกจที่อ้างถึง ส่วนซอร์สแอปหลักยังแก้ได้ตามปกติ
 - `tai vendor` สร้าง portable/ ที่รากโปรเจกต์ หรือ `tai vendor DIR` เพื่อเลือกปลายทางเทียบกับตำแหน่งปัจจุบัน โฟลเดอร์แม่ต้องมีอยู่ก่อน และปลายทางต้องยังไม่มีอยู่ เก็บต้นฉบับและล็อกเดิมไว้ทุกครั้ง บน Mac โปรแกรมสร้างสำเนาในโฟลเดอร์ชั่วคราวแล้วเปลี่ยนชื่อเมื่อสำเร็จ
 - สำเนารวม tai.toml, tai.lock, ไฟล์ .tai และ .nora ใน src/ และ tests/ ของโปรเจกต์ และซอร์สไลบรารีที่ตรวจล็อกแล้วใน vendor/ แต่ละแพ็กเกจมีพาธสัมพัทธ์และล็อกที่สร้างใหม่ให้ตรงกับพาธใหม่ รวม README.md และไฟล์ LICENSE, NOTICE, COPYING ชื่อมาตรฐานที่รองรับ ตรวจเอกสารและข้อมูลส่วนตัวในซอร์สก่อนส่งให้ผู้อื่น
-- ไฟล์ข้อมูล CSV, SQLite, รูปภาพ, .env และผล build ไม่ถูกคัดลอกอัตโนมัติ ให้นำไฟล์ข้อมูลที่จำเป็นไปด้วย ไม่รองรับ symlink ในโฟลเดอร์ซอร์สและเทสต์ โปรแกรมยังใช้แพ็กเกจในเครื่องเท่านั้น เครื่องปลายทางต้องมี Tai สำหรับ run และมี rustc กับเครื่องมือลิงก์ของแพลตฟอร์มสำหรับ build
+- ไฟล์ข้อมูล CSV, SQLite, รูปภาพ, .env และผล build ไม่ถูกคัดลอกอัตโนมัติ ให้นำไฟล์ข้อมูลที่จำเป็นไปด้วย ไม่รองรับ symlink ในโฟลเดอร์ซอร์สและเทสต์ โปรแกรมยังใช้แพ็กเกจในเครื่องเท่านั้น เครื่องปลายทางต้องมี Tai สำหรับ run และมี rustc กับเครื่องมือลิงก์ของแพลตฟอร์มสำหรับ build --native
 - `tai test` อ่าน dependency ที่ผ่านการตรวจหนึ่งครั้งต่อชุดทดสอบ แต่ละไฟล์ยังใช้ VM ของตัวเอง หากเปลี่ยนซอร์สไลบรารีระหว่างรัน ให้เริ่มชุดทดสอบใหม่
 - [ตัวอย่างโปรเจกต์](examples/packages/report/src/main.tai) · [ผลทดสอบความเร็วและ RAM](benchmarks/packages/REPORT.md) · [ทดสอบย้ายโปรเจกต์](scripts/check_packages.py)
 
@@ -128,7 +160,7 @@ window({"title":"Hello Tai", "placeholder":"ชื่อของคุณ", "bu
 สร้างแอปบันทึกประวัติที่เปิดผ่าน Finder ได้จากโฟลเดอร์ที่มี examples
 
 ```sh
-tai build examples/desktop.tai --release --app -o "Tai Data Studio.app"
+tai build examples/desktop.tai --native --release --app -o "Tai Data Studio.app"
 open "Tai Data Studio.app"
 ```
 
@@ -196,7 +228,7 @@ serve(8082, site)
 - ตัวสร้างหน้าแปลงอักขระพิเศษในข้อความและแอตทริบิวต์ ตรวจชนิดแท็กและจำกัด URL ให้ขึ้นต้นด้วย / ภายในเครื่องหรือ # ใช้ข้อความจากผู้ใช้เป็นลูกของ element เท่านั้น อย่าส่งข้อความจากผู้ใช้เข้า `html_response` หรือ `css_response` โดยตรง เพราะทั้งคู่ส่งเนื้อหาดิบ
 - ขนาดเอกสารสูงสุด 8 MiB ความลึกสูงสุด 64 ชั้น นับจากรากที่ 0 และจำกัด 100,000 ค่าในต้นไม้ HTML รุ่นนี้สร้างหน้าจากเซิร์ฟเวอร์ ปิดการรันสคริปต์บนหน้า HTML และใช้ข้อจำกัดของเซิร์ฟเวอร์ในรุ่น 0.0.24
 
-ดู [ผลวัดแบบฟอร์มและสถิติ](benchmarks/html/REPORT.md) หรือคอมไพล์ด้วย `tai build examples/dashboard.tai --release -o dashboard` แล้วรัน `./dashboard`
+ดู [ผลวัดแบบฟอร์มและสถิติ](benchmarks/html/REPORT.md) หรือคอมไพล์ด้วย `tai build examples/dashboard.tai --native --release -o dashboard` แล้วรัน `./dashboard`
 
 ## 0.0.24 • สร้าง HTTP API บน Mac
 
@@ -224,7 +256,7 @@ serve(8080, api)
 - `req.method` รองรับ GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS ส่วน `req.path` และ `req.query` เป็นข้อความดิบแยกด้วย ? ยังไม่ได้ถอดรหัส URL ใช้ `req.headers["content-type"]` เพื่ออ่านชื่อ header ตัวเล็ก และตรวจด้วย `has` ก่อนอ่านคีย์ที่อาจไม่มี
 - `req.body` เป็นข้อความ UTF-8 ใช้ `attempt(json_decode(req.body))` เพื่อจัดการ JSON ผิดรูปแบบ ดู [ตัวอย่าง](examples/api.tai) ข้อผิดพลาดใน handler ที่ไม่ได้จัดการจะส่ง HTTP 500 โดยไม่แสดงรายละเอียดแก่ client
 - รุ่นทดลองใช้ HTTP/1.1 เฉพาะ 127.0.0.1 ประมวลผลทีละคำขอและปิดการเชื่อมต่อทุกครั้ง จำกัด header รวม 16 KiB และ body 1 MiB เวลารออ่านรวม 3 วินาที ต้องมี Content-Length เมื่อใช้ POST, PUT หรือ PATCH ไม่รองรับ header ซ้ำ, chunked, TLS หรือการเปิดบริการสาธารณะ
-- คอมไพล์ด้วย `tai build examples/api.tai --release -o api` แล้วรัน `./api` ดู[ผลวัด HTTP](benchmarks/web/REPORT.md) และ[สคริปต์ทดสอบ](scripts/check_web.py)
+- คอมไพล์ด้วย `tai build examples/api.tai --native --release -o api` แล้วรัน `./api` ดู[ผลวัด HTTP](benchmarks/web/REPORT.md) และ[สคริปต์ทดสอบ](scripts/check_web.py)
 
 ลองเชื่อม API กับสถิติแบบ R โดยรัน `tai run examples/stats_api.tai` แล้วส่งรายการตัวเลขจากอีก Terminal
 
@@ -575,7 +607,7 @@ print(scale(1.5, 4))
 
 เรียก `tai run examples/infer.tai` เพื่อดูตัวอย่างที่ใช้ร่วมกับการเรียกซ้ำและ parallel_map
 
-สำหรับฟังก์ชันที่คืนค่านิพจน์เดียวจากพารามิเตอร์ ค่าคงที่ และตัวดำเนินการพื้นฐาน `tai check` และ `tai build` จะวิเคราะห์ผลลัพธ์ตามชนิดข้อมูลของแต่ละจุดเรียก เช่น `x: Bool = add(1, 2)` จะตรวจพบข้อผิดพลาดได้ก่อนรัน ฟังก์ชันคณิตศาสตร์จำนวนเต็มที่เข้าเงื่อนไขจะมีโค้ดเฉพาะสำหรับ Int รวมถึงบางกรณีที่เรียกตัวเอง
+สำหรับฟังก์ชันที่คืนค่านิพจน์เดียวจากพารามิเตอร์ ค่าคงที่ และตัวดำเนินการพื้นฐาน `tai check` และ `tai build --native` จะวิเคราะห์ผลลัพธ์ตามชนิดข้อมูลของแต่ละจุดเรียก เช่น `x: Bool = add(1, 2)` จะตรวจพบข้อผิดพลาดได้ก่อนรัน ฟังก์ชันคณิตศาสตร์จำนวนเต็มที่เข้าเงื่อนไขจะมีโค้ดเฉพาะสำหรับ Int รวมถึงบางกรณีที่เรียกตัวเอง
 
 ถ้าข้อมูลมาจากภายนอกหรือฟังก์ชันมีหลายขั้นตอนจนระบุชนิดล่วงหน้าไม่ได้ Tai จะตรวจค่าขณะรัน คำสั่ง `tai run` ตรวจตามเส้นทางที่รันจริง หากต้องการกำหนดสัญญาของ API ให้เขียนชนิดพารามิเตอร์และผลลัพธ์ เช่น `fn double(x: Int) -> Int = x * 2`
 
@@ -594,13 +626,13 @@ print(price(3, 50))
 
 ### ลดต้นทุนการเรียกฟังก์ชันจำนวนเต็ม
 
-เมื่อใช้ `tai build` ฟังก์ชันที่รับและคืนค่า Int ใช้เฉพาะ return, if เปรียบเทียบจำนวนเต็ม, คณิตศาสตร์จำนวนเต็ม และการเรียกตัวเอง จะใช้รหัสข้อผิดพลาดขนาดเล็กภายในและสร้างข้อความเมื่อส่งข้อผิดพลาดกลับสู่ผู้เรียก ยังตรวจเลขล้น การหารด้วยศูนย์ และความลึก 128 ชั้นตามเดิม ฟังก์ชันที่ใช้คำสั่งอื่นยังคอมไพล์ผ่านเส้นทางปกติ
+เมื่อใช้ `tai build --native` ฟังก์ชันที่รับและคืนค่า Int ใช้เฉพาะ return, if เปรียบเทียบจำนวนเต็ม, คณิตศาสตร์จำนวนเต็ม และการเรียกตัวเอง จะใช้รหัสข้อผิดพลาดขนาดเล็กภายในและสร้างข้อความเมื่อส่งข้อผิดพลาดกลับสู่ผู้เรียก ยังตรวจเลขล้น การหารด้วยศูนย์ และความลึก 128 ชั้นตามเดิม ฟังก์ชันที่ใช้คำสั่งอื่นยังคอมไพล์ผ่านเส้นทางปกติ
 
 ดูผลทดสอบที่ `benchmarks/calls` หรือรัน `python3 benchmarks/calls/compare.py ./tai` จากโฟลเดอร์ ZIP เพื่อวัดเทียบกับ Rust บนเครื่องของคุณ สคริปต์จะเขียนทับ raw.csv ในโฟลเดอร์ดังกล่าว
 
 ## 0.0.9 • สร้างโปรเจกต์และใช้ไลบรารีในเครื่อง
 
-จากโฟลเดอร์ที่แตก ZIP บน Mac Apple Silicon ให้ใช้คำสั่งต่อไปนี้ หากติดตั้งคำสั่ง tai แล้ว ใช้ tai แทน "$cli" ได้ การ build ต้องมี rustc ใน PATH
+จากโฟลเดอร์ที่แตก ZIP บน Mac Apple Silicon ให้ใช้คำสั่งต่อไปนี้ หากติดตั้งคำสั่ง tai แล้ว ใช้ tai แทน "$cli" ได้ การ build แบบ --native ต้องมี rustc ใน PATH
 
 ```sh
 cli="$PWD/tai"
@@ -613,7 +645,7 @@ printf 'import numbers\nassert_eq(numbers_double(5),10)\n' > tests/test_numbers.
 "$cli" check
 "$cli" test
 "$cli" run
-"$cli" build --release
+"$cli" build --native --release
 ./build/release/demo
 ```
 
@@ -668,18 +700,18 @@ print(tea.name, cost(tea, cart[tea.name]))
 
 ## 0.0.4 และรุ่นถัดมา • macOS Apple Silicon preview
 
-ใช้ tai จาก PATH หรือเปลี่ยนเป็น ./tai ในชุดไบนารี คำสั่ง check และ run ใช้ได้ทันที การ build ต้องมี rustc รุ่นที่รองรับ Rust 2024 และตัวเชื่อมโยงของ macOS ทดสอบด้วย Rust 1.100.1 บน macOS 26.6.2
+ใช้ tai จาก PATH หรือเปลี่ยนเป็น ./tai ในชุดไบนารี คำสั่ง check และ run ใช้ได้ทันที การ build แบบ --native ต้องมี rustc รุ่นที่รองรับ Rust 2024 และตัวเชื่อมโยงของ macOS ทดสอบด้วย Rust 1.100.1 บน macOS 26.6.2
 
 ```sh
 tai check examples/shop.tai
 tai run examples/shop.tai
-tai build examples/shop.tai --release -o shop
+tai build examples/shop.tai --native --release -o shop
 ./shop
 ```
 
 - check ตรวจโค้ดโดยไม่รัน ตรวจชนิดข้อมูลที่ทราบ ชื่อ ตัวแปรที่เปลี่ยนไม่ได้ จำนวนอาร์กิวเมนต์ ฟิลด์ และเส้นทาง return รองรับการอนุมานจากนิพจน์ ข้อมูลจาก Dict, Array ทั่วไป และผลลัพธ์ฟังก์ชันที่ไม่ได้ระบุชนิดยังอาจต้องตรวจตอนรัน
-- build ใช้การตรวจเดียวกัน แปลงโครงสร้างโปรแกรมเป็น Rust แล้วเรียก rustc โดยไม่ต้องมี Cargo project สำหรับผู้เขียน Tai การคอมไพล์ไม่ได้บรรจุซอร์ส .tai เพื่อแปลตอนเปิดโปรแกรม โปรแกรมปลายทางใช้ได้เองบนระบบที่เข้ากันได้
-- หากไม่ระบุ -o โปรแกรมจะอยู่ข้างต้นฉบับโดยตัดนามสกุลออก เลือกไฟล์ใหม่เสมอ ตัวสร้างจะปฏิเสธการเขียนทับ การไม่ใส่ --release จะลดเวลาสร้าง ใช้ --release เมื่อต้องการวัดประสิทธิภาพ
+- build --native ใช้การตรวจเดียวกัน แปลงโครงสร้างโปรแกรมเป็น Rust แล้วเรียก rustc โดยไม่ต้องมี Cargo project สำหรับผู้เขียน Tai การคอมไพล์ไม่ได้บรรจุซอร์ส .tai เพื่อแปลตอนเปิดโปรแกรม โปรแกรมปลายทางใช้ได้เองบนระบบที่เข้ากันได้
+- หากไม่ระบุ -o โปรแกรมจะอยู่ข้างต้นฉบับโดยตัดนามสกุลออก เลือกไฟล์ใหม่เสมอ ตัวสร้างจะปฏิเสธการเขียนทับ เมื่อเลือก --native ให้เพิ่ม --release สำหรับการวัดประสิทธิภาพ
 - โปรแกรมที่ผ่าน run อาจไม่ผ่าน check หากมีโค้ดที่ผิดในสาขาที่ไม่ได้เรียกใช้ กำหนดชนิดและประกาศฟังก์ชันที่อ้างถึงก่อนใช้ในฟังก์ชันอื่น
 - รุ่นนี้ยังไม่รับรองความเข้ากันได้ของ API ข้ามเวอร์ชัน การตรวจสอบไม่ใช่ sandbox อย่ารันหรือ build โค้ดที่ไม่ไว้ใจ ข้อความผิดพลาดของ Native ยังไม่มีเลขบรรทัดต้นฉบับครบทุกกรณี
 
@@ -711,7 +743,7 @@ print(before, scores, counts.today)
 ```sh
 tai check examples/regression.tai
 tai run examples/regression.tai
-tai build examples/regression.tai --release -o regression
+tai build examples/regression.tai --native --release -o regression
 ./regression
 ```
 
@@ -729,7 +761,7 @@ tai build examples/regression.tai --release -o regression
 ```sh
 tai run examples/train_csv.tai examples/samples.csv model.json
 tai run examples/predict.tai model.json 5
-tai build examples/predict.tai --release -o predict
+tai build examples/predict.tai --native --release -o predict
 ./predict model.json 5
 ```
 
@@ -759,7 +791,7 @@ attempt(expr) จับข้อผิดพลาดขณะประเมิ
 ```sh
 tai run examples/parallel.tai
 tai run examples/background.tai
-tai build examples/parallel.tai --release -o demo
+tai build examples/parallel.tai --native --release -o demo
 ./demo
 ```
 

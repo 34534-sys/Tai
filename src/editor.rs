@@ -210,6 +210,37 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
             }
         }
     }
+    if replacement.is_none() {
+        let detail = error.rsplit_once(": ").map_or(error, |(_, tail)| tail);
+        let hint = if detail.starts_with("unknown variable '") {
+            "Define the name before using it, e.g. total = 0"
+        } else if detail.starts_with("unknown function '") {
+            "Check the spelling or define a function first, e.g. fn double(x) = x * 2"
+        } else if detail.contains("is immutable") {
+            "Use var at the original declaration, e.g. var total = 0"
+        } else if detail.starts_with("expected Bool") {
+            "Use true, false or a comparison, e.g. if count > 0 { print(count) }"
+        } else if detail == "division by zero" {
+            "Check the divisor first, e.g. if n != 0 { print(total / n) }"
+        } else if detail == "unclosed string" {
+            r#"Close the text with a double quote, e.g. print("Hello")"#
+        } else if detail.starts_with("expected ')'") {
+            "Close the expression with )"
+        } else if detail.starts_with("expected '}'") {
+            "Close the block with }"
+        } else if detail.starts_with("expected ']'") {
+            "Close the list or index with ]"
+        } else {
+            ""
+        };
+        if !hint.is_empty() {
+            message.push_str(" — help: ");
+            message.push_str(hint);
+        }
+        if detail.starts_with("expected '") && detail.ends_with("found ''") {
+            start = end;
+        }
+    }
     Issue {
         line,
         start: raw[..start].encode_utf16().count(),
@@ -222,10 +253,13 @@ pub fn explain(file: &str, error: String) -> String {
     let Ok(src) = std::fs::read_to_string(file) else {
         return error;
     };
+    render(&src, error)
+}
+pub fn render(src: &str, error: String) -> String {
     if !error.contains("line ") {
         return error;
     }
-    let d = issue(&src, &error, &symbols(&src));
+    let d = issue(src, &error, &symbols(src));
     let raw = src.lines().nth(d.line).unwrap_or("");
     format!(
         "{}\n  {} | {}\n  {} | {}^",

@@ -51,11 +51,11 @@ with tempfile.TemporaryDirectory() as tmp:
     script=root/'network.tai'
     script.write_text(source)
     exe=root/'nn'
-    subprocess.run([cli,'build',script,'--release','-o',exe],check=True)
+    subprocess.run([cli,'build',script,'--native', '--release','-o',exe],check=True)
     reader=root/'reader.tai'
     reader.write_text('m = load(args()[0])\nprint(json_encode(flatten(predict(m, [[0,1],[1,0],[2,-1],[0.5,0.25],[2,1]]))))\n')
     load=root/'load'
-    subprocess.run([cli,'build',reader,'--release','-o',load],check=True)
+    subprocess.run([cli,'build',reader,'--native', '--release','-o',load],check=True)
     for opt in ['adam','sgd']:
         copies=[]
         for command,read in [([cli,'run',script],[load]),([exe],[cli,'run',reader])]:

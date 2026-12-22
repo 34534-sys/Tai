@@ -3,7 +3,8 @@ import csv
 import http.client
 import io
 from pathlib import Path
-import select
+import queue
+import threading
 import sqlite3
 import subprocess as sp
 import sys
@@ -16,8 +17,9 @@ root = Path(__file__).resolve().parents[1]
 def serve(cmd, db, requests):
     p = sp.Popen([*cmd,db],stderr=sp.PIPE,text=True)
     try:
-        assert select.select([p.stderr],[],[],10)[0]
-        line=p.stderr.readline()
+        lines=queue.Queue()
+        threading.Thread(target=lambda: lines.put(p.stderr.readline()), daemon=True).start()
+        line=lines.get(timeout=10)
         assert line.startswith("Tai listening "),line
         port=int(line.strip().split(":")[-1])
         def fetch(path,fields=None,status=200):
@@ -56,16 +58,26 @@ with tempfile.TemporaryDirectory() as tmp:
     d=Path(tmp)
     (d/"history_store.tai").write_bytes((root/"examples/history_store.tai").read_bytes())
     src=d/"history.tai"
-    app=d/"history"
     src.write_text((root/"examples/history.tai").read_text().replace("serve(8083, history)","serve(0, history)"))
-    sp.run([tai,"build",src,"--release","-o",app],check=True)
-    cmds=[[tai,"run",src],[app]]
-    for i in range(2):
-        db=d/f"history-{i}.sqlite"
-        serve(cmds[i],db,save)
-        serve(cmds[1-i],db,reopen)
-        conn=sqlite3.connect(db)
-        assert conn.execute("SELECT id,numbers,avg FROM tai_history").fetchall()==[(2,"42, 58",50.0)]
-        assert conn.execute("PRAGMA integrity_check").fetchone()==("ok",)
-        conn.close()
-    print("SQLite save, restart, search, CSV, delete and integrity verified in both directions")
+    cmds={"run":[tai,"run",src]}
+    builds={"embedded":[]}
+    if sys.platform=="darwin":
+        builds["native"]=["--native","--release"]
+    for name,flags in builds.items():
+        app=d/(name+".exe" if sys.platform=="win32" else name)
+        sp.run([tai,"build",src,*flags,"-o",app],check=True,timeout=90)
+        cmds[name]=[app]
+    for writer in cmds:
+        for reader in cmds:
+            if writer==reader:
+                continue
+            db=d/f"{writer}-{reader}.sqlite"
+            serve(cmds[writer],db,save)
+            serve(cmds[reader],db,reopen)
+            conn=sqlite3.connect(db)
+            try:
+                assert conn.execute("SELECT id,numbers,avg FROM tai_history").fetchall()==[(2,"42, 58",50.0)]
+                assert conn.execute("PRAGMA integrity_check").fetchone()==("ok",)
+            finally:
+                conn.close()
+    print("SQLite save, restart, search, CSV, delete and integrity verified across",", ".join(cmds))

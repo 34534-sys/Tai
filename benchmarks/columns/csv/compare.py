@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 acc[1] += 1
     print(data.stat().st_size, hashlib.sha256(data.read_bytes()).hexdigest(),
           sum(a[1] for a in expected.values()), sum(a[0] for a in expected.values()),flush=True)
-    subprocess.run([tai,"build",src,"--release","-o",app],check=True)
+    subprocess.run([tai,"build",src,"--native", "--release","-o",app],check=True)
     commands = {"Tai native":[app], "Python pandas":[sys.executable,root/"sales.py"],
                 "Python csv":[sys.executable,root/"stream.py"], "Tai run":[tai,"run",src], "R base":[r,root/"sales.R"]}
     order=list(commands)

@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as work, (root/'raw.csv').open('w') as raw, (
     for name,expected in [('sum','499999500000'),('index','2500000'),('fib','196418'),('matrix','402653184')]:
         src = root.parent/(name+'.tai')
         binary = Path(work)/name
-        subprocess.run([cli,'build',src,'--release','-o',binary],check=True)
+        subprocess.run([cli,'build',src,'--native', '--release','-o',binary],check=True)
         cmds = {'run':[cli,'run',src],'native':[binary],'rust':[rust,name]}
         samples = {k:[] for k in cmds}
         for i in range(13):

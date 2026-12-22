@@ -1,13 +1,13 @@
-# คู่มือพัฒนา Tai จาก v0.0.30 ไปสู่ v1.0.0
+# คู่มือพัฒนา Tai จาก v0.1.0 Alpha ไปสู่ v1.0.0
 
-เป้าหมายคือผู้ใช้ติดตั้งเองได้ เขียนโค้ดน้อย ได้ผลตรงกันทั้ง Interpreter และ Native และตรวจสอบความเร็วกับหน่วยความจำซ้ำได้ แผนนี้เสนอให้รับรอง Mac Apple Silicon ก่อน และเก็บขอบเขต AI, DataFrame, Web และ Native App ไว้ครบ รุ่น 0.0.26 ยังเป็น Developer Preview
+เป้าหมายคือผู้ใช้ติดตั้งเองได้ เขียนโค้ดน้อย ได้ผลตรงกันทั้ง Interpreter และ Native และตรวจสอบความเร็วกับหน่วยความจำซ้ำได้ แผนนี้เสนอให้รับรอง Mac Apple Silicon ก่อน และเก็บขอบเขต AI, DataFrame, Web และ Native App ไว้ครบ รุ่น 0.0.30 ยังเป็น Developer Preview
 
 ## 1. เปิดงานในแต่ละวัน
 
 เปิด Terminal ด้วย Command + Space พิมพ์ Terminal แล้วกด Enter คัดลอกคำสั่งทีละกล่อง หากแตกไฟล์ซอร์สไว้ที่อื่นให้เปลี่ยนบรรทัด cd เป็นโฟลเดอร์ที่มี Cargo.toml
 
 ```sh
-cd "$HOME/Documents/Codex/2026-12-19/new-chat/outputs/tai"
+cd "$HOME/Documents/Tai"
 pwd
 ls Cargo.toml Cargo.lock src/main.rs scripts/dev.sh
 open -a "Visual Studio Code" .
@@ -23,24 +23,15 @@ bash scripts/dev.sh doctor
 
 ## 2. เก็บจุดย้อนกลับก่อนแก้
 
-โฟลเดอร์ต้นฉบับไม่มีประวัติ Git ตอนจัดทำคู่มือ เก็บไฟล์ซอร์สสำรองอีกชุดไว้นอกโฟลเดอร์งานด้วย ZIP สำหรับผู้ใช้ทั่วไปไม่มี src/ และใช้แทนซอร์สไม่ได้ ถ้าต้องการเริ่มติดตามด้วย Git ให้ตรวจ `git status` ก่อน ถ้าระบุว่าไม่ใช่ repository ให้ทำขั้นนี้ครั้งเดียว
+โฟลเดอร์ Documents/Tai เป็น Git repository แล้ว ตรวจสาขาและงานที่ยังไม่ได้บันทึกก่อนแก้
 
 ```sh
-git init -b main
-git status --short
-git add .gitignore Cargo.toml Cargo.lock build.rs README.md DEVELOP-TH.md main.tai src tests scripts examples benchmarks editors
-git diff --cached --stat
+git status --short --branch
+git log -1 --oneline
+git diff --stat
 ```
 
-ตรวจรายชื่อไฟล์ก่อน commit เก็บข้อมูลส่วนตัว รหัสผ่าน และไฟล์ .env ไว้นอก Git โฟลเดอร์ target/ อยู่ใน .gitignore แล้ว ส่วน editors/vscode มีไฟล์ VSIX และ node_modules ที่มากับตัวอย่าง ให้เลือกว่าจะเก็บใน Git หรือสร้างใหม่จาก package-lock.json ก่อนเพิ่มไฟล์เหล่านี้ หากจะเอาไฟล์ออกจาก staging ครั้งแรก ใช้ `git rm --cached -r -- ชื่อโฟลเดอร์` กับไฟล์ที่เพิ่งเพิ่มเท่านั้น ไฟล์บนดิสก์ยังอยู่
-
-```sh
-git commit -m "Preserve Tai v0.0.30 development baseline"
-git tag v0.0.30
-git switch -c feature/alpha
-```
-
-ถ้า Git ถามตัวตน ให้ตั้ง `git config user.name "ชื่อของคุณ"` และ `git config user.email "อีเมลของคุณ"` ใน repository นี้แล้ว commit ใหม่ ขั้นตอนนี้ทำบนเครื่อง ไม่มีการส่งไฟล์ขึ้น GitHub
+เมื่อจะเก็บซอร์ส ให้รวม templates และ examples เพราะตัวสร้างโปรเจกต์ฝังทั้งแม่แบบ Studio และ points.csv ตอนคอมไพล์ เก็บ .env ฐานข้อมูลที่มีข้อมูลส่วนตัว และ target ไว้นอก Git
 
 ## 3. วัดสภาพเริ่มต้นและทดลองใช้
 
@@ -71,7 +62,7 @@ open -a "Visual Studio Code" my-dashboard.tai
 
 ```sh
 demo_dir=$(mktemp -d)
-./target/release/tai build my-dashboard.tai --release -o "$demo_dir/dashboard"
+./target/release/tai build my-dashboard.tai --native --release -o "$demo_dir/dashboard"
 "$demo_dir/dashboard"
 ```
 
@@ -119,7 +110,7 @@ tmp=$(mktemp -d)
 cargo build --release --locked
 python3 scripts/check_ui.py ./target/release/tai
 tmp=$(mktemp -d)
-./target/release/tai build examples/desktop.tai --release --app -o "$tmp/Tai Data Studio.app"
+./target/release/tai build examples/desktop.tai --native --release --app -o "$tmp/Tai Data Studio.app"
 codesign --verify --strict "$tmp/Tai Data Studio.app"
 "$tmp/Tai Data Studio.app/Contents/MacOS/TaiApp" "$tmp/history.sqlite"
 ```
@@ -146,7 +137,7 @@ tai vendor "$tmp/offline"
 cd "$tmp/offline"
 tai test
 tai run
-tai build --release
+tai build --native --release
 ./build/release/report
 )
 ```
@@ -176,14 +167,18 @@ python3 benchmarks/views/compare.py target/release/tai OLD_TAI Rscript
 
 ดู benchmarks/training/REPORT.md และตัวอย่าง examples/train_device.tai
 
-### งานถัดไปสำหรับ v0.1.0 Alpha
+### สถานะ v0.1.0-alpha.1
+
+ชุดทดลองในเครื่องผ่านการติดตั้งจาก ZIP บน Mac Apple Silicon ดู START-TH.md และสร้างชุดใหม่ด้วย bash scripts/alpha.sh ในโฟลเดอร์โปรเจกต์ ใช้ cargo test --release --locked เพื่อตรวจชุดทดสอบหลัก และ python3 benchmarks/alpha.py OLD_CLI NEW_CLI เพื่อวัดเวลาและ RAM บน Mac
+
+### เกณฑ์ก่อนประกาศ v0.1.0 Alpha
 
 1. ระบุไวยากรณ์หลักที่รองรับพร้อมตัวอย่างการใช้งานและข้อผิดพลาดที่พบบ่อย ตรวจให้โหมด run และ Native ให้ผลตรงกัน
 2. ทดสอบเริ่มจาก ZIP ในโฟลเดอร์ว่าง ตรวจเครื่องมือที่ต้องติดตั้งก่อนใช้แต่ละคำสั่ง
 3. ทำบทเรียนจาก CSV ไปยัง SQLite แล้วแสดงผลบนเว็บและแอป ทดสอบจากชุดติดตั้งโดยไม่เปิดซอร์ส Rust
 4. เก็บผลจากผู้ทดลองใหม่ก่อนประกาศ Alpha ระบุข้อจำกัดและสิ่งที่ยังเปลี่ยนได้ในรุ่นทดลอง
 
-หลัง v0.0.30 เหลือ 1 รุ่นถึง Alpha และ 11 รุ่นรวม v1.0.0 หากมี RC หนึ่งครั้งและไม่มีรุ่นแก้บั๊กแทรก
+หลังประกาศ Alpha จะเหลือ 10 รุ่นรวม v1.0.0 หากมี RC หนึ่งครั้งและไม่มีรุ่นแก้บั๊กแทรก
 
 ## 6. วงรอบทดสอบระหว่างแก้ Rust
 
@@ -213,13 +208,18 @@ check_targets.sh ตรวจชนิดสำหรับ Linux และ Wind
 
 หน้าต่างบนระบบที่ไม่ใช่ macOS เป็นหน้าเว็บ ตอนทดสอบด้วยมือบน Mac ใช้ `TAI_WINDOW=browser` และตั้ง `TAI_NO_BROWSER=1` ถ้าไม่ต้องการให้เปิดเบราว์เซอร์เอง (ลิงก์พิมพ์ทาง stderr) ส่วน `TAI_WINDOW=headless` ใช้กับ window_test ที่ไม่ต้องมี UI
 
+คำสั่ง build ปกติฝังซอร์สและตัวรัน ส่วน --native เรียก rustc ใช้ --native --release เพื่อวัดความเร็ว Native บน Windows ชื่อไฟล์ปลายทางลงท้าย .exe บน macOS ให้ตรวจทั้ง codesign --verify --strict และการเปิดโปรแกรมจริง เพราะลายเซ็นไม่ยืนยันว่าโค้ดเครื่องคงเดิม รัน `python3 scripts/check_studio.py target/release/tai --native` เพื่อตรวจส่วนโค้ดและการใช้งานเว็บหลังย้ายไฟล์
+
 สำหรับตัวอย่างที่พิมพ์ผลแน่นอนและจบเอง เปรียบเทียบผลแบบไบต์ต่อไบต์ อย่าใช้รูปแบบนี้กับเซิร์ฟเวอร์ที่รอรับคำขอตลอดเวลา
 
 ```sh
 tmp=$(mktemp -d)
 cli=./target/release/tai
 "$cli" run examples/fibonacci.tai > "$tmp/interpreter.txt"
-"$cli" build examples/fibonacci.tai --release -o "$tmp/app"
+"$cli" build examples/fibonacci.tai -o "$tmp/embedded"
+"$tmp/embedded" > "$tmp/embedded.txt"
+diff -u "$tmp/interpreter.txt" "$tmp/embedded.txt"
+"$cli" build examples/fibonacci.tai --native --release -o "$tmp/app"
 "$tmp/app" > "$tmp/native.txt"
 diff -u "$tmp/interpreter.txt" "$tmp/native.txt"
 ```
@@ -336,4 +336,4 @@ python3 scripts/check_lsp.py "$HOME/.cargo/bin/tai"
 
 ตัวอย่างข้อความใช้เริ่มรอบถัดไปกับ Codex
 
-> เปิดโฟลเดอร์ outputs/tai อ่าน DEVELOP-TH.md ตรวจซอร์สจริงและเตรียม v0.1.0 Alpha ตามหัวข้อ 5 ทดสอบการติดตั้งและบทเรียนจาก ZIP พร้อมระบุข้อจำกัด อย่าเผยแพร่สาธารณะ
+> เปิดโฟลเดอร์ Documents/Tai อ่าน DEVELOP-TH.md ตรวจซอร์สจริงและเตรียม v0.1.0 Alpha ตามหัวข้อ 5 ทดสอบการติดตั้งและบทเรียนจาก ZIP พร้อมระบุข้อจำกัด อย่าเผยแพร่สาธารณะ

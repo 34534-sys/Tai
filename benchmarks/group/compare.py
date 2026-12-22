@@ -10,6 +10,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
+
 root = Path(__file__).resolve().parent
 tai = Path(sys.argv[1]).resolve()
 r = sys.argv[3] if len(sys.argv)>3 else "Rscript"
@@ -31,14 +34,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 acc[1] += 1
     print(data.stat().st_size, hashlib.sha256(data.read_bytes()).hexdigest(),
           sum(a[1] for a in expected.values()), sum(a[0] for a in expected.values()),flush=True)
-    subprocess.run([tai,"build",src,"--release","-o",app],check=True)
+    subprocess.run([tai,"build",src,*native_flags(tai),"-o",app],check=True)
     commands = {"Tai native":[app], "Python pandas":[sys.executable,root/"sales.py"],
                 "Python csv":[sys.executable,root/"stream.py"], "Tai run":[tai,"run",src], "R base":[r,root/"sales.R"]}
     for name,cli,source in [
         ("Tai v18",sys.argv[2],src),("Tai v19 stream",tai,root/"stream.tai"),
         ("Tai v18 stream",sys.argv[2],root/"stream.tai")]:
         exe = Path(tmp)/name
-        subprocess.run([cli,"build",source,"--release","-o",exe],check=True)
+        subprocess.run([cli,"build",source,*native_flags(cli),"-o",exe],check=True)
         commands[name]=[exe]
     order=list(commands)
     for run in range(11):

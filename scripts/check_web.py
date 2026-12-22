@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory() as d:
     exe = pathlib.Path(d)/"check"
     src.write_text(source.replace("serve(8080, api)","serve_n(0, 22, api)").replace("    if req.path",extra+"    if req.path",1))
     verify([tai,"run",src])
-    sp.run([tai,"build",src,"--release","-o",exe],check=True)
+    sp.run([tai,"build",src,"--native", "--release","-o",exe],check=True)
     verify([exe])
     for expr in ("serve(0, missing)", "serve(0, 42)", "fn bad(a: Int) -> Int { return a }\nserve(0, bad)"):
         src.write_text(expr)

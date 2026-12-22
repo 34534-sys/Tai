@@ -5,7 +5,7 @@ from pathlib import Path
 root=Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory() as work, (root/'raw.csv').open('w',newline='') as raw, (root/'summary.csv').open('w',newline='') as summary:
     app=Path(work)/'bench'
-    subprocess.run([sys.argv[1],'build',root/'matmul.tai','--release','-o',app],check=True)
+    subprocess.run([sys.argv[1],'build',root/'matmul.tai','--native', '--release','-o',app],check=True)
     w,s=csv.writer(raw),csv.writer(summary)
     w.writerow(['size','system','round','repetitions','ms_each','rss_bytes'])
     s.writerow(['size','system','ms_each','peak_MiB'])

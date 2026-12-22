@@ -1,6 +1,9 @@
 """Compare fixed-seed XOR training for native and interpreter."""
 import csv, json, re, statistics, subprocess as sp, sys, tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
 here=Path(__file__).resolve().parent
 source=here.parent/'network'/'train.tai'
 rows=[]
@@ -9,7 +12,7 @@ with tempfile.TemporaryDirectory() as d:
     commands={}
     for name,exe in zip(('candidate','baseline'),sys.argv[1:]):
         app=Path(d)/name
-        sp.run([exe,'build',source,'--release','-o',app],check=True)
+        sp.run([exe,'build',source,*native_flags(exe),'-o',app],check=True)
         commands[name+' native']=[app]
         commands[name+' run']=[exe,'run',source]
     for trial in range(-1,15):

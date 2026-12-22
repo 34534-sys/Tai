@@ -8,6 +8,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
+
 root = Path(__file__).resolve().parent
 commands = {}
 rows = []
@@ -16,7 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp)/name
         src = app.with_suffix('.tai')
         src.write_text((root/'compute.tai').read_text().replace('start =',f'set_workers({workers})\nstart ='))
-        subprocess.run([cli,'build',src,'--release','-o',app],check=True)
+        subprocess.run([cli,'build',src,*native_flags(cli),'-o',app],check=True)
         commands[name]=[app]
     commands['pandas']=[sys.executable,root/'compute.py']
     if len(sys.argv)>3:

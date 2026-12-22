@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as temp,(root/'raw.csv').open('w') as raw,(ro
     for method in ['full','stream']:
         src=root/(method+'.tai')
         app=Path(temp)/method
-        subprocess.run([cli,'build',src,'--release','-o',app],check=True)
+        subprocess.run([cli,'build',src,'--native', '--release','-o',app],check=True)
         cmds[method,'native']=[app,path]
         cmds[method,'run']=[cli,'run',src,path]
     data={k:[] for k in cmds}

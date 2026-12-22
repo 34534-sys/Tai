@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as tmp:
     script=d/'check.tai'
     script.write_text(source)
     exe=d/'check'
-    subprocess.run([tai,'build',script,'--release','-o',exe],check=True)
+    subprocess.run([tai,'build',script,'--native', '--release','-o',exe],check=True)
     for cmd in [[exe],[tai,'run',script]]:
         subprocess.run(cmd,cwd=d,check=True)
         for name,table in [('groups',groups),('filtered',selected),('ints',ints)]:

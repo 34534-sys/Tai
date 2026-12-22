@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for name, src in [("read_csv", root.parent/"dataframe/sales.tai"),
                       ("scan_csv", root/"sales.tai")]:
         app = work/name
-        subprocess.run([tai, "build", src, "--release", "-o", app], check=True)
+        subprocess.run([tai, "build", src, "--native", "--release", "-o", app], check=True)
         modes[name] = [app, data]
     modes["scan_csv run"] = [tai, "run", root/"sales.tai", data]
     for size in [50000, 500000, 5000000]:

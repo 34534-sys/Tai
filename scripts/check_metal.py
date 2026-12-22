@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as tmp:
     script=Path(tmp)/'gpu.tai'
     script.write_text('\n'.join(code)+'\n')
     app=script.with_suffix('')
-    subprocess.run([cli,'build',script,'--release','-o',app],check=True)
+    subprocess.run([cli,'build',script,'--native', '--release','-o',app],check=True)
     for cmd in [[cli,'run',script],[app]]:
         assert subprocess.check_output(cmd,text=True,env=dict(os.environ,TAI_DISABLE_METAL="1")).strip()=="disabled"
         out=subprocess.check_output(cmd,text=True).splitlines()

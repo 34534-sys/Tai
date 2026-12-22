@@ -8,6 +8,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
+
 base = Path(__file__).resolve().parent
 src = base / "vector.tai"
 with tempfile.TemporaryDirectory() as tmp:
@@ -15,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for cli in sys.argv[1:]:
         name = subprocess.check_output([cli, "-V"], text=True).strip()
         binary = Path(tmp) / name
-        subprocess.run([cli, "build", src, "--release", "-o", binary], check=True)
+        subprocess.run([cli, "build", src, *native_flags(cli), "-o", binary], check=True)
         commands[name + " run"] = [cli, "run", src]
         commands[name + " native"] = [binary]
     rust = Path(tmp) / "rust"

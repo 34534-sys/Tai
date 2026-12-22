@@ -142,7 +142,10 @@ pub fn inject(exe: Vec<u8>, payload: Vec<u8>) -> R<Vec<u8>> {
 /// left for the script.
 pub fn run(files: &[(String, String)], args: Vec<String>) -> R<()> {
     let main = files.last().map_or("main.tai", |(name, _)| name.as_str());
-    run_block(&block(files)?, args, main)
+    run_block(&block(files)?, args, main).map_err(|e| match files.last() {
+        Some((_, src)) => editor::render(src, e),
+        None => e,
+    })
 }
 
 #[cfg(test)]

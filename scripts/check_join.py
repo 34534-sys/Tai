@@ -28,7 +28,7 @@ print(json_encode(outer.id_right))
 print(json_encode((a |> semi_join(b,k,zone)).id))
 print(json_encode((a |> anti_join(b,k,zone)).id))
 ''')
-    subprocess.run([tai, "build", source, "--release", "-o", exe], check=True)
+    subprocess.run([tai, "build", source, "--native", "--release", "-o", exe], check=True)
     for name in ["a","b"]:
         db.execute(f"create table {name}(id integer, k integer, zone text)")
     for i in range(32):

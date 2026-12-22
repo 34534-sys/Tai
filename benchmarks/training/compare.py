@@ -2,6 +2,9 @@
 import numpy as np
 import csv, os, re, statistics, subprocess as sp, sys, tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
 here = Path(__file__).resolve().parent
 rows = []
 assert len(sys.argv)==3
@@ -9,7 +12,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     names = ['candidate','baseline']
     for name,exe in zip(names,sys.argv[1:]):
-        sp.run([exe,'build',here/'dense.tai','--release','-o',root/name],check=True)
+        sp.run([exe,'build',here/'dense.tai',*native_flags(exe),'-o',root/name],check=True)
     for mode in ('cpu','metal','fallback'):
         reference = None
         for trial in range(-1,9):

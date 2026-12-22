@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as work, (root/'raw.csv').open('w') as raw, (
             single.write_text('set_workers(1)\n' + src.read_text())
             src = single
         binary = Path(work)/name
-        subprocess.run([cli,'build',src,'--release','-o',binary],check=True)
+        subprocess.run([cli,'build',src,'--native', '--release','-o',binary],check=True)
         cmds = {'run':[cli,'run',src],'native':[binary],'rust':[rust,name]}
         samples = {k:[] for k in cmds}
         for i in range(13):

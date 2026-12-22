@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     src = Path(tmp)/"dashboard.tai"
     app = Path(tmp)/"dashboard"
     src.write_text((root/"examples/dashboard.tai").read_text().replace("serve(8082,", "serve(0,"))
-    sp.run([tai,"build",src,"--release","-o",app],check=True)
+    sp.run([tai,"build",src,"--native", "--release","-o",app],check=True)
     browser = pw.chromium.launch()
     verify(browser, [tai,"run",src])
     verify(browser, [app])

@@ -2,6 +2,9 @@
 from pathlib import Path
 import csv, re, statistics, subprocess, sys, tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
+
 root=Path(__file__).resolve().parent
 rows=[]
 reference=None
@@ -9,7 +12,7 @@ with tempfile.TemporaryDirectory() as tmp:
     commands={}
     for name,cli in zip(['batch','eager'],sys.argv[1:]):
         app=Path(tmp)/name
-        subprocess.run([cli,'build',root/'batch.tai','--release','-o',app],check=True)
+        subprocess.run([cli,'build',root/'batch.tai',*native_flags(cli),'-o',app],check=True)
         commands[name]=app
     order=list(commands)
     for r in range(11):

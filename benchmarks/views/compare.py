@@ -2,6 +2,9 @@
 import csv, re, statistics, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
+
 here = Path(__file__).resolve().parent
 current, old, r = sys.argv[1:]
 rows = []
@@ -9,7 +12,7 @@ with tempfile.TemporaryDirectory() as d:
     cmds = {}
     for name, exe in [('Tai 28',old), ('Tai dev',current)]:
         app = Path(d) / name
-        sp.run([exe,'build',here/'window.tai','--release','-o',app],check=True)
+        sp.run([exe,'build',here/'window.tai',*native_flags(exe),'-o',app],check=True)
         cmds[name+' native']=[app]
         cmds[name+' run']=[exe,'run',here/'window.tai']
     for src in ['window','sorted']:

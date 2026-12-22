@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
         program = folder/(mode+".tai")
         program.write_text(src.read_text().replace("scan_csv(",mode+"("))
         binary = folder/mode
-        subprocess.run([tai,"build",program,"--release","-o",binary],check=True)
+        subprocess.run([tai,"build",program,"--native", "--release","-o",binary],check=True)
         commands[mode] = [binary]
     order = list(commands)
     for i in range(9):

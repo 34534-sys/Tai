@@ -491,6 +491,12 @@ fn cli() -> R<()> {
     if args.as_slice() == ["lsp"] {
         return lsp::serve();
     }
+    if args
+        .first()
+        .is_some_and(|s| !s.starts_with('-') && s.ends_with(".tai"))
+    {
+        args.insert(0, "run".into());
+    }
     let project_build = args.first().is_some_and(|x| x == "build")
         && args.get(1).is_none_or(|x| x.starts_with('-'))
         && !args.iter().any(|x| x == "-o");
@@ -520,12 +526,14 @@ fn cli() -> R<()> {
         }
         Some("run") if args.len() >= 2 => {
             let path = &args[1];
-            run_block(&modules::load(path)?, args[2..].to_vec(), path)?;
+            modules::load(path)
+                .and_then(|block| run_block(&block, args[2..].to_vec(), path))
+                .map_err(|e| editor::explain(path, e))?;
         }
         Some("--version" | "-V") => println!("Tai Core {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => {
             println!(
-                "Tai Core {}\n  tai new NAME [--lib | --studio]\n  tai add PATH | remove NAME | list | tree | lock [--check] | vendor [DIR]\n  tai run [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
+                "Tai Core {}\n  tai FILE.tai [ARGS...]\n  tai new NAME [--lib | --studio]\n  tai add PATH | remove NAME | list | tree | lock [--check] | vendor [DIR]\n  tai run [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
                 env!("CARGO_PKG_VERSION")
             );
         }
@@ -541,7 +549,7 @@ fn cli() -> R<()> {
                     break;
                 }
                 if let Err(e) = vm.execute(&s, true) {
-                    eprintln!("error: {e}")
+                    eprintln!("error: {}", editor::render(&s, e))
                 }
             }
         }

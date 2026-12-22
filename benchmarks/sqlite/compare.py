@@ -7,7 +7,7 @@ tai=Path(sys.argv[1]).resolve()
 r=sys.argv[2] if len(sys.argv)>2 else "Rscript"
 with tempfile.TemporaryDirectory() as d:
     tmp=Path(d)
-    sp.run([tai,"build",root/"shop.tai","--release","-o",tmp/"native"],check=True)
+    sp.run([tai,"build",root/"shop.tai","--native", "--release","-o",tmp/"native"],check=True)
     sp.run(["rustc","--edition=2024","-O",root/"shop.rs","-o",tmp/"rust"],check=True)
     cmds={"Tai native":[tmp/"native"],"Python":[sys.executable,root/"shop.py"],
           "Rust":[tmp/"rust"],"Tai run":[tai,"run",root/"shop.tai"],"R":[r,root/"shop.R"]}

@@ -1,4 +1,4 @@
-// Golden-output tests: each deterministic example runs through the `tai` binary from the repo
+// Golden-output tests: each deterministic example runs through `tai run` and its embedded executable from the repo
 // root and its stdout must match tests/golden/<name>.txt (after \r\n -> \n). Numbers are
 // compared with a relative tolerance so last-digit float differences between OSes do not
 // fail CI. Regenerate goldens with `TAI_BLESS=1 cargo test --test examples`.
@@ -108,12 +108,9 @@ fn first_difference(want: &str, got: &str, tol: Tol) -> Option<String> {
     None
 }
 
-fn run(script: &Path, args: &[&str]) -> (bool, String, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tai"))
+fn run(command: &mut Command) -> String {
+    let mut child = command
         .current_dir(root())
-        .arg("run")
-        .arg(script)
-        .args(args.iter().map(Path::new))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -135,7 +132,7 @@ fn run(script: &Path, args: &[&str]) -> (bool, String, String) {
         if start.elapsed() > TIMEOUT {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("{} did not finish within {TIMEOUT:?}", script.display());
+            panic!("{command:?} did not finish within {TIMEOUT:?}");
         }
         std::thread::sleep(Duration::from_millis(10));
     };
@@ -144,7 +141,9 @@ fn run(script: &Path, args: &[&str]) -> (bool, String, String) {
             .unwrap()
             .replace("\r\n", "\n")
     };
-    (status.success(), text(out), text(err))
+    let (stdout, stderr) = (text(out), text(err));
+    assert!(status.success(), "{command:?} failed: {stderr}");
+    stdout
 }
 
 /// Drops lines starting with any ignored prefix, keeping the final-newline state.
@@ -159,30 +158,52 @@ fn drop_ignored(text: &str, ignore: &[&str]) -> String {
     out.join("\n")
 }
 
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn check(name: &str, args: &[&str], tol: Tol, ignore: &[&str]) {
     let script = Path::new("examples").join(format!("{name}.tai"));
-    let (ok, stdout, stderr) = run(&script, args);
-    assert!(ok, "{name} failed: {stderr}");
-    let got = drop_ignored(&stdout, ignore);
-    let golden = root()
-        .join("tests")
-        .join("golden")
-        .join(format!("{name}.txt"));
-    if std::env::var("TAI_BLESS").as_deref() == Ok("1") {
-        std::fs::write(&golden, &got).unwrap();
-        return;
+    let cli = env!("CARGO_BIN_EXE_tai");
+    let interpreted = run(Command::new(cli).arg("run").arg(&script).args(args));
+    let got = drop_ignored(&interpreted, ignore);
+    let dir = std::env::temp_dir().join(format!("tai golden {} {name}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let scratch = Scratch(dir);
+    let exe = scratch
+        .0
+        .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    run(Command::new(cli)
+        .arg("build")
+        .arg(&script)
+        .arg("-o")
+        .arg(&exe));
+    let embedded = drop_ignored(&run(Command::new(&exe).args(args)), ignore);
+    let golden = root().join("tests/golden").join(format!("{name}.txt"));
+    let bless = std::env::var("TAI_BLESS").as_deref() == Ok("1");
+    let want = if bless {
+        got.clone()
+    } else {
+        std::fs::read_to_string(&golden)
+            .unwrap_or_else(|e| panic!("{}: {e} (TAI_BLESS=1 creates it)", golden.display()))
+            .replace("\r\n", "\n")
+    };
+    for (mode, actual) in [("run", &got), ("embedded", &embedded)] {
+        if let Some(diff) = first_difference(&want, actual, tol) {
+            panic!("{name} ({mode}): output differs from tests/golden/{name}.txt\n{diff}");
+        }
+        assert_eq!(
+            want.ends_with('\n'),
+            actual.ends_with('\n'),
+            "{name} ({mode}): final newline differs"
+        );
     }
-    let want = std::fs::read_to_string(&golden)
-        .unwrap_or_else(|e| panic!("{}: {e} (TAI_BLESS=1 creates it)", golden.display()))
-        .replace("\r\n", "\n");
-    if let Some(diff) = first_difference(&want, &got, tol) {
-        panic!("{name}: output differs from tests/golden/{name}.txt\n{diff}");
+    if bless {
+        std::fs::write(golden, got).unwrap();
     }
-    assert_eq!(
-        want.ends_with('\n'),
-        got.ends_with('\n'),
-        "{name}: final newline differs from tests/golden/{name}.txt"
-    );
 }
 
 macro_rules! golden {

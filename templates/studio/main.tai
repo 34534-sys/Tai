@@ -38,14 +38,16 @@ if len(options) == 0 {
     print("tai run -- web   •   tai run -- app")
 } else {
     mode = options[0]
-    if len(options) != 1 || mode != "web" && mode != "app" {
-        fail("Use tai run, tai run -- web or tai run -- app")
+    if (mode != "web" && mode != "app") || len(options) > 2 || (mode == "app" && len(options) != 1) {
+        fail("Use tai run, tai run -- web [PORT] or tai run -- app")
     }
     if !attempt(latest("studio.sqlite","")).ok {
         fail("No readable results. Run tai run from the project folder first.")
     }
     if mode == "web" {
-        serve(8083,report)
+        var port = 8083
+        if len(options) == 2 { port = parse_int(options[1]) }
+        serve(port,report)
     } else {
         config = {"title":"Tai Point Studio","label":"ผลทำนายรอบล่าสุด","placeholder":"พิมพ์ทิศ เช่น เหนือ","buttons":["ค้นหา","ทั้งหมด"],"columns":["x","y","actual","predicted"],"headers":["X","Y","เฉลย","AI ทาย"]}
         window(config,desktop)

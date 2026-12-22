@@ -14,7 +14,7 @@ expected = list(map(float, ref.split()))
 src = root/"cases.tai"
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp)/"stats"
-    subprocess.run([cli,"build",src,"--release","-o",exe],check=True)
+    subprocess.run([cli,"build",src,"--native", "--release","-o",exe],check=True)
     for name,cmd in [("run",[cli,"run",src]),("native",[exe])]:
         actual = list(map(float,subprocess.check_output(cmd,text=True).split()))
         if len(expected)!=900 or len(actual)!=900:

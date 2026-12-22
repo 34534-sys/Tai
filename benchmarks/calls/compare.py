@@ -2,13 +2,16 @@
 from pathlib import Path
 import csv, statistics, subprocess, sys, tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tai_build import native_flags
+
 root = Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory() as tmp:
     bins = []
     for i, cli in enumerate(sys.argv[1:]):
         exe = Path(tmp)/str(i)
         version = subprocess.check_output([cli, '-V'], text=True).strip()
-        subprocess.run([cli,'build',root/'calls.tai','--release','-o',exe],check=True)
+        subprocess.run([cli,'build',root/'calls.tai',*native_flags(cli),'-o',exe],check=True)
         bins.append((version,exe))
     rust = Path(tmp)/'rust'
     subprocess.run(['rustc','--edition=2024','-O','-Cpanic=abort','-Coverflow-checks=yes',root/'calls.rs','-o',rust],check=True)

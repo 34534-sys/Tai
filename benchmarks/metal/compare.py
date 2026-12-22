@@ -6,7 +6,7 @@ rows=[]
 rounds=2 if '--pilot' in sys.argv else 6
 with tempfile.TemporaryDirectory() as work:
     app=Path(work)/'bench'
-    subprocess.run([sys.argv[1],'build',root/'product.tai','--release','-o',app],check=True)
+    subprocess.run([sys.argv[1],'build',root/'product.tai','--native', '--release','-o',app],check=True)
     for size,reps in [(256,40),(512,20),(1024,10),(1536,6),(2048,4),(3072,3),(4096,2)]:
         modes=['cpu','metal','resident']
         if rounds>2:

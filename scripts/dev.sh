@@ -39,6 +39,7 @@ case "${1:-quick}" in
     cargo build --locked --release
     if [[ "$(uname -s)" == Darwin ]]; then python3 scripts/check_ui.py ./target/release/tai; fi
     python3 scripts/check_packages.py ./target/release/tai
+    python3 scripts/check_studio.py ./target/release/tai --native
     python3 scripts/check_sqlite.py ./target/release/tai
     python3 scripts/check_web.py ./target/release/tai
     python3 scripts/check_html.py ./target/release/tai

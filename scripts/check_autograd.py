@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory() as folder:
     script=Path(folder)/'grads.tai'
     exe=script.with_suffix('')
     script.write_text('\n'.join(code)+'\n')
-    subprocess.run([cli,'build',script,'--release','-o',exe],check=True)
+    subprocess.run([cli,'build',script,'--native', '--release','-o',exe],check=True)
     for cmd in [[cli,'run',script],[exe]]:
         lines=subprocess.check_output(cmd,text=True).splitlines()
         assert len(lines)==len(expected)
