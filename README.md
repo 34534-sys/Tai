@@ -1,4 +1,4 @@
-# Tai Core 0.1.0-alpha.1
+# Tai Core 0.1.0-alpha.2
 
 เริ่มจาก [คู่มือติดตั้งและเขียนแอปแรก](START-TH.md) บน Mac Apple Silicon รันไฟล์ได้ด้วย `tai main.tai` หรือ `tai run main.tai` ชุด Alpha นี้ใช้ทดสอบในเครื่อง
 

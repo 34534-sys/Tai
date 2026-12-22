@@ -1,8 +1,18 @@
 use std::{env, path::PathBuf, process::Command};
 fn main() {
+    // Reserve stack address space for nested VM calls without spawning a CLI thread.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let flag = if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            "/STACK:67108864"
+        } else {
+            "-Wl,--stack,67108864"
+        };
+        println!("cargo:rustc-link-arg-bin=tai={flag}");
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
+    println!("cargo:rustc-link-arg-bin=tai=-Wl,-stack_size,0x4000000");
     // Embedding adds a segment and section to the Mach-O load commands.
     // Reserve space so a release link cannot place __text under those commands.
     println!("cargo:rustc-link-arg=-Wl,-headerpad,0x1000");

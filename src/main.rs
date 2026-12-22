@@ -562,7 +562,22 @@ fn cli() -> R<()> {
     }
     Ok(())
 }
+// Debug VM frames are larger than optimized frames. Linux has no portable
+// linker flag for increasing the initial thread stack.
+#[cfg(all(target_os = "linux", debug_assertions))]
 fn main() {
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(start)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+#[cfg(not(all(target_os = "linux", debug_assertions)))]
+fn main() {
+    start()
+}
+fn start() {
     // A built program carries its sources; it never reads argv as `tai` commands.
     let result = match embed::load_self() {
         Some(Ok(files)) => embed::run(&files, std::env::args().skip(1).collect()),

@@ -6,7 +6,6 @@ fn database_roundtrip() {
     fs::create_dir_all(&dir).unwrap();
     let tai = env!("CARGO_BIN_EXE_tai");
     let source = dir.join("database.tai");
-    let program = dir.join("program");
     fs::write(&source,r#"
 fn count_rows(d: Database) -> Int {
     return db_query(d,"SELECT count(*) AS n FROM items",[])[0].n
@@ -84,19 +83,23 @@ db_close(reopened)
         assert_eq!(String::from_utf8(out.stdout).unwrap(), "ไทย O'Reilly\n");
     };
     run(Command::new(tai).args(["run", "database.tai", "run.db"]));
-    let status = Command::new(tai)
-        .current_dir(&dir)
-        .args([
-            "build",
-            "database.tai",
-            "--native",
-            "--release",
-            "-o",
-            "program",
-        ])
-        .status()
-        .unwrap();
-    assert!(status.success());
-    run(Command::new(&program).arg("native.db"));
+    // Native builds of SQLite programs are macOS-only in this version.
+    let modes: &[&[&str]] = if cfg!(target_os = "macos") {
+        &[&[], &["--native", "--release"]]
+    } else {
+        &[&[]]
+    };
+    for (i, mode) in modes.iter().enumerate() {
+        let program = dir.join(format!("program{i}{}", std::env::consts::EXE_SUFFIX));
+        let status = Command::new(tai)
+            .current_dir(&dir)
+            .args(["build", "database.tai", "-o"])
+            .arg(&program)
+            .args(*mode)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        run(Command::new(&program).arg(format!("built{i}.db")));
+    }
     fs::remove_dir_all(dir).unwrap();
 }

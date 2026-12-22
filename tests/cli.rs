@@ -68,6 +68,16 @@ fn errors() {
         assert!(out.contains("42\n"));
     }
 }
+// The main thread needs the same stack on every system: with the 1 MiB Windows default
+// this crashed instead of printing a result.
+#[test]
+fn nested_calls_fit_the_stack() {
+    let (out, err) = repl(
+        "fn g(x: Int) -> Int { if x == 0 { return 0 }; if x > 0 { return [[g(x - 1) + 1]][0][0] }; return 0 }\ng(120)\n",
+    );
+    assert!(err.is_empty(), "{err}");
+    assert!(out.contains("tai> 120\n"), "{out}");
+}
 #[test]
 fn file_error() {
     let path = std::env::temp_dir().join(format!("tai-file-error-{}.tai", std::process::id()));

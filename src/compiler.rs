@@ -1410,6 +1410,13 @@ fn compile(
             .arg("-C")
             .arg(format!("link-arg={}", object.display()));
     }
+    // Reserve extra stack for nested calls in generated Windows binaries.
+    #[cfg(windows)]
+    command.arg(if cfg!(target_env = "msvc") {
+        "-Clink-arg=/STACK:8388608"
+    } else {
+        "-Clink-arg=-Wl,--stack,8388608"
+    });
     let mut child = command
         .args([
             "--edition=2024",
