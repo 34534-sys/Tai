@@ -165,13 +165,50 @@ fn distance(a: &str, b: &str) -> usize {
     row[row.len() - 1]
 }
 pub struct Issue {
+    pub code: &'static str,
+    byte_start: usize,
     pub line: usize,
     pub start: usize,
     pub end: usize,
     pub message: String,
     pub replacement: Option<String>,
 }
+// Ignore escaped braces and ordinary quoted text when choosing a quick fix.
+fn occurrence(spans: &[(usize, &str)], word: &str) -> Option<usize> {
+    for (i, &(pos, t)) in spans.iter().enumerate() {
+        if t == word {
+            return Some(pos);
+        }
+        if i > 0 && spans[i - 1].1 == "f" && t.starts_with('"') {
+            let mut chars = t.char_indices().peekable();
+            while let Some((at, c)) = chars.next() {
+                if c == '{'
+                    && chars.next_if(|(_, c)| *c == '{').is_none()
+                    && t[at + 1..]
+                        .strip_prefix(word)
+                        .is_some_and(|rest| rest.starts_with('}'))
+                {
+                    return Some(pos + at + 1);
+                }
+            }
+        }
+    }
+    None
+}
 pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
+    // A dependency already supplied its own location. A quick fix must
+    // never replace text in the importing document.
+    if error.contains("\n  ") {
+        return Issue {
+            code: "T301",
+            line: 0,
+            byte_start: 0,
+            start: 0,
+            end: 0,
+            message: error.into(),
+            replacement: None,
+        };
+    }
     let mut line = 0;
     for fragment in error.split("line ").skip(1) {
         if let Some((n, _)) = fragment.split_once(':')
@@ -184,6 +221,26 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
     let raw = src.lines().nth(line).unwrap_or("");
     let mut start = raw.len() - raw.trim_start().len();
     let mut end = raw.trim_end().len().max(start);
+    let detail = error.rsplit_once(": ").map_or(error, |(_, tail)| tail);
+    let code = if detail.starts_with("unknown variable") {
+        "T101"
+    } else if detail.starts_with("unknown function") {
+        "T102"
+    } else if detail.contains("immutable") {
+        "T103"
+    } else if detail.contains("formatted string") {
+        "T104"
+    } else if detail.contains("bounds") {
+        "T201"
+    } else if detail.contains("division by zero") {
+        "T202"
+    } else if detail.contains("overflow") {
+        "T203"
+    } else if detail.starts_with("expected ") {
+        "T110"
+    } else {
+        "T100"
+    };
     let mut message = error.to_string();
     let mut replacement = None;
     for (prefix, kind) in [("unknown function '", 3), ("unknown variable '", 6)] {
@@ -191,18 +248,21 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
             && let Some((word, _)) = rest.split_once('\'')
             && let Ok(tokens) = lex(raw)
             && let Ok(spans) = fmt::spans(raw, &tokens[..tokens.len() - 1])
-            && let Some(&(pos, _)) = spans.iter().find(|(_, s)| *s == word)
+            && let Some(pos) = occurrence(&spans, word)
         {
             start = pos;
             end = start + word.len();
             if word.len() <= 128 {
                 let limit = if word.chars().count() <= 3 { 1 } else { 2 };
-                if let Some((_, best)) = items
+                let mut candidates = items
                     .iter()
                     .filter(|(s, sym)| sym.kind == kind && s.len() <= 128 && s.as_str() != word)
                     .map(|(s, _)| (distance(word, s), s))
                     .filter(|(d, _)| *d <= limit)
-                    .min()
+                    .collect::<Vec<_>>();
+                candidates.sort_unstable();
+                if let Some(&(d, best)) = candidates.first()
+                    && candidates.get(1).is_none_or(|other| other.0 != d)
                 {
                     message.push_str(&format!(" — did you mean '{best}'?"));
                     replacement = Some(best.clone());
@@ -211,8 +271,25 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
         }
     }
     if replacement.is_none() {
-        let detail = error.rsplit_once(": ").map_or(error, |(_, tail)| tail);
-        let hint = if detail.starts_with("unknown variable '") {
+        let hint = if detail.contains("formatted string") {
+            r#"Use f"Hi {name}" with a variable name. Write {{ and }} for literal braces"#
+        } else if detail == "invalid escape" {
+            r#"Use \\ for a backslash or \n for a new line"#
+        } else if detail.contains("bounds") {
+            "Check 0 <= i && i < len(items) before reading items[i]"
+        } else if detail.contains("overflow") || detail.contains("integer out of range") {
+            "Keep each Int operation within -9223372036854775808 to 9223372036854775807"
+        } else if detail.contains("expected newline") {
+            "Put each statement on its own line"
+        } else if detail == "expected identifier" {
+            "Use a name like total, starting with a letter or _"
+        } else if detail.starts_with("expected Int") {
+            "Use a whole number, e.g. count: Int = 3"
+        } else if detail.starts_with("expected String") {
+            "Convert the value with str(value)"
+        } else if detail.contains("call depth") {
+            "Add a stopping condition or replace recursion with a loop"
+        } else if detail.starts_with("unknown variable '") {
             "Define the name before using it, e.g. total = 0"
         } else if detail.starts_with("unknown function '") {
             "Check the spelling or define a function first, e.g. fn double(x) = x * 2"
@@ -242,6 +319,8 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
         }
     }
     Issue {
+        code,
+        byte_start: start,
         line,
         start: raw[..start].encode_utf16().count(),
         end: raw[..end].encode_utf16().count(),
@@ -250,23 +329,34 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
     }
 }
 pub fn explain(file: &str, error: String) -> String {
+    if !error.contains("line ") || error.contains("\n  ") {
+        return error;
+    }
     let Ok(src) = std::fs::read_to_string(file) else {
         return error;
     };
     render(&src, error)
 }
 pub fn render(src: &str, error: String) -> String {
-    if !error.contains("line ") {
+    if !error.contains("line ") || error.contains("\n  ") {
         return error;
     }
-    let d = issue(src, &error, &symbols(src));
+    let items = if error.contains("unknown variable '") || error.contains("unknown function '") {
+        symbols(src)
+    } else {
+        Symbols::new()
+    };
+    let d = issue(src, &error, &items);
     let raw = src.lines().nth(d.line).unwrap_or("");
+    let prefix = raw[..d.byte_start].replace('\t', "    ");
+    let shown = raw.replace('\t', "    ");
     format!(
-        "{}\n  {} | {}\n  {} | {}^",
+        "{} [{}]\n  {} | {}\n  {} | {}^",
         d.message,
+        d.code,
         d.line + 1,
-        raw,
+        shown,
         " ".repeat((d.line + 1).to_string().len()),
-        " ".repeat(d.start)
+        " ".repeat(unicode_width::UnicodeWidthStr::width(prefix.as_str()))
     )
 }

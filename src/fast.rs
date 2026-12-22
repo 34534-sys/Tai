@@ -159,6 +159,44 @@ impl Vm {
         if input == n {
             return Ok(false);
         }
+        // Reduce integer sequences without allocating an expression tree or
+        // dispatching a VM operation per element. Commit only on success.
+        if let Expr::Binary(op, left, right) = e
+            && op == "+"
+            && matches!(left.as_ref(), Expr::Name(k) if k==n)
+        {
+            let sum = match right.as_ref() {
+                Expr::Name(k) if k == input => range.clone().try_fold(*initial, i64::checked_add),
+                Expr::Index(a, i) if range.start >= 0 => {
+                    if let Expr::Name(key) = a.as_ref()
+                        && key != input
+                        && let Some((Value::Array(data), _, _)) = self.read(key)
+                        && let Buffer::Int(values) = data.as_ref()
+                        && let Expr::Binary(rem, idx, size) = i.as_ref()
+                        && rem == "%"
+                        && matches!(idx.as_ref(),Expr::Name(k) if k==input)
+                        && let Expr::Lit(Value::Int(period)) = size.as_ref()
+                        && *period > 0
+                        && *period as u64 <= values.len() as u64
+                    {
+                        let slice = &values[..*period as usize];
+                        let offset = (range.start % period) as usize;
+                        let mut iter = slice[offset..].iter().chain(slice.iter().cycle());
+                        range
+                            .clone()
+                            .try_fold(*initial, |acc, _| acc.checked_add(*iter.next()?))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(value) = sum {
+                self.assign(n, Value::Int(value))
+                    .map_err(|e| format!("line {line}: {e}"))?;
+                return Ok(true);
+            }
+        }
         let ctx = Context {
             vm: self,
             input,

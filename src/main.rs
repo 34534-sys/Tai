@@ -231,7 +231,7 @@ impl Vm {
                 let result = self.nested(&f.2, scope);
                 self.depth -= 1;
                 self.base = outer;
-                let x = result?.unwrap_or(Value::Unit);
+                let x = result.map_err(|e| f.annotate(e))?.unwrap_or(Value::Unit);
                 x.check(&f.1)?;
                 Ok(x)
             }

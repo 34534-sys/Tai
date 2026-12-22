@@ -786,7 +786,7 @@ impl Lower {
         self.returns = Some(f.1.clone());
         let scalar = f.1 == "Int" && f.0.iter().all(|p| p.1 == "Int") && scalar_body(n, &f.2);
         self.scalar = scalar.then_some(id);
-        let code = self.block(&f.2)?;
+        let code = self.block(&f.2).map_err(|e| f.annotate(e))?;
         self.scalar = None;
         self.scopes = outer;
         self.returns = None;

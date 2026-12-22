@@ -62,7 +62,7 @@ impl Document {
     }
     fn diagnostics(&self, uri: &str) -> J {
         let diagnostics:Vec<_>=self.issue.iter().map(|d|json!({
-            "range":range(d.line,d.start,d.end),"severity":1,"source":"Tai","message":d.message
+            "range":range(d.line,d.start,d.end),"severity":1,"source":"Tai","code":d.code,"message":d.message
         })).collect();
         json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"version":self.version,"diagnostics":diagnostics}})
     }

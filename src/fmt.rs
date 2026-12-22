@@ -61,6 +61,7 @@ pub fn format(src: &str, indent: &str) -> R<String> {
         for (offset, t) in parts {
             let open_type = t == "<" && matches!(prev, "Array" | "Dict");
             let tight = prev.is_empty()
+                || (prev == "f" && t.starts_with('"'))
                 || matches!(prev, "(" | "[" | "." | ".." | "!")
                 || unary
                 || matches!(t, ")" | "]" | "," | ";" | ":" | "." | "..")

@@ -9,7 +9,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 pkg="$stage/$name"
 mkdir -p "$pkg" "$stage/clean" target/alpha
-cp "$cli" install.sh START-TH.md main.tai "$pkg/"
+cp "$cli" install.sh START-TH.md LANGUAGE-TH.md main.tai "$pkg/"
 cp -R examples "$pkg/"
 (cd "$stage" && zip -qr "$name.zip" "$name" && unzip -q "$name.zip" -d clean)
 (
@@ -20,6 +20,10 @@ cp -R examples "$pkg/"
   export PATH="$HOME/.local/bin:$PATH"
   cmp ./tai "$(command -v tai)"
   tai main.tai | grep 60
+  tai examples/greeting.tai >greeting.txt
+  grep 'สวัสดี Tai ยอดรวม 60 บาท' greeting.txt
+  tai build examples/greeting.tai -o greeting
+  ./greeting | cmp - greeting.txt
   sed -n '/^fn double/,/^if total/p' START-TH.md >price.tai
   [[ $(tai price.tai) == 120 ]]
   tai check price.tai

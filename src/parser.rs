@@ -1,7 +1,12 @@
 use super::*;
 pub type Block = Vec<(usize, Stmt)>;
 #[derive(Clone, Debug)]
-pub struct Function(pub Vec<(Rc<str>, String)>, pub String, pub Block);
+pub struct Function(
+    pub Vec<(Rc<str>, String)>,
+    pub String,
+    pub Block,
+    pub Option<Rc<ModuleSource>>,
+);
 #[derive(Clone, Debug)]
 pub enum Stmt {
     Import(String),
@@ -38,7 +43,9 @@ fn ident(c: char) -> bool {
 }
 pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
     let mut tokens = vec![];
+    let mut last_line = 1;
     for (n, line) in src.lines().enumerate() {
+        last_line = n + 1;
         let mut it = line.chars().peekable();
         while let Some(c) = it.next() {
             if c.is_whitespace() {
@@ -102,7 +109,7 @@ pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
             tokens.push((n + 1, s))
         }
     }
-    tokens.push((src.lines().count().max(1), String::new()));
+    tokens.push((last_line, String::new()));
     Ok(tokens)
 }
 pub fn parse(src: &str) -> R<Block> {
@@ -123,7 +130,7 @@ impl Parser {
         &self.tokens[self.i].1
     }
     fn pop(&mut self) -> String {
-        let x = self.peek().to_owned();
+        let x = std::mem::take(&mut self.tokens[self.i].1);
         if !x.is_empty() {
             self.i += 1
         }
@@ -131,7 +138,9 @@ impl Parser {
     }
     fn take(&mut self, s: &str) -> bool {
         if self.peek() == s {
-            self.pop();
+            if !s.is_empty() {
+                self.i += 1;
+            }
             true
         } else {
             false
@@ -247,7 +256,7 @@ impl Parser {
                 } else {
                     self.body()?
                 };
-                Stmt::Def(name, Function(args, ty, body))
+                Stmt::Def(name, Function(args, ty, body, None))
             } else if self.take("if") {
                 Stmt::If(
                     self.expr(0)?,
@@ -498,8 +507,18 @@ impl Parser {
                 Box::new(Expr::Lit(Value::Int(0))),
                 Box::new(self.expr(7)?),
             )
+        } else if self.peek() == "f"
+            && self.tokens[self.i + 1].0 == self.line()
+            && self.tokens[self.i + 1].1.starts_with('"')
+        {
+            self.i += 1;
+            let formatted = interpolate(&self.peek()[1..])?;
+            self.i += 1;
+            formatted
         } else if self.peek().starts_with('"') {
-            Expr::Lit(Value::String(Rc::new(self.pop()[1..].into())))
+            let mut raw = self.pop();
+            raw.remove(0);
+            Expr::Lit(Value::String(Rc::new(raw)))
         } else if self.peek().starts_with(|c: char| c.is_ascii_digit()) {
             let raw = self.pop();
             if raw.contains(['.', 'e', 'E']) {
@@ -592,4 +611,80 @@ impl Expr {
         }
         Ok(None)
     }
+}
+
+// Lower once so every execution mode uses the same conversions and ordering.
+fn interpolate(text: &str) -> R<Expr> {
+    let literal = |s| Expr::Lit(Value::String(Rc::new(s)));
+    let mut pieces = Vec::new();
+    let mut chars = text.chars().peekable();
+    let mut buf = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' | '}' if chars.next_if_eq(&c).is_some() => buf.push(c),
+            '}' => return Err("unexpected '}' in formatted string".into()),
+            '{' => {
+                if !buf.is_empty() {
+                    pieces.push(literal(std::mem::take(&mut buf)));
+                }
+                let mut name = String::new();
+                loop {
+                    match chars.next() {
+                        Some('}') => break,
+                        Some(c) => name.push(c),
+                        None => return Err("unclosed placeholder in formatted string".into()),
+                    }
+                }
+                if !name.starts_with(ident) || !name.chars().all(|x| ident(x) || x.is_ascii_digit())
+                {
+                    return Err("invalid placeholder in formatted string".into());
+                }
+                pieces.push(Expr::Call("str".into(), vec![Expr::Name(name)]));
+                if pieces.len() > 96 {
+                    return Err("too many formatted string parts".into());
+                }
+            }
+            _ => buf.push(c),
+        }
+    }
+    if !buf.is_empty() || pieces.is_empty() {
+        pieces.push(literal(buf));
+    }
+    Ok(pieces
+        .into_iter()
+        .reduce(|a, b| Expr::Binary("+".into(), Box::new(a), Box::new(b)))
+        .unwrap())
+}
+
+#[derive(Debug)]
+pub struct ModuleSource {
+    pub name: String,
+    pub text: String,
+}
+impl Function {
+    pub fn annotate(&self, error: String) -> String {
+        if let Some(src) = &self.3
+            && !error.contains("\n  ")
+            && error.contains("line ")
+        {
+            return format!("{}: {}", src.name, editor::render(&src.text, error));
+        }
+        error
+    }
+}
+pub fn module_block(name: String, src: &str) -> R<Block> {
+    let mut block = parse(src).map_err(|e| format!("{name}: {}", editor::render(src, e)))?;
+    if !block.iter().any(|(_, stmt)| matches!(stmt, Stmt::Def(..))) {
+        return Ok(block);
+    }
+    let source = Rc::new(ModuleSource {
+        name,
+        text: src.to_owned(),
+    });
+    for (_, stmt) in &mut block {
+        if let Stmt::Def(_, f) = stmt {
+            f.3 = Some(source.clone());
+        }
+    }
+    Ok(block)
 }

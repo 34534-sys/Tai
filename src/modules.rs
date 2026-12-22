@@ -105,7 +105,15 @@ fn expand(
     stack.push(file.clone());
     // Statements this file has added so far; see the import check below.
     let mut own = 0;
-    for (line, stmt) in parse(&src).map_err(|e| format!("{}: {e}", file.display()))? {
+    let parsed = if stack.len() > 1 {
+        module_block(
+            relative(&file, stack[0].parent().ok_or("invalid source path")?),
+            &src,
+        )?
+    } else {
+        parse(&src).map_err(|e| format!("{}: {e}", file.display()))?
+    };
+    for (line, stmt) in parsed {
         match stmt {
             Stmt::Import(n) => {
                 let module = graph

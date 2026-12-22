@@ -29,6 +29,7 @@ def check(root):
     send('initialized', {})
     send('textDocument/didOpen', dict(textDocument=dict(doc, version=1, languageId='tai', text=src)))
     d, = recv()['params']['diagnostics']
+    assert d['code']=='T101', d
     start = len('print("ไทย😀",'.encode('utf-16-le'))//2
     assert d['range']==dict(start=dict(line=3,character=start),end=dict(line=3,character=start+5)), d
     def query(method, **kwargs):
@@ -50,6 +51,13 @@ def check(root):
         times.append((time.perf_counter()-begin)*1000)
     send('textDocument/didChange',dict(textDocument=dict(doc,version=1),contentChanges=[dict(text=src)]))
     assert 'score = inc(101)' in query('formatting',options=dict(tabSize=4,insertSpaces=True))[0]['newText']
+    formatted = 'score = 2\n\tprint(f"สวัสดี😀 {socre}")'
+    send('textDocument/didChange',dict(textDocument=dict(doc,version=102),contentChanges=[dict(text=formatted)]))
+    issue, = recv()['params']['diagnostics']
+    start = len(formatted.splitlines()[1].split('socre')[0].encode('utf-16-le'))//2
+    assert issue['range']['start']==dict(line=1,character=start), issue
+    fix, = query('codeAction',range=issue['range'],context=dict(diagnostics=[issue]))
+    assert fix['edit']['documentChanges'][0]['edits'][0]['newText']=='score'
     send('textDocument/didClose',dict(textDocument=doc))
     assert not recv()['params']['diagnostics']
     send('shutdown',{},True)

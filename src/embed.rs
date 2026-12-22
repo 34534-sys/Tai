@@ -84,7 +84,12 @@ pub fn block(files: &[(String, String)]) -> R<Block> {
     let mut out = vec![];
     for (i, (name, src)) in files.iter().enumerate() {
         let main = i + 1 == files.len();
-        for (line, stmt) in parse(src).map_err(|e| format!("{name}: {e}"))? {
+        let parsed = if main {
+            parse(src).map_err(|e| format!("{name}: {e}"))?
+        } else {
+            module_block(name.clone(), src)?
+        };
+        for (line, stmt) in parsed {
             match stmt {
                 Stmt::Import(_) => {}
                 Stmt::Def(..) | Stmt::Struct(..) => out.push((line, stmt)),
