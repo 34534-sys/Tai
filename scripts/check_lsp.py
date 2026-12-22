@@ -58,6 +58,15 @@ def check(root):
     assert issue['range']['start']==dict(line=1,character=start), issue
     fix, = query('codeAction',range=issue['range'],context=dict(diagnostics=[issue]))
     assert fix['edit']['documentChanges'][0]['edits'][0]['newText']=='score'
+    thai = 'fn เพิ่ม(ที่) = ที่ + 1\nน้ำ = เพิ่ม(2)\nprint(น้ำ, น้า)\n'
+    send('textDocument/didChange',dict(textDocument=dict(doc,version=103),contentChanges=[dict(text=thai)]))
+    issue, = recv()['params']['diagnostics']
+    assert issue['range']==dict(start=dict(line=2,character=11),end=dict(line=2,character=14)), issue
+    fix, = query('codeAction',range=issue['range'],context=dict(diagnostics=[issue]))
+    assert fix['edit']['documentChanges'][0]['edits'][0]['newText']=='น้ำ'
+    use = dict(line=1,character=8)
+    assert query('definition',position=use)['range']['start']==dict(line=0,character=3)
+    assert 'เพิ่ม' in json.dumps(query('hover',position=use),ensure_ascii=False)
     send('textDocument/didClose',dict(textDocument=doc))
     assert not recv()['params']['diagnostics']
     send('shutdown',{},True)

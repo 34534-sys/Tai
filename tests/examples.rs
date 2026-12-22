@@ -215,6 +215,7 @@ macro_rules! golden {
 golden! {
     autograd: "autograd", [], F32;
     background: "background", [], F64;
+    basics: "basics", [], F64;
     classify: "classify", [], F32;
     collections: "collections", [], F64;
     dataframe: "dataframe", ["examples/sales.csv"], F64;

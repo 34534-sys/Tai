@@ -1,0 +1,3 @@
+line 4: expected '}', opened at line 1, found '' — help: Close the block with } [T110]
+  4 |     }
+    |      ^

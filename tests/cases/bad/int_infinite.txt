@@ -1,0 +1,3 @@
+line 1: expected a finite number [T110]
+  1 | print(round(exp(1000)))
+    | ^

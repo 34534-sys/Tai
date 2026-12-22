@@ -1,0 +1,180 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 3bb59f3..df0cf40 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -476,6 +476,7 @@ dependencies = [
+  "serde_json",
+  "sha2",
+  "toml_edit",
++ "unicode-ident",
+  "unicode-width",
+ ]
+ 
+diff --git a/Cargo.toml b/Cargo.toml
+index 4b9a413..66b4308 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -10,6 +10,7 @@ panic = "abort"
+ opt-level = "s"
+ 
+ [dependencies]
++unicode-ident = "1.0.27"
+ unicode-width = "0.2.2"
+ libsui = "0.16.4"
+ serde_json = "1.0.157"
+diff --git a/editors/vscode/extension/tai.tmLanguage.json b/editors/vscode/extension/tai.tmLanguage.json
+index d164c0a..b28be94 100644
+--- a/editors/vscode/extension/tai.tmLanguage.json
++++ b/editors/vscode/extension/tai.tmLanguage.json
+@@ -42,7 +42,7 @@
+     },
+     {
+       "name": "entity.name.function.tai",
+-      "match": "\\b\\w+(?=\\s*\\()"
++      "match": "[\\p{L}_][\\p{L}\\p{M}\\p{N}_]*(?=\\s*\\()"
+     }
+   ]
+ }
+diff --git a/src/editor.rs b/src/editor.rs
+index bede2d1..4e0976f 100644
+--- a/src/editor.rs
++++ b/src/editor.rs
+@@ -129,15 +129,11 @@ pub fn symbols(src: &str) -> Symbols {
+             [(_, "fn"), _, ..] => (1, 3),
+             [(_, "struct"), _, ..] => (1, 22),
+             [(_, "var" | "for"), _, ..] => (1, 6),
+-            [(_, name), (_, "=" | ":"), ..]
+-                if name.starts_with(|c: char| c.is_alphabetic() || c == '_') =>
+-            {
+-                (0, 6)
+-            }
++            [(_, name), (_, "=" | ":"), ..] if name.starts_with(name_start) => (0, 6),
+             _ => continue,
+         };
+         let (offset, name) = parts[i];
+-        if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
++        if !name.starts_with(name_start) {
+             continue;
+         }
+         let detail = raw
+diff --git a/src/fmt.rs b/src/fmt.rs
+index 81b10a3..dc936d3 100644
+--- a/src/fmt.rs
++++ b/src/fmt.rs
+@@ -68,10 +68,10 @@ pub fn format(src: &str, indent: &str) -> R<String> {
+                 || (t == "["
+                     && (prev == "]"
+                         || prev == ")"
+-                        || (prev.starts_with(|c: char| c.is_alphabetic() || c == '_')
++                        || (prev.starts_with(name_start)
+                             && !matches!(prev, "return" | "in" | "if" | "while"))))
+                 || (t == "("
+-                    && (prev.starts_with(|c: char| c.is_alphabetic() || c == '_')
++                    && (prev.starts_with(name_start)
+                         && !matches!(prev, "return" | "if" | "while" | "in")))
+                 || (prev == "{" && t == "}")
+                 || open_type
+diff --git a/src/parser.rs b/src/parser.rs
+index e995375..9372ab0 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -38,9 +38,13 @@ struct Parser {
+     tokens: Vec<(usize, String)>,
+     i: usize,
+ }
+-fn ident(c: char) -> bool {
++pub fn name_start(c: char) -> bool {
+     c == '_' || c.is_alphabetic()
+ }
++// XID_Continue adds the marks that Thai and other scripts write inside a word.
++fn name_part(c: char) -> bool {
++    name_start(c) || unicode_ident::is_xid_continue(c)
++}
+ pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
+     let mut tokens = vec![];
+     let mut last_line = 1;
+@@ -55,8 +59,8 @@ pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
+                 break;
+             }
+             let mut s = c.to_string();
+-            if ident(c) {
+-                while let Some(x) = it.next_if(|x| ident(*x) || x.is_ascii_digit()) {
++            if name_start(c) {
++                while let Some(x) = it.next_if(|x| name_part(*x)) {
+                     s.push(x)
+                 }
+             } else if c.is_ascii_digit() {
+@@ -154,7 +158,7 @@ impl Parser {
+         }
+     }
+     fn name(&mut self) -> R<String> {
+-        if self.peek().starts_with(ident)
++        if self.peek().starts_with(name_start)
+             && !matches!(
+                 self.peek(),
+                 "true"
+@@ -436,7 +440,7 @@ impl Parser {
+                     return Err("expected arithmetic operator".into());
+                 }
+                 args.push(Expr::Lit(Value::String(Rc::new(self.pop()))));
+-                args.push(if self.peek().starts_with(ident) {
++                args.push(if self.peek().starts_with(name_start) {
+                     self.column_name()?
+                 } else {
+                     self.expr(0)?
+@@ -635,8 +639,7 @@ fn interpolate(text: &str) -> R<Expr> {
+                         None => return Err("unclosed placeholder in formatted string".into()),
+                     }
+                 }
+-                if !name.starts_with(ident) || !name.chars().all(|x| ident(x) || x.is_ascii_digit())
+-                {
++                if !name.starts_with(name_start) || !name.chars().all(name_part) {
+                     return Err("invalid placeholder in formatted string".into());
+                 }
+                 pieces.push(Expr::Call("str".into(), vec![Expr::Name(name)]));
+diff --git a/tests/editor.rs b/tests/editor.rs
+index 218b9f8..381e50e 100644
+--- a/tests/editor.rs
++++ b/tests/editor.rs
+@@ -186,3 +186,41 @@ fn checked_reductions() {
+     }
+     fs::remove_file(path).unwrap();
+ }
++
++#[test]
++fn thai_names_work_everywhere() {
++    let dir = std::env::temp_dir().join(format!("tai-thai-{}", std::process::id()));
++    fs::create_dir(&dir).unwrap();
++    let main = dir.join("main.tai");
++    let run = |cmd: &str| {
++        Command::new(env!("CARGO_BIN_EXE_tai"))
++            .arg(cmd)
++            .arg(&main)
++            .output()
++            .unwrap()
++    };
++    fs::write(
++        dir.join("ร้านค้า.tai"),
++        "struct สินค้า { ชื่อ: String, ราคา: Int }\nfn เพิ่ม(ก่อน) = ก่อน + 1\n",
++    )
++    .unwrap();
++    fs::write(
++        &main,
++        "import ร้านค้า\nชื่อ = \"ก้อย\"\nน้ำ = 1\nที่อยู่ = 2\nวันที่ = 3\nปี๒ = เพิ่ม(4)\nของ = สินค้า(ชื่อ, 25)\nprint(f\"{ชื่อ} {ปี๒}\", น้ำ + ที่อยู่ + วันที่, ของ.ชื่อ, ของ.ราคา)\n",
++    )
++    .unwrap();
++    for cmd in ["check", "run"] {
++        let out = run(cmd);
++        assert!(out.status.success(), "{out:?}");
++        if cmd == "run" {
++            assert_eq!(String::from_utf8(out.stdout).unwrap(), "ก้อย 5 6 ก้อย 25\n");
++        }
++    }
++    fs::write(&main, "ชื่อ = 1\nprint(ชือ)\n").unwrap();
++    let err = String::from_utf8(run("run").stderr).unwrap();
++    assert!(err.contains("did you mean 'ชื่อ'"), "{err}");
++    // A mark cannot start a name.
++    fs::write(&main, "่ก = 1\n").unwrap();
++    assert!(!run("check").status.success());
++    fs::remove_dir_all(dir).unwrap();
++}

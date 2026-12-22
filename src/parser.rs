@@ -19,6 +19,8 @@ pub enum Stmt {
     Each(Rc<str>, Expr, Block),
     For(Rc<str>, Expr, Expr, Block),
     Return(Expr),
+    Break,
+    Continue,
     Eval(Expr),
 }
 #[derive(Clone, Debug)]
@@ -35,11 +37,16 @@ pub enum Expr {
 }
 struct Parser {
     depth: usize,
+    loops: usize,
     tokens: Vec<(usize, String)>,
     i: usize,
 }
-fn ident(c: char) -> bool {
+pub fn name_start(c: char) -> bool {
     c == '_' || c.is_alphabetic()
+}
+// XID_Continue adds the marks that Thai and other scripts write inside a word.
+fn name_part(c: char) -> bool {
+    name_start(c) || unicode_ident::is_xid_continue(c)
 }
 pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
     let mut tokens = vec![];
@@ -55,8 +62,8 @@ pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
                 break;
             }
             let mut s = c.to_string();
-            if ident(c) {
-                while let Some(x) = it.next_if(|x| ident(*x) || x.is_ascii_digit()) {
+            if name_start(c) {
+                while let Some(x) = it.next_if(|x| name_part(*x)) {
                     s.push(x)
                 }
             } else if c.is_ascii_digit() {
@@ -97,7 +104,7 @@ pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
             } else if let Some(x) = it.next_if(|x| {
                 matches!(
                     (c, *x),
-                    ('+' | '-' | '<' | '>' | '=' | '!', '=')
+                    ('+' | '-' | '*' | '/' | '<' | '>' | '=' | '!', '=')
                         | ('-', '>')
                         | ('.', '.')
                         | ('&', '&')
@@ -118,6 +125,7 @@ pub fn parse(src: &str) -> R<Block> {
         tokens,
         i: 0,
         depth: 0,
+        loops: 0,
     };
     p.block(false)
         .map_err(|e| format!("line {}: {e}", p.line()))
@@ -150,11 +158,43 @@ impl Parser {
         if self.take(s) {
             Ok(())
         } else {
-            Err(format!("expected '{s}', found '{}'", self.peek()))
+            Err(match self.unclosed() {
+                Some((close, line)) if close == s && line != self.line() => {
+                    format!(
+                        "expected '{s}', opened at line {line}, found '{}'",
+                        self.peek()
+                    )
+                }
+                _ => format!("expected '{s}', found '{}'", self.peek()),
+            })
         }
     }
+    // The innermost bracket still open here. Only errors pay for this scan.
+    fn unclosed(&self) -> Option<(&'static str, usize)> {
+        let mut closed = 0;
+        for (line, token) in self.tokens[..self.i].iter().rev() {
+            let close = match token.as_str() {
+                ")" | "]" | "}" => {
+                    closed += 1;
+                    continue;
+                }
+                "(" => ")",
+                "[" => "]",
+                "{" => "}",
+                _ => continue,
+            };
+            if closed == 0 {
+                return Some((close, *line));
+            }
+            closed -= 1;
+        }
+        None
+    }
     fn name(&mut self) -> R<String> {
-        if self.peek().starts_with(ident)
+        if let word @ ("break" | "continue") = self.peek() {
+            return Err(format!("'{word}' is a reserved word, choose another name"));
+        }
+        if self.peek().starts_with(name_start)
             && !matches!(
                 self.peek(),
                 "true"
@@ -196,6 +236,43 @@ impl Parser {
         let result = self.block(true);
         self.depth -= 1;
         result
+    }
+    fn looped(&mut self) -> R<Block> {
+        self.loops += 1;
+        let result = self.body();
+        self.loops -= 1;
+        result
+    }
+    // `else if` is an `if` alone in the else block, so scopes, return checks and
+    // both backends need no extra rule. Each link counts toward the nesting limit.
+    fn conditional(&mut self) -> R<Stmt> {
+        let test = self.expr(0)?;
+        let yes = self.body()?;
+        let line = self.line();
+        let no = if !self.take("else") {
+            let next = &self.tokens[(self.i + 1).min(self.tokens.len() - 1)];
+            if matches!(self.peek(), "elif" | "elseif")
+                && (self.tokens[self.i - 1].0 == line
+                    || (next.0 == line
+                        && (next
+                            .1
+                            .starts_with(|c: char| name_start(c) || c.is_ascii_digit())
+                            || next.1 == "!")))
+            {
+                return Err(format!("expected 'else if', found '{}'", self.peek()));
+            }
+            vec![]
+        } else if self.peek() == "if" {
+            let line = self.line();
+            self.take("if");
+            self.enter()?;
+            let chained = self.conditional();
+            self.depth -= 1;
+            vec![(line, chained?)]
+        } else {
+            self.body()?
+        };
+        Ok(Stmt::If(test, yes, no))
     }
     fn block(&mut self, nested: bool) -> R<Block> {
         let mut b = vec![];
@@ -258,34 +335,29 @@ impl Parser {
                 };
                 Stmt::Def(name, Function(args, ty, body, None))
             } else if self.take("if") {
-                Stmt::If(
-                    self.expr(0)?,
-                    self.body()?,
-                    if self.take("else") {
-                        self.body()?
-                    } else {
-                        vec![]
-                    },
-                )
+                self.conditional()?
             } else if self.take("while") {
-                Stmt::While(self.expr(0)?, self.body()?)
+                Stmt::While(self.expr(0)?, self.looped()?)
             } else if self.take("for") {
                 let name = self.name()?;
                 self.need("in")?;
                 let a = self.expr(0)?;
                 if self.take("..") {
-                    Stmt::For(name.into(), a, self.expr(0)?, self.body()?)
+                    Stmt::For(name.into(), a, self.expr(0)?, self.looped()?)
                 } else {
-                    Stmt::Each(name.into(), a, self.body()?)
+                    Stmt::Each(name.into(), a, self.looped()?)
                 }
             } else if self.take("return") {
                 Stmt::Return(self.expr(0)?)
             } else if self.peek() == "var"
-                || matches!(self.tokens[self.i + 1].1.as_str(), "=" | ":" | "+=" | "-=")
+                || matches!(
+                    self.tokens[self.i + 1].1.as_str(),
+                    "=" | ":" | "+=" | "-=" | "*=" | "/="
+                )
             {
                 let mutable = self.take("var");
                 let name = self.name()?;
-                if !mutable && matches!(self.peek(), "+=" | "-=") {
+                if !mutable && matches!(self.peek(), "+=" | "-=" | "*=" | "/=") {
                     let op = self.pop();
                     Stmt::Set(
                         name.clone(),
@@ -303,6 +375,15 @@ impl Parser {
                     };
                     self.need("=")?;
                     Stmt::Bind(name, mutable, ty, self.expr(0)?)
+                }
+            } else if matches!(self.peek(), "break" | "continue") {
+                if self.loops == 0 {
+                    return Err(format!("{} outside a loop", self.peek()));
+                }
+                if self.pop() == "break" {
+                    Stmt::Break
+                } else {
+                    Stmt::Continue
                 }
             } else {
                 Stmt::Eval(self.expr(0)?)
@@ -436,7 +517,7 @@ impl Parser {
                     return Err("expected arithmetic operator".into());
                 }
                 args.push(Expr::Lit(Value::String(Rc::new(self.pop()))));
-                args.push(if self.peek().starts_with(ident) {
+                args.push(if self.peek().starts_with(name_start) {
                     self.column_name()?
                 } else {
                     self.expr(0)?
@@ -528,6 +609,10 @@ impl Parser {
             }
         } else if matches!(self.peek(), "true" | "false") {
             Expr::Lit(Value::Bool(self.pop() == "true"))
+        } else if let ("", Some((close, _))) = (self.peek(), self.unclosed()) {
+            // The file ended inside a bracket, e.g. after a trailing operator.
+            self.need(close)?;
+            unreachable!()
         } else {
             let n = self.name()?;
             if self.take("(") {
@@ -569,6 +654,9 @@ impl Parser {
                 break;
             }
             let op = self.pop();
+            if op == "+" && self.peek() == "+" {
+                return Err("expected a value after '+', found '+'".into());
+            }
             let b = self.expr(prec + 1)?;
             a = if op == "@" {
                 Expr::Call("matmul".into(), vec![a, b])
@@ -635,8 +723,7 @@ fn interpolate(text: &str) -> R<Expr> {
                         None => return Err("unclosed placeholder in formatted string".into()),
                     }
                 }
-                if !name.starts_with(ident) || !name.chars().all(|x| ident(x) || x.is_ascii_digit())
-                {
+                if !name.starts_with(name_start) || !name.chars().all(name_part) {
                     return Err("invalid placeholder in formatted string".into());
                 }
                 pieces.push(Expr::Call("str".into(), vec![Expr::Name(name)]));

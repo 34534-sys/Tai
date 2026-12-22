@@ -1,0 +1,3 @@
+line 1: slice out of bounds, got -1 to 2 for length 6 — help: Keep 0 <= start && start <= end && end <= len(items) [T201]
+  1 | print(slice("สวัสดี", -1, 2))
+    | ^

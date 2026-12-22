@@ -1,0 +1,3 @@
+line 2: expected ')', opened at line 1, found 'print' — help: Close the expression with ) [T110]
+  2 | print(3)
+    | ^

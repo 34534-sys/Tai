@@ -68,10 +68,10 @@ pub fn format(src: &str, indent: &str) -> R<String> {
                 || (t == "["
                     && (prev == "]"
                         || prev == ")"
-                        || (prev.starts_with(|c: char| c.is_alphabetic() || c == '_')
+                        || (prev.starts_with(name_start)
                             && !matches!(prev, "return" | "in" | "if" | "while"))))
                 || (t == "("
-                    && (prev.starts_with(|c: char| c.is_alphabetic() || c == '_')
+                    && (prev.starts_with(name_start)
                         && !matches!(prev, "return" | "if" | "while" | "in")))
                 || (prev == "{" && t == "}")
                 || open_type
@@ -93,6 +93,10 @@ pub fn format(src: &str, indent: &str) -> R<String> {
                         | "["
                         | ","
                         | "="
+                        | "+="
+                        | "-="
+                        | "*="
+                        | "/="
                         | "return"
                         | ":"
                         | "+"

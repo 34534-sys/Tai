@@ -23,6 +23,7 @@ mod compiler;
 mod parser;
 mod project;
 mod stats;
+mod text;
 use parser::*;
 use std::{
     collections::HashMap,
@@ -62,6 +63,13 @@ fn column_read(args: &[Expr]) -> Option<(&str, &str)> {
     } else {
         None
     }
+}
+// How a statement ends. Loops absorb Break and Continue, calls absorb Return.
+enum Flow {
+    Next,
+    Return(Value),
+    Break,
+    Continue,
 }
 impl Vm {
     fn lookup(&mut self, n: &str) -> R<&mut Binding> {
@@ -207,6 +215,9 @@ impl Vm {
                     if stats::signature(n).is_some() {
                         return stats::call(n, &v);
                     }
+                    if text::signature(n).is_some() {
+                        return text::call(n, &v);
+                    }
                     return self.standard(n, &v);
                 }
 
@@ -231,7 +242,10 @@ impl Vm {
                 let result = self.nested(&f.2, scope);
                 self.depth -= 1;
                 self.base = outer;
-                let x = result.map_err(|e| f.annotate(e))?.unwrap_or(Value::Unit);
+                let x = match result.map_err(|e| f.annotate(e))? {
+                    Flow::Return(x) => x,
+                    _ => Value::Unit,
+                };
                 x.check(&f.1)?;
                 Ok(x)
             }
@@ -240,7 +254,7 @@ impl Vm {
     fn values(&mut self, v: &[Expr]) -> R<Vec<Value>> {
         v.iter().map(|e| self.eval(e)).collect()
     }
-    fn nested(&mut self, b: &Block, s: Scope) -> R<Option<Value>> {
+    fn nested(&mut self, b: &Block, s: Scope) -> R<Flow> {
         self.scopes.push(s);
         let r = self.run(b, false);
         let mut scope = self.scopes.pop().unwrap();
@@ -248,21 +262,22 @@ impl Vm {
         self.pool.push(scope);
         r
     }
-    fn run(&mut self, b: &Block, echo: bool) -> R<Option<Value>> {
+    fn run(&mut self, b: &Block, echo: bool) -> R<Flow> {
         for (line, s) in b {
-            if let Some(x) = self.step(s, echo).map_err(|e| {
+            let flow = self.step(s, echo).map_err(|e| {
                 if e.starts_with("line ") {
                     e
                 } else {
                     format!("line {line}: {e}")
                 }
-            })? {
-                return Ok(Some(x));
+            })?;
+            if !matches!(flow, Flow::Next) {
+                return Ok(flow);
             }
         }
-        Ok(None)
+        Ok(Flow::Next)
     }
-    fn step(&mut self, s: &Stmt, echo: bool) -> R<Option<Value>> {
+    fn step(&mut self, s: &Stmt, echo: bool) -> R<Flow> {
         use Stmt::*;
         match s {
             Import(_) => return Err("import requires a file".into()),
@@ -335,7 +350,7 @@ impl Vm {
             }
             Bind(n, m, t, e) => {
                 if !m && t.is_empty() && self.update_binding(n, e)? {
-                    return Ok(None);
+                    return Ok(Flow::Next);
                 }
                 let v = self.eval(e)?;
                 v.check(t)?;
@@ -367,7 +382,7 @@ impl Vm {
             }
             Set(n, e) => {
                 if self.update_binding(n, e)? {
-                    return Ok(None);
+                    return Ok(Flow::Next);
                 }
                 let v = self.eval(e)?;
                 self.assign(n, v)?
@@ -376,8 +391,10 @@ impl Vm {
                 if self.depth == 0 {
                     return Err("return outside function".into());
                 }
-                return Ok(Some(self.eval(e)?));
+                return Ok(Flow::Return(self.eval(e)?));
             }
+            Break => return Ok(Flow::Break),
+            Continue => return Ok(Flow::Continue),
             Eval(e) => {
                 let x = self.eval(e)?;
                 if echo && x != Value::Unit {
@@ -389,7 +406,7 @@ impl Vm {
                     return Err("expected Bool".into());
                 };
                 if !c && b.is_empty() {
-                    return Ok(None);
+                    return Ok(Flow::Next);
                 }
                 let scope = self.pool.pop().unwrap_or_default();
                 return self.nested(if c { a } else { b }, scope);
@@ -397,8 +414,10 @@ impl Vm {
             While(c, b) => {
                 while self.boolean(c)? {
                     let scope = self.pool.pop().unwrap_or_default();
-                    if let Some(v) = self.nested(b, scope)? {
-                        return Ok(Some(v));
+                    match self.nested(b, scope)? {
+                        Flow::Next | Flow::Continue => {}
+                        Flow::Break => break,
+                        done => return Ok(done),
                     }
                 }
             }
@@ -407,8 +426,10 @@ impl Vm {
                     for row in data::rows(self.eval(path)?)? {
                         let mut scope = self.pool.pop().unwrap_or_default();
                         scope.push((n.clone(), (row?, false, None)));
-                        if let Some(v) = self.nested(b, scope)? {
-                            return Ok(Some(v));
+                        match self.nested(b, scope)? {
+                            Flow::Next | Flow::Continue => {}
+                            Flow::Break => break,
+                            done => return Ok(done),
                         }
                     }
                 } else {
@@ -418,8 +439,10 @@ impl Vm {
                     for x in xs.iter() {
                         let mut scope = self.pool.pop().unwrap_or_default();
                         scope.push((n.clone(), (x, false, None)));
-                        if let Some(v) = self.nested(b, scope)? {
-                            return Ok(Some(v));
+                        match self.nested(b, scope)? {
+                            Flow::Next | Flow::Continue => {}
+                            Flow::Break => break,
+                            done => return Ok(done),
                         }
                     }
                 }
@@ -428,18 +451,20 @@ impl Vm {
                 let range = self.eval(a)?.int()?..self.eval(z)?.int()?;
                 if self.integer_loop(n, range.clone(), b)? || self.numeric_loop(n, range.clone(), b)
                 {
-                    return Ok(None);
+                    return Ok(Flow::Next);
                 }
                 for i in range {
                     let mut scope = self.pool.pop().unwrap_or_default();
                     scope.push((n.clone(), (Value::Int(i), false, None)));
-                    if let Some(v) = self.nested(b, scope)? {
-                        return Ok(Some(v));
+                    match self.nested(b, scope)? {
+                        Flow::Next | Flow::Continue => {}
+                        Flow::Break => break,
+                        done => return Ok(done),
                     }
                 }
             }
         }
-        Ok(None)
+        Ok(Flow::Next)
     }
     fn update_binding(&mut self, n: &str, e: &Expr) -> R<bool> {
         let Ok((old, true, _)) = self.lookup(n) else {

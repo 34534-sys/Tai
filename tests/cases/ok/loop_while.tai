@@ -1,0 +1,8 @@
+var n = 0
+while true {
+    n += 1
+    if n % 2 == 0 { continue }
+    if n > 7 { break }
+    print(n)
+}
+print("n", n)

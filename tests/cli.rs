@@ -251,3 +251,111 @@ fn tai_name_and_legacy_imports() {
     assert_eq!(o.stdout, b"nora\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn else_if_and_compound_assignment() {
+    let (out, err) = repl(
+        "fn grade(n: Int) -> String { if n >= 80 { return \"A\" } else if n >= 70 { return \"B\" } else { return \"C\" } }\n\
+         print(grade(90), grade(75), grade(1))\nvar x = 7\nx *= 2 + 1\nprint(x)\nx /= -2\nprint(x)\n\
+         x++\nif false { } elif true { }\n",
+    );
+    assert!(out.contains("A B C\n") && out.contains("21\n") && out.contains("-10\n"));
+    assert!(
+        err.contains("write x += 1") && err.contains("Write else if"),
+        "{err}"
+    );
+    let chain = |n: usize| {
+        let links = (0..n)
+            .map(|i| format!(" else if x == {i} {{ print({i}) }}"))
+            .collect::<String>();
+        repl(&format!("x = 49\nif x < 0 {{ }}{links}\n"))
+    };
+    assert!(chain(50).0.contains("49\n"));
+    let (_, err) = chain(100);
+    assert!(err.contains("syntax nesting exceeds 64 levels"), "{err}");
+}
+
+#[test]
+fn break_and_continue() {
+    let csv = std::env::temp_dir().join(format!("tai-flow-{}.csv", std::process::id()));
+    std::fs::write(&csv, "a\nb\nc\n").unwrap();
+    let path = csv.to_str().unwrap().replace('\\', "/");
+    let (out, err) = repl(&format!(
+        "for i in 0..9 {{ if i == 1 {{ continue }} else if i == 4 {{ break }}; print(\"r\", i) }}\n\
+         for x in [5, 6, 7] {{ if x == 6 {{ continue }}; print(\"a\", x) }}\n\
+         var n = 0\nwhile true {{ n += 1; if n < 3 {{ continue }}; break }}\nprint(\"w\", n)\n\
+         for row in csv_rows(\"{path}\") {{ if row[0] == \"b\" {{ break }}; print(\"c\", row[0]) }}\n\
+         for i in 0..2 {{ for j in 0..5 {{ if j == 1 {{ break }}; print(\"n\", i, j) }} }}\n\
+         fn first(xs: Array) -> Int {{ for x in xs {{ if x < 0 {{ continue }}; return x }}; return 0 }}\n\
+         print(\"f\", first([-1, 8, 9]))\n"
+    ));
+    std::fs::remove_file(csv).unwrap();
+    assert!(err.is_empty(), "{err}");
+    let lines = out.replace("tai> ", "");
+    assert!(
+        lines.contains("r 0\nr 2\nr 3\na 5\na 7\nw 3\nc a\nn 0 0\nn 1 0\nf 8\n"),
+        "{out}"
+    );
+    let (out, err) = repl("break\nif true { continue }\nbreak = 1\nprint(continue)\nprint(42)\n");
+    for msg in [
+        "break outside a loop",
+        "continue outside a loop",
+        "'break' is a reserved word",
+        "'continue' is a reserved word",
+    ] {
+        assert!(err.contains(msg), "{err}");
+    }
+    assert!(out.contains("42\n"));
+}
+
+#[test]
+fn numbers_and_text() {
+    for (src, want) in [
+        ("int(-2.7)", "-2"),
+        ("int(f32(2.5))", "2"),
+        ("round(2.5)", "3"),
+        ("round(-2.5)", "-3"),
+        ("round(0.49999999999999994)", "0"),
+        ("round(7)", "7"),
+        ("int(-9223372036854775808.0) + 1", "-9223372036854775807"),
+        ("fixed(3, 2)", "3.00"),
+        ("fixed(9223372036854775807, 1)", "9223372036854775807.0"),
+        ("fixed(0.125, 2)", "0.13"),
+        ("fixed(1.005, 2)", "1.00"),
+        ("fixed(9.5, 0)", "10"),
+        ("fixed(-99.95 - 0.00000001, 1)", "-100.0"),
+        ("fixed(-0.001, 2)", "0.00"),
+        ("replace(\"a-b-c\", \"-\", \"\")", "abc"),
+        ("starts_with(\"frame_1\", \"frame\")", "true"),
+        ("ends_with(\"a.jpg\", \".png\")", "false"),
+        ("slice(\"สวัสดี\", 0, 3)", "สวั"),
+        ("slice([1, 2, 3], 1, 3)", "[2, 3]"),
+        ("slice([1, 2], 1, 1) == []", "true"),
+        ("len(slice(\"\", 0, 0))", "0"),
+    ] {
+        let (out, err) = repl(&format!("{src}\n"));
+        assert!(err.is_empty(), "{src}: {err}");
+        assert!(out.contains(&format!("tai> {want}\n")), "{src}: {out}");
+    }
+    for (src, msg) in [
+        ("int(\"12\")", "int expects a number, got String"),
+        ("round(exp(1000))", "expected a finite number"),
+        ("int(9223372036854775808.0)", "integer overflow"),
+        ("fixed(1.5, 16)", "0 to 15 digits"),
+        ("fixed(1.5, -1)", "0 to 15 digits"),
+        ("replace(\"a\", \"\", \"b\")", "empty String"),
+        ("slice([1], 0, 2)", "slice out of bounds"),
+        ("slice([1], 1, 0)", "slice out of bounds"),
+        ("slice(\"a\", -1, 1)", "slice out of bounds"),
+        ("slice(3, 0, 1)", "slice expects String or Array, got Int"),
+        ("round(1, 2)", "round expects 1 arguments"),
+    ] {
+        let (_, err) = repl(&format!("{src}\n"));
+        assert!(err.contains(msg), "{src}: {err}");
+    }
+    let (out, err) = repl(
+        "a = [1, 2, 3]\nvar b = slice(a, 0, 2)\nb = push(b, 9)\nprint(a, b)\nfn round(x) = 42\nround(1.5)\n",
+    );
+    assert!(err.is_empty(), "{err}");
+    assert!(out.contains("[1, 2, 3] [1, 2, 9]\n") && out.contains("tai> 42\n"));
+}

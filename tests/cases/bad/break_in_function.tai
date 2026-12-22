@@ -1,0 +1,4 @@
+fn stop() {
+    break
+}
+for i in 0..2 { stop() }

@@ -1,0 +1,3 @@
+line 1: unknown variable 'น้ำหนัก' — help: Define the name before using it, e.g. total = 0 [T101]
+  1 | print("น้ำ", น้ำหนัก)
+    |             ^

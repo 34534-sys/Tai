@@ -7,7 +7,7 @@ pub struct Symbol {
     pub def: Option<(usize, usize)>,
 }
 pub type Symbols = BTreeMap<String, Symbol>;
-const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter";
+const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter";
 fn info(name: &str) -> String {
     let usage = match name {
         "step" => "step(loss, learning_rate) -> Float64 (updates all connected parameters)",
@@ -44,6 +44,13 @@ fn info(name: &str) -> String {
         "fill_na" => "df |> fill_na(price, 0)",
         "drop_na" => "df |> drop_na(price)",
         "print" => "print(values...) -> Unit",
+        "int" => "int(number) -> Int (drops the fraction)",
+        "round" => "round(number) -> Int (halves go away from zero)",
+        "fixed" => "fixed(number, digits) -> String",
+        "replace" => "replace(text, old, new) -> String",
+        "starts_with" => "starts_with(text, part) -> Bool",
+        "ends_with" => "ends_with(text, part) -> Bool",
+        "slice" => "slice(items, start, end) -> String or Array (end is not included)",
         "app_data_dir" => "app_data_dir(name: String) -> String",
         "window" => "window(config: Dict, handler) -> Dict",
         "window_test" => "window_test(config: Dict, events: Array, handler) -> Dict",
@@ -84,6 +91,7 @@ fn info(name: &str) -> String {
             if let Some((args, out)) = data::signature(name)
                 .or_else(|| frame::signature(name))
                 .or_else(|| stats::signature(name))
+                .or_else(|| text::signature(name))
             {
                 let arglist = args
                     .iter()
@@ -117,7 +125,7 @@ pub fn symbols(src: &str) -> Symbols {
             },
         );
     }
-    for name in "fn return if else while for in var struct import use true false Int Bool String Array Dict Unit Model Layer Tensor Matrix Float32 Float64 ReadTask Database DataFrame CsvScan Missing".split_whitespace(){
+    for name in "fn return if else while for in break continue var struct import use true false Int Bool String Array Dict Unit Model Layer Tensor Matrix Float32 Float64 ReadTask Database DataFrame CsvScan Missing".split_whitespace(){
         out.insert(name.into(),Symbol{detail:name.into(),kind:14,def:None});
     }
     for (line, raw) in src.lines().enumerate() {
@@ -129,15 +137,11 @@ pub fn symbols(src: &str) -> Symbols {
             [(_, "fn"), _, ..] => (1, 3),
             [(_, "struct"), _, ..] => (1, 22),
             [(_, "var" | "for"), _, ..] => (1, 6),
-            [(_, name), (_, "=" | ":"), ..]
-                if name.starts_with(|c: char| c.is_alphabetic() || c == '_') =>
-            {
-                (0, 6)
-            }
+            [(_, name), (_, "=" | ":"), ..] if name.starts_with(name_start) => (0, 6),
             _ => continue,
         };
         let (offset, name) = parts[i];
-        if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        if !name.starts_with(name_start) {
             continue;
         }
         let detail = raw
@@ -275,12 +279,20 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
             r#"Use f"Hi {name}" with a variable name. Write {{ and }} for literal braces"#
         } else if detail == "invalid escape" {
             r#"Use \\ for a backslash or \n for a new line"#
+        } else if detail.starts_with("slice out of bounds") {
+            "Keep 0 <= start && start <= end && end <= len(items)"
+        } else if detail.contains(" expects a number, got String") {
+            r#"Convert text first, e.g. parse_int("12") or parse_float("1.5")"#
         } else if detail.contains("bounds") {
             "Check 0 <= i && i < len(items) before reading items[i]"
         } else if detail.contains("overflow") || detail.contains("integer out of range") {
             "Keep each Int operation within -9223372036854775808 to 9223372036854775807"
         } else if detail.contains("expected newline") {
             "Put each statement on its own line"
+        } else if detail.starts_with("expected 'else if'") {
+            r#"Write else if, e.g. if x > 1 { print("big") } else if x > 0 { print("small") }"#
+        } else if detail.starts_with("expected a value after '+'") {
+            "To add one, write x += 1"
         } else if detail == "expected identifier" {
             "Use a name like total, starting with a letter or _"
         } else if detail.starts_with("expected Int") {

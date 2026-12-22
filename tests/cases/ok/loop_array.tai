@@ -1,0 +1,5 @@
+for name in ["a", "skip", "b", "stop", "c"] {
+    if name == "skip" { continue }
+    if name == "stop" { break }
+    print(name)
+}

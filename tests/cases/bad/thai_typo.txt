@@ -1,0 +1,3 @@
+line 2: unknown variable 'ที่อยู' — did you mean 'ที่อยู่'? [T101]
+  2 | print("บ้าน", ที่อยู)
+    |              ^

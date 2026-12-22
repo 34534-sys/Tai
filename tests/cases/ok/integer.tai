@@ -1,0 +1,5 @@
+print(int(2.7), int(-2.7), int(5), int(f32(2.5)))
+print(round(2.5), round(-2.5), round(2.4), round(0.49999999999999994), round(8))
+print(int(-9223372036854775808.0) + 1)
+n: Int = round(1.5)
+print(n * 2)

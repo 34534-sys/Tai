@@ -1,0 +1,2 @@
+x = [1, 2]
+print(slice(x, 0, len(x)))

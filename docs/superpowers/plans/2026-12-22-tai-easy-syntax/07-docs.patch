@@ -1,0 +1,153 @@
+diff --git a/LANGUAGE-TH.md b/LANGUAGE-TH.md
+index bec7ce6..24746ca 100644
+--- a/LANGUAGE-TH.md
++++ b/LANGUAGE-TH.md
+@@ -23,6 +23,39 @@ if total > 0 {
+ - ใช้ `import lib` ด้านบนไฟล์เพื่อเรียกฟังก์ชันจาก lib.tai ในโมดูลให้ใช้เฉพาะ import และคำประกาศฟังก์ชันหรือ struct
+ - ใช้ `|>` ส่งตารางไปขั้นต่อไป ดู examples/dataframe.tai และรัน `tai examples/dataframe.tai examples/sales.csv`
+ 
++## เงื่อนไขและลูป
++
++ต่อเงื่อนไขด้วย `else if` ใช้ `break` ออกจากลูปชั้นในสุด และ `continue` ข้ามไปรอบถัดไป ใช้ได้กับ while, ช่วงตัวเลข, Array และ csv_rows สองคำนี้เป็นคำสงวน ใช้ตั้งชื่อไม่ได้
++
++```tai
++for n in 0..10 {
++    if n % 2 == 0 { continue }
++    if n > 5 { break }
++    print(n)
++}
++```
++
++ผลคือ 1, 3, 5 ส่วน `x *= 2` และ `x /= 2` ใช้กับ var เหมือน `x += 2`
++
++## ชื่อภาษาไทย
++
++ชื่อขึ้นต้นด้วยตัวอักษรหรือ _ ตามด้วยตัวอักษร สระ วรรณยุกต์ หรือตัวเลขได้ เช่น `ชื่อ`, `น้ำ`, `วันที่` ระบบเทียบชื่อตามลำดับอักขระที่พิมพ์ ถ้าหน้าตาเหมือนกันแต่หาไม่พบ ให้พิมพ์ชื่อนั้นใหม่
++
++## ตัวเลขและข้อความ
++
++| คำสั่ง | ผล |
++|---|---|
++| `int(-2.7)` | -2 ตัดเศษเข้าหาศูนย์ |
++| `round(2.5)` | 3 ครึ่งปัดออกจากศูนย์ |
++| `fixed(3, 2)` | ข้อความ 3.00 กำหนดได้ 0 ถึง 15 ตำแหน่ง |
++| `replace("a-b", "-", "+")` | a+b แทนที่ทุกตำแหน่ง |
++| `starts_with(path, "img")`, `ends_with(path, ".jpg")` | true หรือ false |
++| `slice(items, 1, 3)` | สมาชิกที่ 1 และ 2 ไม่รวมตัวที่ 3 ใช้กับ String หรือ Array |
++
++- `fixed(1.005, 2)` ได้ 1.00 เพราะคอมพิวเตอร์เก็บ 1.005 เป็นค่าที่ต่ำกว่านั้นเล็กน้อย งานเงินควรเก็บเป็นสตางค์แบบ Int
++- `slice` นับสระและวรรณยุกต์แยกจากพยัญชนะเหมือน `len` การตัดกลางคำไทยจึงอาจแยกวรรณยุกต์ออกจากตัวอักษร
++- แปลงข้อความเป็นตัวเลขด้วย `parse_int("12")` หรือ `parse_float("1.5")`
++
+ ## แทรกตัวแปรในข้อความ
+ 
+ `f"Hello {name}"` แปลงค่าผ่าน str ใช้ชื่อเดียวในแต่ละช่อง หากต้องคำนวณให้เก็บผลในตัวแปรก่อน ใช้ {{ และ }} ในข้อความแบบ f เพื่อแสดงวงเล็บปีกกา ข้อความธรรมดาเช่น `"{name}"` ยังคงแสดง {name} ตามเดิม
+diff --git a/README.md b/README.md
+index 004593d..95db70c 100644
+--- a/README.md
++++ b/README.md
+@@ -23,8 +23,9 @@ for i in 1..4 {
+ print(total) // 14
+ ```
+ 
+-- x = 1 สร้างตัวแปรคงค่า ใช้ var x = 1 ถ้าต้องการเปลี่ยนค่าด้วย =, += หรือ -=
++- x = 1 สร้างตัวแปรคงค่า ใช้ var x = 1 ถ้าต้องการเปลี่ยนค่าด้วย =, +=, -=, *= หรือ /=
+ - รองรับ Int แบบ signed 64 บิต, Bool, String, Array และ Unit ตรวจชนิดขณะรัน การหารจำนวนเต็มตัดเศษเข้าหาศูนย์
++- ใช้ `else if` ต่อเงื่อนไข ใช้ `break` ออกจากลูปและ `continue` ข้ามไปรอบถัดไป ตั้งชื่อภาษาไทยได้รวมวรรณยุกต์ ดู examples/basics.tai
+ - ใช้ + ต่อข้อความ ใช้ len(items) นับสมาชิก และ items[0] อ่านตัวแรก ข้อความนับตาม Unicode scalar
+ - เงื่อนไข if ต้องเป็น Bool ช่วง a..b ไม่รวม b
+ - ประกาศ fn ก่อนเรียก ระบุชนิดพารามิเตอร์เมื่อระบบอนุมานไม่ได้ ฟังก์ชันเห็นเฉพาะตัวแปรในตัวเองและพารามิเตอร์ เรียกซ้อนได้ลึกสุด 128 ชั้น
+diff --git a/START-TH.md b/START-TH.md
+index 5cc1b74..fd64925 100644
+--- a/START-TH.md
++++ b/START-TH.md
+@@ -35,6 +35,21 @@ if total > 0 { print(double(total)) }
+ 
+ ควรได้ 120 ลองเอา var ออกแล้วรันอีกครั้ง Tai จะชี้บรรทัดที่เปลี่ยนค่าและแนะนำให้ใส่ var ตรงที่ประกาศ total ลองเปลี่ยน print เป็น pritn เพื่อดูคำแนะนำชื่อที่สะกดใกล้กัน ใช้ `tai check price.tai` เพื่อตรวจโดยไม่รัน และ `tai fmt price.tai --write` เพื่อจัดรูปแบบไฟล์
+ 
++## ตั้งชื่อเป็นภาษาไทย
++
++```tai
++คะแนน = 75
++if คะแนน >= 80 {
++    print("ดีมาก")
++} else if คะแนน >= 50 {
++    print("ผ่าน")
++} else {
++    print("ลองใหม่")
++}
++```
++
++ควรเห็นคำว่า ผ่าน รัน `tai examples/basics.tai` เพื่อดูใบเสร็จที่ใช้ลูป `break`, `continue`, `round` และ `fixed`
++
+ ## ทำแอปจากข้อมูล
+ 
+ ```sh
+diff --git a/examples/basics.tai b/examples/basics.tai
+new file mode 100644
+index 0000000..9ce0f2e
+--- /dev/null
++++ b/examples/basics.tai
+@@ -0,0 +1,20 @@
++// ใบเสร็จร้านผลไม้: ชื่อภาษาไทย เงื่อนไข ลูป การปัดเศษ และการจัดข้อความ
++struct สินค้า { ชื่อ: String, ราคา: Float64 }
++
++fn ส่วนลด(ยอด: Float64) -> Float64 {
++    if ยอด >= 100 { return 0.10 } else if ยอด >= 50 { return 0.05 } else { return 0.0 }
++}
++
++ตะกร้า = [สินค้า("ส้ม", 45.5), สินค้า("ของแถม", 0.0), สินค้า("มะม่วง_สุก", 62.25), สินค้า("จบ", 0.0), สินค้า("ไม่ถูกคิด", 9.0)]
++var ยอดรวม = 0.0
++for ชิ้น in ตะกร้า {
++    if ชิ้น.ชื่อ == "จบ" { break }
++    if ชิ้น.ราคา == 0 { continue }
++    ชื่อ = replace(ชิ้น.ชื่อ, "_", " ")
++    ราคา = fixed(ชิ้น.ราคา, 2)
++    print(f"{ชื่อ}: {ราคา} บาท")
++    ยอดรวม += ชิ้น.ราคา
++}
++ยอดรวม *= 1.0 - ส่วนลด(ยอดรวม)
++print("รวมหลังหักส่วนลด", fixed(ยอดรวม, 2), "บาท")
++print("จ่ายเงินสด", round(ยอดรวม), "บาท")
+diff --git a/scripts/check_lsp.py b/scripts/check_lsp.py
+index c9d9512..0bf459d 100644
+--- a/scripts/check_lsp.py
++++ b/scripts/check_lsp.py
+@@ -58,6 +58,15 @@ def check(root):
+     assert issue['range']['start']==dict(line=1,character=start), issue
+     fix, = query('codeAction',range=issue['range'],context=dict(diagnostics=[issue]))
+     assert fix['edit']['documentChanges'][0]['edits'][0]['newText']=='score'
++    thai = 'fn เพิ่ม(ที่) = ที่ + 1\nน้ำ = เพิ่ม(2)\nprint(น้ำ, น้า)\n'
++    send('textDocument/didChange',dict(textDocument=dict(doc,version=103),contentChanges=[dict(text=thai)]))
++    issue, = recv()['params']['diagnostics']
++    assert issue['range']==dict(start=dict(line=2,character=11),end=dict(line=2,character=14)), issue
++    fix, = query('codeAction',range=issue['range'],context=dict(diagnostics=[issue]))
++    assert fix['edit']['documentChanges'][0]['edits'][0]['newText']=='น้ำ'
++    use = dict(line=1,character=8)
++    assert query('definition',position=use)['range']['start']==dict(line=0,character=3)
++    assert 'เพิ่ม' in json.dumps(query('hover',position=use),ensure_ascii=False)
+     send('textDocument/didClose',dict(textDocument=doc))
+     assert not recv()['params']['diagnostics']
+     send('shutdown',{},True)
+diff --git a/tests/examples.rs b/tests/examples.rs
+index 1f4d076..c8f8d67 100644
+--- a/tests/examples.rs
++++ b/tests/examples.rs
+@@ -215,6 +215,7 @@ macro_rules! golden {
+ golden! {
+     autograd: "autograd", [], F32;
+     background: "background", [], F64;
++    basics: "basics", [], F64;
+     classify: "classify", [], F32;
+     collections: "collections", [], F64;
+     dataframe: "dataframe", ["examples/sales.csv"], F64;
+diff --git a/tests/golden/basics.txt b/tests/golden/basics.txt
+new file mode 100644
+index 0000000..f13cf74
+--- /dev/null
++++ b/tests/golden/basics.txt
+@@ -0,0 +1,4 @@
++ส้ม: 45.50 บาท
++มะม่วง สุก: 62.25 บาท
++รวมหลังหักส่วนลด 96.98 บาท
++จ่ายเงินสด 97 บาท

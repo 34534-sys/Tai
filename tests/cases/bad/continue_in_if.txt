@@ -1,0 +1,3 @@
+line 2: continue outside a loop [T100]
+  2 |     continue
+    |     ^

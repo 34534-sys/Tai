@@ -1,0 +1,6 @@
+x = 2
+if x > 2 {
+    print("big")
+} elif x == 2 {
+    print("two")
+}

@@ -1,0 +1,357 @@
+diff --git a/editors/vscode/extension/tai.tmLanguage.json b/editors/vscode/extension/tai.tmLanguage.json
+index b28be94..0c9073b 100644
+--- a/editors/vscode/extension/tai.tmLanguage.json
++++ b/editors/vscode/extension/tai.tmLanguage.json
+@@ -26,7 +26,7 @@
+     },
+     {
+       "name": "keyword.control.tai",
+-      "match": "\\b(fn|return|var|if|else|for|in|while|attempt|fail|struct|import|use)\\b"
++      "match": "\\b(fn|return|var|if|else|for|in|while|break|continue|attempt|fail|struct|import|use)\\b"
+     },
+     {
+       "name": "storage.type.tai",
+diff --git a/src/compiler.rs b/src/compiler.rs
+index a9b9045..7f139b9 100644
+--- a/src/compiler.rs
++++ b/src/compiler.rs
+@@ -808,7 +808,8 @@ impl Lower {
+     fn statement(&mut self, s: &Stmt) -> R<String> {
+         use Stmt::*;
+         match s {
+-            Bind(..) | Set(..) | Return(_) | Eval(_) | If(..) | While(..) | For(..) => (),
++            Bind(..) | Set(..) | Return(_) | Eval(_) | If(..) | While(..) | For(..) | Break
++            | Continue => (),
+             Def(_, f) if !f.1.is_empty() && f.0.iter().all(|p| !p.1.is_empty()) => (),
+             _ => self.full_runtime.set(true),
+         }
+@@ -898,6 +899,8 @@ impl Lower {
+                 ))
+             }
+             Set(n, e) => self.assign(n, e),
++            Break => Ok("break;".into()),
++            Continue => Ok("continue;".into()),
+             Eval(e) => Ok(format!("let _={};", self.expression(e)?.0)),
+             Return(e) => {
+                 let target = self.returns.as_ref().ok_or("return outside function")?;
+@@ -1291,7 +1294,7 @@ fn uses_window(block: &Block) -> bool {
+         }
+     }
+     block.iter().any(|(_, s)| match s {
+-        Stmt::Import(_) | Stmt::Struct(..) => false,
++        Stmt::Import(_) | Stmt::Struct(..) | Stmt::Break | Stmt::Continue => false,
+         Stmt::Def(_, f) => uses_window(&f.2),
+         Stmt::Bind(.., e) | Stmt::Set(_, e) | Stmt::Return(e) | Stmt::Eval(e) => expr(e),
+         Stmt::If(e, a, b) => expr(e) || uses_window(a) || uses_window(b),
+diff --git a/src/editor.rs b/src/editor.rs
+index a4953eb..6a147e0 100644
+--- a/src/editor.rs
++++ b/src/editor.rs
+@@ -117,7 +117,7 @@ pub fn symbols(src: &str) -> Symbols {
+             },
+         );
+     }
+-    for name in "fn return if else while for in var struct import use true false Int Bool String Array Dict Unit Model Layer Tensor Matrix Float32 Float64 ReadTask Database DataFrame CsvScan Missing".split_whitespace(){
++    for name in "fn return if else while for in break continue var struct import use true false Int Bool String Array Dict Unit Model Layer Tensor Matrix Float32 Float64 ReadTask Database DataFrame CsvScan Missing".split_whitespace(){
+         out.insert(name.into(),Symbol{detail:name.into(),kind:14,def:None});
+     }
+     for (line, raw) in src.lines().enumerate() {
+diff --git a/src/main.rs b/src/main.rs
+index 1183479..0e459bf 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -63,6 +63,13 @@ fn column_read(args: &[Expr]) -> Option<(&str, &str)> {
+         None
+     }
+ }
++// How a statement ends. Loops absorb Break and Continue, calls absorb Return.
++enum Flow {
++    Next,
++    Return(Value),
++    Break,
++    Continue,
++}
+ impl Vm {
+     fn lookup(&mut self, n: &str) -> R<&mut Binding> {
+         self.scopes[self.base..]
+@@ -231,7 +238,10 @@ impl Vm {
+                 let result = self.nested(&f.2, scope);
+                 self.depth -= 1;
+                 self.base = outer;
+-                let x = result.map_err(|e| f.annotate(e))?.unwrap_or(Value::Unit);
++                let x = match result.map_err(|e| f.annotate(e))? {
++                    Flow::Return(x) => x,
++                    _ => Value::Unit,
++                };
+                 x.check(&f.1)?;
+                 Ok(x)
+             }
+@@ -240,7 +250,7 @@ impl Vm {
+     fn values(&mut self, v: &[Expr]) -> R<Vec<Value>> {
+         v.iter().map(|e| self.eval(e)).collect()
+     }
+-    fn nested(&mut self, b: &Block, s: Scope) -> R<Option<Value>> {
++    fn nested(&mut self, b: &Block, s: Scope) -> R<Flow> {
+         self.scopes.push(s);
+         let r = self.run(b, false);
+         let mut scope = self.scopes.pop().unwrap();
+@@ -248,21 +258,22 @@ impl Vm {
+         self.pool.push(scope);
+         r
+     }
+-    fn run(&mut self, b: &Block, echo: bool) -> R<Option<Value>> {
++    fn run(&mut self, b: &Block, echo: bool) -> R<Flow> {
+         for (line, s) in b {
+-            if let Some(x) = self.step(s, echo).map_err(|e| {
++            let flow = self.step(s, echo).map_err(|e| {
+                 if e.starts_with("line ") {
+                     e
+                 } else {
+                     format!("line {line}: {e}")
+                 }
+-            })? {
+-                return Ok(Some(x));
++            })?;
++            if !matches!(flow, Flow::Next) {
++                return Ok(flow);
+             }
+         }
+-        Ok(None)
++        Ok(Flow::Next)
+     }
+-    fn step(&mut self, s: &Stmt, echo: bool) -> R<Option<Value>> {
++    fn step(&mut self, s: &Stmt, echo: bool) -> R<Flow> {
+         use Stmt::*;
+         match s {
+             Import(_) => return Err("import requires a file".into()),
+@@ -335,7 +346,7 @@ impl Vm {
+             }
+             Bind(n, m, t, e) => {
+                 if !m && t.is_empty() && self.update_binding(n, e)? {
+-                    return Ok(None);
++                    return Ok(Flow::Next);
+                 }
+                 let v = self.eval(e)?;
+                 v.check(t)?;
+@@ -367,7 +378,7 @@ impl Vm {
+             }
+             Set(n, e) => {
+                 if self.update_binding(n, e)? {
+-                    return Ok(None);
++                    return Ok(Flow::Next);
+                 }
+                 let v = self.eval(e)?;
+                 self.assign(n, v)?
+@@ -376,8 +387,10 @@ impl Vm {
+                 if self.depth == 0 {
+                     return Err("return outside function".into());
+                 }
+-                return Ok(Some(self.eval(e)?));
++                return Ok(Flow::Return(self.eval(e)?));
+             }
++            Break => return Ok(Flow::Break),
++            Continue => return Ok(Flow::Continue),
+             Eval(e) => {
+                 let x = self.eval(e)?;
+                 if echo && x != Value::Unit {
+@@ -389,7 +402,7 @@ impl Vm {
+                     return Err("expected Bool".into());
+                 };
+                 if !c && b.is_empty() {
+-                    return Ok(None);
++                    return Ok(Flow::Next);
+                 }
+                 let scope = self.pool.pop().unwrap_or_default();
+                 return self.nested(if c { a } else { b }, scope);
+@@ -397,8 +410,10 @@ impl Vm {
+             While(c, b) => {
+                 while self.boolean(c)? {
+                     let scope = self.pool.pop().unwrap_or_default();
+-                    if let Some(v) = self.nested(b, scope)? {
+-                        return Ok(Some(v));
++                    match self.nested(b, scope)? {
++                        Flow::Next | Flow::Continue => {}
++                        Flow::Break => break,
++                        done => return Ok(done),
+                     }
+                 }
+             }
+@@ -407,8 +422,10 @@ impl Vm {
+                     for row in data::rows(self.eval(path)?)? {
+                         let mut scope = self.pool.pop().unwrap_or_default();
+                         scope.push((n.clone(), (row?, false, None)));
+-                        if let Some(v) = self.nested(b, scope)? {
+-                            return Ok(Some(v));
++                        match self.nested(b, scope)? {
++                            Flow::Next | Flow::Continue => {}
++                            Flow::Break => break,
++                            done => return Ok(done),
+                         }
+                     }
+                 } else {
+@@ -418,8 +435,10 @@ impl Vm {
+                     for x in xs.iter() {
+                         let mut scope = self.pool.pop().unwrap_or_default();
+                         scope.push((n.clone(), (x, false, None)));
+-                        if let Some(v) = self.nested(b, scope)? {
+-                            return Ok(Some(v));
++                        match self.nested(b, scope)? {
++                            Flow::Next | Flow::Continue => {}
++                            Flow::Break => break,
++                            done => return Ok(done),
+                         }
+                     }
+                 }
+@@ -428,18 +447,20 @@ impl Vm {
+                 let range = self.eval(a)?.int()?..self.eval(z)?.int()?;
+                 if self.integer_loop(n, range.clone(), b)? || self.numeric_loop(n, range.clone(), b)
+                 {
+-                    return Ok(None);
++                    return Ok(Flow::Next);
+                 }
+                 for i in range {
+                     let mut scope = self.pool.pop().unwrap_or_default();
+                     scope.push((n.clone(), (Value::Int(i), false, None)));
+-                    if let Some(v) = self.nested(b, scope)? {
+-                        return Ok(Some(v));
++                    match self.nested(b, scope)? {
++                        Flow::Next | Flow::Continue => {}
++                        Flow::Break => break,
++                        done => return Ok(done),
+                     }
+                 }
+             }
+         }
+-        Ok(None)
++        Ok(Flow::Next)
+     }
+     fn update_binding(&mut self, n: &str, e: &Expr) -> R<bool> {
+         let Ok((old, true, _)) = self.lookup(n) else {
+diff --git a/src/parser.rs b/src/parser.rs
+index 33840eb..01f72c2 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -19,6 +19,8 @@ pub enum Stmt {
+     Each(Rc<str>, Expr, Block),
+     For(Rc<str>, Expr, Expr, Block),
+     Return(Expr),
++    Break,
++    Continue,
+     Eval(Expr),
+ }
+ #[derive(Clone, Debug)]
+@@ -35,6 +37,7 @@ pub enum Expr {
+ }
+ struct Parser {
+     depth: usize,
++    loops: usize,
+     tokens: Vec<(usize, String)>,
+     i: usize,
+ }
+@@ -122,6 +125,7 @@ pub fn parse(src: &str) -> R<Block> {
+         tokens,
+         i: 0,
+         depth: 0,
++        loops: 0,
+     };
+     p.block(false)
+         .map_err(|e| format!("line {}: {e}", p.line()))
+@@ -158,6 +162,9 @@ impl Parser {
+         }
+     }
+     fn name(&mut self) -> R<String> {
++        if let word @ ("break" | "continue") = self.peek() {
++            return Err(format!("'{word}' is a reserved word, choose another name"));
++        }
+         if self.peek().starts_with(name_start)
+             && !matches!(
+                 self.peek(),
+@@ -201,6 +208,12 @@ impl Parser {
+         self.depth -= 1;
+         result
+     }
++    fn looped(&mut self) -> R<Block> {
++        self.loops += 1;
++        let result = self.body();
++        self.loops -= 1;
++        result
++    }
+     // `else if` is an `if` alone in the else block, so scopes, return checks and
+     // both backends need no extra rule. Each link counts toward the nesting limit.
+     fn conditional(&mut self) -> R<Stmt> {
+@@ -295,15 +308,15 @@ impl Parser {
+             } else if self.take("if") {
+                 self.conditional()?
+             } else if self.take("while") {
+-                Stmt::While(self.expr(0)?, self.body()?)
++                Stmt::While(self.expr(0)?, self.looped()?)
+             } else if self.take("for") {
+                 let name = self.name()?;
+                 self.need("in")?;
+                 let a = self.expr(0)?;
+                 if self.take("..") {
+-                    Stmt::For(name.into(), a, self.expr(0)?, self.body()?)
++                    Stmt::For(name.into(), a, self.expr(0)?, self.looped()?)
+                 } else {
+-                    Stmt::Each(name.into(), a, self.body()?)
++                    Stmt::Each(name.into(), a, self.looped()?)
+                 }
+             } else if self.take("return") {
+                 Stmt::Return(self.expr(0)?)
+@@ -334,6 +347,15 @@ impl Parser {
+                     self.need("=")?;
+                     Stmt::Bind(name, mutable, ty, self.expr(0)?)
+                 }
++            } else if matches!(self.peek(), "break" | "continue") {
++                if self.loops == 0 {
++                    return Err(format!("{} outside a loop", self.peek()));
++                }
++                if self.pop() == "break" {
++                    Stmt::Break
++                } else {
++                    Stmt::Continue
++                }
+             } else {
+                 Stmt::Eval(self.expr(0)?)
+             };
+diff --git a/tests/cli.rs b/tests/cli.rs
+index a7908ee..94e4b55 100644
+--- a/tests/cli.rs
++++ b/tests/cli.rs
+@@ -274,3 +274,36 @@ fn else_if_and_compound_assignment() {
+     let (_, err) = chain(100);
+     assert!(err.contains("syntax nesting exceeds 64 levels"), "{err}");
+ }
++
++#[test]
++fn break_and_continue() {
++    let csv = std::env::temp_dir().join(format!("tai-flow-{}.csv", std::process::id()));
++    std::fs::write(&csv, "a\nb\nc\n").unwrap();
++    let path = csv.to_str().unwrap().replace('\\', "/");
++    let (out, err) = repl(&format!(
++        "for i in 0..9 {{ if i == 1 {{ continue }} else if i == 4 {{ break }}; print(\"r\", i) }}\n\
++         for x in [5, 6, 7] {{ if x == 6 {{ continue }}; print(\"a\", x) }}\n\
++         var n = 0\nwhile true {{ n += 1; if n < 3 {{ continue }}; break }}\nprint(\"w\", n)\n\
++         for row in csv_rows(\"{path}\") {{ if row[0] == \"b\" {{ break }}; print(\"c\", row[0]) }}\n\
++         for i in 0..2 {{ for j in 0..5 {{ if j == 1 {{ break }}; print(\"n\", i, j) }} }}\n\
++         fn first(xs: Array) -> Int {{ for x in xs {{ if x < 0 {{ continue }}; return x }}; return 0 }}\n\
++         print(\"f\", first([-1, 8, 9]))\n"
++    ));
++    std::fs::remove_file(csv).unwrap();
++    assert!(err.is_empty(), "{err}");
++    let lines = out.replace("tai> ", "");
++    assert!(
++        lines.contains("r 0\nr 2\nr 3\na 5\na 7\nw 3\nc a\nn 0 0\nn 1 0\nf 8\n"),
++        "{out}"
++    );
++    let (out, err) = repl("break\nif true { continue }\nbreak = 1\nprint(continue)\nprint(42)\n");
++    for msg in [
++        "break outside a loop",
++        "continue outside a loop",
++        "'break' is a reserved word",
++        "'continue' is a reserved word",
++    ] {
++        assert!(err.contains(msg), "{err}");
++    }
++    assert!(out.contains("42\n"));
++}

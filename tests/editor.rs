@@ -186,3 +186,88 @@ fn checked_reductions() {
     }
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn thai_names_work_everywhere() {
+    let dir = std::env::temp_dir().join(format!("tai-thai-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let main = dir.join("main.tai");
+    let run = |cmd: &str| {
+        Command::new(env!("CARGO_BIN_EXE_tai"))
+            .arg(cmd)
+            .arg(&main)
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        dir.join("ร้านค้า.tai"),
+        "struct สินค้า { ชื่อ: String, ราคา: Int }\nfn เพิ่ม(ก่อน) = ก่อน + 1\n",
+    )
+    .unwrap();
+    fs::write(
+        &main,
+        "import ร้านค้า\nชื่อ = \"ก้อย\"\nน้ำ = 1\nที่อยู่ = 2\nวันที่ = 3\nปี๒ = เพิ่ม(4)\nของ = สินค้า(ชื่อ, 25)\nprint(f\"{ชื่อ} {ปี๒}\", น้ำ + ที่อยู่ + วันที่, ของ.ชื่อ, ของ.ราคา)\n",
+    )
+    .unwrap();
+    for cmd in ["check", "run"] {
+        let out = run(cmd);
+        assert!(out.status.success(), "{out:?}");
+        if cmd == "run" {
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), "ก้อย 5 6 ก้อย 25\n");
+        }
+    }
+    fs::write(&main, "ชื่อ = 1\nprint(ชือ)\n").unwrap();
+    let err = String::from_utf8(run("run").stderr).unwrap();
+    assert!(err.contains("did you mean 'ชื่อ'"), "{err}");
+    // A mark cannot start a name.
+    fs::write(&main, "่ก = 1\n").unwrap();
+    assert!(!run("check").status.success());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn errors_name_one_line_and_the_opening_bracket() {
+    let path = std::env::temp_dir().join(format!("tai-lines-{}.tai", std::process::id()));
+    let check = |src: &str| {
+        fs::write(&path, src).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_tai"))
+            .arg("check")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{src}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    for (src, want) in [
+        (
+            "print((1 + 2)\nprint(3)\n",
+            "line 2: expected ')', opened at line 1",
+        ),
+        (
+            "x = [1,\n2\nprint(x)\n",
+            "line 3: expected ']', opened at line 1",
+        ),
+        (
+            "fn f() {\n  if true {\n    print(1)\n  }\n",
+            "expected '}', opened at line 1",
+        ),
+        ("x = (1 +\n\n", "expected ')', opened at line 1"),
+        ("print(\"(\"\nx = 1\n", "expected ')', opened at line 1"),
+    ] {
+        let err = check(src);
+        assert!(
+            err.contains(want) && err.contains("help: Close the"),
+            "{err}"
+        );
+    }
+    let err = check("if true {\n  if true {\n    x: Int = false\n  }\n}\n");
+    assert!(
+        err.contains("line 3: expected Int") && err.contains("3 | "),
+        "{err}"
+    );
+    assert!(
+        !err.contains("line 1:") && !err.contains("line 2:"),
+        "{err}"
+    );
+    fs::remove_file(path).unwrap();
+}

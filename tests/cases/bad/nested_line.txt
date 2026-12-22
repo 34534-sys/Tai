@@ -1,0 +1,3 @@
+line 3: expected Int, got Bool — help: Use a whole number, e.g. count: Int = 3 [T110]
+  3 |         x: Int = false
+    |         ^

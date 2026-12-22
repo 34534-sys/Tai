@@ -12,6 +12,9 @@ struct Lower {
     full_runtime: std::cell::Cell<bool>,
     uses_frame: std::cell::Cell<bool>,
     uses_stats: std::cell::Cell<bool>,
+    uses_text: std::cell::Cell<bool>,
+    // Every function in the program, so a later one is never mistaken for a builtin.
+    declared: std::collections::HashSet<String>,
     int_variants: HashMap<String, usize>,
     formulas: HashMap<String, Function>,
     scalar: Option<usize>,
@@ -123,6 +126,7 @@ fn builtin(n: &str, args: &[String]) -> R<String> {
             .or_else(|| html::signature(n, args.len()))
             .or_else(|| data::signature(n))
             .or_else(|| stats::signature(n))
+            .or_else(|| text::signature(n))
             .or_else(|| frame::signature(n))
         {
             sig
@@ -173,6 +177,9 @@ fn builtin(n: &str, args: &[String]) -> R<String> {
         };
     if args.len() != signature.len() {
         return Err(format!("{n} expects {} arguments", signature.len()));
+    }
+    if let Some(e) = args.first().and_then(|t| text::misuse(n, t)) {
+        return Err(e);
     }
     let scan = args.first().is_some_and(|a| a == "CsvScan");
     let deferred = frame::deferred(n);
@@ -648,7 +655,26 @@ impl Lower {
                         pair(call, ret)
                     }
                 } else {
+                    if text::signature(n).is_some() && self.declared.contains(n) {
+                        return Err(format!("unknown function '{n}'"));
+                    }
                     let ty = builtin(n, &types)?;
+                    if text::signature(n).is_some() {
+                        self.uses_text.set(true);
+                        // The element type is checked again wherever one is required.
+                        let ty = if n == "slice" {
+                            collection(&types[0]).0
+                        } else {
+                            &ty
+                        };
+                        return pair(
+                            format!(
+                                "{{let inputs=[{}];text::call({n:?},&inputs)?}}",
+                                parts.join(",")
+                            ),
+                            ty,
+                        );
+                    }
                     if nn::signature(n, parts.len()).is_some()
                         || (n == "predict" && types[0] == "Model")
                     {
@@ -743,10 +769,29 @@ impl Lower {
             }
         }
     }
+    fn new(program: &Block) -> Self {
+        Self {
+            declared: program
+                .iter()
+                .filter_map(|(_, s)| match s {
+                    Stmt::Def(n, _) => Some(n.clone()),
+                    _ => None,
+                })
+                .collect(),
+            ..Self::default()
+        }
+    }
     fn block(&mut self, b: &Block) -> R<String> {
         let mut out = String::new();
         for (line, s) in b {
-            let part = self.statement(s).map_err(|e| format!("line {line}: {e}"))?;
+            let part = self.statement(s).map_err(|e| {
+                // Keep the innermost line, as `tai run` does.
+                if e.starts_with("line ") {
+                    e
+                } else {
+                    format!("line {line}: {e}")
+                }
+            })?;
             out.push_str(&part);
             out.push('\n')
         }
@@ -808,7 +853,8 @@ impl Lower {
     fn statement(&mut self, s: &Stmt) -> R<String> {
         use Stmt::*;
         match s {
-            Bind(..) | Set(..) | Return(_) | Eval(_) | If(..) | While(..) | For(..) => (),
+            Bind(..) | Set(..) | Return(_) | Eval(_) | If(..) | While(..) | For(..) | Break
+            | Continue => (),
             Def(_, f) if !f.1.is_empty() && f.0.iter().all(|p| !p.1.is_empty()) => (),
             _ => self.full_runtime.set(true),
         }
@@ -898,6 +944,8 @@ impl Lower {
                 ))
             }
             Set(n, e) => self.assign(n, e),
+            Break => Ok("break;".into()),
+            Continue => Ok("continue;".into()),
             Eval(e) => Ok(format!("let _={};", self.expression(e)?.0)),
             Return(e) => {
                 let target = self.returns.as_ref().ok_or("return outside function")?;
@@ -1063,7 +1111,7 @@ fn ui_source() -> String {
     code
 }
 fn source(block: &Block) -> R<(String, Runtime)> {
-    let mut lower = Lower::default();
+    let mut lower = Lower::new(block);
     let body = lower.nested(block)?;
     native_support(
         lower.uses_sqlite.get(),
@@ -1096,6 +1144,7 @@ struct Vm{{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instan
 {}
 mod frame{{ {} }}
 mod stats{{ {} }}
+mod text{{ {} }}
 mod math{{ {} }}
 mod metal{{ {} }}
 mod nn{{ {} }}
@@ -1126,6 +1175,11 @@ fn main(){{if let Err(e)=run(&mut Vm{{args:{init},..Vm::default()}},0){{eprintln
         },
         if lower.uses_stats.get() {
             include_str!("stats.rs")
+        } else {
+            ""
+        },
+        if lower.uses_text.get() {
+            include_str!("text.rs")
         } else {
             ""
         },
@@ -1174,7 +1228,7 @@ fn main(){{if let Err(e)=run(&mut Vm{{args:{init},..Vm::default()}},0){{eprintln
     Ok((code, runtime))
 }
 pub fn validate(block: &Block) -> R<()> {
-    Lower::default().nested(block).map(drop)
+    Lower::new(block).nested(block).map(drop)
 }
 pub fn command(args: &[String], project_build: bool) -> R<()> {
     let file = args.get(1).ok_or("expected FILE.tai")?;
@@ -1291,7 +1345,7 @@ fn uses_window(block: &Block) -> bool {
         }
     }
     block.iter().any(|(_, s)| match s {
-        Stmt::Import(_) | Stmt::Struct(..) => false,
+        Stmt::Import(_) | Stmt::Struct(..) | Stmt::Break | Stmt::Continue => false,
         Stmt::Def(_, f) => uses_window(&f.2),
         Stmt::Bind(.., e) | Stmt::Set(_, e) | Stmt::Return(e) | Stmt::Eval(e) => expr(e),
         Stmt::If(e, a, b) => expr(e) || uses_window(a) || uses_window(b),

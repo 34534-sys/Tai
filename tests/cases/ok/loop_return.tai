@@ -1,0 +1,8 @@
+fn first(xs: Array, limit: Int) -> Int {
+    for x in xs {
+        if x <= limit { continue }
+        while true { return x }
+    }
+    return -1
+}
+print(first([1, 5, 9], 4), first([1], 4))

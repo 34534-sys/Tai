@@ -1,0 +1,3 @@
+line 1: slice expects String or Array, got Int [T100]
+  1 | print(slice(12345, 0, 2))
+    | ^

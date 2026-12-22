@@ -1,0 +1,3 @@
+line 3: expected 'else if', found 'elseif' — help: Write else if, e.g. if x > 1 { print("big") } else if x > 0 { print("small") } [T110]
+  3 | elseif x == 2 { print("two") }
+    | ^

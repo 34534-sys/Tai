@@ -1,0 +1,8 @@
+for i in 0..3 {
+    for j in 0..5 {
+        if j == i { continue }
+        if j == 3 { break }
+        print(i, j)
+    }
+    if i == 1 { break }
+}

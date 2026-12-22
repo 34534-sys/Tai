@@ -26,7 +26,7 @@
     },
     {
       "name": "keyword.control.tai",
-      "match": "\\b(fn|return|var|if|else|for|in|while|attempt|fail|struct|import|use)\\b"
+      "match": "\\b(fn|return|var|if|else|for|in|while|break|continue|attempt|fail|struct|import|use)\\b"
     },
     {
       "name": "storage.type.tai",
@@ -42,7 +42,7 @@
     },
     {
       "name": "entity.name.function.tai",
-      "match": "\\b\\w+(?=\\s*\\()"
+      "match": "[\\p{L}_][\\p{L}\\p{M}\\p{N}_]*(?=\\s*\\()"
     }
   ]
 }

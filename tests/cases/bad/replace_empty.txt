@@ -1,0 +1,3 @@
+line 1: replace needs text to look for, got an empty String [T100]
+  1 | print(replace("abc", "", "x"))
+    | ^

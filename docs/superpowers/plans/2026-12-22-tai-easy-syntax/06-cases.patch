@@ -1,0 +1,1208 @@
+diff --git a/benchmarks/syntax/compare.py b/benchmarks/syntax/compare.py
+new file mode 100644
+index 0000000..1d3849e
+--- /dev/null
++++ b/benchmarks/syntax/compare.py
+@@ -0,0 +1,42 @@
++"""Compare two Tai binaries. Usage: python3 benchmarks/syntax/compare.py OLD NEW [ROUNDS]
++Alternates the order each round after one warm-up and reports medians."""
++import os, statistics, subprocess, sys, tempfile
++from pathlib import Path
++
++root = Path(__file__).resolve().parents[2]
++old, new = (str(Path(p).resolve()) for p in sys.argv[1:3])
++rounds = int(sys.argv[3]) if len(sys.argv) > 3 else 11
++assert rounds >= 11
++programs = {
++    'integer_loop': 'var s = 0\nfor i in 0..20000000 { s += i % 7 }\nprint(s)\n',
++    'general_loop': 'var s = 0\nfor i in 0..600000 { if i % 3 == 0 { s += len("ab") } else { s += 1 } }\nprint(s)\n',
++    'while_loop': 'var i = 0\nwhile i < 900000 { i += 1 }\nprint(i)\n',
++    'calls': 'fn f(n: Int) -> Int { if n < 2 { return n }; var r = f(n - 1); r += f(n - 2); return r }\nprint(f(25))\n',
++}
++
++def measure(binary, path):
++    p = subprocess.Popen([binary, 'run', str(path)], cwd=root, stdout=subprocess.DEVNULL)
++    _, status, use = os.wait4(p.pid, 0)
++    p.returncode = os.waitstatus_to_exitcode(status)
++    assert p.returncode == 0
++    # ru_maxrss is bytes on macOS and KiB elsewhere.
++    return (use.ru_utime + use.ru_stime) * 1000, use.ru_maxrss / (1048576 if sys.platform == 'darwin' else 1024)
++
++with tempfile.TemporaryDirectory() as d:
++    files = {n: root / 'examples' / f'{n}.tai' for n in ('fibonacci', 'xor')}
++    for name, src in programs.items():
++        files[name] = Path(d, name + '.tai')
++        files[name].write_text(src)
++    print('program        old ms   new ms  change   old MB   new MB  change')
++    for name, path in files.items():
++        got = {old: [], new: []}
++        for i in range(rounds + 1):
++            for binary in ((old, new) if i % 2 else (new, old)):
++                sample = measure(binary, path)
++                if i:
++                    got[binary].append(sample)
++        cells = []
++        for k in (0, 1):
++            a, b = (statistics.median(s[k] for s in got[x]) for x in (old, new))
++            cells += [f'{a:8.2f} {b:8.2f} {100 * (b / a - 1):+6.1f}%']
++        print(f'{name:13}', ' '.join(cells))
+diff --git a/scripts/check_fixed.py b/scripts/check_fixed.py
+new file mode 100644
+index 0000000..6e8a733
+--- /dev/null
++++ b/scripts/check_fixed.py
+@@ -0,0 +1,27 @@
++"""Compare fixed() with Python formatting. Usage: python3 scripts/check_fixed.py TAI"""
++import random, subprocess, sys, tempfile
++from decimal import Decimal, getcontext
++from pathlib import Path
++
++getcontext().prec = 60
++random.seed(2026)
++rows = []
++while len(rows) < 12000:
++    x = random.choice([random.uniform(-1, 1), random.uniform(-1e6, 1e6), random.uniform(-1, 1) * 10 ** random.randrange(-12, 15), random.randrange(-9999, 9999) / 1000])
++    digits = random.randrange(16)
++    # Exact ties differ on purpose: Tai rounds them away from zero, Python to even.
++    if abs(Decimal(x).scaleb(digits)) % 1 == Decimal('0.5'):
++        continue
++    want = f'{x:.{digits}f}'
++    if not want.strip('-0.'):
++        want = want.lstrip('-')
++    rows.append((repr(x), digits, want))
++with tempfile.TemporaryDirectory() as d:
++    data = Path(d, 'values.csv')
++    data.write_text(''.join(f'{x},{n}\n' for x, n, _ in rows))
++    prog = Path(d, 'main.tai')
++    prog.write_text(f'for row in csv_rows("{data.as_posix()}") {{ print(fixed(parse_float(row[0]), parse_int(row[1]))) }}\n')
++    got = subprocess.run([sys.argv[1], 'run', str(prog)], capture_output=True, text=True, check=True, timeout=60).stdout.split()
++bad = [(r, g) for r, g in zip(rows, got) if r[2] != g]
++assert len(got) == len(rows) and not bad, bad[:5]
++print(f'fixed() matches Python on {len(rows)} values')
+diff --git a/tests/cases.rs b/tests/cases.rs
+new file mode 100644
+index 0000000..ab663f7
+--- /dev/null
++++ b/tests/cases.rs
+@@ -0,0 +1,108 @@
++// Small programs for beginner syntax. Every ok program must print the same text and
++// exit 0 through run, build and build --native. Every bad program must fail with the
++// exact recorded message, code, line and caret. Every program in fixed/ applies the help
++// text of the bad program with the same name and must run.
++// Record new expectations with `TAI_BLESS=1 cargo test --test cases`, then read them.
++use std::{
++    fs,
++    path::{Path, PathBuf},
++    process::{Command, Output},
++};
++
++fn cases(kind: &str) -> Vec<PathBuf> {
++    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases");
++    let mut files: Vec<_> = fs::read_dir(dir.join(kind))
++        .unwrap()
++        .map(|f| f.unwrap().path())
++        .filter(|p| p.extension().is_some_and(|e| e == "tai"))
++        .collect();
++    files.sort();
++    assert!(files.len() >= 15, "{kind} has too few cases");
++    files
++}
++fn command(program: &Path) -> Command {
++    let mut c = Command::new(program);
++    c.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases"));
++    c
++}
++fn tai() -> Command {
++    command(Path::new(env!("CARGO_BIN_EXE_tai")))
++}
++fn clean(bytes: &[u8]) -> String {
++    String::from_utf8(bytes.to_vec())
++        .unwrap()
++        .replace("\r\n", "\n")
++}
++fn expect(case: &Path, got: &str) {
++    let path = case.with_extension("txt");
++    if std::env::var_os("TAI_BLESS").is_some() {
++        fs::write(&path, got).unwrap();
++    }
++    let want = clean(&fs::read(&path).unwrap_or_else(|e| panic!("{path:?}: {e}")));
++    assert_eq!(got, want, "{case:?}");
++}
++fn passed(case: &Path, out: Output) -> String {
++    assert!(out.status.success(), "{case:?}: {}", clean(&out.stderr));
++    clean(&out.stdout)
++}
++
++#[test]
++fn correct_programs_agree_in_every_mode() {
++    let dir = std::env::temp_dir().join(format!("tai-cases-{}", std::process::id()));
++    fs::create_dir(&dir).unwrap();
++    let files = cases("ok");
++    // Four rustc processes at a time keep small CI machines responsive.
++    std::thread::scope(|s| {
++        for worker in 0..4 {
++            let (files, dir) = (&files, &dir);
++            s.spawn(move || {
++                for case in files.iter().skip(worker).step_by(4) {
++                    let run = passed(case, tai().arg("run").arg(case).output().unwrap());
++                    expect(case, &run);
++                    let checked = tai().arg("check").arg(case).output().unwrap();
++                    passed(case, checked);
++                    for mode in ["embed", "native"] {
++                        let stem = case.file_stem().unwrap().to_str().unwrap();
++                        let exe =
++                            dir.join(format!("{stem}-{mode}{}", std::env::consts::EXE_SUFFIX));
++                        let mut build = tai();
++                        build.arg("build").arg(case).arg("-o").arg(&exe);
++                        if mode == "native" {
++                            build.arg("--native");
++                        }
++                        passed(case, build.output().unwrap());
++                        let out = passed(case, command(&exe).output().unwrap());
++                        assert_eq!(out, run, "{case:?} {mode}");
++                        fs::remove_file(exe).unwrap();
++                    }
++                }
++            });
++        }
++    });
++    fs::remove_dir_all(dir).unwrap();
++}
++
++#[test]
++fn wrong_programs_explain_the_mistake() {
++    for case in cases("bad") {
++        let name = case.file_name().unwrap().to_str().unwrap();
++        let out = tai()
++            .arg("run")
++            .arg(format!("bad/{name}"))
++            .output()
++            .unwrap();
++        assert_eq!(out.status.code(), Some(1), "{name}");
++        // Drop the path: parse errors print it in full and it differs per machine.
++        let err = clean(&out.stderr);
++        expect(&case, err.split_once(".tai: ").unwrap().1);
++    }
++}
++
++#[test]
++fn following_the_help_text_repairs_the_program() {
++    for case in cases("fixed") {
++        let bad = case.parent().unwrap().with_file_name("bad");
++        assert!(bad.join(case.file_name().unwrap()).exists(), "{case:?}");
++        passed(&case, tai().arg("run").arg(&case).output().unwrap());
++    }
++}
+diff --git a/tests/cases/bad/break_in_function.tai b/tests/cases/bad/break_in_function.tai
+new file mode 100644
+index 0000000..47fdb16
+--- /dev/null
++++ b/tests/cases/bad/break_in_function.tai
+@@ -0,0 +1,4 @@
++fn stop() {
++    break
++}
++for i in 0..2 { stop() }
+diff --git a/tests/cases/bad/break_in_function.txt b/tests/cases/bad/break_in_function.txt
+new file mode 100644
+index 0000000..13c0d9c
+--- /dev/null
++++ b/tests/cases/bad/break_in_function.txt
+@@ -0,0 +1,3 @@
++line 2: break outside a loop [T100]
++  2 |     break
++    |     ^
+diff --git a/tests/cases/bad/break_outside.tai b/tests/cases/bad/break_outside.tai
+new file mode 100644
+index 0000000..b0d2951
+--- /dev/null
++++ b/tests/cases/bad/break_outside.tai
+@@ -0,0 +1,2 @@
++print(1)
++break
+diff --git a/tests/cases/bad/break_outside.txt b/tests/cases/bad/break_outside.txt
+new file mode 100644
+index 0000000..e5b9543
+--- /dev/null
++++ b/tests/cases/bad/break_outside.txt
+@@ -0,0 +1,3 @@
++line 2: break outside a loop [T100]
++  2 | break
++    | ^
+diff --git a/tests/cases/bad/compound_immutable.tai b/tests/cases/bad/compound_immutable.tai
+new file mode 100644
+index 0000000..65ce324
+--- /dev/null
++++ b/tests/cases/bad/compound_immutable.tai
+@@ -0,0 +1,2 @@
++x = 2
++x *= 3
+diff --git a/tests/cases/bad/compound_immutable.txt b/tests/cases/bad/compound_immutable.txt
+new file mode 100644
+index 0000000..ff25e49
+--- /dev/null
++++ b/tests/cases/bad/compound_immutable.txt
+@@ -0,0 +1,3 @@
++line 2: 'x' is immutable, declare with var — help: Use var at the original declaration, e.g. var total = 0 [T103]
++  2 | x *= 3
++    | ^
+diff --git a/tests/cases/bad/continue_in_if.tai b/tests/cases/bad/continue_in_if.tai
+new file mode 100644
+index 0000000..c2c556b
+--- /dev/null
++++ b/tests/cases/bad/continue_in_if.tai
+@@ -0,0 +1,3 @@
++if true {
++    continue
++}
+diff --git a/tests/cases/bad/continue_in_if.txt b/tests/cases/bad/continue_in_if.txt
+new file mode 100644
+index 0000000..3772917
+--- /dev/null
++++ b/tests/cases/bad/continue_in_if.txt
+@@ -0,0 +1,3 @@
++line 2: continue outside a loop [T100]
++  2 |     continue
++    |     ^
+diff --git a/tests/cases/bad/elif.tai b/tests/cases/bad/elif.tai
+new file mode 100644
+index 0000000..d2025d3
+--- /dev/null
++++ b/tests/cases/bad/elif.tai
+@@ -0,0 +1,6 @@
++x = 2
++if x > 2 {
++    print("big")
++} elif x == 2 {
++    print("two")
++}
+diff --git a/tests/cases/bad/elif.txt b/tests/cases/bad/elif.txt
+new file mode 100644
+index 0000000..dfcd50e
+--- /dev/null
++++ b/tests/cases/bad/elif.txt
+@@ -0,0 +1,3 @@
++line 4: expected 'else if', found 'elif' — help: Write else if, e.g. if x > 1 { print("big") } else if x > 0 { print("small") } [T110]
++  4 | } elif x == 2 {
++    | ^
+diff --git a/tests/cases/bad/elseif_line.tai b/tests/cases/bad/elseif_line.tai
+new file mode 100644
+index 0000000..b47276f
+--- /dev/null
++++ b/tests/cases/bad/elseif_line.tai
+@@ -0,0 +1,3 @@
++x = 2
++if x > 2 { print("big") }
++elseif x == 2 { print("two") }
+diff --git a/tests/cases/bad/elseif_line.txt b/tests/cases/bad/elseif_line.txt
+new file mode 100644
+index 0000000..f8b6b4e
+--- /dev/null
++++ b/tests/cases/bad/elseif_line.txt
+@@ -0,0 +1,3 @@
++line 3: expected 'else if', found 'elseif' — help: Write else if, e.g. if x > 1 { print("big") } else if x > 0 { print("small") } [T110]
++  3 | elseif x == 2 { print("two") }
++    | ^
+diff --git a/tests/cases/bad/fixed_digits.tai b/tests/cases/bad/fixed_digits.tai
+new file mode 100644
+index 0000000..f333967
+--- /dev/null
++++ b/tests/cases/bad/fixed_digits.tai
+@@ -0,0 +1 @@
++print(fixed(1.5, 16))
+diff --git a/tests/cases/bad/fixed_digits.txt b/tests/cases/bad/fixed_digits.txt
+new file mode 100644
+index 0000000..68f4e24
+--- /dev/null
++++ b/tests/cases/bad/fixed_digits.txt
+@@ -0,0 +1,3 @@
++line 1: fixed expects 0 to 15 digits [T100]
++  1 | print(fixed(1.5, 16))
++    | ^
+diff --git a/tests/cases/bad/increment.tai b/tests/cases/bad/increment.tai
+new file mode 100644
+index 0000000..4aca0f1
+--- /dev/null
++++ b/tests/cases/bad/increment.tai
+@@ -0,0 +1,3 @@
++var x = 1
++x++
++print(x)
+diff --git a/tests/cases/bad/increment.txt b/tests/cases/bad/increment.txt
+new file mode 100644
+index 0000000..04ec0de
+--- /dev/null
++++ b/tests/cases/bad/increment.txt
+@@ -0,0 +1,3 @@
++line 2: expected a value after '+', found '+' — help: To add one, write x += 1 [T110]
++  2 | x++
++    | ^
+diff --git a/tests/cases/bad/int_infinite.tai b/tests/cases/bad/int_infinite.tai
+new file mode 100644
+index 0000000..7ef7fe9
+--- /dev/null
++++ b/tests/cases/bad/int_infinite.tai
+@@ -0,0 +1 @@
++print(round(exp(1000)))
+diff --git a/tests/cases/bad/int_infinite.txt b/tests/cases/bad/int_infinite.txt
+new file mode 100644
+index 0000000..7f99bbb
+--- /dev/null
++++ b/tests/cases/bad/int_infinite.txt
+@@ -0,0 +1,3 @@
++line 1: expected a finite number [T110]
++  1 | print(round(exp(1000)))
++    | ^
+diff --git a/tests/cases/bad/int_overflow.tai b/tests/cases/bad/int_overflow.tai
+new file mode 100644
+index 0000000..348a553
+--- /dev/null
++++ b/tests/cases/bad/int_overflow.tai
+@@ -0,0 +1 @@
++print(int(9223372036854775808.0))
+diff --git a/tests/cases/bad/int_overflow.txt b/tests/cases/bad/int_overflow.txt
+new file mode 100644
+index 0000000..15274dc
+--- /dev/null
++++ b/tests/cases/bad/int_overflow.txt
+@@ -0,0 +1,3 @@
++line 1: integer overflow — help: Keep each Int operation within -9223372036854775808 to 9223372036854775807 [T203]
++  1 | print(int(9223372036854775808.0))
++    | ^
+diff --git a/tests/cases/bad/int_text.tai b/tests/cases/bad/int_text.tai
+new file mode 100644
+index 0000000..84ea0d1
+--- /dev/null
++++ b/tests/cases/bad/int_text.tai
+@@ -0,0 +1 @@
++print(int("12"))
+diff --git a/tests/cases/bad/int_text.txt b/tests/cases/bad/int_text.txt
+new file mode 100644
+index 0000000..7acee9e
+--- /dev/null
++++ b/tests/cases/bad/int_text.txt
+@@ -0,0 +1,3 @@
++line 1: int expects a number, got String — help: Convert text first, e.g. parse_int("12") or parse_float("1.5") [T100]
++  1 | print(int("12"))
++    | ^
+diff --git a/tests/cases/bad/nested_line.tai b/tests/cases/bad/nested_line.tai
+new file mode 100644
+index 0000000..987a7ea
+--- /dev/null
++++ b/tests/cases/bad/nested_line.tai
+@@ -0,0 +1,5 @@
++if true {
++    if true {
++        x: Int = false
++    }
++}
+diff --git a/tests/cases/bad/nested_line.txt b/tests/cases/bad/nested_line.txt
+new file mode 100644
+index 0000000..3304931
+--- /dev/null
++++ b/tests/cases/bad/nested_line.txt
+@@ -0,0 +1,3 @@
++line 3: expected Int, got Bool — help: Use a whole number, e.g. count: Int = 3 [T110]
++  3 |         x: Int = false
++    |         ^
+diff --git a/tests/cases/bad/open_at_end.tai b/tests/cases/bad/open_at_end.tai
+new file mode 100644
+index 0000000..61b5a35
+--- /dev/null
++++ b/tests/cases/bad/open_at_end.tai
+@@ -0,0 +1 @@
++x = (1 +
+diff --git a/tests/cases/bad/open_at_end.txt b/tests/cases/bad/open_at_end.txt
+new file mode 100644
+index 0000000..d8714b0
+--- /dev/null
++++ b/tests/cases/bad/open_at_end.txt
+@@ -0,0 +1,3 @@
++line 1: expected ')', found '' — help: Close the expression with ) [T110]
++  1 | x = (1 +
++    |         ^
+diff --git a/tests/cases/bad/open_block.tai b/tests/cases/bad/open_block.tai
+new file mode 100644
+index 0000000..d1665ff
+--- /dev/null
++++ b/tests/cases/bad/open_block.tai
+@@ -0,0 +1,4 @@
++fn f() {
++    if true {
++        print(1)
++    }
+diff --git a/tests/cases/bad/open_block.txt b/tests/cases/bad/open_block.txt
+new file mode 100644
+index 0000000..9b747c2
+--- /dev/null
++++ b/tests/cases/bad/open_block.txt
+@@ -0,0 +1,3 @@
++line 4: expected '}', opened at line 1, found '' — help: Close the block with } [T110]
++  4 |     }
++    |      ^
+diff --git a/tests/cases/bad/open_list.tai b/tests/cases/bad/open_list.tai
+new file mode 100644
+index 0000000..c4160c5
+--- /dev/null
++++ b/tests/cases/bad/open_list.tai
+@@ -0,0 +1,3 @@
++x = [1,
++    2
++print(x)
+diff --git a/tests/cases/bad/open_list.txt b/tests/cases/bad/open_list.txt
+new file mode 100644
+index 0000000..1317e70
+--- /dev/null
++++ b/tests/cases/bad/open_list.txt
+@@ -0,0 +1,3 @@
++line 3: expected ']', opened at line 1, found 'print' — help: Close the list or index with ] [T110]
++  3 | print(x)
++    | ^
+diff --git a/tests/cases/bad/open_paren.tai b/tests/cases/bad/open_paren.tai
+new file mode 100644
+index 0000000..accb3e9
+--- /dev/null
++++ b/tests/cases/bad/open_paren.tai
+@@ -0,0 +1,2 @@
++print((1 + 2)
++print(3)
+diff --git a/tests/cases/bad/open_paren.txt b/tests/cases/bad/open_paren.txt
+new file mode 100644
+index 0000000..1828cdb
+--- /dev/null
++++ b/tests/cases/bad/open_paren.txt
+@@ -0,0 +1,3 @@
++line 2: expected ')', opened at line 1, found 'print' — help: Close the expression with ) [T110]
++  2 | print(3)
++    | ^
+diff --git a/tests/cases/bad/replace_empty.tai b/tests/cases/bad/replace_empty.tai
+new file mode 100644
+index 0000000..e4698bd
+--- /dev/null
++++ b/tests/cases/bad/replace_empty.tai
+@@ -0,0 +1 @@
++print(replace("abc", "", "x"))
+diff --git a/tests/cases/bad/replace_empty.txt b/tests/cases/bad/replace_empty.txt
+new file mode 100644
+index 0000000..3151561
+--- /dev/null
++++ b/tests/cases/bad/replace_empty.txt
+@@ -0,0 +1,3 @@
++line 1: replace needs text to look for, got an empty String [T100]
++  1 | print(replace("abc", "", "x"))
++    | ^
+diff --git a/tests/cases/bad/reserved_break.tai b/tests/cases/bad/reserved_break.tai
+new file mode 100644
+index 0000000..db67d60
+--- /dev/null
++++ b/tests/cases/bad/reserved_break.tai
+@@ -0,0 +1 @@
++break = 1
+diff --git a/tests/cases/bad/reserved_break.txt b/tests/cases/bad/reserved_break.txt
+new file mode 100644
+index 0000000..f655796
+--- /dev/null
++++ b/tests/cases/bad/reserved_break.txt
+@@ -0,0 +1,3 @@
++line 1: 'break' is a reserved word, choose another name [T100]
++  1 | break = 1
++    | ^
+diff --git a/tests/cases/bad/reserved_continue.tai b/tests/cases/bad/reserved_continue.tai
+new file mode 100644
+index 0000000..c4b3f53
+--- /dev/null
++++ b/tests/cases/bad/reserved_continue.tai
+@@ -0,0 +1 @@
++fn f(continue) = 1
+diff --git a/tests/cases/bad/reserved_continue.txt b/tests/cases/bad/reserved_continue.txt
+new file mode 100644
+index 0000000..7bbbc24
+--- /dev/null
++++ b/tests/cases/bad/reserved_continue.txt
+@@ -0,0 +1,3 @@
++line 1: 'continue' is a reserved word, choose another name [T100]
++  1 | fn f(continue) = 1
++    | ^
+diff --git a/tests/cases/bad/round_text.tai b/tests/cases/bad/round_text.tai
+new file mode 100644
+index 0000000..4eb7062
+--- /dev/null
++++ b/tests/cases/bad/round_text.tai
+@@ -0,0 +1,2 @@
++ราคา = "2.5"
++print(round(ราคา))
+diff --git a/tests/cases/bad/round_text.txt b/tests/cases/bad/round_text.txt
+new file mode 100644
+index 0000000..eca4e82
+--- /dev/null
++++ b/tests/cases/bad/round_text.txt
+@@ -0,0 +1,3 @@
++line 2: round expects a number, got String — help: Convert text first, e.g. parse_int("12") or parse_float("1.5") [T100]
++  2 | print(round(ราคา))
++    | ^
+diff --git a/tests/cases/bad/slice_negative.tai b/tests/cases/bad/slice_negative.tai
+new file mode 100644
+index 0000000..94268ce
+--- /dev/null
++++ b/tests/cases/bad/slice_negative.tai
+@@ -0,0 +1 @@
++print(slice("สวัสดี", -1, 2))
+diff --git a/tests/cases/bad/slice_negative.txt b/tests/cases/bad/slice_negative.txt
+new file mode 100644
+index 0000000..5677aa2
+--- /dev/null
++++ b/tests/cases/bad/slice_negative.txt
+@@ -0,0 +1,3 @@
++line 1: slice out of bounds, got -1 to 2 for length 6 — help: Keep 0 <= start && start <= end && end <= len(items) [T201]
++  1 | print(slice("สวัสดี", -1, 2))
++    | ^
+diff --git a/tests/cases/bad/slice_range.tai b/tests/cases/bad/slice_range.tai
+new file mode 100644
+index 0000000..4bd60ec
+--- /dev/null
++++ b/tests/cases/bad/slice_range.tai
+@@ -0,0 +1,2 @@
++x = [1, 2]
++print(slice(x, 0, 3))
+diff --git a/tests/cases/bad/slice_range.txt b/tests/cases/bad/slice_range.txt
+new file mode 100644
+index 0000000..00049ec
+--- /dev/null
++++ b/tests/cases/bad/slice_range.txt
+@@ -0,0 +1,3 @@
++line 2: slice out of bounds, got 0 to 3 for length 2 — help: Keep 0 <= start && start <= end && end <= len(items) [T201]
++  2 | print(slice(x, 0, 3))
++    | ^
+diff --git a/tests/cases/bad/slice_type.tai b/tests/cases/bad/slice_type.tai
+new file mode 100644
+index 0000000..80dc1cf
+--- /dev/null
++++ b/tests/cases/bad/slice_type.tai
+@@ -0,0 +1 @@
++print(slice(12345, 0, 2))
+diff --git a/tests/cases/bad/slice_type.txt b/tests/cases/bad/slice_type.txt
+new file mode 100644
+index 0000000..062d5da
+--- /dev/null
++++ b/tests/cases/bad/slice_type.txt
+@@ -0,0 +1,3 @@
++line 1: slice expects String or Array, got Int [T100]
++  1 | print(slice(12345, 0, 2))
++    | ^
+diff --git a/tests/cases/bad/thai_missing.tai b/tests/cases/bad/thai_missing.tai
+new file mode 100644
+index 0000000..2c87599
+--- /dev/null
++++ b/tests/cases/bad/thai_missing.tai
+@@ -0,0 +1 @@
++print("น้ำ", น้ำหนัก)
+diff --git a/tests/cases/bad/thai_missing.txt b/tests/cases/bad/thai_missing.txt
+new file mode 100644
+index 0000000..1dfe1f1
+--- /dev/null
++++ b/tests/cases/bad/thai_missing.txt
+@@ -0,0 +1,3 @@
++line 1: unknown variable 'น้ำหนัก' — help: Define the name before using it, e.g. total = 0 [T101]
++  1 | print("น้ำ", น้ำหนัก)
++    |             ^
+diff --git a/tests/cases/bad/thai_typo.tai b/tests/cases/bad/thai_typo.tai
+new file mode 100644
+index 0000000..401ee10
+--- /dev/null
++++ b/tests/cases/bad/thai_typo.tai
+@@ -0,0 +1,2 @@
++ที่อยู่ = "กรุงเทพ"
++print("บ้าน", ที่อยู)
+diff --git a/tests/cases/bad/thai_typo.txt b/tests/cases/bad/thai_typo.txt
+new file mode 100644
+index 0000000..4fd1ad1
+--- /dev/null
++++ b/tests/cases/bad/thai_typo.txt
+@@ -0,0 +1,3 @@
++line 2: unknown variable 'ที่อยู' — did you mean 'ที่อยู่'? [T101]
++  2 | print("บ้าน", ที่อยู)
++    |              ^
+diff --git a/tests/cases/data.csv b/tests/cases/data.csv
+new file mode 100644
+index 0000000..858297a
+--- /dev/null
++++ b/tests/cases/data.csv
+@@ -0,0 +1,4 @@
++ชื่อ,ราคา
++ส้ม,20
++หยุด,0
++มะนาว,5
+diff --git a/tests/cases/fixed/compound_immutable.tai b/tests/cases/fixed/compound_immutable.tai
+new file mode 100644
+index 0000000..7a35b39
+--- /dev/null
++++ b/tests/cases/fixed/compound_immutable.tai
+@@ -0,0 +1,2 @@
++var x = 2
++x *= 3
+diff --git a/tests/cases/fixed/elif.tai b/tests/cases/fixed/elif.tai
+new file mode 100644
+index 0000000..ab95f02
+--- /dev/null
++++ b/tests/cases/fixed/elif.tai
+@@ -0,0 +1,6 @@
++x = 2
++if x > 2 {
++    print("big")
++} else if x == 2 {
++    print("two")
++}
+diff --git a/tests/cases/fixed/elseif_line.tai b/tests/cases/fixed/elseif_line.tai
+new file mode 100644
+index 0000000..c38c5c1
+--- /dev/null
++++ b/tests/cases/fixed/elseif_line.tai
+@@ -0,0 +1,3 @@
++x = 2
++if x > 2 { print("big") }
++else if x == 2 { print("two") }
+diff --git a/tests/cases/fixed/fixed_digits.tai b/tests/cases/fixed/fixed_digits.tai
+new file mode 100644
+index 0000000..61a33aa
+--- /dev/null
++++ b/tests/cases/fixed/fixed_digits.tai
+@@ -0,0 +1 @@
++print(fixed(1.5, 15))
+diff --git a/tests/cases/fixed/increment.tai b/tests/cases/fixed/increment.tai
+new file mode 100644
+index 0000000..c10a7b0
+--- /dev/null
++++ b/tests/cases/fixed/increment.tai
+@@ -0,0 +1,3 @@
++var x = 1
++x += 1
++print(x)
+diff --git a/tests/cases/fixed/int_overflow.tai b/tests/cases/fixed/int_overflow.tai
+new file mode 100644
+index 0000000..ae3f3c3
+--- /dev/null
++++ b/tests/cases/fixed/int_overflow.tai
+@@ -0,0 +1 @@
++print(int(9223372036854774784.0))
+diff --git a/tests/cases/fixed/int_text.tai b/tests/cases/fixed/int_text.tai
+new file mode 100644
+index 0000000..3af6cd7
+--- /dev/null
++++ b/tests/cases/fixed/int_text.tai
+@@ -0,0 +1 @@
++print(parse_int("12"))
+diff --git a/tests/cases/fixed/nested_line.tai b/tests/cases/fixed/nested_line.tai
+new file mode 100644
+index 0000000..04ed999
+--- /dev/null
++++ b/tests/cases/fixed/nested_line.tai
+@@ -0,0 +1,5 @@
++if true {
++    if true {
++        x: Int = 3
++    }
++}
+diff --git a/tests/cases/fixed/open_at_end.tai b/tests/cases/fixed/open_at_end.tai
+new file mode 100644
+index 0000000..ddd5233
+--- /dev/null
++++ b/tests/cases/fixed/open_at_end.tai
+@@ -0,0 +1 @@
++x = (1 + 2)
+diff --git a/tests/cases/fixed/open_block.tai b/tests/cases/fixed/open_block.tai
+new file mode 100644
+index 0000000..366e67f
+--- /dev/null
++++ b/tests/cases/fixed/open_block.tai
+@@ -0,0 +1,5 @@
++fn f() {
++    if true {
++        print(1)
++    }
++}
+diff --git a/tests/cases/fixed/open_list.tai b/tests/cases/fixed/open_list.tai
+new file mode 100644
+index 0000000..7b1ef94
+--- /dev/null
++++ b/tests/cases/fixed/open_list.tai
+@@ -0,0 +1,3 @@
++x = [1,
++    2]
++print(x)
+diff --git a/tests/cases/fixed/open_paren.tai b/tests/cases/fixed/open_paren.tai
+new file mode 100644
+index 0000000..5a3c974
+--- /dev/null
++++ b/tests/cases/fixed/open_paren.tai
+@@ -0,0 +1,2 @@
++print((1 + 2))
++print(3)
+diff --git a/tests/cases/fixed/reserved_break.tai b/tests/cases/fixed/reserved_break.tai
+new file mode 100644
+index 0000000..56c9da6
+--- /dev/null
++++ b/tests/cases/fixed/reserved_break.tai
+@@ -0,0 +1 @@
++break_at = 1
+diff --git a/tests/cases/fixed/reserved_continue.tai b/tests/cases/fixed/reserved_continue.tai
+new file mode 100644
+index 0000000..3ec515a
+--- /dev/null
++++ b/tests/cases/fixed/reserved_continue.tai
+@@ -0,0 +1 @@
++fn f(next) = 1
+diff --git a/tests/cases/fixed/round_text.tai b/tests/cases/fixed/round_text.tai
+new file mode 100644
+index 0000000..86bb62c
+--- /dev/null
++++ b/tests/cases/fixed/round_text.tai
+@@ -0,0 +1,2 @@
++ราคา = "2.5"
++print(round(parse_float(ราคา)))
+diff --git a/tests/cases/fixed/slice_negative.tai b/tests/cases/fixed/slice_negative.tai
+new file mode 100644
+index 0000000..6ed407f
+--- /dev/null
++++ b/tests/cases/fixed/slice_negative.tai
+@@ -0,0 +1 @@
++print(slice("สวัสดี", 0, 2))
+diff --git a/tests/cases/fixed/slice_range.tai b/tests/cases/fixed/slice_range.tai
+new file mode 100644
+index 0000000..2db59f8
+--- /dev/null
++++ b/tests/cases/fixed/slice_range.tai
+@@ -0,0 +1,2 @@
++x = [1, 2]
++print(slice(x, 0, len(x)))
+diff --git a/tests/cases/fixed/thai_missing.tai b/tests/cases/fixed/thai_missing.tai
+new file mode 100644
+index 0000000..2a2e544
+--- /dev/null
++++ b/tests/cases/fixed/thai_missing.tai
+@@ -0,0 +1,2 @@
++น้ำหนัก = 3
++print("น้ำ", น้ำหนัก)
+diff --git a/tests/cases/fixed/thai_typo.tai b/tests/cases/fixed/thai_typo.tai
+new file mode 100644
+index 0000000..be2537f
+--- /dev/null
++++ b/tests/cases/fixed/thai_typo.tai
+@@ -0,0 +1,2 @@
++ที่อยู่ = "กรุงเทพ"
++print("บ้าน", ที่อยู่)
+diff --git a/tests/cases/ok/break_range.tai b/tests/cases/ok/break_range.tai
+new file mode 100644
+index 0000000..3d7bd9c
+--- /dev/null
++++ b/tests/cases/ok/break_range.tai
+@@ -0,0 +1,5 @@
++for i in 0..100 {
++    if i == 3 { break }
++    print(i)
++}
++print("done")
+diff --git a/tests/cases/ok/break_range.txt b/tests/cases/ok/break_range.txt
+new file mode 100644
+index 0000000..cc45a9b
+--- /dev/null
++++ b/tests/cases/ok/break_range.txt
+@@ -0,0 +1,4 @@
++0
++1
++2
++done
+diff --git a/tests/cases/ok/compound.tai b/tests/cases/ok/compound.tai
+new file mode 100644
+index 0000000..75a638c
+--- /dev/null
++++ b/tests/cases/ok/compound.tai
+@@ -0,0 +1,12 @@
++var a = 7
++a *= 2 + 1
++print(a)
++a /= 2
++print(a)
++a *= -1
++a /= 3
++print(a)
++var f = 1.5
++f *= 2
++f /= 4
++print(f)
+diff --git a/tests/cases/ok/compound.txt b/tests/cases/ok/compound.txt
+new file mode 100644
+index 0000000..87dc350
+--- /dev/null
++++ b/tests/cases/ok/compound.txt
+@@ -0,0 +1,4 @@
++21
++10
++-3
++0.75
+diff --git a/tests/cases/ok/continue_range.tai b/tests/cases/ok/continue_range.tai
+new file mode 100644
+index 0000000..dee2af8
+--- /dev/null
++++ b/tests/cases/ok/continue_range.tai
+@@ -0,0 +1,6 @@
++var total = 0
++for i in 0..10 {
++    if i % 2 == 0 { continue }
++    total += i
++}
++print(total)
+diff --git a/tests/cases/ok/continue_range.txt b/tests/cases/ok/continue_range.txt
+new file mode 100644
+index 0000000..7273c0f
+--- /dev/null
++++ b/tests/cases/ok/continue_range.txt
+@@ -0,0 +1 @@
++25
+diff --git a/tests/cases/ok/else_if.tai b/tests/cases/ok/else_if.tai
+new file mode 100644
+index 0000000..6fb5add
+--- /dev/null
++++ b/tests/cases/ok/else_if.tai
+@@ -0,0 +1,4 @@
++fn เกรด(n: Int) -> String {
++    if n >= 80 { return "A" } else if n >= 70 { return "B" } else if n >= 60 { return "C" } else { return "F" }
++}
++for n in [95, 75, 60, 3] { print(n, เกรด(n)) }
+diff --git a/tests/cases/ok/else_if.txt b/tests/cases/ok/else_if.txt
+new file mode 100644
+index 0000000..f45ddcb
+--- /dev/null
++++ b/tests/cases/ok/else_if.txt
+@@ -0,0 +1,4 @@
++95 A
++75 B
++60 C
++3 F
+diff --git a/tests/cases/ok/else_if_no_else.tai b/tests/cases/ok/else_if_no_else.tai
+new file mode 100644
+index 0000000..c5d4067
+--- /dev/null
++++ b/tests/cases/ok/else_if_no_else.tai
+@@ -0,0 +1,4 @@
++for x in 0..4 {
++    if x == 0 { print("zero") }
++    else if x == 2 { print("two") }
++}
+diff --git a/tests/cases/ok/else_if_no_else.txt b/tests/cases/ok/else_if_no_else.txt
+new file mode 100644
+index 0000000..9959a36
+--- /dev/null
++++ b/tests/cases/ok/else_if_no_else.txt
+@@ -0,0 +1,2 @@
++zero
++two
+diff --git a/tests/cases/ok/else_if_scope.tai b/tests/cases/ok/else_if_scope.tai
+new file mode 100644
+index 0000000..0f168d9
+--- /dev/null
++++ b/tests/cases/ok/else_if_scope.tai
+@@ -0,0 +1,2 @@
++x = 5
++if x < 0 { y = 1; print(y) } else if x > 3 { y = "big"; print(y) } else { y = false; print(y) }
+diff --git a/tests/cases/ok/else_if_scope.txt b/tests/cases/ok/else_if_scope.txt
+new file mode 100644
+index 0000000..5e6052f
+--- /dev/null
++++ b/tests/cases/ok/else_if_scope.txt
+@@ -0,0 +1 @@
++big
+diff --git a/tests/cases/ok/fixed_digits.tai b/tests/cases/ok/fixed_digits.tai
+new file mode 100644
+index 0000000..d3e13bb
+--- /dev/null
++++ b/tests/cases/ok/fixed_digits.tai
+@@ -0,0 +1,2 @@
++print(fixed(3, 2), fixed(0.125, 2), fixed(-0.125, 2), fixed(1.005, 2), fixed(-0.001, 2))
++print(fixed(9.5, 0), fixed(99.95, 1), fixed(999.5, 0), fixed(9223372036854775807, 1), fixed(0.1, 15))
+diff --git a/tests/cases/ok/fixed_digits.txt b/tests/cases/ok/fixed_digits.txt
+new file mode 100644
+index 0000000..eb1fc92
+--- /dev/null
++++ b/tests/cases/ok/fixed_digits.txt
+@@ -0,0 +1,2 @@
++3.00 0.13 -0.13 1.00 0.00
++10 100.0 1000 9223372036854775807.0 0.100000000000000
+diff --git a/tests/cases/ok/integer.tai b/tests/cases/ok/integer.tai
+new file mode 100644
+index 0000000..c0bddc4
+--- /dev/null
++++ b/tests/cases/ok/integer.tai
+@@ -0,0 +1,5 @@
++print(int(2.7), int(-2.7), int(5), int(f32(2.5)))
++print(round(2.5), round(-2.5), round(2.4), round(0.49999999999999994), round(8))
++print(int(-9223372036854775808.0) + 1)
++n: Int = round(1.5)
++print(n * 2)
+diff --git a/tests/cases/ok/integer.txt b/tests/cases/ok/integer.txt
+new file mode 100644
+index 0000000..e2a2399
+--- /dev/null
++++ b/tests/cases/ok/integer.txt
+@@ -0,0 +1,4 @@
++2 -2 5 2
++3 -3 2 0 8
++-9223372036854775807
++4
+diff --git a/tests/cases/ok/loop_array.tai b/tests/cases/ok/loop_array.tai
+new file mode 100644
+index 0000000..699e4ff
+--- /dev/null
++++ b/tests/cases/ok/loop_array.tai
+@@ -0,0 +1,5 @@
++for name in ["a", "skip", "b", "stop", "c"] {
++    if name == "skip" { continue }
++    if name == "stop" { break }
++    print(name)
++}
+diff --git a/tests/cases/ok/loop_array.txt b/tests/cases/ok/loop_array.txt
+new file mode 100644
+index 0000000..422c2b7
+--- /dev/null
++++ b/tests/cases/ok/loop_array.txt
+@@ -0,0 +1,2 @@
++a
++b
+diff --git a/tests/cases/ok/loop_csv.tai b/tests/cases/ok/loop_csv.tai
+new file mode 100644
+index 0000000..e42f920
+--- /dev/null
++++ b/tests/cases/ok/loop_csv.tai
+@@ -0,0 +1,5 @@
++for row in csv_rows("data.csv") {
++    if row[0] == "ชื่อ" { continue }
++    if row[0] == "หยุด" { break }
++    print(row[0], parse_int(row[1]) * 2)
++}
+diff --git a/tests/cases/ok/loop_csv.txt b/tests/cases/ok/loop_csv.txt
+new file mode 100644
+index 0000000..7e7b6a2
+--- /dev/null
++++ b/tests/cases/ok/loop_csv.txt
+@@ -0,0 +1 @@
++ส้ม 40
+diff --git a/tests/cases/ok/loop_nested.tai b/tests/cases/ok/loop_nested.tai
+new file mode 100644
+index 0000000..7df78ac
+--- /dev/null
++++ b/tests/cases/ok/loop_nested.tai
+@@ -0,0 +1,8 @@
++for i in 0..3 {
++    for j in 0..5 {
++        if j == i { continue }
++        if j == 3 { break }
++        print(i, j)
++    }
++    if i == 1 { break }
++}
+diff --git a/tests/cases/ok/loop_nested.txt b/tests/cases/ok/loop_nested.txt
+new file mode 100644
+index 0000000..a9d8f64
+--- /dev/null
++++ b/tests/cases/ok/loop_nested.txt
+@@ -0,0 +1,4 @@
++0 1
++0 2
++1 0
++1 2
+diff --git a/tests/cases/ok/loop_return.tai b/tests/cases/ok/loop_return.tai
+new file mode 100644
+index 0000000..4222cdc
+--- /dev/null
++++ b/tests/cases/ok/loop_return.tai
+@@ -0,0 +1,8 @@
++fn first(xs: Array, limit: Int) -> Int {
++    for x in xs {
++        if x <= limit { continue }
++        while true { return x }
++    }
++    return -1
++}
++print(first([1, 5, 9], 4), first([1], 4))
+diff --git a/tests/cases/ok/loop_return.txt b/tests/cases/ok/loop_return.txt
+new file mode 100644
+index 0000000..c84487e
+--- /dev/null
++++ b/tests/cases/ok/loop_return.txt
+@@ -0,0 +1 @@
++5 -1
+diff --git a/tests/cases/ok/loop_while.tai b/tests/cases/ok/loop_while.tai
+new file mode 100644
+index 0000000..20387cd
+--- /dev/null
++++ b/tests/cases/ok/loop_while.tai
+@@ -0,0 +1,8 @@
++var n = 0
++while true {
++    n += 1
++    if n % 2 == 0 { continue }
++    if n > 7 { break }
++    print(n)
++}
++print("n", n)
+diff --git a/tests/cases/ok/loop_while.txt b/tests/cases/ok/loop_while.txt
+new file mode 100644
+index 0000000..8e3eff5
+--- /dev/null
++++ b/tests/cases/ok/loop_while.txt
+@@ -0,0 +1,5 @@
++1
++3
++5
++7
++n 9
+diff --git a/tests/cases/ok/netra_label.tai b/tests/cases/ok/netra_label.tai
+new file mode 100644
+index 0000000..7ea4957
+--- /dev/null
++++ b/tests/cases/ok/netra_label.tai
+@@ -0,0 +1,2 @@
++fn label(x: Float64, y: Float64) -> String = join([fixed(x, 6), fixed(y, 6)], " ")
++print(label(0.5, 0.1234565), label(1.0 / 3.0, 2.0))
+diff --git a/tests/cases/ok/netra_label.txt b/tests/cases/ok/netra_label.txt
+new file mode 100644
+index 0000000..c8aa1c6
+--- /dev/null
++++ b/tests/cases/ok/netra_label.txt
+@@ -0,0 +1 @@
++0.500000 0.123456 0.333333 2.000000
+diff --git a/tests/cases/ok/own_function.tai b/tests/cases/ok/own_function.tai
+new file mode 100644
+index 0000000..fe95ec8
+--- /dev/null
++++ b/tests/cases/ok/own_function.tai
+@@ -0,0 +1,3 @@
++fn round(x) = x * 100
++fn slice(a: Int, b: Int) -> Int { return a - b }
++print(round(2), slice(9, 4))
+diff --git a/tests/cases/ok/own_function.txt b/tests/cases/ok/own_function.txt
+new file mode 100644
+index 0000000..d6fe896
+--- /dev/null
++++ b/tests/cases/ok/own_function.txt
+@@ -0,0 +1 @@
++200 5
+diff --git a/tests/cases/ok/slices.tai b/tests/cases/ok/slices.tai
+new file mode 100644
+index 0000000..d49d66c
+--- /dev/null
++++ b/tests/cases/ok/slices.tai
+@@ -0,0 +1,8 @@
++text = "สวัสดีชาวโลก"
++print(slice(text, 0, 6), slice(text, 6, len(text)))
++items = [1, 2, 3, 4]
++var part = slice(items, 1, 3)
++part = push(part, 9)
++print(items, part, slice(items, 2, 2), slice([0.5, 1.5], 0, 1), slice(["a", 2], 1, 2))
++numbers: Array<Int> = slice(items, 0, 2)
++print(numbers)
+diff --git a/tests/cases/ok/slices.txt b/tests/cases/ok/slices.txt
+new file mode 100644
+index 0000000..690b024
+--- /dev/null
++++ b/tests/cases/ok/slices.txt
+@@ -0,0 +1,3 @@
++สวัสดี ชาวโลก
++[1, 2, 3, 4] [2, 3, 9] [] [0.5] [2]
++[1, 2]
+diff --git a/tests/cases/ok/text_ends.tai b/tests/cases/ok/text_ends.tai
+new file mode 100644
+index 0000000..1acf321
+--- /dev/null
++++ b/tests/cases/ok/text_ends.tai
+@@ -0,0 +1,2 @@
++path = "frames/แมว_01.jpg"
++print(starts_with(path, "frames/"), ends_with(path, ".jpg"), ends_with(path, ".png"), starts_with(path, ""))
+diff --git a/tests/cases/ok/text_ends.txt b/tests/cases/ok/text_ends.txt
+new file mode 100644
+index 0000000..43e6e53
+--- /dev/null
++++ b/tests/cases/ok/text_ends.txt
+@@ -0,0 +1 @@
++true true false true
+diff --git a/tests/cases/ok/text_replace.tai b/tests/cases/ok/text_replace.tai
+new file mode 100644
+index 0000000..8e416ef
+--- /dev/null
++++ b/tests/cases/ok/text_replace.tai
+@@ -0,0 +1 @@
++print(replace("ส้ม,ส้ม", "ส้ม", "มะนาว"), replace("abc", "x", "y"), replace("aaa", "aa", "b"))
+diff --git a/tests/cases/ok/text_replace.txt b/tests/cases/ok/text_replace.txt
+new file mode 100644
+index 0000000..6d60143
+--- /dev/null
++++ b/tests/cases/ok/text_replace.txt
+@@ -0,0 +1 @@
++มะนาว,มะนาว abc ba
+diff --git a/tests/cases/ok/thai_format.tai b/tests/cases/ok/thai_format.tai
+new file mode 100644
+index 0000000..15e7235
+--- /dev/null
++++ b/tests/cases/ok/thai_format.tai
+@@ -0,0 +1,3 @@
++ชื่อ = "ก้อย"
++แต้ม = 9
++print(f"{ชื่อ} ได้ {แต้ม} {{แต้ม}}")
+diff --git a/tests/cases/ok/thai_format.txt b/tests/cases/ok/thai_format.txt
+new file mode 100644
+index 0000000..5aef8a0
+--- /dev/null
++++ b/tests/cases/ok/thai_format.txt
+@@ -0,0 +1 @@
++ก้อย ได้ 9 {แต้ม}
+diff --git a/tests/cases/ok/thai_functions.tai b/tests/cases/ok/thai_functions.tai
+new file mode 100644
+index 0000000..2343162
+--- /dev/null
++++ b/tests/cases/ok/thai_functions.tai
+@@ -0,0 +1,3 @@
++fn เพิ่ม(ก่อน: Int, อีก: Int) -> Int { return ก่อน + อีก }
++fn คู่(ที่) = ที่ * 2
++print(เพิ่ม(2, 3), คู่(4))
+diff --git a/tests/cases/ok/thai_functions.txt b/tests/cases/ok/thai_functions.txt
+new file mode 100644
+index 0000000..c1dc547
+--- /dev/null
++++ b/tests/cases/ok/thai_functions.txt
+@@ -0,0 +1 @@
++5 8
+diff --git a/tests/cases/ok/thai_struct.tai b/tests/cases/ok/thai_struct.tai
+new file mode 100644
+index 0000000..9d3d288
+--- /dev/null
++++ b/tests/cases/ok/thai_struct.tai
+@@ -0,0 +1,3 @@
++struct สินค้า { ชื่อ: String, ราคา: Int }
++ส้ม = สินค้า("ส้ม", 20)
++print(ส้ม.ชื่อ, ส้ม.ราคา)
+diff --git a/tests/cases/ok/thai_struct.txt b/tests/cases/ok/thai_struct.txt
+new file mode 100644
+index 0000000..21866a9
+--- /dev/null
++++ b/tests/cases/ok/thai_struct.txt
+@@ -0,0 +1 @@
++ส้ม 20
+diff --git a/tests/cases/ok/thai_variables.tai b/tests/cases/ok/thai_variables.tai
+new file mode 100644
+index 0000000..ed3becf
+--- /dev/null
++++ b/tests/cases/ok/thai_variables.tai
+@@ -0,0 +1,7 @@
++ชื่อ = "ก้อย"
++น้ำ = 1
++ที่อยู่ = 2
++สินค้า = 3
++วันที่ = 4
++ปี๒ = 5
++print(ชื่อ, น้ำ + ที่อยู่ + สินค้า + วันที่ + ปี๒)
+diff --git a/tests/cases/ok/thai_variables.txt b/tests/cases/ok/thai_variables.txt
+new file mode 100644
+index 0000000..15e0f6d
+--- /dev/null
++++ b/tests/cases/ok/thai_variables.txt
+@@ -0,0 +1 @@
++ก้อย 15

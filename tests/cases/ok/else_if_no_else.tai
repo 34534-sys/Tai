@@ -1,0 +1,4 @@
+for x in 0..4 {
+    if x == 0 { print("zero") }
+    else if x == 2 { print("two") }
+}

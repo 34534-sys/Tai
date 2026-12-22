@@ -476,6 +476,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml_edit",
+ "unicode-ident",
  "unicode-width",
 ]
 
