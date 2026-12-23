@@ -175,6 +175,7 @@ impl Vm {
         let [(line, Stmt::Set(n, e))] = body.as_slice() else {
             return Ok(false);
         };
+        let n = n.as_ref();
         let Some(&(Value::Int(initial), true, _)) = self.read(n) else {
             return Ok(false);
         };

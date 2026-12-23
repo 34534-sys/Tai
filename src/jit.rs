@@ -37,14 +37,13 @@ pub enum Known {
     Other(#[expect(dead_code)] Rc<str>),
 }
 impl Site {
-    /// None: not compiled. Some(None): the machine code met an error and changed nothing,
-    /// so the loop must run normally to report it.
+    /// None: not compiled.
     pub fn run(
         &self,
         vm: &mut Vm,
         range: &std::ops::Range<i64>,
         source: Option<&Buffer>,
-    ) -> Option<Option<ir::End>> {
+    ) -> Option<ir::Ran> {
         if let Code::Cold(work) = self.code.get() {
             let rounds = range.end.saturating_sub(range.start).max(0) as u64;
             let work = work.saturating_add(rounds.saturating_mul(self.plan.ops.len() as u64));
@@ -71,9 +70,11 @@ impl Site {
         // room for, and the engine that owns it lives as long as the Vm. The arrays cannot
         // move while it runs, and it checks every index.
         let end = match unsafe { code(range.start, range.end, registers.as_mut_ptr()) } {
-            DONE => ir::End::Rounds,
-            STOPPED => ir::End::Stopped,
-            _ => return Some(None),
+            DONE => ir::Ran::Done(ir::End::Rounds),
+            STOPPED => ir::Ran::Done(ir::End::Stopped),
+            // It leaves the state before the failed round, and its number.
+            _ if self.plan.stores() => ir::Ran::Until(registers[0]),
+            _ => return Some(ir::Ran::Until(range.start)),
         };
         for (n, r) in &self.plan.captures {
             if self.plan.writes.contains(r) {
@@ -83,13 +84,13 @@ impl Site {
                 }
             }
         }
-        Some(Some(end))
+        Some(end)
     }
 }
 
 impl Vm {
     /// Runs a loop of plain arithmetic: as machine code when hot, else by the interpreters
-    /// made for it. False: nothing has changed, run it one statement at a time.
+    /// made for it. Some: the rounds from there on must run one statement at a time.
     // Out of line, because growing the main interpreter function slows every program.
     #[inline(never)]
     pub fn fast_loop(
@@ -98,7 +99,12 @@ impl Vm {
         range: &std::ops::Range<i64>,
         over: ir::Over,
         body: &Block,
-    ) -> R<bool> {
+    ) -> R<Option<i64>> {
+        let rest = |ran: Option<ir::Ran>| match ran {
+            Some(ir::Ran::Done(_)) => None,
+            Some(ir::Ran::Until(i)) => Some(i),
+            None => Some(range.start),
+        };
         // It takes the input for the counter, so it is only for ranges.
         let integers = |vm: &mut Self| {
             Ok::<_, String>(
@@ -106,14 +112,22 @@ impl Vm {
             )
         };
         if self.jit.borrow().off() {
-            return Ok(integers(self)? || self.numeric_loop(input, range.clone(), over, body));
+            if integers(self)? {
+                return Ok(None);
+            }
+            return Ok(rest(self.numeric_loop(input, range.clone(), over, body)));
         }
         let site = self.site(input, range, over, body);
-        if let Some(done) = site.as_ref().and_then(|s| s.run(self, range, over.array())) {
-            return Ok(done.is_some());
+        let ran = site.as_ref().and_then(|s| s.run(self, range, over.array()));
+        if ran.is_some() {
+            return Ok(rest(ran));
         }
-        Ok(integers(self)?
-            || site.is_some_and(|s| s.plan.execute(self, range.clone(), over.array()).is_some()))
+        if integers(self)? {
+            return Ok(None);
+        }
+        Ok(rest(site.and_then(|s| {
+            s.plan.execute(self, range.clone(), over.array())
+        })))
     }
     /// Runs the rest of a `while` loop of plain arithmetic. False: the loop has not ended,
     /// so go on one statement at a time.
@@ -129,14 +143,14 @@ impl Vm {
         };
         loop {
             let part = 0..rounds;
-            let end = match site.run(self, &part, None) {
-                Some(end) => end,
+            let ran = match site.run(self, &part, None) {
+                Some(ran) => Some(ran),
                 None => site.plan.execute(self, part, None),
             };
-            match end {
-                Some(ir::End::Stopped) => return true,
-                Some(ir::End::Rounds) => rounds = (rounds * 4).min(MOST),
-                None => return false,
+            match ran {
+                Some(ir::Ran::Done(ir::End::Stopped)) => return true,
+                Some(ir::Ran::Done(ir::End::Rounds)) => rounds = (rounds * 4).min(MOST),
+                Some(ir::Ran::Until(_)) | None => return false,
             }
         }
     }
@@ -303,7 +317,7 @@ mod engine {
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 mod engine {
     use super::*;
-    use crate::ir::{Init, Inst, Kind, Number, Op, Test};
+    use crate::ir::{Init, Inst, Kind, Math, Number, Op, Test};
     use cranelift_codegen::{
         Context,
         ir::{
@@ -321,6 +335,19 @@ mod engine {
     // The same `%` as the interpreter: neither CPU has an instruction for it.
     extern "C" fn remainder(a: f64, b: f64) -> f64 {
         a % b
+    }
+    // The same functions as the interpreter, so the last digit agrees too.
+    extern "C" fn sin(x: f64) -> f64 {
+        Math::Sin.eval(x)
+    }
+    extern "C" fn cos(x: f64) -> f64 {
+        Math::Cos.eval(x)
+    }
+    extern "C" fn exp(x: f64) -> f64 {
+        Math::Exp.eval(x)
+    }
+    extern "C" fn log(x: f64) -> f64 {
+        Math::Log.eval(x)
     }
     // Where the code goes on a Mac. Signed programs may run new code only from memory made
     // with MAP_JIT, and need the entitlement com.apple.security.cs.allow-jit. Without it
@@ -583,6 +610,33 @@ mod engine {
                 let any = body.b.ins().icmp(IntCC::SignedLessThan, start, end);
                 body.b.ins().brif(any, round, &[], done, &[]);
                 body.b.switch_to_block(round);
+                // What a failed round must put back: variables, and for each store the
+                // address (0 when it did not run) and the old element.
+                let stores = plan.stores();
+                let mut before = vec![];
+                let mut undo = vec![];
+                if stores {
+                    for &r in &plan.writes {
+                        let old = body.b.declare_var(ty(plan.slots[r].kind));
+                        let x = body.b.use_var(vars[r]);
+                        body.b.def_var(old, x);
+                        before.push((r, old))
+                    }
+                    for op in &plan.ops {
+                        if let Inst::Store(a, ..) = *op {
+                            let old = [I64, ty(plan.arrays[a].kind)].map(|t| body.b.declare_var(t));
+                            let zero = body.int(0);
+                            body.b.def_var(old[0], zero);
+                            let x = match plan.arrays[a].kind {
+                                Kind::Int => zero,
+                                Kind::Float => body.b.ins().f64const(0.),
+                            };
+                            body.b.def_var(old[1], x);
+                            undo.push(old)
+                        }
+                    }
+                }
+                let mut store = 0;
                 // Every place that a jump goes to starts a block. The last one, after all
                 // instructions, moves on to the next round.
                 let mut starts = vec![None; plan.ops.len() + 1];
@@ -595,6 +649,8 @@ mod engine {
                 let mut open = true;
                 let mut stopped = None;
                 for (&op, start) in plan.ops.iter().zip(&starts) {
+                    let this = store;
+                    store += usize::from(matches!(op, Inst::Store(..)));
                     if let Some(start) = *start {
                         if open {
                             body.b.ins().jump(start, &[]);
@@ -640,18 +696,29 @@ mod engine {
                             body.b.switch_to_block(other)
                         }
                         Inst::Load(d, a, i) => {
-                            let [data, len] = arrays[a];
                             let i = body.b.use_var(vars[i]);
-                            // Unsigned, so a negative index is outside too.
-                            let outside =
-                                body.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i, len);
-                            body.fail_if(outside);
-                            let offset = body.b.ins().ishl_imm_u(i, 3);
-                            let from = body.b.ins().iadd(data, offset);
+                            let from = body.element(arrays[a], i);
                             let x = body.b.ins().load(ty(plan.slots[d].kind), flags, from, 0);
                             body.b.def_var(vars[d], x)
                         }
+                        Inst::Store(a, i, x) => {
+                            let (i, x) = (body.b.use_var(vars[i]), body.b.use_var(vars[x]));
+                            let to = body.element(arrays[a], i);
+                            let old = body.b.ins().load(ty(plan.arrays[a].kind), flags, to, 0);
+                            body.b.def_var(undo[this][0], to);
+                            body.b.def_var(undo[this][1], old);
+                            body.b.ins().store(flags, x, to, 0);
+                        }
                         Inst::Length(d, a) => body.b.def_var(vars[d], arrays[a][1]),
+                        Inst::Math(d, f, a) => {
+                            let x = body.b.use_var(vars[a]);
+                            let x = match plan.slots[a].kind {
+                                Kind::Int => body.b.ins().fcvt_from_sint(F64, x),
+                                Kind::Float => x,
+                            };
+                            let x = body.math(f, x);
+                            body.b.def_var(vars[d], x)
+                        }
                         Inst::Jump(to) => {
                             if let Some(to) = starts[to] {
                                 body.b.ins().jump(to, &[]);
@@ -687,6 +754,25 @@ mod engine {
                     body.status(status)
                 }
                 body.b.switch_to_block(body.failed);
+                // The newest first, for elements stored twice.
+                for [to, old] in undo.into_iter().rev() {
+                    let (put, next) = (body.block(), body.block());
+                    let to = body.b.use_var(to);
+                    body.b.ins().brif(to, put, &[], next, &[]);
+                    body.b.switch_to_block(put);
+                    let old = body.b.use_var(old);
+                    body.b.ins().store(flags, old, to, 0);
+                    body.b.ins().jump(next, &[]);
+                    body.b.switch_to_block(next)
+                }
+                for (r, old) in before {
+                    let x = body.b.use_var(old);
+                    body.b.ins().store(flags, x, registers, at(r));
+                }
+                if stores {
+                    let i = body.b.use_var(vars[0]);
+                    body.b.ins().store(flags, i, registers, at(0));
+                }
                 body.status(FAILED)
             })?;
             let code = self.finish(id)?;
@@ -777,6 +863,14 @@ mod engine {
             self.b.ins().brif(bad, self.failed, &[], next, &[]);
             self.b.switch_to_block(next);
         }
+        /// Address of an element of an array of 8-byte numbers.
+        fn element(&mut self, [data, len]: [V; 2], i: V) -> V {
+            // Unsigned, so a negative index is outside too.
+            let outside = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i, len);
+            self.fail_if(outside);
+            let offset = self.b.ins().ishl_imm_u(i, 3);
+            self.b.ins().iadd(data, offset)
+        }
         fn compare(&mut self, kind: Kind, test: Test, a: V, b: V) -> V {
             match kind {
                 Kind::Int => {
@@ -850,6 +944,24 @@ mod engine {
                 }
             }
         }
+        fn math(&mut self, f: Math, x: V) -> V {
+            let f: extern "C" fn(f64) -> f64 = match f {
+                Math::Real => return x,
+                Math::Abs => return self.b.ins().fabs(x),
+                Math::Sqrt => return self.b.ins().sqrt(x),
+                Math::Sin => sin,
+                Math::Cos => cos,
+                Math::Exp => exp,
+                Math::Log => log,
+            };
+            let mut sig = Signature::new(self.b.func.signature.call_conv);
+            sig.params = vec![AbiParam::new(F64)];
+            sig.returns = vec![AbiParam::new(F64)];
+            let sig = self.b.import_signature(sig);
+            let f = self.int(f as usize as i64);
+            let call = self.b.ins().call_indirect(sig, f, &[x]);
+            self.b.inst_results(call)[0]
+        }
         fn node(&mut self, n: &fast::Node, me: &Own) -> V {
             use fast::Node::*;
             match n {
@@ -900,6 +1012,13 @@ mod tests {
                 Some(Value::F64(x)) if x.is_nan() => "NaN".into(),
                 Some(Value::F64(x)) => format!("{:x}", x.to_bits()),
                 Some(Value::Int(x)) => x.to_string(),
+                Some(Value::Array(b)) => match b.as_ref() {
+                    Buffer::Real(v) => {
+                        let bits = |x: &f64| if x.is_nan() { 1 } else { x.to_bits() };
+                        format!("{:x?}", v.iter().map(bits).collect::<Vec<_>>())
+                    }
+                    _ => Value::Array(b.clone()).show(),
+                },
                 _ => "none".into(),
             })
         }
@@ -1262,7 +1381,7 @@ mod tests {
             ),
             // Left to the ordinary interpreter.
             ("if i { a = a + 1 }", 0),
-            ("if i < x { a = a + 1 }", 0),
+            ("if i < x { a = a + 1 }", 1),
             ("if i > 5 { t = 1 }\n a = a + t", 0),
         ] {
             let src = format!(
@@ -1465,5 +1584,272 @@ mod tests {
             assert!(seen[0].contains(message), "{code} {seen:?}");
             assert_eq!(seen[0].is_empty(), message.is_empty(), "{code} {seen:?}");
         }
+    }
+    #[test]
+    fn random_calls_match_the_interpreter() {
+        let mut r = Random(0xCA115);
+        let (mut failed, mut passed, mut compiled) = (0, 0, 0);
+        for _ in 0..2500 {
+            let ints = ["a", "b", "p", "3", "50", "xs[b % 40]", "v[a]", "len(v)"];
+            let reals = [
+                "x", "y", "0.5", "2", "sqrt(x)", "f64(a)", "sin(y)", "abs(b)", "exp(x)", "log(p)",
+                "(x + a)",
+            ];
+            let mut part = |deep| {
+                let exit = r.pick(&["return a", "return b"]);
+                let body = r.body(&ints[..5], &reals, deep);
+                body.replace("continue", exit).replace("break", "return p")
+            };
+            let (first, second) = (part(1), part(0));
+            let src = format!(
+                "{LISTS}fn f(p: Int, q) -> Int {{\nvar a = p\nvar b = 2\nvar x = q\nvar y = 1.5\n{first}{second}return a\n}}\n\
+                 fn g(p, x: Float64, v) {{\na = v[p % 40]\nb = p\ny = 0.5\nif {} {{ return {} }}\nreturn {}\n}}\n\
+                 fn h(a, x) -> Float64 {{\nif a % 3 == 0 {{ return x }} else {{ return x * 0.5 + a }}\n}}\n\
+                 var a = 1\nvar b = 0\nvar x = {}\nfor i in 0..{} {{ //\n\
+                 a = f(i, x) % 1009\nif g(a, x, xs) || i % 7 == 0 {{ b = b + f(b % 5, x * 0.5) % 7 }}\nx = h(b, x)\n}}",
+                r.test(&["a", "b", "p", "3"], &["x", "y"], 1),
+                r.test(&["a", "b", "p", "v[p]"], &["x", "y"], 1),
+                r.test(&["a", "b", "len(v)"], &["x", "y"], 1),
+                r.pick(&["2.5", "0.0", "1e308", "0.0 - 4.0"]),
+                35 + r.next(60),
+            );
+            let (seen, n) = agree_with_statements(&src, &["a", "b", "x"]);
+            compiled += n;
+            if seen[0].is_empty() {
+                passed += 1
+            } else {
+                failed += 1
+            }
+        }
+        assert!(
+            passed > 300 && failed > 300 && compiled > 1500,
+            "{passed} {failed} {compiled}"
+        );
+    }
+    #[test]
+    fn calls_by_hand() {
+        for (functions, body, compiled, message) in [
+            ("fn f(p) { return p + 1 }", "a = f(a)", 1, ""),
+            // Declared below, two inside each other, and the same one twice.
+            (
+                "fn f(p) { return g(p) + g(p + 1) }\nfn g(p) { return p % 7 }",
+                "a = f(a + i)",
+                1,
+                "",
+            ),
+            (
+                "fn f(p) { return p > 5 && p < 60 }",
+                "if !f(i) { a = a + 1 }",
+                1,
+                "",
+            ),
+            ("fn f() { return true }", "if f() { a = a + 1 }", 1, ""),
+            // Its names are its own.
+            ("fn f(a) { i = a * 2; return i }", "a = f(i) + i", 1, ""),
+            (
+                "fn f(p) { return a }",
+                "a = f(i)",
+                0,
+                "unknown variable 'a'",
+            ),
+            ("fn f(p) { p = 1; return p }", "a = f(a)", 0, "immutable"),
+            (
+                "fn f(p) { return 10 / (50 - p) }",
+                "a = f(i)",
+                // The loop, and then the function when the loop is run again.
+                2,
+                "division by zero",
+            ),
+            // The result is not used, but the call can still fail.
+            (
+                "fn f(p) { return 10 / (50 - p) }",
+                "t = f(i)\n a = i",
+                2,
+                "division by zero",
+            ),
+            ("fn f(p) { if p > 50 { return p } }", "a = f(i + 60)", 0, ""),
+            ("fn f(p) { if p > 50 { return p } }", "a = f(i)", 0, ""),
+            (
+                "fn f(p) { if p > 50 { return p }\n return 0.5 }",
+                "x = f(9)",
+                0,
+                "",
+            ),
+            (
+                "fn f(p: Float64) { return 1 }",
+                "a = f(i)",
+                0,
+                "expected Float64",
+            ),
+            (
+                "fn f(p) -> Float64 { return p }",
+                "a = f(i)",
+                0,
+                "expected Float64",
+            ),
+            (
+                "fn f(p) { return p }",
+                "a = f(i, i)",
+                0,
+                "expects 1 arguments",
+            ),
+            ("fn f(p) { return len(p) }", "a = a + f(xs)", 1, ""),
+            (
+                "fn f(p: Array<Int>, k) { return p[k] % 9 }",
+                "a = a + f(xs, i)",
+                1,
+                "index out of bounds",
+            ),
+            ("fn f(p) { p = 2; return 1 }", "a = f(xs)", 0, "immutable"),
+            (
+                "fn f(p) { print(\"\"); return p }",
+                "if i == 1 { a = f(a) }",
+                0,
+                "",
+            ),
+            // Numbers of both kinds together.
+            ("", "x = x + i * 0.5\n if x > a { a = a + 1 }", 1, ""),
+            ("", "x = sqrt(i) + abs(0 - i) + pow(x, 0.5)", 0, ""),
+            ("", "x = sqrt(0 - i) + f64(i)", 1, ""),
+            ("", "x = sqrt(true)", 0, "expected number"),
+        ] {
+            let src = format!(
+                "{LISTS}{functions}\nvar a = 1\nvar x = 1.75\nfor i in 0..70 {{ //\n {body}\n}}"
+            );
+            let (seen, n) = agree_with_statements(&src, &["a", "x"]);
+            assert_eq!(n, compiled, "{functions} {body} {seen:?}");
+            assert!(seen[0].contains(message), "{functions} {body} {seen:?}");
+        }
+    }
+    #[test]
+    fn calls_stop_at_the_same_depth() {
+        // Test threads have less stack than the program.
+        let deep = std::thread::Builder::new().stack_size(64 << 20);
+        deep.spawn(calls_near_the_limit).unwrap().join().unwrap()
+    }
+    fn calls_near_the_limit() {
+        // d calls itself down to a loop whose body needs two more calls.
+        for n in 122..130 {
+            let src = format!(
+                "fn f(p) {{ return g(p) + 1 }}\nfn g(p) {{ return p % 5 }}\nfn d(n, x) {{\n if n > 0 {{ return d(n - 1, x) }}\n var a = 0\n for i in 0..40 {{ //\n a = f(a)\n }}\n return a\n}}\nz = d({n}, 1)"
+            );
+            let (seen, compiled) = agree_with_statements(&src, &["z"]);
+            assert_eq!(compiled == 1, seen[0].is_empty(), "{n} {seen:?}");
+        }
+    }
+    #[test]
+    fn calls_that_double_each_time_are_left_alone() {
+        let mut src = "fn f0(p) { if p < 0 { return 0 }\n return p % 3 }\n".to_string();
+        for k in 1..15 {
+            let j = k - 1;
+            src += &format!("fn f{k}(p) {{ return f{j}(p) + f{j}(p + 1) }}\n");
+        }
+        src += "var a = 0\nfor i in 0..40 { //\n if i > 38 { a = f14(i) }\n}";
+        assert_eq!(agree_with_statements(&src, &["a"]).1, 0);
+    }
+    #[test]
+    fn random_stores_match_the_interpreter() {
+        let mut r = Random(0x5704E);
+        let (mut failed, mut passed, mut compiled) = (0, 0, 0);
+        for _ in 0..2500 {
+            let ints = ["a", "b", "3", "1", "xs[b % 40]", "len(ys)", "zs[2]"];
+            let reals = ["x", "y", "0.5", "ys[b % 45]", "ys[3]"];
+            let mut store = || {
+                let at = r.pick(&["a % 40", "b % 40", "a", "3", "b % 41", "b % 3"]);
+                let line = match r.next(3) {
+                    0 => format!("ys = set_at(ys, {at}, {})\n", r.expr(&reals, 1)),
+                    _ => format!("xs = set_at(xs, {at}, {} % 1009)\n", r.expr(&ints, 1)),
+                };
+                match r.next(3) {
+                    0 => format!("if {} {{ {line} }}\n", r.test(&ints, &reals, 1)),
+                    _ => line,
+                }
+            };
+            let stores = [store(), store(), store()];
+            let head = r.pick(&["i in 0..40", "i in 0..300", "z in xs", "i in 5..45"]);
+            let a = if head == "z in xs" { "z % 40" } else { "i" };
+            let src = format!(
+                "{LISTS}xs = set_at(xs, 33, 12)\nzs = xs\nvar a = 1\nvar b = 2\nvar x = 2.5\nvar y = 1.5\n\
+                 for {head} {{ //\na = {a}\n{}{}{}{}}}",
+                stores[0],
+                r.body(&ints, &reals, 1),
+                stores[1],
+                stores[2]
+            );
+            let (seen, n) = agree_with_statements(&src, &["a", "b", "x", "y", "xs", "ys", "zs"]);
+            compiled += n;
+            if seen[0].is_empty() {
+                passed += 1
+            } else {
+                failed += 1
+            }
+        }
+        assert!(
+            passed > 300 && failed > 300 && compiled > 2000,
+            "{passed} {failed} {compiled}"
+        );
+    }
+    #[test]
+    fn stores_by_hand() {
+        for (code, compiled, message) in [
+            ("for i in 0..40 { //\n xs = set_at(xs, i, i)\n}", 1, ""),
+            // The same element twice in the round that fails.
+            (
+                "for i in 0..40 { //\n xs = set_at(xs, 3, i)\n xs = set_at(xs, 3, xs[3] * 2)\n a = i\n b = 10 / (35 - i)\n}",
+                1,
+                "division by zero",
+            ),
+            (
+                "for i in 0..41 { //\n a = a + 1\n xs = set_at(xs, i, a)\n}",
+                1,
+                "index out of bounds",
+            ),
+            (
+                "for i in 0..40 { //\n ys = set_at(ys, 0 - i, 1.5)\n}",
+                1,
+                "index out of bounds",
+            ),
+            // Goes through the old array.
+            (
+                "for x in xs { //\n xs = set_at(xs, 5, 77)\n if x == 77 { b = b + 1 }\n}",
+                1,
+                "",
+            ),
+            (
+                "while a < 900 { //\n a = a + 1\n xs = set_at(xs, a % 40, a)\n b = b + 10 / (800 - a)\n}",
+                1,
+                "division by zero",
+            ),
+            // Another type of element, and an array that cannot change.
+            ("for i in 0..40 { //\n xs = set_at(xs, i, 0.5)\n}", 0, ""),
+            ("for i in 0..40 { //\n ys = set_at(ys, i, 1)\n}", 0, ""),
+            (
+                "for i in 0..40 { //\n zs = set_at(zs, i, 1)\n}",
+                0,
+                "immutable",
+            ),
+            ("for i in 0..40 { //\n xs = set_at(ys, i, 1.5)\n}", 0, ""),
+            ("for i in 0..40 { //\n xs = set_at(xs, i, true)\n}", 0, ""),
+            (
+                "for i in 0..40 { //\n xs = set_at(xs, i)\n}",
+                0,
+                "invalid arguments",
+            ),
+        ] {
+            let src = format!("{LISTS}zs = xs\nvar a = 1\nvar b = 0\n{code}");
+            let (seen, n) = agree_with_statements(&src, &["a", "b", "xs", "ys", "zs"]);
+            assert_eq!(n, compiled, "{code} {seen:?}");
+            assert!(seen[0].contains(message), "{code} {seen:?}");
+            assert!(!message.is_empty() || seen[0].is_empty(), "{code} {seen:?}");
+        }
+        // In a function, where the array has a type and another name.
+        let src = format!(
+            "{LISTS}fn f(v: Array<Int>) -> Array<Int> {{\n var out: Array<Int> = v\n for i in 0..40 {{ //\n out = set_at(out, 39 - i, v[i])\n }}\n return out\n}}\nr = f(xs)\nq = f(r)"
+        );
+        let (seen, n) = agree_with_statements(&src, &["xs", "r", "q"]);
+        assert!(
+            n == 1 && seen[1] == seen[3] && seen[1] != seen[2],
+            "{n} {seen:?}"
+        );
     }
 }

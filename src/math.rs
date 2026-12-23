@@ -73,19 +73,19 @@ pub fn binary(a: &Value, op: &str, b: &Value) -> R<Value> {
         };
     }
     let (x, y) = (a.num()?, b.num()?);
-    let z = match op {
-        "==" => return Ok(Bool(x == y)),
-        "!=" => return Ok(Bool(x != y)),
-        "<" => return Ok(Bool(x < y)),
-        ">" => return Ok(Bool(x > y)),
-        "<=" => return Ok(Bool(x <= y)),
-        ">=" => return Ok(Bool(x >= y)),
-        "/" | "%" if y == 0. => return Err("division by zero".into()),
-        "+" => x + y,
-        "-" => x - y,
-        "*" => x * y,
-        "/" => x / y,
-        "%" => x % y,
+    let z = match op.as_bytes() {
+        b"==" => return Ok(Bool(x == y)),
+        b"!=" => return Ok(Bool(x != y)),
+        b"<" => return Ok(Bool(x < y)),
+        b">" => return Ok(Bool(x > y)),
+        b"<=" => return Ok(Bool(x <= y)),
+        b">=" => return Ok(Bool(x >= y)),
+        b"/" | b"%" if y == 0. => return Err("division by zero".into()),
+        b"+" => x + y,
+        b"-" => x - y,
+        b"*" => x * y,
+        b"/" => x / y,
+        b"%" => x % y,
         _ => return Err("invalid numeric operator".into()),
     };
     Ok(if wide { F64(z) } else { F32(z as f32) })

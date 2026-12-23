@@ -331,6 +331,9 @@ impl Value {
         }
     }
     fn check(&self, t: &str) -> R<()> {
+        if t.is_empty() {
+            return Ok(());
+        }
         let (base, elem) = collection(t);
         if base == self.ty() && !elem.is_empty() {
             match self {
@@ -353,7 +356,7 @@ impl Value {
                 _ => return Err(format!("invalid collection {t}")),
             }
         }
-        if t.is_empty() || base == self.ty() {
+        if base == self.ty() {
             Ok(())
         } else {
             Err(format!("expected {t}, got {}", self.ty()))
@@ -388,6 +391,10 @@ impl Value {
     }
     fn binary(self, op: &str, b: Value) -> R<Value> {
         use Value::*;
+        // First, because most operators in a program are these.
+        if let (Int(a), Int(b)) = (&self, &b) {
+            return integers(*a, op, *b);
+        }
         if matches!(self, Tracked(_)) || matches!(b, Tracked(_)) {
             return autograd::call(op, &[self, b], 0);
         }
@@ -416,24 +423,27 @@ impl Value {
             }
             _ => (),
         }
-        let (Int(a), Int(b)) = (&self, &b) else {
-            return Err(Self::wrong_operand(op, &self, &b));
-        };
-        let (a, b) = (*a, *b);
-        Ok(Int(match op {
-            "<" => return Ok(Bool(a < b)),
-            ">" => return Ok(Bool(a > b)),
-            "<=" => return Ok(Bool(a <= b)),
-            ">=" => return Ok(Bool(a >= b)),
-            "+" => a.checked_add(b),
-            "-" => a.checked_sub(b),
-            "*" => a.checked_mul(b),
-            "/" | "%" if b == 0 => return Err("division by zero".into()),
-            "/" => a.checked_div(b),
-            _ => a.checked_rem(b),
-        }
-        .ok_or("integer overflow")?))
+        Err(Self::wrong_operand(op, &self, &b))
     }
+}
+// Bytes instead of text, so that comparing takes no call.
+fn integers(a: i64, op: &str, b: i64) -> R<Value> {
+    use Value::{Bool, Int};
+    Ok(Int(match op.as_bytes() {
+        b"==" => return Ok(Bool(a == b)),
+        b"!=" => return Ok(Bool(a != b)),
+        b"<" => return Ok(Bool(a < b)),
+        b">" => return Ok(Bool(a > b)),
+        b"<=" => return Ok(Bool(a <= b)),
+        b">=" => return Ok(Bool(a >= b)),
+        b"+" => a.checked_add(b),
+        b"-" => a.checked_sub(b),
+        b"*" => a.checked_mul(b),
+        b"/" | b"%" if b == 0 => return Err("division by zero".into()),
+        b"/" => a.checked_div(b),
+        _ => a.checked_rem(b),
+    }
+    .ok_or("integer overflow")?))
 }
 fn field(a: Value, key: &str) -> R<Value> {
     match a {
@@ -482,28 +492,31 @@ impl Vm {
         if math::BUILTINS.contains(&n) || math::TRAINING.contains(&n) {
             return self.builtin(n, v);
         }
-        match (n, v) {
-            ("print", _) => {
-                print_values(v).map_err(|e| e.to_string())?;
-                Ok(Value::Unit)
-            }
-            ("len", [Value::Object(o)]) => Ok(Value::Int(o.1.len() as i64)),
-            ("put" | "push" | "set_at", [first, rest @ ..]) => {
-                let mut result = first.clone();
-                result.update(n, rest)?;
-                Ok(result)
-            }
-            ("has", [Value::Object(o), Value::String(k)]) => {
-                Ok(Value::Bool(o.1.contains_key(k.as_ref())))
-            }
-            ("put" | "has", _) => Err("invalid dictionary arguments".into()),
-            ("len", [Value::Frame(df)]) => Ok(Value::Int(df.len() as i64)),
-            ("len", [Value::Array(a)]) => Ok(Value::Int(a.len() as i64)),
-            ("len", [Value::String(s)]) => Ok(Value::Int(s.chars().count() as i64)),
-            ("len", [x]) => Err(format!("len cannot accept {}", x.ty())),
-            ("len", _) => Err("len expects one Array or String".into()),
-            _ => Err(format!("unknown function '{n}'")),
+        basic(n, v)
+    }
+}
+fn basic(n: &str, v: &[Value]) -> R<Value> {
+    match (n, v) {
+        ("print", _) => {
+            print_values(v).map_err(|e| e.to_string())?;
+            Ok(Value::Unit)
         }
+        ("len", [Value::Object(o)]) => Ok(Value::Int(o.1.len() as i64)),
+        ("put" | "push" | "set_at", [first, rest @ ..]) => {
+            let mut result = first.clone();
+            result.update(n, rest)?;
+            Ok(result)
+        }
+        ("has", [Value::Object(o), Value::String(k)]) => {
+            Ok(Value::Bool(o.1.contains_key(k.as_ref())))
+        }
+        ("put" | "has", _) => Err("invalid dictionary arguments".into()),
+        ("len", [Value::Frame(df)]) => Ok(Value::Int(df.len() as i64)),
+        ("len", [Value::Array(a)]) => Ok(Value::Int(a.len() as i64)),
+        ("len", [Value::String(s)]) => Ok(Value::Int(s.chars().count() as i64)),
+        ("len", [x]) => Err(format!("len cannot accept {}", x.ty())),
+        ("len", _) => Err("len expects one Array or String".into()),
+        _ => Err(format!("unknown function '{n}'")),
     }
 }
 

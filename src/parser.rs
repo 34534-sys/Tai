@@ -12,8 +12,8 @@ pub enum Stmt {
     Import(String),
     Struct(String, Vec<(String, String)>),
     Def(String, Function),
-    Bind(String, bool, String, Expr),
-    Set(String, Expr),
+    Bind(Rc<str>, bool, String, Expr),
+    Set(Rc<str>, Expr),
     If(Expr, Block, Block),
     /// The text only gives the statement an identity, like the name in `For`.
     While(Rc<str>, Expr, Block),
@@ -361,7 +361,7 @@ impl Parser {
                 if !mutable && matches!(self.peek(), "+=" | "-=" | "*=" | "/=") {
                     let op = self.pop();
                     Stmt::Set(
-                        name.clone(),
+                        name.as_str().into(),
                         Expr::Binary(
                             op[..1].into(),
                             Box::new(Expr::Name(name)),
@@ -375,7 +375,7 @@ impl Parser {
                         String::new()
                     };
                     self.need("=")?;
-                    Stmt::Bind(name, mutable, ty, self.expr(0)?)
+                    Stmt::Bind(name.into(), mutable, ty, self.expr(0)?)
                 }
             } else if matches!(self.peek(), "break" | "continue") {
                 if self.loops == 0 {
@@ -670,6 +670,16 @@ impl Parser {
 }
 
 impl Expr {
+    /// The index and value when this is `set_at(target, index, value)`.
+    pub fn set_at(&self, target: &str) -> Option<(&Expr, &Expr)> {
+        match self {
+            Self::Call(f, args) if f == "set_at" => match args.as_slice() {
+                [Self::Name(n), i, x] if n == target => Some((i, x)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     pub fn update_of(&self, target: &str, ty: &str) -> Option<(&str, &[Expr])> {
         match self {
             Self::Call(op, args)

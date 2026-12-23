@@ -221,6 +221,7 @@ golden! {
     collections: "collections", [], F64;
     dataframe: "dataframe", ["examples/sales.csv"], F64;
     fast_arrays: "fast_arrays", [], F64;
+    fast_calls: "fast_calls", [], F64;
     fibonacci: "fibonacci", [], F64;
     hello: "hello", [], F64;
     infer: "infer", [], F64;

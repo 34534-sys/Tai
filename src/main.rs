@@ -46,6 +46,8 @@ struct Vm {
     pure: HashMap<String, fast::Pure>,
     jit: std::cell::RefCell<jit::Jit>,
     functions: HashMap<String, Rc<Function>>,
+    // What each called name turned out to be. Cleared when a name is defined.
+    callees: HashMap<String, Callee>,
     scopes: Vec<Scope>,
     pool: Vec<Scope>,
     base: usize,
@@ -54,6 +56,19 @@ struct Vm {
     attempts: usize,
     rng: u64,
     start: Option<std::time::Instant>,
+}
+// Finding what a name means takes many comparisons, so calls do it once per name.
+#[derive(Clone)]
+enum Callee {
+    /// The flag: `pure` may have a faster form.
+    Function(Rc<Function>, bool),
+    Struct,
+    Data,
+    Text,
+    Math,
+    Basic,
+    /// Needs its arguments unevaluated, or their number or types, to be told apart.
+    Other,
 }
 // Only fuse simple variable reads. Expressions with side effects use ordinary evaluation.
 fn column_read(args: &[Expr]) -> Option<(&str, &str)> {
@@ -117,7 +132,9 @@ impl Vm {
             }
             Field(a, k) => field(self.eval(a)?, k),
             Not(a) => Ok(Value::Bool(!self.boolean(a)?)),
-            Binary(op, a, b) if op == "&&" => Ok(Value::Bool(self.boolean(a)? && self.boolean(b)?)),
+            Binary(op, a, b) if op.as_bytes() == b"&&" => {
+                Ok(Value::Bool(self.boolean(a)? && self.boolean(b)?))
+            }
             Binary(op, a, b) if op == "||" => Ok(Value::Bool(self.boolean(a)? || self.boolean(b)?)),
             Lit(v) => Ok(v.clone()),
             Name(n) => Ok(self.lookup(n)?.0.clone()),
@@ -128,142 +145,233 @@ impl Vm {
                 let key = self.eval(i)?;
                 index(a, key)
             }
-            Call(n, args) => {
-                if matches!(n.as_str(), "window" | "window_test") {
-                    let (config, script, key) = window_args(n, args)?;
-                    let f = self.functions.get(key).ok_or("unknown window handler")?;
-                    if f.0.len() != 1 || f.0[0].1 != "Dict" || f.1 != "Dict" {
-                        return Err("window handler must be fn handler(event: Dict) -> Dict".into());
-                    }
-                    let config = self.eval(config)?;
-                    let script = script.map(|v| self.eval(v)).transpose()?;
-                    return ui::run(config, script, |event| {
-                        self.eval(&Call(key.to_owned(), vec![Lit(event)]))
-                    });
-                }
-                if matches!(n.as_str(), "serve" | "serve_n") {
-                    let (port, count, key) = server_args(n, args)?;
-                    let f = self.functions.get(key).ok_or("unknown HTTP handler")?;
-                    if f.0.len() != 1 || f.0[0].1 != "Dict" || f.1 != "Dict" {
-                        return Err("HTTP handler must be fn handler(req: Dict) -> Dict".into());
-                    }
-                    let port = self.eval(port)?.int()?;
-                    let count = count.map(|e| self.eval(e)?.int()).transpose()?;
-                    return web::serve(port, count, |req| {
-                        self.eval(&Call(key.to_owned(), vec![Lit(req)]))
-                    });
-                }
-                if n == "parallel_map" {
-                    let [a, b, Name(key)] = args.as_slice() else {
-                        return Err("expected parallel_map(start, end, function)".into());
-                    };
-                    let plan = self
-                        .functions
-                        .get(key)
-                        .and_then(|f| ir::Plan::mapper(f))
-                        .ok_or("parallel_map requires a pure arithmetic Int -> Int function")?;
-                    let start = self.eval(a)?.int()?;
-                    let end = self.eval(b)?.int()?;
-                    return plan.map(start, end, self.workers);
-                }
-                if n == "attempt" {
-                    let [e] = args.as_slice() else {
-                        return Err("attempt expects one expression".into());
-                    };
-                    self.attempts += 1;
-                    let result = self.eval(e);
-                    self.attempts -= 1;
-                    return Ok(data::result(result));
-                }
-                if matches!(n.as_str(), "sum" | "mean")
-                    && !self.functions.contains_key(n)
-                    && !self.structs.contains_key(n)
-                    && let Some((base, key)) = column_read(args)
-                    && let Value::Frame(df) = &self.lookup(base)?.0
-                {
-                    return if n == "sum" {
-                        df.sum_column(key)
-                    } else {
-                        stats::mean_column(df, key)
-                    };
-                }
-                let v = self.values(args)?;
-                if sqlite::signature(n).is_some() {
-                    return sqlite::call(n, &v);
-                }
-                if html::known(n) {
-                    return html::call(n, &v);
-                }
-                if n == "csv_rows" || data::signature(n).is_some() {
-                    return data::call(n, &v, &self.args);
-                }
-                if let Some(schema) = self.structs.get(n) {
-                    if schema.len() != v.len() {
-                        return Err(format!("{n} expects {} fields", schema.len()));
-                    }
-                    let mut fields = Fields::new();
-                    for ((k, t), val) in schema.iter().zip(v) {
-                        val.check(t)?;
-                        fields.insert(k.clone(), val);
-                    }
-                    return Ok(Value::Object(Rc::new((n.clone(), fields))));
-                }
-                if let (Some(f), [Value::Int(x)]) = (self.pure.get(n), v.as_slice()) {
-                    return Ok(Value::Int(f.run(&self.jit, *x, self.depth + 1)?));
-                }
-                if !self.functions.contains_key(n) {
-                    if frame::signature(n).is_some() {
-                        return frame::call(n, &v, self.workers);
-                    }
-                    if nn::signature(n, v.len()).is_some()
-                        || (n == "predict" && matches!(v.first(), Some(Value::Model(_))))
-                    {
-                        return nn::call(n, &v, self);
-                    }
-                    if stats::signature(n).is_some() {
-                        return stats::call(n, &v);
-                    }
-                    if text::signature(n).is_some() {
-                        return text::call(n, &v);
-                    }
-                    if files::signature(n).is_some() {
-                        return files::call(n, &v);
-                    }
-                    if process::signature(n).is_some() {
-                        return process::call(n, &v);
-                    }
-                    return self.standard(n, &v);
-                }
-
-                let f = self
-                    .functions
-                    .get(n)
-                    .ok_or_else(|| format!("unknown function '{n}'"))?
-                    .clone();
-                if f.0.len() != v.len() {
-                    return Err(format!("{n} expects {} arguments", f.0.len()));
-                }
-                if self.depth >= 128 {
-                    return Err("call depth exceeded".into());
-                }
+            Call(n, args) => self.call(n, args),
+        }
+    }
+    fn callee(&mut self, n: &str) -> Callee {
+        if let Some(known) = self.callees.get(n) {
+            return known.clone();
+        }
+        // The same order as in `call_other`.
+        let new = if matches!(
+            n,
+            "window"
+                | "window_test"
+                | "serve"
+                | "serve_n"
+                | "parallel_map"
+                | "attempt"
+                | "sum"
+                | "csv_rows"
+        ) || sqlite::signature(n).is_some()
+            || html::known(n)
+        {
+            Callee::Other
+        } else if self.structs.contains_key(n) {
+            Callee::Struct
+        } else if data::signature(n).is_some() {
+            Callee::Data
+        } else if let Some(f) = self.functions.get(n) {
+            Callee::Function(f.clone(), self.pure.contains_key(n))
+        } else if frame::signature(n).is_some()
+            || (0..=4).any(|argc| nn::signature(n, argc).is_some())
+            || stats::signature(n).is_some()
+        {
+            Callee::Other
+        } else if text::signature(n).is_some() {
+            Callee::Text
+        } else if files::signature(n).is_some()
+            || process::signature(n).is_some()
+            || metal::FUNCTIONS.contains(&n)
+        {
+            Callee::Other
+        } else if math::BUILTINS.contains(&n) || math::TRAINING.contains(&n) {
+            Callee::Math
+        } else {
+            Callee::Basic
+        };
+        self.callees.insert(n.into(), new.clone());
+        new
+    }
+    fn call(&mut self, n: &str, args: &[Expr]) -> R<Value> {
+        let callee = self.callee(n);
+        match callee {
+            Callee::Function(f, pure) if f.0.len() == args.len() => {
                 let mut scope = self.pool.pop().unwrap_or_default();
-                for ((k, t), x) in f.0.iter().zip(v) {
-                    x.check(t)?;
+                for ((k, _), e) in f.0.iter().zip(args) {
+                    let x = self.eval(e)?;
+                    if pure
+                        && let Value::Int(x) = x
+                        && let Some(f) = self.pure.get(n)
+                    {
+                        self.pool.push(scope);
+                        return Ok(Value::Int(f.run(&self.jit, x, self.depth + 1)?));
+                    }
                     scope.push((k.clone(), (x, false, None)));
                 }
-                let outer = std::mem::replace(&mut self.base, self.scopes.len());
-                self.depth += 1;
-                let result = self.nested(&f.2, scope);
-                self.depth -= 1;
-                self.base = outer;
-                let x = match result.map_err(|e| self.placed(e, |e| f.annotate(e)))? {
-                    Flow::Return(x) => x,
-                    _ => Value::Unit,
-                };
-                x.check(&f.1)?;
-                Ok(x)
+                self.enter(&f, scope)
             }
+            Callee::Struct => {
+                let v = self.values(args)?;
+                self.create(n, v)
+            }
+            Callee::Function(..) | Callee::Other => self.call_other(n, args),
+            // Most calls have few arguments, which need no allocation.
+            _ => match args {
+                [a] => {
+                    let v = [self.eval(a)?];
+                    self.call_simple(&callee, n, &v)
+                }
+                [a, b] => {
+                    let v = [self.eval(a)?, self.eval(b)?];
+                    self.call_simple(&callee, n, &v)
+                }
+                _ => {
+                    let v = self.values(args)?;
+                    self.call_simple(&callee, n, &v)
+                }
+            },
         }
+    }
+    fn call_simple(&mut self, callee: &Callee, n: &str, v: &[Value]) -> R<Value> {
+        match callee {
+            Callee::Data => data::call(n, v, &self.args),
+            Callee::Text => text::call(n, v),
+            Callee::Math => self.builtin(n, v),
+            _ => basic(n, v),
+        }
+    }
+    fn create(&mut self, n: &str, v: Vec<Value>) -> R<Value> {
+        let schema = &self.structs[n];
+        if schema.len() != v.len() {
+            return Err(format!("{n} expects {} fields", schema.len()));
+        }
+        let mut fields = Fields::new();
+        for ((k, t), val) in schema.iter().zip(v) {
+            val.check(t)?;
+            fields.insert(k.clone(), val);
+        }
+        Ok(Value::Object(Rc::new((n.into(), fields))))
+    }
+    fn enter(&mut self, f: &Function, scope: Scope) -> R<Value> {
+        if self.depth >= 128 {
+            return Err("call depth exceeded".into());
+        }
+        for ((_, t), (_, (x, ..))) in f.0.iter().zip(&scope) {
+            x.check(t)?
+        }
+        let outer = std::mem::replace(&mut self.base, self.scopes.len());
+        self.depth += 1;
+        let result = self.nested(&f.2, scope);
+        self.depth -= 1;
+        self.base = outer;
+        let x = match result.map_err(|e| self.placed(e, |e| f.annotate(e)))? {
+            Flow::Return(x) => x,
+            _ => Value::Unit,
+        };
+        x.check(&f.1)?;
+        Ok(x)
+    }
+    #[inline(never)]
+    fn call_other(&mut self, n: &str, args: &[Expr]) -> R<Value> {
+        if matches!(n, "window" | "window_test") {
+            let (config, script, key) = window_args(n, args)?;
+            let f = self.functions.get(key).ok_or("unknown window handler")?;
+            if f.0.len() != 1 || f.0[0].1 != "Dict" || f.1 != "Dict" {
+                return Err("window handler must be fn handler(event: Dict) -> Dict".into());
+            }
+            let config = self.eval(config)?;
+            let script = script.map(|v| self.eval(v)).transpose()?;
+            return ui::run(config, script, |event| {
+                self.eval(&Expr::Call(key.to_owned(), vec![Expr::Lit(event)]))
+            });
+        }
+        if matches!(n, "serve" | "serve_n") {
+            let (port, count, key) = server_args(n, args)?;
+            let f = self.functions.get(key).ok_or("unknown HTTP handler")?;
+            if f.0.len() != 1 || f.0[0].1 != "Dict" || f.1 != "Dict" {
+                return Err("HTTP handler must be fn handler(req: Dict) -> Dict".into());
+            }
+            let port = self.eval(port)?.int()?;
+            let count = count.map(|e| self.eval(e)?.int()).transpose()?;
+            return web::serve(port, count, |req| {
+                self.eval(&Expr::Call(key.to_owned(), vec![Expr::Lit(req)]))
+            });
+        }
+        if n == "parallel_map" {
+            let [a, b, Expr::Name(key)] = args else {
+                return Err("expected parallel_map(start, end, function)".into());
+            };
+            let plan = self
+                .functions
+                .get(key)
+                .and_then(|f| ir::Plan::mapper(f))
+                .ok_or("parallel_map requires a pure arithmetic Int -> Int function")?;
+            let start = self.eval(a)?.int()?;
+            let end = self.eval(b)?.int()?;
+            return plan.map(start, end, self.workers);
+        }
+        if n == "attempt" {
+            let [e] = args else {
+                return Err("attempt expects one expression".into());
+            };
+            self.attempts += 1;
+            let result = self.eval(e);
+            self.attempts -= 1;
+            return Ok(data::result(result));
+        }
+        if matches!(n, "sum" | "mean")
+            && !self.functions.contains_key(n)
+            && !self.structs.contains_key(n)
+            && let Some((base, key)) = column_read(args)
+            && let Value::Frame(df) = &self.lookup(base)?.0
+        {
+            return if n == "sum" {
+                df.sum_column(key)
+            } else {
+                stats::mean_column(df, key)
+            };
+        }
+        let v = self.values(args)?;
+        if sqlite::signature(n).is_some() {
+            return sqlite::call(n, &v);
+        }
+        if html::known(n) {
+            return html::call(n, &v);
+        }
+        if n == "csv_rows" || data::signature(n).is_some() {
+            return data::call(n, &v, &self.args);
+        }
+        if let (Some(f), [Value::Int(x)]) = (self.pure.get(n), v.as_slice()) {
+            return Ok(Value::Int(f.run(&self.jit, *x, self.depth + 1)?));
+        }
+        if !self.functions.contains_key(n) {
+            if frame::signature(n).is_some() {
+                return frame::call(n, &v, self.workers);
+            }
+            if nn::signature(n, v.len()).is_some()
+                || (n == "predict" && matches!(v.first(), Some(Value::Model(_))))
+            {
+                return nn::call(n, &v, self);
+            }
+            if stats::signature(n).is_some() {
+                return stats::call(n, &v);
+            }
+            if text::signature(n).is_some() {
+                return text::call(n, &v);
+            }
+            if files::signature(n).is_some() {
+                return files::call(n, &v);
+            }
+            if process::signature(n).is_some() {
+                return process::call(n, &v);
+            }
+            return self.standard(n, &v);
+        }
+
+        // `call` handles calls with the right number of arguments.
+        let expected = self.functions.get(n).map_or(0, |f| f.0.len());
+        Err(format!("{n} expects {expected} arguments"))
     }
     fn values(&mut self, v: &[Expr]) -> R<Vec<Value>> {
         v.iter().map(|e| self.eval(e)).collect()
@@ -351,6 +459,7 @@ impl Vm {
                     return Err(format!("duplicate or reserved name {n}"));
                 }
                 self.structs.insert(n.clone(), fields.clone());
+                self.callees.clear();
             }
             Def(n, f) => {
                 if matches!(
@@ -373,6 +482,7 @@ impl Vm {
                     self.pure.insert(n.clone(), code);
                 }
                 self.functions.insert(n.clone(), Rc::new(f.clone()));
+                self.callees.clear();
             }
             Bind(n, m, t, e) => {
                 if !m && t.is_empty() && self.update_binding(n, e)? {
@@ -400,10 +510,10 @@ impl Vm {
                         t.contains('<').then(|| Rc::from(t.as_str()))
                     };
                     let scope = self.scopes.last_mut().unwrap();
-                    if scope.iter().any(|(k, _)| k.as_ref() == n) {
+                    if scope.iter().any(|(k, _)| k == n) {
                         return Err(format!("duplicate variable '{n}'"));
                     }
-                    scope.push((n.as_str().into(), (v, *m, guard)));
+                    scope.push((n.clone(), (v, *m, guard)));
                 }
             }
             Set(n, e) => {
@@ -466,10 +576,11 @@ impl Vm {
                         Value::Array(xs) => xs,
                         x => return Err(x.unexpected("Array")),
                     };
-                    if self.fast_loop(n, &(0..xs.len() as i64), ir::Over::Array(&xs), b)? {
+                    let all = 0..xs.len() as i64;
+                    let Some(from) = self.fast_loop(n, &all, ir::Over::Array(&xs), b)? else {
                         return Ok(Flow::Next);
-                    }
-                    for x in xs.iter() {
+                    };
+                    for x in xs.iter().skip(from as usize) {
                         let mut scope = self.pool.pop().unwrap_or_default();
                         scope.push((n.clone(), (x, false, None)));
                         match self.nested(b, scope)? {
@@ -482,10 +593,10 @@ impl Vm {
             }
             For(n, a, z, b) => {
                 let range = self.eval(a)?.int()?..self.eval(z)?.int()?;
-                if self.fast_loop(n, &range, ir::Over::Range, b)? {
+                let Some(from) = self.fast_loop(n, &range, ir::Over::Range, b)? else {
                     return Ok(Flow::Next);
-                }
-                for i in range {
+                };
+                for i in from..range.end {
                     let mut scope = self.pool.pop().unwrap_or_default();
                     scope.push((n.clone(), (Value::Int(i), false, None)));
                     match self.nested(b, scope)? {
