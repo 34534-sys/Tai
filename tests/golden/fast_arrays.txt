@@ -1,0 +1,2 @@
+highest 39.9 hot 490
+close pairs 9000

@@ -7,10 +7,14 @@ use std::{
     cell::{Cell, RefCell},
     sync::OnceLock,
 };
-/// (start, end, registers) -> 0 when every round succeeded.
+/// (start, end, registers) -> DONE, FAILED or STOPPED.
 pub type LoopCode = unsafe extern "C" fn(i64, i64, *mut i64) -> i32;
 /// (argument, depth, result) -> 0 on success.
 pub type CallCode = unsafe extern "C" fn(i64, i64, *mut i64) -> i32;
+
+const DONE: i32 = 0;
+const FAILED: i32 = 1;
+const STOPPED: i32 = 2;
 
 // Interpreting this many operations takes about as long as the first compilation.
 const HOT_OPERATIONS: u64 = 400_000;
@@ -19,17 +23,28 @@ const MOST_LOOPS: usize = 256;
 
 /// One `for` statement: the plan from its last run, and how hot it is.
 pub struct Site {
-    // Holding the name keeps its address from being reused, so the address identifies
-    // the statement.
     _name: Rc<str>,
     pub plan: ir::Plan,
     code: Cell<Code<LoopCode>>,
     registers: RefCell<Vec<i64>>,
 }
+/// What a `for` statement was found to be. Holding the name keeps its address from being
+/// reused, so the address identifies the statement.
+#[derive(Clone)]
+pub enum Known {
+    Site(Rc<Site>),
+    /// Does more than arithmetic, whatever the types are.
+    Other(#[expect(dead_code)] Rc<str>),
+}
 impl Site {
-    /// None: not compiled. Some(false): the machine code stopped at an error and changed
-    /// nothing, so the loop must run normally to report it.
-    pub fn run(&self, vm: &mut Vm, range: &std::ops::Range<i64>) -> Option<bool> {
+    /// None: not compiled. Some(None): the machine code met an error and changed nothing,
+    /// so the loop must run normally to report it.
+    pub fn run(
+        &self,
+        vm: &mut Vm,
+        range: &std::ops::Range<i64>,
+        source: Option<&Buffer>,
+    ) -> Option<Option<ir::End>> {
         if let Code::Cold(work) = self.code.get() {
             let rounds = range.end.saturating_sub(range.start).max(0) as u64;
             let work = work.saturating_add(rounds.saturating_mul(self.plan.ops.len() as u64));
@@ -47,11 +62,19 @@ impl Site {
                 _ => return None,
             }
         }
-        // SAFETY: the code was made for this plan, whose slots `registers` has room for,
-        // and the engine that owns it lives as long as the Vm.
-        if unsafe { code(range.start, range.end, registers.as_mut_ptr()) } != 0 {
-            return Some(false);
-        }
+        let mut at = self.plan.slots.len();
+        self.plan.views(vm, source, |x| {
+            registers[at] = x;
+            at += 1
+        })?;
+        // SAFETY: the code was made for this plan, whose slots and arrays `registers` has
+        // room for, and the engine that owns it lives as long as the Vm. The arrays cannot
+        // move while it runs, and it checks every index.
+        let end = match unsafe { code(range.start, range.end, registers.as_mut_ptr()) } {
+            DONE => ir::End::Rounds,
+            STOPPED => ir::End::Stopped,
+            _ => return Some(None),
+        };
         for (n, r) in &self.plan.captures {
             if self.plan.writes.contains(r) {
                 vm.lookup(n).ok()?.0 = match self.plan.slots[*r].kind {
@@ -60,7 +83,7 @@ impl Site {
                 }
             }
         }
-        Some(true)
+        Some(Some(end))
     }
 }
 
@@ -73,18 +96,49 @@ impl Vm {
         &mut self,
         input: &Rc<str>,
         range: &std::ops::Range<i64>,
+        over: ir::Over,
         body: &Block,
     ) -> R<bool> {
+        // It takes the input for the counter, so it is only for ranges.
+        let integers = |vm: &mut Self| {
+            Ok::<_, String>(
+                matches!(over, ir::Over::Range) && vm.integer_loop(input, range.clone(), body)?,
+            )
+        };
         if self.jit.borrow().off() {
-            return Ok(self.integer_loop(input, range.clone(), body)?
-                || self.numeric_loop(input, range.clone(), body));
+            return Ok(integers(self)? || self.numeric_loop(input, range.clone(), over, body));
         }
-        let site = self.site(input, range, body);
-        if let Some(done) = site.as_ref().and_then(|s| s.run(self, range)) {
-            return Ok(done);
+        let site = self.site(input, range, over, body);
+        if let Some(done) = site.as_ref().and_then(|s| s.run(self, range, over.array())) {
+            return Ok(done.is_some());
         }
-        Ok(self.integer_loop(input, range.clone(), body)?
-            || site.is_some_and(|s| s.plan.execute(self, range.clone()).is_some()))
+        Ok(integers(self)?
+            || site.is_some_and(|s| s.plan.execute(self, range.clone(), over.array()).is_some()))
+    }
+    /// Runs the rest of a `while` loop of plain arithmetic. False: the loop has not ended,
+    /// so go on one statement at a time.
+    #[inline(never)]
+    pub fn fast_while(&mut self, id: &Rc<str>, condition: &Expr, body: &Block) -> bool {
+        // All state is in outer variables, so the loop can move between interpreter and
+        // machine code after any round. Working in parts limits what an error repeats.
+        const MOST: i64 = 1 << 16;
+        let over = ir::Over::While(condition);
+        let mut rounds = 64;
+        let Some(site) = self.site(id, &(0..rounds), over, body) else {
+            return false;
+        };
+        loop {
+            let part = 0..rounds;
+            let end = match site.run(self, &part, None) {
+                Some(end) => end,
+                None => site.plan.execute(self, part, None),
+            };
+            match end {
+                Some(ir::End::Stopped) => return true,
+                Some(ir::End::Rounds) => rounds = (rounds * 4).min(MOST),
+                None => return false,
+            }
+        }
     }
 }
 
@@ -134,7 +188,7 @@ pub struct Jit {
     mode: Mode,
     engine: State,
     loops: HashMap<Vec<u64>, Code<LoopCode>>,
-    sites: HashMap<usize, Rc<Site>>,
+    sites: HashMap<usize, Known>,
     #[cfg(test)]
     pub compiled: usize,
 }
@@ -175,23 +229,29 @@ impl Jit {
         }
         code
     }
-    pub fn site(&self, name: &Rc<str>) -> Option<Rc<Site>> {
+    pub fn known(&self, name: &Rc<str>) -> Option<Known> {
         self.sites
             .get(&(Rc::as_ptr(name) as *const u8 as usize))
             .cloned()
     }
     pub fn remember(&mut self, name: &Rc<str>, plan: ir::Plan) -> Rc<Site> {
-        let at = Rc::as_ptr(name) as *const u8 as usize;
         let site = Rc::new(Site {
             _name: name.clone(),
-            registers: RefCell::new(vec![0; plan.slots.len()]),
+            registers: RefCell::new(vec![0; plan.slots.len() + 2 * plan.arrays.len()]),
             code: Cell::new(Code::Cold(0)),
             plan,
         });
-        if self.sites.len() < MOST_LOOPS || self.sites.contains_key(&at) {
-            self.sites.insert(at, site.clone());
-        }
+        self.note(name, Known::Site(site.clone()));
         site
+    }
+    pub fn skip(&mut self, name: &Rc<str>) {
+        self.note(name, Known::Other(name.clone()))
+    }
+    fn note(&mut self, name: &Rc<str>, known: Known) {
+        let at = Rc::as_ptr(name) as *const u8 as usize;
+        if self.sites.len() < MOST_LOOPS || self.sites.contains_key(&at) {
+            self.sites.insert(at, known);
+        }
     }
     fn loop_code(&mut self, plan: &ir::Plan, work: u64) -> Code<LoopCode> {
         if self.off() {
@@ -243,7 +303,7 @@ mod engine {
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 mod engine {
     use super::*;
-    use crate::ir::{Init, Inst, Kind, Number, Op};
+    use crate::ir::{Init, Inst, Kind, Number, Op, Test};
     use cranelift_codegen::{
         Context,
         ir::{
@@ -509,15 +569,48 @@ mod engine {
                         .load(ty(plan.slots[r].kind), flags, registers, at(r));
                     body.b.def_var(vars[r], x)
                 }
+                let arrays: Vec<[V; 2]> = (0..plan.arrays.len())
+                    .map(|a| {
+                        [0, 1].map(|part| {
+                            let from = at(plan.slots.len() + 2 * a + part);
+                            body.b.ins().load(I64, flags, registers, from)
+                        })
+                    })
+                    .collect();
                 body.b.def_var(vars[0], start);
                 // Test at the end of each round, so a round has one jump.
                 let (round, done) = (body.block(), body.block());
                 let any = body.b.ins().icmp(IntCC::SignedLessThan, start, end);
                 body.b.ins().brif(any, round, &[], done, &[]);
                 body.b.switch_to_block(round);
-                for &op in &plan.ops {
-                    let (d, x) = match op {
-                        Inst::Copy(d, x) => (d, body.b.use_var(vars[x])),
+                // Every place that a jump goes to starts a block. The last one, after all
+                // instructions, moves on to the next round.
+                let mut starts = vec![None; plan.ops.len() + 1];
+                for op in &plan.ops {
+                    if let Inst::Jump(to) | Inst::Branch { to, .. } = *op {
+                        starts[to].get_or_insert_with(|| body.block());
+                    }
+                }
+                // False after a jump, where nothing falls through.
+                let mut open = true;
+                let mut stopped = None;
+                for (&op, start) in plan.ops.iter().zip(&starts) {
+                    if let Some(start) = *start {
+                        if open {
+                            body.b.ins().jump(start, &[]);
+                        }
+                        body.b.switch_to_block(start);
+                        open = true
+                    }
+                    if !open {
+                        // Code after break or continue in the same block.
+                        continue;
+                    }
+                    match op {
+                        Inst::Copy(d, x) => {
+                            let x = body.b.use_var(vars[x]);
+                            body.b.def_var(vars[d], x)
+                        }
                         Inst::Calc(d, op, x, y) => {
                             let constant = match plan.slots[y].init {
                                 Init::Constant(Number::I(c)) => Some(c),
@@ -528,25 +621,73 @@ mod engine {
                                 Kind::Int => body.integer(op, x, y, constant),
                                 Kind::Float => body.real(op, x, y, &float),
                             };
-                            (d, x)
+                            body.b.def_var(vars[d], x)
                         }
-                    };
-                    body.b.def_var(vars[d], x)
+                        Inst::Branch {
+                            test,
+                            a,
+                            b,
+                            when,
+                            to,
+                        } => {
+                            let kind = plan.slots[a].kind;
+                            let (a, b) = (body.b.use_var(vars[a]), body.b.use_var(vars[b]));
+                            let yes = body.compare(kind, test, a, b);
+                            let other = body.block();
+                            let to = starts[to].unwrap_or(other);
+                            let (then, or) = if when { (to, other) } else { (other, to) };
+                            body.b.ins().brif(yes, then, &[], or, &[]);
+                            body.b.switch_to_block(other)
+                        }
+                        Inst::Load(d, a, i) => {
+                            let [data, len] = arrays[a];
+                            let i = body.b.use_var(vars[i]);
+                            // Unsigned, so a negative index is outside too.
+                            let outside =
+                                body.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i, len);
+                            body.fail_if(outside);
+                            let offset = body.b.ins().ishl_imm_u(i, 3);
+                            let from = body.b.ins().iadd(data, offset);
+                            let x = body.b.ins().load(ty(plan.slots[d].kind), flags, from, 0);
+                            body.b.def_var(vars[d], x)
+                        }
+                        Inst::Length(d, a) => body.b.def_var(vars[d], arrays[a][1]),
+                        Inst::Jump(to) => {
+                            if let Some(to) = starts[to] {
+                                body.b.ins().jump(to, &[]);
+                            }
+                            open = false
+                        }
+                        Inst::Stop => {
+                            let to = *stopped.get_or_insert_with(|| body.block());
+                            body.b.ins().jump(to, &[]);
+                            open = false
+                        }
+                    }
                 }
+                let next = starts[plan.ops.len()].unwrap_or_else(|| body.block());
+                if open {
+                    body.b.ins().jump(next, &[]);
+                }
+                body.b.switch_to_block(next);
                 let i = body.b.use_var(vars[0]);
                 // Cannot pass i64::MAX, because i is below `end`.
                 let i = body.b.ins().iadd_imm_s(i, 1);
                 body.b.def_var(vars[0], i);
                 let more = body.b.ins().icmp(IntCC::SignedLessThan, i, end);
                 body.b.ins().brif(more, round, &[], done, &[]);
-                body.b.switch_to_block(done);
-                for &r in &plan.writes {
-                    let x = body.b.use_var(vars[r]);
-                    body.b.ins().store(flags, x, registers, at(r));
+                let ends = [(Some(done), DONE), (stopped, STOPPED)];
+                for (block, status) in ends {
+                    let Some(block) = block else { continue };
+                    body.b.switch_to_block(block);
+                    for &r in &plan.writes {
+                        let x = body.b.use_var(vars[r]);
+                        body.b.ins().store(flags, x, registers, at(r));
+                    }
+                    body.status(status)
                 }
-                body.status(0);
                 body.b.switch_to_block(body.failed);
-                body.status(1)
+                body.status(FAILED)
             })?;
             let code = self.finish(id)?;
             // SAFETY: the function was built with entry_signature, which matches LoopCode.
@@ -595,7 +736,7 @@ mod engine {
                 body.b.ins().store(flags, v, result, 0);
                 body.b.ins().return_(&[status]);
                 body.b.switch_to_block(body.failed);
-                body.status(1)
+                body.status(FAILED)
             })?;
             let code = self.finish(id)?;
             // SAFETY: the function was built with entry_signature, which matches CallCode.
@@ -623,8 +764,8 @@ mod engine {
         fn int(&mut self, x: i64) -> V {
             self.b.ins().iconst(I64, x)
         }
-        fn status(&mut self, x: i64) {
-            let x = self.b.ins().iconst(I32, x);
+        fn status(&mut self, x: i32) {
+            let x = self.b.ins().iconst(I32, i64::from(x));
             self.b.ins().return_(&[x]);
         }
         fn answer(&mut self, v: V, status: i64) {
@@ -635,6 +776,33 @@ mod engine {
             let next = self.block();
             self.b.ins().brif(bad, self.failed, &[], next, &[]);
             self.b.switch_to_block(next);
+        }
+        fn compare(&mut self, kind: Kind, test: Test, a: V, b: V) -> V {
+            match kind {
+                Kind::Int => {
+                    let test = match test {
+                        Test::Less => IntCC::SignedLessThan,
+                        Test::LessEqual => IntCC::SignedLessThanOrEqual,
+                        Test::Greater => IntCC::SignedGreaterThan,
+                        Test::GreaterEqual => IntCC::SignedGreaterThanOrEqual,
+                        Test::Equal => IntCC::Equal,
+                        Test::NotEqual => IntCC::NotEqual,
+                    };
+                    self.b.ins().icmp(test, a, b)
+                }
+                Kind::Float => {
+                    // With NaN all of these are false, except NotEqual.
+                    let test = match test {
+                        Test::Less => FloatCC::LessThan,
+                        Test::LessEqual => FloatCC::LessThanOrEqual,
+                        Test::Greater => FloatCC::GreaterThan,
+                        Test::GreaterEqual => FloatCC::GreaterThanOrEqual,
+                        Test::Equal => FloatCC::Equal,
+                        Test::NotEqual => FloatCC::NotEqual,
+                    };
+                    self.b.ins().fcmp(test, a, b)
+                }
+            }
         }
         // Checked like i64::checked_*. `constant` is the right side when known.
         fn integer(&mut self, op: Op, x: V, y: V, constant: Option<i64>) -> V {
@@ -977,5 +1145,325 @@ mod tests {
         assert_eq!(parse(Some("off")), Ok(Mode::Off));
         assert_eq!(parse(Some("always")), Ok(Mode::Always));
         assert!(parse(Some("on")).is_err() && parse(Some("")).is_err());
+    }
+    // A lone value is a statement that plans do not accept, so with it the loop runs one
+    // statement at a time. That is the behavior the other two must match.
+    fn agree_with_statements(src: &str, names: &[&str]) -> (Vec<String>, usize) {
+        let plain = src.replace("{ //", "{ 0 //");
+        assert_ne!(plain, src, "mark the loop with a comment");
+        let slow = observe(&plain, Mode::Off, names).0;
+        assert_eq!(slow, observe(src, Mode::Off, names).0, "{src}");
+        let (fast, compiled) = observe(src, Mode::Always, names);
+        assert_eq!(slow, fast, "{src}");
+        (fast, compiled)
+    }
+    impl Random {
+        fn test(&mut self, ints: &[&str], reals: &[&str], deep: usize) -> String {
+            match self.next(if deep == 0 { 3 } else { 6 }) {
+                0 => {
+                    let op = self.pick(&["<", "<=", ">", ">=", "==", "!="]);
+                    let right = self.pick(&["0", "x", "1.5", "y"]);
+                    format!("{} {op} {right}", self.pick(reals))
+                }
+                1 | 2 => {
+                    let op = self.pick(&["<", "<=", ">", ">=", "==", "!="]);
+                    format!("{} {op} {}", self.expr(ints, 1), self.pick(ints))
+                }
+                3 => format!("!({})", self.test(ints, reals, deep - 1)),
+                n => format!(
+                    "({}) {} ({})",
+                    self.test(ints, reals, deep - 1),
+                    if n == 4 { "&&" } else { "||" },
+                    self.test(ints, reals, deep - 1)
+                ),
+            }
+        }
+        fn body(&mut self, ints: &[&str], reals: &[&str], deep: usize) -> String {
+            let mut out = String::new();
+            for _ in 0..1 + self.next(3) {
+                out += &match self.next(if deep == 0 { 4 } else { 8 }) {
+                    0 | 1 => format!("a = {} % 1009\n", self.expr(ints, 1)),
+                    2 => format!("b = {} % 97\n", self.expr(ints, 2)),
+                    3 => format!("x = {}\n", self.expr(reals, 1)),
+                    4 => {
+                        let exit = self.pick(&["continue", "continue", "break"]);
+                        format!("if {} {{ {exit} }}\n", self.test(ints, reals, 1))
+                    }
+                    5 => {
+                        // The name is free again after the block.
+                        let test = self.test(ints, reals, 1);
+                        format!("if {test} {{\nt = {}\nb = t\n}}\n", self.expr(ints, 1))
+                    }
+                    _ => format!(
+                        "if {} {{\n{}}} else {{\n{}}}\n",
+                        self.test(ints, reals, 2),
+                        self.body(ints, reals, deep - 1),
+                        self.body(ints, reals, deep - 1)
+                    ),
+                }
+            }
+            out
+        }
+    }
+    #[test]
+    fn random_branches_match_the_interpreter() {
+        let mut r = Random(0xB2A9C4);
+        let (mut failed, mut passed, mut compiled) = (0, 0, 0);
+        for _ in 0..3000 {
+            let ints = ["i", "i", "a", "b", "1", "3", "50", "0", "(0 - 1)"];
+            let reals = ["x", "y", "0.5", "2", "1.25", "(0.0 - 1.0)"];
+            let src = format!(
+                "var a = {}\nvar b = 2\nvar x = {}\nvar y = {}\nfor i in 0..{} {{ //\n{}{}}}",
+                r.pick(&["1", "7", "9223372036854775807"]),
+                r.pick(&["2.5", "0.0", "1e308"]),
+                r.pick(&[
+                    "1.5",
+                    "0.0 * (0.0 - 1.0)",
+                    "(1e308 * 10.0) - (1e308 * 10.0)"
+                ]),
+                35 + r.next(60),
+                r.body(&ints, &reals, 2),
+                r.body(&ints, &reals, 1)
+            );
+            let (seen, n) = agree_with_statements(&src, &["a", "b", "x", "y"]);
+            compiled += n;
+            if seen[0].is_empty() {
+                passed += 1
+            } else {
+                failed += 1
+            }
+        }
+        assert!(
+            passed > 300 && failed > 300 && compiled > 2500,
+            "{passed} {failed} {compiled}"
+        );
+    }
+    #[test]
+    fn branches_by_hand() {
+        for (body, compiled) in [
+            (
+                "if i % 2 == 0 { a = a + i } else if i % 3 == 0 { a = a - 1 } else { a = a + 2 }",
+                1,
+            ),
+            ("if i == 60 { break }\n a = a + 1", 1),
+            ("if i < 60 { continue }\n a = a + 1", 1),
+            ("if !(i > 5 && i < 9 || i == 70) { a = a + 1 }", 1),
+            ("if true { a = a + 1 } else { a = a - 1 }", 1),
+            ("if false { a = 0 }\n a = a + 1", 1),
+            ("a = a + 1\n break\n a = a / 0", 1),
+            // The right side must not run, or it would divide by zero.
+            ("if i == 0 || 10 / i > 2 { a = a + 1 }", 1),
+            ("if i != 0 && 10 / i > 2 { a = a + 1 }", 1),
+            ("if x > 0 { a = a + 1 }\n x = x * 2 - 3", 1),
+            // Always false with NaN, except !=.
+            (
+                "if n < 1.0 { a = 0 }\n if !(n < 1.0) { a = a + 1 }\n if n != n { a = a + 2 }",
+                1,
+            ),
+            // Left to the ordinary interpreter.
+            ("if i { a = a + 1 }", 0),
+            ("if i < x { a = a + 1 }", 0),
+            ("if i > 5 { t = 1 }\n a = a + t", 0),
+        ] {
+            let src = format!(
+                "var a = 1\nvar x = 1.75\nvar n = (1e308 * 10.0) - (1e308 * 10.0)\nfor i in 0..100 {{ //\n {body}\n}}"
+            );
+            let seen = agree_with_statements(&src, &["a", "x"]);
+            assert_eq!(seen.1, compiled, "{body} {seen:?}");
+        }
+    }
+    #[test]
+    fn a_name_used_only_in_one_branch_may_be_taken_later() {
+        let src = "var a = 1\nfn f(b) {\n var r = 0\n if b > 0 { t = 9 }\n var t0 = 0\n for i in 0..40 { if i > b { t = i + b; r = r + t } }\n return r\n}\nx = f(0)\nvar t = 5\ny = f(3)\nz = t";
+        agree(src, &["x", "y", "z"]);
+        let src = "var r = 0\nfor k in 0..3 {\n for i in 0..40 { if i > 2 { t = i; r = r + t } }\n}\nvar t = 5\nfor i in 0..40 { if i > 2 { t = i; r = r + t } }";
+        assert_eq!(agree(src, &["r", "t"]).0[2], "39");
+    }
+    // 40 Int and 45 Float64 elements, with extreme values among them.
+    const LISTS: &str = "var xs = []\nvar ys = []\nfor k in 0..40 { xs = push(xs, k * 7 % 31 - 9); 0 }\nfor k in 0..45 { ys = push(ys, k * 0.75 - 11); 0 }\nxs = set_at(xs, 33, 9223372036854775807)\nys = set_at(ys, 5, 1e308 * 10.0)\nys = set_at(ys, 6, 0.0 * (0.0 - 1.0))\n";
+    #[test]
+    fn random_array_loops_match_the_interpreter() {
+        let mut r = Random(0xA77A1);
+        let (mut failed, mut passed, mut compiled) = (0, 0, 0);
+        for _ in 0..2500 {
+            let ints = [
+                "a",
+                "b",
+                "3",
+                "1",
+                "xs[b % 40]",
+                "xs[a]",
+                "len(xs)",
+                "len(ys)",
+                "xs[len(xs) - 1]",
+            ];
+            let reals = ["x", "y", "0.5", "2", "ys[b % 45]", "ys[a]", "ys[3]"];
+            let head = r.pick(&[
+                "i in 0..40",
+                "i in 0..45",
+                "x0 in xs",
+                "x0 in ys",
+                "i in (0 - 3)..40",
+            ]);
+            let bind = match head {
+                "x0 in xs" => "a = x0 % 40",
+                "x0 in ys" => "if x0 > 1 { y = x0 }",
+                _ => "a = i\nb = b + xs[i] % 5",
+            };
+            let src = format!(
+                "{LISTS}var a = 1\nvar b = 2\nvar x = 2.5\nvar y = 1.5\nfor {head} {{ //\n{bind}\n{}{}}}",
+                r.body(&ints, &reals, 1),
+                r.body(&ints, &reals, 0)
+            );
+            let (seen, n) = agree_with_statements(&src, &["a", "b", "x", "y"]);
+            compiled += n;
+            if seen[0].is_empty() {
+                passed += 1
+            } else {
+                failed += 1
+            }
+        }
+        assert!(
+            passed > 300 && failed > 300 && compiled > 2000,
+            "{passed} {failed} {compiled}"
+        );
+    }
+    #[test]
+    fn arrays_by_hand() {
+        for (code, compiled, message) in [
+            ("for i in 0..len(xs) { //\n a = a + xs[i] % 9\n}", 1, ""),
+            (
+                "for i in 0..41 { //\n a = a + xs[i] % 9\n}",
+                1,
+                "index out of bounds",
+            ),
+            (
+                "for i in 0..40 { //\n a = a + xs[i - 1] % 9\n}",
+                1,
+                "index out of bounds",
+            ),
+            // The element is read even though nothing uses it.
+            (
+                "for i in 0..41 { //\n t = xs[i]\n a = a + 1\n}",
+                1,
+                "index out of bounds",
+            ),
+            (
+                "for x in ys { //\n if x > 3 { break }\n a = a + 1\n}",
+                1,
+                "",
+            ),
+            ("for x in xs { //\n a = a + x\n}", 1, "integer overflow"),
+            ("for x in xs { //\n a = a + len(ys)\n}", 1, ""),
+            // The loop goes through the old array, whatever happens to the name.
+            ("for x in xs { //\n xs = push(xs, 1)\n a = a + 1\n}", 0, ""),
+            (
+                "for x in words { //\n if x == \"b\" { a = a + 1 }\n}",
+                0,
+                "",
+            ),
+            (
+                "for i in 0..40 { //\n if words[i] == \"b\" { a = a + 1 }\n}",
+                0,
+                "",
+            ),
+            ("for i in 0..40 { //\n a = a + len(words)\n}", 0, ""),
+            (
+                "for i in 0..40 { //\n a = a + xs[1.5]\n}",
+                0,
+                "expected Int",
+            ),
+            ("for i in 0..40 { //\n xs = i\n}", 0, "expected Array"),
+        ] {
+            let src = format!(
+                "{LISTS}var a = 1\nvar words = []\nfor k in 0..40 {{ words = push(words, \"b\"); 0 }}\n{code}"
+            );
+            let (seen, n) = agree_with_statements(&src, &["a", "xs"]);
+            assert_eq!(n, compiled, "{code} {seen:?}");
+            assert!(seen[0].contains(message), "{code} {seen:?}");
+            assert_eq!(seen[0].is_empty(), message.is_empty(), "{code} {seen:?}");
+        }
+    }
+    #[test]
+    fn an_array_may_change_between_runs_of_a_loop() {
+        // It grows and moves, then mixes in Float64 and text, which only the interpreter reads.
+        let src = "var t = 0.0\nvar n = 0\nvar xs = []\nfor k in 0..40 { xs = push(xs, k); 0 }\nfor k in 0..6 {\n for i in 0..len(xs) { if xs[i] > 3 { n = n + 1 } }\n for x in xs { if x > 30 { n = n + 1 } }\n for j in 0..500 { xs = push(xs, j); 0 }\n if k == 3 { xs = set_at(xs, 0, 0.5) }\n}\nfor k in 0..2 {\n for x in xs { t = t + 1 }\n xs = set_at(xs, 1, \"text\")\n}";
+        let (seen, compiled) = agree(src, &["n", "t"]);
+        assert!(seen[0].is_empty() && compiled == 2, "{compiled} {seen:?}");
+        // The same loop over Int, Float64 and Int again.
+        let src = format!(
+            "{LISTS}fn f(v) {{\n var n = 0\n for x in v {{ if x > 1 {{ n = n + 1 }} }}\n for i in 0..len(v) {{ if v[i] > 2 {{ n = n + 1 }} }}\n return n\n}}\na = f(xs)\nb = f(ys)\nc = f(xs)"
+        );
+        let (seen, compiled) = agree(&src, &["a", "b", "c"]);
+        assert!(seen[0].is_empty() && compiled == 4, "{compiled} {seen:?}");
+    }
+    #[test]
+    fn random_while_loops_match_the_interpreter() {
+        let mut r = Random(0x3417E);
+        let (mut failed, mut passed, mut compiled) = (0, 0, 0);
+        for _ in 0..1500 {
+            let ints = ["i", "i", "a", "b", "1", "3", "50", "0", "xs[b % 40]"];
+            let reals = ["x", "y", "0.5", "2", "1.25", "ys[i]"];
+            let src = format!(
+                "{LISTS}var i = 0\nvar a = {}\nvar b = 2\nvar x = 2.5\nvar y = 1.5\nwhile i < {} && ({} || true) {{ //\ni = i + 1\n{}{}}}",
+                r.pick(&["1", "7", "9223372036854775807"]),
+                r.pick(&["20", "31", "32", "33", "70", "400"]),
+                r.test(&ints, &reals, 1),
+                r.body(&ints, &reals, 1),
+                r.body(&ints, &reals, 0)
+            );
+            let (seen, n) = agree_with_statements(&src, &["i", "a", "b", "x", "y"]);
+            compiled += n;
+            if seen[0].is_empty() {
+                passed += 1
+            } else {
+                failed += 1
+            }
+        }
+        assert!(
+            passed > 200 && failed > 200 && compiled > 400,
+            "{passed} {failed} {compiled}"
+        );
+    }
+    #[test]
+    fn while_loops_by_hand() {
+        for (code, compiled, message) in [
+            ("while a < 5000 { //\n a = a + 3\n}", 1, ""),
+            ("while a < 200000 { //\n a = a + 1\n}", 1, ""),
+            (
+                "while true { //\n a = a + 1\n if a > 900 { break }\n}",
+                1,
+                "",
+            ),
+            (
+                "while a < 900 { //\n a = a + 1\n if a % 2 == 0 { continue }\n b = b + a\n}",
+                1,
+                "",
+            ),
+            // Ends before it is worth a plan.
+            ("while a < 20 { //\n a = a + 1\n}", 0, ""),
+            (
+                "while true { //\n a = a + 1\n b = b + 10 / (700 - a)\n}",
+                1,
+                "division by zero",
+            ),
+            (
+                "while 10 / (300 - a) < 99 { //\n a = a + 1\n}",
+                1,
+                "division by zero",
+            ),
+            ("while a { //\n a = a + 1\n}", 0, "expected Bool"),
+            (
+                "while a < 90 { //\n a = a + 1\n words = push(words, 1)\n}",
+                0,
+                "",
+            ),
+        ] {
+            let src = format!("var a = 1\nvar b = 0\nvar words = []\n{code}\nb = b + 1");
+            let (seen, n) = agree_with_statements(&src, &["a", "b", "words"]);
+            assert_eq!(n, compiled, "{code} {seen:?}");
+            assert!(seen[0].contains(message), "{code} {seen:?}");
+            assert_eq!(seen[0].is_empty(), message.is_empty(), "{code} {seen:?}");
+        }
     }
 }

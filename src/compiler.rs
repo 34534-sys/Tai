@@ -981,7 +981,7 @@ impl Lower {
                 self.nested(a)?,
                 self.nested(b)?
             )),
-            While(c, b) => Ok(format!(
+            While(_, c, b) => Ok(format!(
                 "while {}{{{}}}",
                 self.condition(c)?,
                 self.nested(b)?
@@ -1021,7 +1021,7 @@ impl Lower {
                 let (y, u) = self.expression(z)?;
                 fits(&t, "Int")?;
                 fits(&u, "Int")?;
-                if let Some(plan) = ir::Plan::build(n, b, &|name| {
+                if let Some(plan) = ir::Plan::build(n, b, false, &|name| {
                     let (_, ty, m) = self.var(name)?;
                     Some((
                         match ty.as_str() {
@@ -1378,7 +1378,7 @@ pub fn calls(block: &Block, names: &[&str]) -> bool {
         Stmt::Def(_, f) => calls(&f.2),
         Stmt::Bind(.., e) | Stmt::Set(_, e) | Stmt::Return(e) | Stmt::Eval(e) => expr(e),
         Stmt::If(e, a, b) => expr(e) || calls(a) || calls(b),
-        Stmt::While(e, b) | Stmt::Each(_, e, b) => expr(e) || calls(b),
+        Stmt::While(_, e, b) | Stmt::Each(_, e, b) => expr(e) || calls(b),
         Stmt::For(_, a, b, body) => expr(a) || expr(b) || calls(body),
     })
 }

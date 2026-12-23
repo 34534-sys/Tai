@@ -423,13 +423,18 @@ impl Vm {
                 let scope = self.pool.pop().unwrap_or_default();
                 return self.nested(if c { a } else { b }, scope);
             }
-            While(c, b) => {
+            While(id, c, b) => {
+                let mut rounds = 0u64;
                 while self.boolean(c)? {
                     let scope = self.pool.pop().unwrap_or_default();
                     match self.nested(b, scope)? {
                         Flow::Next | Flow::Continue => {}
                         Flow::Break => break,
                         done => return Ok(done),
+                    }
+                    rounds += 1;
+                    if rounds == 32 && self.fast_while(id, c, b) {
+                        break;
                     }
                 }
             }
@@ -448,6 +453,9 @@ impl Vm {
                     let Value::Array(xs) = self.eval(source)? else {
                         return Err("for expects Array or csv_rows(path)".into());
                     };
+                    if self.fast_loop(n, &(0..xs.len() as i64), ir::Over::Array(&xs), b)? {
+                        return Ok(Flow::Next);
+                    }
                     for x in xs.iter() {
                         let mut scope = self.pool.pop().unwrap_or_default();
                         scope.push((n.clone(), (x, false, None)));
@@ -461,7 +469,7 @@ impl Vm {
             }
             For(n, a, z, b) => {
                 let range = self.eval(a)?.int()?..self.eval(z)?.int()?;
-                if self.fast_loop(n, &range, b)? {
+                if self.fast_loop(n, &range, ir::Over::Range, b)? {
                     return Ok(Flow::Next);
                 }
                 for i in range {

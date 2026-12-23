@@ -161,6 +161,11 @@ impl Vm {
             .find(|(k, _)| k.as_ref() == n)
             .map(|(_, v)| v)
     }
+    // Outside the hot path, where a call costs less than a larger caller.
+    #[inline(never)]
+    pub fn peek(&self, n: &str) -> Option<&Binding> {
+        self.read(n)
+    }
     pub fn integer_loop(
         &mut self,
         input: &str,

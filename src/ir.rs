@@ -1,5 +1,6 @@
-// Typed register IR for straight-line numeric for bodies. Both backends use
-// the same plan. No calls or observable effects are admitted into a plan.
+// Typed register IR for numeric for bodies. Both backends use the same plan. No calls
+// or observable effects are admitted into a plan. Jumps only go forward, so every
+// round ends.
 use super::*;
 type Reg = usize;
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -13,6 +14,20 @@ impl Kind {
             "Int" => Some(Self::Int),
             "Float64" => Some(Self::Float),
             _ => None,
+        }
+    }
+    /// What the numbers in an array are, when it stores plain numbers.
+    pub fn stored(b: &Buffer) -> Option<Self> {
+        match b {
+            Buffer::Int(_) => Some(Self::Int),
+            Buffer::Real(_) => Some(Self::Float),
+            _ => None,
+        }
+    }
+    fn list(self) -> &'static str {
+        match self {
+            Self::Int => "Array<Int>",
+            Self::Float => "Array<Float64>",
         }
     }
     fn ty(self) -> &'static str {
@@ -117,10 +132,65 @@ impl Op {
         format!("{{{guard}{expr}}}")
     }
 }
+#[derive(Clone, Copy, Debug)]
+pub enum Test {
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    Equal,
+    NotEqual,
+}
+impl Test {
+    fn parse(op: &str) -> Option<Self> {
+        Some(match op {
+            "<" => Self::Less,
+            "<=" => Self::LessEqual,
+            ">" => Self::Greater,
+            ">=" => Self::GreaterEqual,
+            "==" => Self::Equal,
+            "!=" => Self::NotEqual,
+            _ => return None,
+        })
+    }
+    fn holds(self, x: Number, y: Number) -> bool {
+        fn test<T: PartialOrd>(t: Test, x: T, y: T) -> bool {
+            match t {
+                Test::Less => x < y,
+                Test::LessEqual => x <= y,
+                Test::Greater => x > y,
+                Test::GreaterEqual => x >= y,
+                Test::Equal => x == y,
+                Test::NotEqual => x != y,
+            }
+        }
+        match (x, y) {
+            (Number::I(x), Number::I(y)) => test(self, x, y),
+            (Number::F(x), Number::F(y)) => test(self, x, y),
+            _ => unreachable!("Plan::pair gives both sides one kind"),
+        }
+    }
+}
 #[derive(Debug, Clone, Copy)]
 pub enum Inst {
     Copy(Reg, Reg),
     Calc(Reg, Op, Reg, Reg),
+    /// Go to an instruction. The number of instructions means the next round.
+    Jump(usize),
+    /// Go there when the comparison gives `when`. Not the same as testing the opposite,
+    /// because every comparison with NaN except != is false.
+    Branch {
+        test: Test,
+        a: Reg,
+        b: Reg,
+        when: bool,
+        to: usize,
+    },
+    /// Leave the loop.
+    Stop,
+    /// Element of an array. Outside its bounds is an error.
+    Load(Reg, usize, Reg),
+    Length(Reg, usize),
 }
 #[derive(Clone, Copy)]
 pub enum Init {
@@ -141,6 +211,39 @@ pub struct Plan {
     pub ops: Vec<Inst>,
     pub captures: Vec<(String, Reg)>,
     pub writes: Vec<Reg>,
+    /// Names bound inside the body. They must stay unknown outside it.
+    locals: Vec<String>,
+    /// Arrays that are read. No name: the one that `for x in xs` goes through. They cannot
+    /// change during the loop, because plans have no calls.
+    pub arrays: Vec<(Option<String>, Kind)>,
+    /// Allows jumps, and an Int constant beside a Float64.
+    full: bool,
+    pub jumps: bool,
+}
+// Jumps whose target is not known yet.
+type Holes = Vec<usize>;
+/// What a loop goes through.
+#[derive(Clone, Copy)]
+pub enum Over<'a> {
+    Range,
+    Array(&'a Buffer),
+    While(&'a Expr),
+}
+impl<'a> Over<'a> {
+    pub fn array(self) -> Option<&'a Buffer> {
+        match self {
+            Self::Array(b) => Some(b),
+            _ => None,
+        }
+    }
+}
+/// How a run of a plan ended, when nothing failed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum End {
+    /// Every round of the range ran.
+    Rounds,
+    /// `break`, or the condition of `while` became false.
+    Stopped,
 }
 type Lookup<'a> = dyn Fn(&str) -> Option<(&'static str, bool)> + 'a;
 impl Plan {
@@ -172,12 +275,8 @@ impl Plan {
             Expr::Name(n) => self.resolve(n, lookup),
             Expr::Binary(op, a, b) => {
                 let op = Op::parse(op)?;
-                let a = self.lower(a, lookup)?;
-                let b = self.lower(b, lookup)?;
+                let (a, b) = self.pair(a, b, lookup)?;
                 let k = self.slots[a].kind;
-                if k != self.slots[b].kind {
-                    return None;
-                }
                 if let (Init::Constant(x), Init::Constant(y)) =
                     (self.slots[a].init, self.slots[b].init)
                     && let Some(value) = op.eval(x, y)
@@ -188,33 +287,200 @@ impl Plan {
                 self.ops.push(Inst::Calc(r, op, a, b));
                 Some(r)
             }
+            Expr::Index(a, i) if self.full => {
+                let (array, kind) = self.array(a, lookup)?;
+                let i = self.lower(i, lookup)?;
+                if self.slots[i].kind != Kind::Int {
+                    return None;
+                }
+                let r = self.slot(kind, Init::Temp, false);
+                self.ops.push(Inst::Load(r, array, i));
+                Some(r)
+            }
+            Expr::Call(f, args) if self.full && f == "len" => {
+                let [a] = args.as_slice() else { return None };
+                let (array, _) = self.array(a, lookup)?;
+                let r = self.slot(Kind::Int, Init::Temp, false);
+                self.ops.push(Inst::Length(r, array));
+                Some(r)
+            }
             _ => None,
         }
     }
-    pub fn build(input: &str, body: &Block, lookup: &Lookup) -> Option<Self> {
-        let mut p = Self::default();
-        let id = p.slot(Kind::Int, Init::Counter, false);
-        p.names.insert(input.into(), id);
+    fn array(&mut self, e: &Expr, lookup: &Lookup) -> Option<(usize, Kind)> {
+        let Expr::Name(n) = e else { return None };
+        // Everything bound in the loop is a number.
+        if self.names.contains_key(n) {
+            return None;
+        }
+        if let Some(i) = self.arrays.iter().position(|a| a.0.as_ref() == Some(n)) {
+            return Some((i, self.arrays[i].1));
+        }
+        let ty = lookup(n)?.0;
+        let kind = [Kind::Int, Kind::Float]
+            .into_iter()
+            .find(|k| k.list() == ty)?;
+        self.arrays.push((Some(n.clone()), kind));
+        Some((self.arrays.len() - 1, kind))
+    }
+    /// Both sides of an operator, as registers of one kind.
+    fn pair(&mut self, a: &Expr, b: &Expr, lookup: &Lookup) -> Option<(Reg, Reg)> {
+        let (mut a, mut b) = (self.lower(a, lookup)?, self.lower(b, lookup)?);
+        if self.slots[a].kind != self.slots[b].kind {
+            if !self.full {
+                return None;
+            }
+            let int = if self.slots[a].kind == Kind::Int {
+                &mut a
+            } else {
+                &mut b
+            };
+            // The interpreter converts the same way.
+            let Init::Constant(Number::I(x)) = self.slots[*int].init else {
+                return None;
+            };
+            *int = self.slot(Kind::Float, Init::Constant(Number::F(x as f64)), false)
+        }
+        Some((a, b))
+    }
+    fn hole(&mut self, op: Inst, holes: &mut Holes) {
+        self.jumps = true;
+        holes.push(self.ops.len());
+        self.ops.push(op)
+    }
+    fn fill(&mut self, holes: Holes) {
+        let here = self.ops.len();
+        for h in holes {
+            match &mut self.ops[h] {
+                Inst::Jump(to) | Inst::Branch { to, .. } => *to = here,
+                _ => unreachable!("only jumps are holes"),
+            }
+        }
+    }
+    /// Jumps when the condition gives `when`, else falls through.
+    fn condition(&mut self, e: &Expr, when: bool, lookup: &Lookup) -> Option<Holes> {
+        match e {
+            Expr::Not(e) => self.condition(e, !when, lookup),
+            Expr::Lit(Value::Bool(x)) => {
+                let mut holes = vec![];
+                if *x == when {
+                    self.hole(Inst::Jump(0), &mut holes)
+                }
+                Some(holes)
+            }
+            Expr::Binary(op, a, b) if matches!(op.as_str(), "&&" | "||") => {
+                // The value of the left side that decides without the right side.
+                let decides = op == "||";
+                let mut holes = self.condition(a, decides, lookup)?;
+                let mut right = self.condition(b, when, lookup)?;
+                if decides == when {
+                    holes.append(&mut right);
+                    return Some(holes);
+                }
+                self.fill(holes);
+                Some(right)
+            }
+            Expr::Binary(op, a, b) => {
+                let test = Test::parse(op)?;
+                let (a, b) = self.pair(a, b, lookup)?;
+                let mut holes = vec![];
+                let to = 0;
+                self.hole(
+                    Inst::Branch {
+                        test,
+                        a,
+                        b,
+                        when,
+                        to,
+                    },
+                    &mut holes,
+                );
+                Some(holes)
+            }
+            _ => None,
+        }
+    }
+    pub fn build(input: &str, body: &Block, full: bool, lookup: &Lookup) -> Option<Self> {
+        Self::over(input, Over::Range, body, full, lookup)
+    }
+    fn over(input: &str, over: Over, body: &Block, full: bool, lookup: &Lookup) -> Option<Self> {
+        let mut p = Self {
+            full,
+            ..Self::default()
+        };
+        let mut id = p.slot(Kind::Int, Init::Counter, false);
+        if let Over::Array(b) = over {
+            let kind = Kind::stored(b)?;
+            p.arrays.push((None, kind));
+            let x = p.slot(kind, Init::Temp, false);
+            p.ops.push(Inst::Load(x, 0, id));
+            id = x
+        }
+        if let Over::While(c) = over {
+            let go = p.condition(c, true, lookup)?;
+            p.jumps = true;
+            p.ops.push(Inst::Stop);
+            p.fill(go)
+        } else {
+            p.names.insert(input.into(), id);
+        }
+        let mut next = vec![];
+        p.block(body, &mut next, lookup)?;
+        p.fill(next);
+        if p.writes.is_empty() {
+            return None;
+        }
+        p.prune();
+        Some(p)
+    }
+    // `next` collects the jumps made by `continue`.
+    fn block(&mut self, body: &Block, next: &mut Holes, lookup: &Lookup) -> Option<()> {
+        let mut bound = vec![];
         for (_, stmt) in body {
             let (n, m, t, e, set) = match stmt {
                 Stmt::Bind(n, m, t, e) => (n, *m, t.as_str(), e, false),
                 Stmt::Set(n, e) => (n, false, "", e, true),
+                Stmt::If(c, yes, no) if self.full => {
+                    let otherwise = self.condition(c, false, lookup)?;
+                    self.block(yes, next, lookup)?;
+                    if no.is_empty() {
+                        self.fill(otherwise);
+                        continue;
+                    }
+                    let mut end = vec![];
+                    self.hole(Inst::Jump(0), &mut end);
+                    self.fill(otherwise);
+                    self.block(no, next, lookup)?;
+                    self.fill(end);
+                    continue;
+                }
+                // Whatever follows in this block never runs, but it still has to be plain
+                // arithmetic. That only costs speed.
+                Stmt::Continue if self.full => {
+                    self.hole(Inst::Jump(0), next);
+                    continue;
+                }
+                Stmt::Break if self.full => {
+                    self.jumps = true;
+                    self.ops.push(Inst::Stop);
+                    continue;
+                }
                 _ => return None,
             };
-            let rhs = p.lower(e, lookup)?;
-            let k = p.slots[rhs].kind;
+            let rhs = self.lower(e, lookup)?;
+            let k = self.slots[rhs].kind;
             if !t.is_empty() && t != k.ty() {
                 return None;
             }
-            let existing = p.names.contains_key(n) || lookup(n).is_some();
+            let existing = self.names.contains_key(n) || lookup(n).is_some();
             let dst = if set || (!m && t.is_empty() && existing) {
-                let r = p.resolve(n, lookup)?;
-                let slot = &p.slots[r];
+                let r = self.resolve(n, lookup)?;
+                let slot = &self.slots[r];
                 if !slot.mutable || slot.kind != k {
                     return None;
                 }
-                if matches!(slot.init, Init::Outer) && !p.writes.contains(&r) {
-                    p.writes.push(r)
+                if matches!(slot.init, Init::Outer) && !self.writes.contains(&r) {
+                    self.writes.push(r)
                 }
                 r
             } else {
@@ -222,17 +488,18 @@ impl Plan {
                 if existing {
                     return None;
                 }
-                let r = p.slot(k, Init::Temp, m);
-                p.names.insert(n.clone(), r);
+                let r = self.slot(k, Init::Temp, m);
+                self.names.insert(n.clone(), r);
+                bound.push(n);
                 r
             };
-            p.ops.push(Inst::Copy(dst, rhs));
+            self.ops.push(Inst::Copy(dst, rhs));
         }
-        if p.writes.is_empty() {
-            return None;
+        for n in bound {
+            self.names.remove(n);
+            self.locals.push(n.clone())
         }
-        p.prune();
-        Some(p)
+        Some(())
     }
     fn prune(&mut self) {
         // All loop-carried stores are roots. Keep trapping instructions even
@@ -241,30 +508,65 @@ impl Plan {
         for &r in &self.writes {
             live[r] = true
         }
-        self.ops.reverse();
-        self.ops.retain(|&op| match op {
-            Inst::Copy(dst, src) => {
-                if !live[dst] && !matches!(self.slots[dst].init, Init::Outer) {
-                    return false;
+        // A write kills the older value only when every path passes it.
+        let straight = !self.jumps;
+        let mut keep = vec![true; self.ops.len()];
+        for (keep, &op) in keep.iter_mut().zip(&self.ops).rev() {
+            match op {
+                Inst::Copy(dst, src) => {
+                    if !live[dst] && !matches!(self.slots[dst].init, Init::Outer) {
+                        *keep = false;
+                        continue;
+                    }
+                    live[dst] &= !straight;
+                    live[src] = true
                 }
-                live[dst] = false;
-                live[src] = true;
-                true
-            }
-            Inst::Calc(dst, op, a, b) => {
-                if !live[dst]
-                    && self.slots[dst].kind == Kind::Float
-                    && !matches!(op, Op::Div | Op::Rem)
-                {
-                    return false;
+                Inst::Calc(dst, op, a, b) => {
+                    if !live[dst]
+                        && self.slots[dst].kind == Kind::Float
+                        && !matches!(op, Op::Div | Op::Rem)
+                    {
+                        *keep = false;
+                        continue;
+                    }
+                    live[dst] &= !straight;
+                    live[a] = true;
+                    live[b] = true
                 }
-                live[dst] = false;
-                live[a] = true;
-                live[b] = true;
-                true
+                Inst::Branch { a, b, .. } => {
+                    live[a] = true;
+                    live[b] = true
+                }
+                // Kept even when unused, because it can fail.
+                Inst::Load(dst, _, i) => {
+                    live[dst] &= !straight;
+                    live[i] = true
+                }
+                Inst::Length(dst, _) => {
+                    if !live[dst] {
+                        *keep = false;
+                        continue;
+                    }
+                    live[dst] &= !straight
+                }
+                Inst::Jump(_) | Inst::Stop => {}
             }
-        });
-        self.ops.reverse()
+        }
+        // Where each instruction, and the end, moves to.
+        let mut moved = Vec::with_capacity(keep.len() + 1);
+        let mut count = 0;
+        for &k in &keep {
+            moved.push(count);
+            count += usize::from(k)
+        }
+        moved.push(count);
+        let mut keep = keep.into_iter();
+        self.ops.retain(|_| keep.next().unwrap_or(true));
+        for op in &mut self.ops {
+            if let Inst::Jump(to) | Inst::Branch { to, .. } = op {
+                *to = moved[*to]
+            }
+        }
     }
     /// Everything that decides the machine code, and nothing else: names do not matter.
     pub fn key(&self) -> Vec<u64> {
@@ -282,25 +584,78 @@ impl Plan {
             match *op {
                 Inst::Copy(d, x) => key.extend([9, d as u64, x as u64]),
                 Inst::Calc(d, op, x, y) => key.extend([op as u64, d as u64, x as u64, y as u64]),
+                Inst::Jump(to) => key.extend([10, to as u64]),
+                Inst::Stop => key.push(11),
+                Inst::Load(d, a, i) => key.extend([13, d as u64, a as u64, i as u64]),
+                Inst::Length(d, a) => key.extend([14, d as u64, a as u64]),
+                Inst::Branch {
+                    test,
+                    a,
+                    b,
+                    when,
+                    to,
+                } => key.extend([
+                    12,
+                    test as u64,
+                    a as u64,
+                    b as u64,
+                    u64::from(when),
+                    to as u64,
+                ]),
             }
         }
         key.push(u64::MAX);
+        key.push(self.arrays.len() as u64);
         key.extend(self.captures.iter().map(|c| c.1 as u64));
         key.push(u64::MAX);
         key.extend(self.writes.iter().map(|&r| r as u64));
         key
     }
     /// Whether building this plan again for the current variables would give the same plan.
-    fn fits(&self, vm: &Vm) -> bool {
+    fn fits(&self, vm: &Vm, source: Option<&Buffer>) -> bool {
         self.names.iter().all(|(n, &r)| match self.slots[r].init {
             Init::Outer => vm.read(n).is_some_and(|(v, m, _)| {
                 *m == self.slots[r].mutable && Kind::of(v.ty()) == Some(self.slots[r].kind)
             }),
-            Init::Temp => vm.read(n).is_none(),
-            Init::Counter | Init::Constant(_) => true,
-        })
+            _ => true,
+        }) && self.locals.iter().all(|n| vm.read(n).is_none())
+            && self
+                .arrays
+                .iter()
+                .all(|a| Self::buffer(a, vm, source).and_then(Kind::stored) == Some(a.1))
     }
-    pub fn execute(&self, vm: &mut Vm, range: std::ops::Range<i64>) -> Option<()> {
+    fn buffer<'a>(
+        array: &(Option<String>, Kind),
+        vm: &'a Vm,
+        source: Option<&'a Buffer>,
+    ) -> Option<&'a Buffer> {
+        let Some(n) = &array.0 else { return source };
+        match &vm.peek(n)?.0 {
+            Value::Array(b) => Some(b),
+            _ => None,
+        }
+    }
+    /// Address and length of each array, for machine code. They stay valid until the
+    /// interpreter runs again.
+    pub fn views(&self, vm: &Vm, source: Option<&Buffer>, mut put: impl FnMut(i64)) -> Option<()> {
+        for a in &self.arrays {
+            let (at, len) = match (Self::buffer(a, vm, source)?, a.1) {
+                (Buffer::Int(v), Kind::Int) => (v.as_ptr() as usize, v.len()),
+                (Buffer::Real(v), Kind::Float) => (v.as_ptr() as usize, v.len()),
+                _ => return None,
+            };
+            put(at as i64);
+            put(len as i64)
+        }
+        Some(())
+    }
+    pub fn execute(
+        &self,
+        vm: &mut Vm,
+        range: std::ops::Range<i64>,
+        source: Option<&Buffer>,
+    ) -> Option<End> {
+        let mut end = End::Rounds;
         let mut reg: Vec<_> = self
             .slots
             .iter()
@@ -312,12 +667,44 @@ impl Plan {
         for (n, r) in &self.captures {
             reg[*r] = Number::from(&vm.lookup(n).ok()?.0)?
         }
-        for i in range {
+        let arrays = self
+            .arrays
+            .iter()
+            .map(|a| Self::buffer(a, vm, source))
+            .collect::<Option<Vec<_>>>()?;
+        'rounds: for i in range {
             reg[0] = Number::I(i);
-            for &op in &self.ops {
+            let mut at = 0;
+            while let Some(&op) = self.ops.get(at) {
+                at += 1;
                 match op {
                     Inst::Copy(d, x) => reg[d] = reg[x],
                     Inst::Calc(d, f, x, y) => reg[d] = f.eval(reg[x], reg[y])?,
+                    Inst::Jump(to) => at = to,
+                    Inst::Branch {
+                        test,
+                        a,
+                        b,
+                        when,
+                        to,
+                    } => {
+                        if test.holds(reg[a], reg[b]) == when {
+                            at = to
+                        }
+                    }
+                    Inst::Stop => {
+                        end = End::Stopped;
+                        break 'rounds;
+                    }
+                    // A negative index becomes a huge one, as in the interpreter.
+                    Inst::Load(d, a, i) => {
+                        reg[d] = match (arrays[a], reg[i]) {
+                            (Buffer::Int(v), Number::I(i)) => Number::I(*v.get(i as usize)?),
+                            (Buffer::Real(v), Number::I(i)) => Number::F(*v.get(i as usize)?),
+                            _ => return None,
+                        }
+                    }
+                    Inst::Length(d, a) => reg[d] = Number::I(arrays[a].len() as i64),
                 }
             }
         }
@@ -328,7 +715,7 @@ impl Plan {
                 vm.lookup(n).ok()?.0 = reg[*r].as_value()
             }
         }
-        Some(())
+        Some(end)
     }
     pub fn emit(&self, start: &str, end: &str, slot: impl Fn(&str) -> usize) -> String {
         let mut code = format!("{{let range=({start}).int()?..({end}).int()?;");
@@ -360,6 +747,7 @@ impl Plan {
             let (d, x) = match op {
                 Inst::Copy(d, x) => (d, format!("r{x}")),
                 Inst::Calc(d, f, a, b) => (d, f.rust(self.slots[d].kind, a, b)),
+                _ => unreachable!("native plans have no jumps"),
             };
             if !defined[d] && matches!(self.slots[d].init, Init::Temp) {
                 code.push_str("let mut ");
@@ -370,37 +758,81 @@ impl Plan {
         format!("{code}}}{save}}}")
     }
 }
+/// Whether a plan is possible for some types of the variables.
+fn arithmetic(over: Over, body: &Block) -> bool {
+    fn plain(e: &Expr) -> bool {
+        match e {
+            Expr::Lit(v) => matches!(v, Value::Int(_) | Value::F64(_) | Value::Bool(_)),
+            Expr::Name(_) => true,
+            Expr::Index(a, i) => matches!(**a, Expr::Name(_)) && plain(i),
+            Expr::Call(f, args) => f == "len" && matches!(args.as_slice(), [Expr::Name(_)]),
+            Expr::Not(e) => plain(e),
+            Expr::Binary(_, a, b) => plain(a) && plain(b),
+            _ => false,
+        }
+    }
+    fn block(body: &Block) -> bool {
+        body.iter().all(|(_, s)| match s {
+            Stmt::Bind(_, _, _, e) | Stmt::Set(_, e) => plain(e),
+            Stmt::If(c, yes, no) => plain(c) && block(yes) && block(no),
+            Stmt::Break | Stmt::Continue => true,
+            _ => false,
+        })
+    }
+    !matches!(over, Over::While(c) if !plain(c)) && block(body)
+}
 impl Vm {
-    fn plan(&self, input: &str, range: &std::ops::Range<i64>, body: &Block) -> Option<Plan> {
+    fn plan(
+        &self,
+        input: &str,
+        range: &std::ops::Range<i64>,
+        over: Over,
+        body: &Block,
+    ) -> Option<Plan> {
         if range.end.saturating_sub(range.start) < 32 {
             return None;
         }
-        Plan::build(input, body, &|n| {
+        Plan::over(input, over, body, true, &|n| {
             let (v, m, _) = self.read(n)?;
-            Some((Kind::of(v.ty()).map_or("other", Kind::ty), *m))
+            let ty = match v {
+                Value::Array(b) => Kind::stored(b).map(Kind::list),
+                _ => Kind::of(v.ty()).map(Kind::ty),
+            };
+            Some((ty.unwrap_or("other"), *m))
         })
     }
-    pub fn numeric_loop(&mut self, input: &str, range: std::ops::Range<i64>, body: &Block) -> bool {
-        let Some(plan) = self.plan(input, &range, body) else {
-            return false;
-        };
-        plan.execute(self, range).is_some()
+    pub fn numeric_loop(
+        &mut self,
+        input: &str,
+        range: std::ops::Range<i64>,
+        over: Over,
+        body: &Block,
+    ) -> bool {
+        self.plan(input, &range, over, body)
+            .is_some_and(|plan| plan.execute(self, range, over.array()).is_some())
     }
     /// What is known about this `for` statement, unless its body is not plain arithmetic.
     pub fn site(
         &mut self,
         input: &Rc<str>,
         range: &std::ops::Range<i64>,
+        over: Over,
         body: &Block,
     ) -> Option<Rc<jit::Site>> {
-        let known = self.jit.borrow().site(input);
-        if let Some(site) = known
-            && site.plan.fits(self)
-        {
-            return Some(site);
+        let known = self.jit.borrow().known(input);
+        match known {
+            Some(jit::Known::Other(_)) => return None,
+            Some(jit::Known::Site(site)) if site.plan.fits(self, over.array()) => {
+                return Some(site);
+            }
+            _ => {}
         }
-        let plan = self.plan(input, range, body)?;
-        Some(self.jit.borrow_mut().remember(input, plan))
+        let plan = self.plan(input, range, over, body);
+        let mut jit = self.jit.borrow_mut();
+        if plan.is_none() && !arithmetic(over, body) {
+            jit.skip(input)
+        }
+        Some(jit.remember(input, plan?))
     }
 }
 
@@ -419,7 +851,9 @@ impl Plan {
         };
         let mut body = prefix.to_vec();
         body.push((*line, Stmt::Set("$result".into(), expr.clone())));
-        Self::build(arg, &body, &|n| (n == "$result").then_some(("Int", true)))
+        Self::build(arg, &body, false, &|n| {
+            (n == "$result").then_some(("Int", true))
+        })
     }
     pub fn map(&self, start: i64, end: i64, workers: usize) -> R<Value> {
         parallel::map(start, end, workers, || {
@@ -444,6 +878,7 @@ impl Plan {
                             }
                             regs[d] = f.eval(regs[x], regs[y]).ok_or("integer overflow")?
                         }
+                        _ => unreachable!("mappers have no jumps"),
                     }
                 }
                 match regs[self.writes[0]] {
@@ -469,7 +904,7 @@ mod tests {
             let body=parse(&format!("saved = x\nvar a = y\na += i\nx = (saved * {k} + a) % 1009\ny = (saved + x + i) % 991\nloss = loss * 0.97 + 0.1")).unwrap();
             let mut fast = vm();
             let mut slow = vm();
-            assert!(fast.numeric_loop("i", -3..70, &body));
+            assert!(fast.numeric_loop("i", -3..70, Over::Range, &body));
             for i in -3..70 {
                 slow.nested(&body, vec![("i".into(), (Value::Int(i), false, None))])
                     .unwrap();
@@ -506,7 +941,7 @@ mod tests {
     #[test]
     fn folding_and_pruning() {
         let body = parse("unneeded = loss * loss\nx += i % (2 * 3)").unwrap();
-        let p = Plan::build("i", &body, &|n| match n {
+        let p = Plan::build("i", &body, true, &|n| match n {
             "x" => Some(("Int", true)),
             "loss" => Some(("Float64", true)),
             _ => None,
@@ -525,12 +960,16 @@ mod tests {
             "x = random()",
             "x += true",
             "x += 0.5",
+            "if x { x += 1 }",
+            "if x < loss { x += 1 }",
+            "if i > 5 { x += 1; print(x) }",
+            "if i > 5 { t = 1 }; x += t",
             "var x = 9; x += 1",
             "x += i; print(x)",
             "x += i; i += 1",
         ] {
             let mut v = vm();
-            assert!(!v.numeric_loop("i", 0..100, &parse(src).unwrap()));
+            assert!(!v.numeric_loop("i", 0..100, Over::Range, &parse(src).unwrap()));
             assert_eq!(v.read("x").unwrap().0.int().unwrap(), 3);
         }
     }

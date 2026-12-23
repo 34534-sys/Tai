@@ -15,7 +15,8 @@ pub enum Stmt {
     Bind(String, bool, String, Expr),
     Set(String, Expr),
     If(Expr, Block, Block),
-    While(Expr, Block),
+    /// The text only gives the statement an identity, like the name in `For`.
+    While(Rc<str>, Expr, Block),
     Each(Rc<str>, Expr, Block),
     For(Rc<str>, Expr, Expr, Block),
     Return(Expr),
@@ -337,7 +338,7 @@ impl Parser {
             } else if self.take("if") {
                 self.conditional()?
             } else if self.take("while") {
-                Stmt::While(self.expr(0)?, self.looped()?)
+                Stmt::While("while".into(), self.expr(0)?, self.looped()?)
             } else if self.take("for") {
                 let name = self.name()?;
                 self.need("in")?;

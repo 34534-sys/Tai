@@ -216,9 +216,11 @@ golden! {
     autograd: "autograd", [], F32;
     background: "background", [], F64;
     basics: "basics", [], F64;
+    branches: "branches", [], F64;
     classify: "classify", [], F32;
     collections: "collections", [], F64;
     dataframe: "dataframe", ["examples/sales.csv"], F64;
+    fast_arrays: "fast_arrays", [], F64;
     fibonacci: "fibonacci", [], F64;
     hello: "hello", [], F64;
     infer: "infer", [], F64;
