@@ -13,7 +13,7 @@ impl Value {
         if let Self::Int(x) = self {
             Ok(*x)
         } else {
-            Err("expected Int".into())
+            Err(format!("expected Int, got {}", self.ty()))
         }
     }
     fn ty(&self) -> &'static str {

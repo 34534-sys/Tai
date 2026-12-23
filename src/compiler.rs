@@ -15,8 +15,6 @@ struct Lower {
     uses_text: std::cell::Cell<bool>,
     uses_files: std::cell::Cell<bool>,
     uses_process: std::cell::Cell<bool>,
-    // Every function in the program, so a later one is never mistaken for a builtin.
-    declared: std::collections::HashSet<String>,
     int_variants: HashMap<String, usize>,
     formulas: HashMap<String, Function>,
     scalar: Option<usize>,
@@ -381,10 +379,7 @@ impl Lower {
                         .ok_or_else(|| format!("{t} has no field {k}"))?
                         .1
                 };
-                pair(
-                    format!("index({x},Value::String(Rc::new({k:?}.into())))?"),
-                    ty,
-                )
+                pair(format!("field({x},{k:?})?"), ty)
             }
             Index(a, i) => {
                 let (x, t) = self.expression(a)?;
@@ -479,8 +474,16 @@ impl Lower {
                 } else if op == "+" && t == "String" && u == t {
                     "String"
                 } else {
-                    fits(&t, "number")?;
-                    fits(&u, "number")?;
+                    // As at run time, joining text needs text on both sides.
+                    let wanted = if op == "+" && (t == "String" || u == "String") {
+                        "String"
+                    } else {
+                        "number"
+                    };
+                    if !matches!(op, "==" | "!=") {
+                        fits(&t, wanted)?;
+                        fits(&u, wanted)?;
+                    }
                     if cmp {
                         "Bool"
                     } else if t == "Float64" || u == "Float64" {
@@ -670,9 +673,6 @@ impl Lower {
                     ]
                     .into_iter()
                     .find(|m| m.1);
-                    if module.is_some() && self.declared.contains(n) {
-                        return Err(format!("unknown function '{n}'"));
-                    }
                     let ty = builtin(n, &types)?;
                     if let Some((module, _, used)) = module {
                         used.set(true);
@@ -784,29 +784,106 @@ impl Lower {
             }
         }
     }
-    fn new(program: &Block) -> Self {
-        Self {
-            declared: program
-                .iter()
-                .filter_map(|(_, s)| match s {
-                    Stmt::Def(n, _) => Some(n.clone()),
-                    _ => None,
-                })
-                .collect(),
-            ..Self::default()
+    // As in the interpreter, definitions come before every other statement. Bodies are
+    // compiled callees first, because a caller infers more from a function already seen.
+    // The first mistake in source order is still the one reported.
+    fn program(&mut self, b: &Block) -> R<String> {
+        let mut failed: HashMap<usize, String> = HashMap::new();
+        let mut functions = HashMap::new();
+        for (i, (_, s)) in b.iter().enumerate() {
+            let (Stmt::Struct(n, _) | Stmt::Def(n, _)) = s else {
+                continue;
+            };
+            let named_type = matches!(s, Stmt::Struct(..)) && self.valid(n).is_ok();
+            if named_type || self.defs.contains_key(n) || reserved(n) {
+                failed.insert(i, format!("duplicate or reserved name {n}"));
+                continue;
+            }
+            let params = match s {
+                Stmt::Struct(_, fields) => {
+                    self.schemas.insert(n.clone(), fields.clone());
+                    self.full_runtime.set(true);
+                    fields.iter().map(|p| p.1.clone()).collect()
+                }
+                Stmt::Def(_, f) => {
+                    functions.insert(n.as_str(), i);
+                    if ir::Plan::mapper(f).is_some() {
+                        self.mappers.insert(n.clone());
+                    }
+                    f.0.iter().map(|p| p.1.clone()).collect()
+                }
+                _ => unreachable!(),
+            };
+            let result = if let Stmt::Def(_, f) = s { &f.1 } else { n };
+            self.defs
+                .insert(n.clone(), (i * 2 + 1, params, result.clone()));
         }
+        // A name taken twice would only cause misleading errors elsewhere.
+        if let Some(i) = failed.keys().min() {
+            return Err(at_line(&b[*i].0, failed[i].clone()));
+        }
+        for (i, (_, s)) in b.iter().enumerate() {
+            if let Stmt::Struct(_, fields) = s
+                && let Some(e) = fields.iter().find_map(|(_, t)| self.valid(t).err())
+            {
+                failed.entry(i).or_insert(e);
+            }
+        }
+        for i in callees_first(b, &functions) {
+            if let Stmt::Def(n, f) = &b[i].1
+                && let Err(e) = self.define(n, f, i * 2 + 1)
+            {
+                failed.insert(i, e);
+            }
+        }
+        self.scopes.push(HashMap::new());
+        let mut out = String::new();
+        for (i, (line, s)) in b.iter().enumerate() {
+            if let Some(e) = failed.remove(&i) {
+                return Err(at_line(line, e));
+            }
+            if !matches!(s, Stmt::Struct(..) | Stmt::Def(..)) {
+                out.push_str(&self.statement(s).map_err(|e| at_line(line, e))?);
+                out.push('\n')
+            }
+        }
+        self.scopes.pop();
+        Ok(out)
+    }
+    fn define(&mut self, n: &str, f: &Function, id: usize) -> R<()> {
+        let typed = !f.1.is_empty() && f.0.iter().all(|p| !p.1.is_empty());
+        if !typed {
+            self.full_runtime.set(true)
+        }
+        self.emit_function(n, f, id)?;
+        if !typed
+            && matches!(f.1.as_str(), "" | "Int")
+            && f.0.iter().all(|p| matches!(p.1.as_str(), "" | "Int"))
+            && returns(&f.2)
+            && (scalar_body(n, &f.2) || self.mappers.contains(n))
+        {
+            let mut ints = f.clone();
+            for (_, ty) in &mut ints.0 {
+                *ty = "Int".into()
+            }
+            ints.1 = "Int".into();
+            let general = self.defs[n].clone();
+            self.emit_function(n, &ints, id + 1)?;
+            self.defs.insert(n.into(), general);
+            self.int_variants.insert(n.into(), id + 1);
+        }
+        if let [(_, Stmt::Return(e))] = f.2.as_slice()
+            && formula(e)
+            && !typed
+        {
+            self.formulas.insert(n.into(), f.clone());
+        }
+        Ok(())
     }
     fn block(&mut self, b: &Block) -> R<String> {
         let mut out = String::new();
         for (line, s) in b {
-            let part = self.statement(s).map_err(|e| {
-                // Keep the innermost line, as `tai run` does.
-                if e.starts_with("line ") {
-                    e
-                } else {
-                    format!("line {line}: {e}")
-                }
-            })?;
+            let part = self.statement(s).map_err(|e| at_line(line, e))?;
             out.push_str(&part);
             out.push('\n')
         }
@@ -846,10 +923,11 @@ impl Lower {
         self.returns = Some(f.1.clone());
         let scalar = f.1 == "Int" && f.0.iter().all(|p| p.1 == "Int") && scalar_body(n, &f.2);
         self.scalar = scalar.then_some(id);
-        let code = self.block(&f.2).map_err(|e| f.annotate(e))?;
+        let code = self.block(&f.2).map_err(|e| f.annotate(e));
         self.scalar = None;
         self.scopes = outer;
         self.returns = None;
+        let code = code?;
         if !matches!(f.1.as_str(), "" | "Unit") && !returns(&f.2) {
             return Err(format!("{n} may finish without returning {}", f.1));
         }
@@ -870,58 +948,11 @@ impl Lower {
         match s {
             Bind(..) | Set(..) | Return(_) | Eval(_) | If(..) | While(..) | For(..) | Break
             | Continue => (),
-            Def(_, f) if !f.1.is_empty() && f.0.iter().all(|p| !p.1.is_empty()) => (),
             _ => self.full_runtime.set(true),
         }
         match s {
             Import(_) => Err("unresolved import".into()),
-            Struct(n, fields) => {
-                if self.valid(n).is_ok() || self.defs.contains_key(n) || reserved(n) {
-                    return Err(format!("duplicate or reserved name {n}"));
-                }
-                self.schemas.insert(n.clone(), fields.clone());
-                for (_, t) in fields {
-                    self.valid(t)?
-                }
-                self.defs.insert(
-                    n.clone(),
-                    (0, fields.iter().map(|p| p.1.clone()).collect(), n.clone()),
-                );
-                Ok(String::new())
-            }
-            Def(n, f) => {
-                if ir::Plan::mapper(f).is_some() {
-                    self.mappers.insert(n.clone());
-                }
-                if self.defs.contains_key(n) || reserved(n) {
-                    return Err(format!("duplicate or reserved name {n}"));
-                }
-                let id = self.defs.len() * 2 + 1;
-                self.emit_function(n, f, id)?;
-                if (f.1.is_empty() || f.0.iter().any(|p| p.1.is_empty()))
-                    && matches!(f.1.as_str(), "" | "Int")
-                    && f.0.iter().all(|p| matches!(p.1.as_str(), "" | "Int"))
-                    && returns(&f.2)
-                    && (scalar_body(n, &f.2) || self.mappers.contains(n))
-                {
-                    let mut ints = f.clone();
-                    for (_, ty) in &mut ints.0 {
-                        *ty = "Int".into()
-                    }
-                    ints.1 = "Int".into();
-                    let general = self.defs[n].clone();
-                    self.emit_function(n, &ints, id + 1)?;
-                    self.defs.insert(n.clone(), general);
-                    self.int_variants.insert(n.clone(), id + 1);
-                }
-                if let [(_, Stmt::Return(e))] = f.2.as_slice()
-                    && formula(e)
-                    && (f.1.is_empty() || f.0.iter().any(|p| p.1.is_empty()))
-                {
-                    self.formulas.insert(n.clone(), f.clone());
-                }
-                Ok(String::new())
-            }
+            Struct(..) | Def(..) => unreachable!("definitions are top level"),
             Bind(n, mutable, ty, e) => {
                 self.valid(ty)?;
                 if !mutable && ty.is_empty() && self.var(n).is_some() {
@@ -1012,7 +1043,7 @@ impl Lower {
                         "entry"
                     };
                     Ok(format!(
-                        "{{let Value::Array(items)=({expr}) else{{return Err(\"for expects Array\".into())}};for entry in items.iter(){{let v{id}={value};{code}}}}}"
+                        "{{let items=match ({expr}){{Value::Array(items)=>items,x=>return Err(format!(\"expected Array, got {{}}\",x.ty()))}};for entry in items.iter(){{let v{id}={value};{code}}}}}"
                     ))
                 }
             }
@@ -1126,8 +1157,8 @@ fn ui_source() -> String {
     code
 }
 fn source(block: &Block) -> R<(String, Runtime)> {
-    let mut lower = Lower::new(block);
-    let body = lower.nested(block)?;
+    let mut lower = Lower::default();
+    let body = lower.program(block)?;
     native_support(
         lower.uses_sqlite.get(),
         lower.uses_ui.get(),
@@ -1173,7 +1204,7 @@ mod html{{ {} }}
 mod ui{{ {} }}
 mod web{{ {} }}
 mod data{{ {} }}
-fn boolean(x:Value)->R<bool>{{if let Value::Bool(b)=x{{Ok(b)}}else{{Err("expected Bool".into())}}}}
+fn boolean(x:Value)->R<bool>{{if let Value::Bool(b)=&x{{Ok(*b)}}else{{Err(format!("expected Bool, got {{}}",x.ty()))}}}}
 fn typed(x:Value,t:&str)->R<Value>{{x.check(t)?;Ok(x)}}
 {}
 fn run(vm:&mut Vm,depth:usize)->R<()>{{ {} Ok(())}}
@@ -1255,7 +1286,7 @@ fn main(){{if let Err(e)=run(&mut Vm{{args:{init},..Vm::default()}},0){{eprintln
     Ok((code, runtime))
 }
 pub fn validate(block: &Block) -> R<()> {
-    Lower::new(block).nested(block).map(drop)
+    Lower::default().program(block).map(drop)
 }
 pub fn command(args: &[String], project_build: bool) -> R<()> {
     let file = args.get(1).ok_or("expected FILE.tai")?;
@@ -1359,28 +1390,68 @@ fn executable_name(mut dst: PathBuf, windows: bool) -> PathBuf {
 // Whether the program opens a Tai window anywhere, as `--app` requires.
 /// Whether the program calls one of these built-in names.
 pub fn calls(block: &Block, names: &[&str]) -> bool {
-    fn expr(e: &Expr, names: &[&str]) -> bool {
-        let expr = |e: &Expr| expr(e, names);
+    calls_where(block, &mut |n| names.contains(&n))
+}
+// Visits the name of every call until `hit` accepts one.
+fn calls_where(block: &Block, hit: &mut dyn FnMut(&str) -> bool) -> bool {
+    fn expr(e: &Expr, hit: &mut dyn FnMut(&str) -> bool) -> bool {
         use Expr::*;
         match e {
-            Call(n, args) => names.contains(&n.as_str()) || args.iter().any(expr),
-            Dict(items) => items.iter().any(|(_, e)| expr(e)),
-            Array(items) => items.iter().any(expr),
-            Field(a, _) | Not(a) => expr(a),
-            Index(a, b) | Binary(_, a, b) => expr(a) || expr(b),
+            Call(n, args) => hit(n) || args.iter().any(|e| expr(e, hit)),
+            Dict(items) => items.iter().any(|(_, e)| expr(e, hit)),
+            Array(items) => items.iter().any(|e| expr(e, hit)),
+            Field(a, _) | Not(a) => expr(a, hit),
+            Index(a, b) | Binary(_, a, b) => expr(a, hit) || expr(b, hit),
             Lit(_) | Name(_) => false,
         }
     }
-    let expr = |e: &Expr| expr(e, names);
-    let calls = |b: &Block| calls(b, names);
     block.iter().any(|(_, s)| match s {
         Stmt::Import(_) | Stmt::Struct(..) | Stmt::Break | Stmt::Continue => false,
-        Stmt::Def(_, f) => calls(&f.2),
-        Stmt::Bind(.., e) | Stmt::Set(_, e) | Stmt::Return(e) | Stmt::Eval(e) => expr(e),
-        Stmt::If(e, a, b) => expr(e) || calls(a) || calls(b),
-        Stmt::While(_, e, b) | Stmt::Each(_, e, b) => expr(e) || calls(b),
-        Stmt::For(_, a, b, body) => expr(a) || expr(b) || calls(body),
+        Stmt::Def(_, f) => calls_where(&f.2, hit),
+        Stmt::Bind(.., e) | Stmt::Set(_, e) | Stmt::Return(e) | Stmt::Eval(e) => expr(e, hit),
+        Stmt::If(e, a, b) => expr(e, hit) || calls_where(a, hit) || calls_where(b, hit),
+        Stmt::While(_, e, b) | Stmt::Each(_, e, b) => expr(e, hit) || calls_where(b, hit),
+        Stmt::For(_, a, b, body) => expr(a, hit) || expr(b, hit) || calls_where(body, hit),
     })
+}
+// Mappers go first: parallel_map names one without calling it, and they call nothing.
+// The explicit stack keeps a long chain of functions from exhausting the real one.
+fn callees_first(block: &Block, functions: &HashMap<&str, usize>) -> Vec<usize> {
+    let callees = |i: usize| {
+        let mut found = vec![];
+        if let Stmt::Def(_, f) = &block[i].1 {
+            calls_where(&f.2, &mut |n| {
+                found.extend(functions.get(n));
+                false
+            });
+        }
+        found.reverse();
+        found
+    };
+    let mut roots: Vec<usize> = functions.values().copied().collect();
+    roots.sort_unstable_by_key(|&i| {
+        let mapper = matches!(&block[i].1, Stmt::Def(_, f) if ir::Plan::mapper(f).is_some());
+        (!mapper, i)
+    });
+    let mut seen = std::collections::HashSet::new();
+    let mut order = vec![];
+    for root in roots {
+        if !seen.insert(root) {
+            continue;
+        }
+        let mut stack = vec![(root, callees(root))];
+        while let Some((i, rest)) = stack.last_mut() {
+            if let Some(next) = rest.pop() {
+                if seen.insert(next) {
+                    stack.push((next, callees(next)));
+                }
+            } else {
+                order.push(*i);
+                stack.pop();
+            }
+        }
+    }
+    order
 }
 fn uses_window(block: &Block) -> bool {
     calls(block, &["window", "window_test"])

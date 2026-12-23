@@ -134,12 +134,14 @@ impl Buffer {
         (0..self.len()).map(|i| self.get(i).unwrap())
     }
     fn sum(&self) -> R<f64> {
-        match self {
-            Self::Int(v) => Ok(v.iter().map(|&x| x as f64).sum()),
-            Self::Real(v) => Ok(v.iter().sum()),
-            Self::Mixed(v) => v.iter().map(Value::num).sum(),
-            Self::Categories(_, _) => self.iter().map(|x| x.num()).sum(),
-        }
+        let total: f64 = match self {
+            Self::Int(v) => v.iter().map(|&x| x as f64).sum(),
+            Self::Real(v) => v.iter().sum(),
+            Self::Mixed(v) => v.iter().map(Value::num).sum::<R<f64>>()?,
+            Self::Categories(_, _) => self.iter().map(|x| x.num()).sum::<R<f64>>()?,
+        };
+        // Rust sums nothing to -0, which would print as such.
+        Ok(total + 0.)
     }
     fn write(items: &mut Rc<Self>, index: Option<usize>, value: &Value) {
         fn put<T>(v: &mut Vec<T>, index: Option<usize>, x: T) {
@@ -250,7 +252,7 @@ impl Frame {
     }
     fn sum_column(&self,key:&str)->R<Value>{
         let c=self.col(key)?;
-        let total=match (self.rows.as_deref(),c.as_ref()){
+        let total:f64=match (self.rows.as_deref(),c.as_ref()){
             (None,_)=>c.sum()?,
             (Some(RowMap::Span(r)),Buffer::Int(v))=>v[r.clone()].iter().map(|&x|x as f64).sum(),
             (Some(RowMap::Span(r)),Buffer::Real(v))=>v[r.clone()].iter().sum(),
@@ -258,7 +260,7 @@ impl Frame {
             (_,Buffer::Real(v))=>self.indices().map(|i|v[i]).sum(),
             _=>self.indices().map(|i|c.get(i).unwrap().num()).sum::<R<f64>>()?,
         };
-        Ok(Value::F64(total))
+        Ok(Value::F64(total + 0.))
     }
     fn extract(&self, key: &str) -> R<Value> {
         let c = self.col(key)?;
@@ -361,7 +363,24 @@ impl Value {
         if let Self::Int(x) = self {
             Ok(*x)
         } else {
-            Err("expected Int".into())
+            Err(self.unexpected("Int"))
+        }
+    }
+    #[cold]
+    fn unexpected(&self, wanted: &str) -> String {
+        format!("expected {wanted}, got {}", self.ty())
+    }
+    fn is_number(&self) -> bool {
+        matches!(self, Self::Int(_) | Self::F32(_) | Self::F64(_))
+    }
+    // Names the operand to fix. Joining text needs text on both sides.
+    #[cold]
+    fn wrong_operand(op: &str, a: &Value, b: &Value) -> String {
+        match (op, a, b) {
+            ("+", Self::String(_), other) | ("+", other, Self::String(_)) => {
+                other.unexpected("String")
+            }
+            _ => if a.is_number() { b } else { a }.unexpected("number"),
         }
     }
     fn show(&self) -> String {
@@ -397,7 +416,10 @@ impl Value {
             }
             _ => (),
         }
-        let (a, b) = (self.int()?, b.int()?);
+        let (Int(a), Int(b)) = (&self, &b) else {
+            return Err(Self::wrong_operand(op, &self, &b));
+        };
+        let (a, b) = (*a, *b);
         Ok(Int(match op {
             "<" => return Ok(Bool(a < b)),
             ">" => return Ok(Bool(a > b)),
@@ -411,6 +433,17 @@ impl Value {
             _ => a.checked_rem(b),
         }
         .ok_or("integer overflow")?))
+    }
+}
+fn field(a: Value, key: &str) -> R<Value> {
+    match a {
+        Value::Frame(df) => df.extract(key),
+        Value::Object(o) => o
+            .1
+            .get(key)
+            .cloned()
+            .ok_or_else(|| format!("missing field {key}")),
+        _ => Err("expected struct or Dict".into()),
     }
 }
 fn index(a: Value, key: Value) -> R<Value> {
@@ -467,6 +500,7 @@ impl Vm {
             ("len", [Value::Frame(df)]) => Ok(Value::Int(df.len() as i64)),
             ("len", [Value::Array(a)]) => Ok(Value::Int(a.len() as i64)),
             ("len", [Value::String(s)]) => Ok(Value::Int(s.chars().count() as i64)),
+            ("len", [x]) => Err(format!("len cannot accept {}", x.ty())),
             ("len", _) => Err("len expects one Array or String".into()),
             _ => Err(format!("unknown function '{n}'")),
         }
@@ -495,6 +529,7 @@ impl Value {
                 Buffer::write(items, Some(i), v)
             }
             ("+", Self::String(s), [Self::String(t)]) => Rc::make_mut(s).push_str(t),
+            ("+", old @ Self::String(_), [x]) => return Err(Self::wrong_operand(op, old, x)),
             _ => return Err(format!("invalid arguments to {op}")),
         }
         Ok(())

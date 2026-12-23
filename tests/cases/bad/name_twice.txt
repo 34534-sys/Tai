@@ -1,0 +1,3 @@
+line 3: duplicate function 'low' [T100]
+  3 | fn low(x) = x + 1
+    | ^

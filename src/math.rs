@@ -58,12 +58,20 @@ impl Value {
             Int(x) => Ok(*x as f64),
             F32(x) => Ok(*x as f64),
             F64(x) => Ok(*x),
-            _ => Err("expected number".into()),
+            _ => Err(self.unexpected("number")),
         }
     }
 }
 pub fn binary(a: &Value, op: &str, b: &Value) -> R<Value> {
     let wide = matches!(a, F64(_)) || matches!(b, F64(_));
+    if !a.is_number() || !b.is_number() {
+        // Values of different kinds are never equal, whichever side holds the Float.
+        return match op {
+            "==" => Ok(Bool(false)),
+            "!=" => Ok(Bool(true)),
+            _ => Err(Value::wrong_operand(op, a, b)),
+        };
+    }
     let (x, y) = (a.num()?, b.num()?);
     let z = match op {
         "==" => return Ok(Bool(x == y)),
@@ -84,7 +92,7 @@ pub fn binary(a: &Value, op: &str, b: &Value) -> R<Value> {
 }
 fn numeric_pairs(n: &str, pairs: impl Iterator<Item = (f64, f64)>) -> R<Value> {
     if n == "dot" {
-        Ok(F64(pairs.map(|(x, y)| x * y).sum()))
+        Ok(F64(pairs.map(|(x, y)| x * y).sum::<f64>() + 0.))
     } else {
         Ok(Array(Rc::new(Buffer::Real(
             pairs.map(|(x, y)| x + y).collect(),

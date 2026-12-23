@@ -307,7 +307,12 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
             start = pos;
             end = start + word.len();
             if word.len() <= 128 {
-                let limit = if word.chars().count() <= 3 { 1 } else { 2 };
+                // Every one-letter name is one step from every other, so none is a likely typo.
+                let limit = match word.chars().count() {
+                    0..=1 => 0,
+                    2..=3 => 1,
+                    _ => 2,
+                };
                 let mut candidates = items
                     .iter()
                     .filter(|(s, sym)| sym.kind == kind && s.len() <= 128 && s.as_str() != word)

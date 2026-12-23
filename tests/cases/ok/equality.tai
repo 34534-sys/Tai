@@ -1,0 +1,6 @@
+fn same(a, b) = a == b
+d = {"score": 2.5, "name": "Tai", "count": 1}
+print(same(1, 1.0), same(1, true), same(1.0, true), same(2.5, "2.5"))
+print(d.score == "", d.name == 2.5, d.count != "1", d.score == 2.5)
+print([1, 2] == [1, 2], [1, 2] == [1.0, 2.0], [1, "a"] == [1, "b"])
+print(sum([]), sum([1, 2]))

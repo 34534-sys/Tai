@@ -50,6 +50,8 @@ struct Vm {
     pool: Vec<Scope>,
     base: usize,
     depth: usize,
+    // Inside attempt(...), a program reads the reason, so no place is added to it.
+    attempts: usize,
     rng: u64,
     start: Option<std::time::Instant>,
 }
@@ -68,6 +70,14 @@ fn column_read(args: &[Expr]) -> Option<(&str, &str)> {
         Some((n, key))
     } else {
         None
+    }
+}
+// Keep the innermost line when an error passes through several blocks.
+fn at_line(line: &usize, e: String) -> String {
+    if e.starts_with("line ") {
+        e
+    } else {
+        format!("line {line}: {e}")
     }
 }
 // How a statement ends. Loops absorb Break and Continue, calls absorb Return.
@@ -90,7 +100,7 @@ impl Vm {
     fn boolean(&mut self, e: &Expr) -> R<bool> {
         match self.eval(e)? {
             Value::Bool(x) => Ok(x),
-            _ => Err("expected Bool".into()),
+            x => Err(x.unexpected("Bool")),
         }
     }
     fn eval(&mut self, e: &Expr) -> R<Value> {
@@ -105,18 +115,7 @@ impl Vm {
                 }
                 Ok(Value::Object(Rc::new(("Dict".into(), d))))
             }
-            Field(a, k) => {
-                let base = self.eval(a)?;
-                if let Value::Frame(df) = base {
-                    return df.extract(k);
-                }
-                let Value::Object(o) = base else {
-                    return Err("expected struct or Dict".into());
-                };
-                o.1.get(k)
-                    .cloned()
-                    .ok_or_else(|| format!("missing field {k}"))
-            }
+            Field(a, k) => field(self.eval(a)?, k),
             Not(a) => Ok(Value::Bool(!self.boolean(a)?)),
             Binary(op, a, b) if op == "&&" => Ok(Value::Bool(self.boolean(a)? && self.boolean(b)?)),
             Binary(op, a, b) if op == "||" => Ok(Value::Bool(self.boolean(a)? || self.boolean(b)?)),
@@ -171,7 +170,10 @@ impl Vm {
                     let [e] = args.as_slice() else {
                         return Err("attempt expects one expression".into());
                     };
-                    return Ok(data::result(self.eval(e)));
+                    self.attempts += 1;
+                    let result = self.eval(e);
+                    self.attempts -= 1;
+                    return Ok(data::result(result));
                 }
                 if matches!(n.as_str(), "sum" | "mean")
                     && !self.functions.contains_key(n)
@@ -254,7 +256,7 @@ impl Vm {
                 let result = self.nested(&f.2, scope);
                 self.depth -= 1;
                 self.base = outer;
-                let x = match result.map_err(|e| f.annotate(e))? {
+                let x = match result.map_err(|e| self.placed(e, |e| f.annotate(e)))? {
                     Flow::Return(x) => x,
                     _ => Value::Unit,
                 };
@@ -274,20 +276,32 @@ impl Vm {
         self.pool.push(scope);
         r
     }
+    #[cold]
+    fn placed(&self, e: String, place: impl Fn(String) -> String) -> String {
+        if self.attempts == 0 { place(e) } else { e }
+    }
     fn run(&mut self, b: &Block, echo: bool) -> R<Flow> {
         for (line, s) in b {
-            let flow = self.step(s, echo).map_err(|e| {
-                if e.starts_with("line ") {
-                    e
-                } else {
-                    format!("line {line}: {e}")
-                }
-            })?;
+            let flow = self
+                .step(s, echo)
+                .map_err(|e| self.placed(e, |e| at_line(line, e)))?;
             if !matches!(flow, Flow::Next) {
                 return Ok(flow);
             }
         }
         Ok(Flow::Next)
+    }
+    // Definitions come first, so a function may use one written further down.
+    fn program(&mut self, b: &Block, echo: bool) -> R<()> {
+        for definitions in [true, false] {
+            for (line, s) in b {
+                if matches!(s, Stmt::Def(..) | Stmt::Struct(..)) == definitions {
+                    self.step(s, echo)
+                        .map_err(|e| self.placed(e, |e| at_line(line, e)))?;
+                }
+            }
+        }
+        Ok(())
     }
     fn step(&mut self, s: &Stmt, echo: bool) -> R<Flow> {
         use Stmt::*;
@@ -414,9 +428,7 @@ impl Vm {
                 }
             }
             If(c, a, b) => {
-                let Value::Bool(c) = self.eval(c)? else {
-                    return Err("expected Bool".into());
-                };
+                let c = self.boolean(c)?;
                 if !c && b.is_empty() {
                     return Ok(Flow::Next);
                 }
@@ -450,8 +462,9 @@ impl Vm {
                         }
                     }
                 } else {
-                    let Value::Array(xs) = self.eval(source)? else {
-                        return Err("for expects Array or csv_rows(path)".into());
+                    let xs = match self.eval(source)? {
+                        Value::Array(xs) => xs,
+                        x => return Err(x.unexpected("Array")),
                     };
                     if self.fast_loop(n, &(0..xs.len() as i64), ir::Over::Array(&xs), b)? {
                         return Ok(Flow::Next);
@@ -513,8 +526,7 @@ impl Vm {
         if self.scopes.is_empty() {
             self.scopes.push(Scope::new())
         }
-        self.run(&parse(src)?, echo)?;
-        Ok(())
+        self.program(&parse(src)?, echo)
     }
 }
 // `tai run` and built programs share this, so they cannot drift apart.
@@ -524,8 +536,7 @@ fn run_block(block: &Block, args: Vec<String>, name: &str) -> R<()> {
         ..Vm::default()
     };
     vm.scopes.push(Scope::new());
-    vm.run(block, false).map_err(|e| format!("{name}: {e}"))?;
-    Ok(())
+    vm.program(block, false).map_err(|e| format!("{name}: {e}"))
 }
 fn cli() -> R<()> {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -558,7 +569,7 @@ fn cli() -> R<()> {
                 let mut runner = Vm::default();
                 runner.scopes.push(Scope::new());
                 let start = std::time::Instant::now();
-                runner.run(&block, false)?;
+                runner.program(&block, false)?;
                 if i > 0 {
                     times.push(start.elapsed())
                 }

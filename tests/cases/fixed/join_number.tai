@@ -1,0 +1,2 @@
+price = 25
+print("ราคา " + str(price))
