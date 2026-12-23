@@ -167,3 +167,76 @@ pub fn command(args: &[String]) -> R<()> {
     }
     Ok(())
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sources(dir: &Path, found: &mut Vec<(String, String)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, found)
+            } else if path.extension().is_some_and(|e| e == "tai") {
+                let text = fs::read_to_string(&path).unwrap();
+                found.push((path.display().to_string(), text))
+            }
+        }
+    }
+    // Every program in the repository, as written and with its spaces changed at random.
+    #[test]
+    fn keeps_the_meaning_and_settles_at_once() {
+        let mut all = vec![];
+        for dir in ["examples", "tests/cases"] {
+            sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), &mut all)
+        }
+        let mut seed = 11u64;
+        let mut tried = 0;
+        for (name, text) in all {
+            let Ok(once) = format(&text, "    ") else {
+                // Some cases are meant not to parse.
+                assert!(parse(&text).is_err(), "{name}");
+                continue;
+            };
+            assert_eq!(format(&once, "    ").unwrap(), once, "{name}");
+            for _ in 0..20 {
+                let mut next = |n: u64| {
+                    seed = seed
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    (seed >> 33) % n
+                };
+                let tokens = lex(&text).unwrap();
+                let mut messy = String::new();
+                for (i, line) in text.lines().enumerate() {
+                    let own: Vec<_> = tokens.iter().filter(|t| t.0 == i + 1).cloned().collect();
+                    // The end marker is not in the text.
+                    let own = if i + 1 == tokens.last().unwrap().0 && spans(line, &own).is_err() {
+                        &own[..own.len() - 1]
+                    } else {
+                        &own[..]
+                    };
+                    let mut end = 0;
+                    for (at, part) in spans(line, own).unwrap() {
+                        // More space where there is some, and any space at the start.
+                        if at > end || end == 0 {
+                            messy += &" ".repeat(1 + next(5) as usize)
+                        }
+                        messy += part;
+                        end = at + part.len()
+                    }
+                    messy += &line[end..];
+                    messy += &" ".repeat(next(3) as usize);
+                    messy.push('\n')
+                }
+                let again =
+                    format(&messy, "    ").unwrap_or_else(|e| panic!("{name}: {e}\n{messy}"));
+                assert_eq!(
+                    again.trim_end(),
+                    once.replace("\r\n", "\n").trim_end(),
+                    "{name}"
+                );
+                tried += 1
+            }
+        }
+        assert!(tried > 1000, "{tried}")
+    }
+}

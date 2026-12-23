@@ -50,7 +50,7 @@ fn form(s: &str) -> R<Value> {
         if d.len() >= 256 {
             return Err("too many form fields".into());
         }
-        if d.insert(decode(k)?, txt(decode(v)?)).is_some() {
+        if d.insert(decode(k)?.into(), txt(decode(v)?)).is_some() {
             return Err("duplicate form key".into());
         }
     }
@@ -97,9 +97,9 @@ impl Page {
         Ok(())
     }
     fn attrs(&mut self, d: &Fields) -> R<()> {
-        for (k, v) in d {
+        for (k, v) in d.iter() {
             if !matches!(
-                k.as_str(),
+                k.as_ref(),
                 "id" | "class"
                     | "title"
                     | "role"
@@ -142,7 +142,7 @@ impl Page {
             {
                 return Err(format!("unsupported HTML attribute {k}"));
             }
-            if matches!(k.as_str(), "action" | "href" | "src") {
+            if matches!(k.as_ref(), "action" | "href" | "src") {
                 let Text(path) = v else {
                     return Err("expected a local URL".into());
                 };
@@ -352,8 +352,8 @@ mod tests {
         let Object(o) = form("msg=Tai+%26+%E0%B9%84%E0%B8%97%E0%B8%A2&eq=a%3Db").unwrap() else {
             panic!()
         };
-        assert!(o.1["msg"] == txt("Tai & ไทย"));
-        assert!(o.1["eq"] == txt("a=b"));
+        assert!(o.1.get("msg") == Some(&txt("Tai & ไทย")));
+        assert!(o.1.get("eq") == Some(&txt("a=b")));
         for v in ["x=%", "x=%fz", "x=%ff", "x=a&%78=b"] {
             assert!(form(v).is_err())
         }

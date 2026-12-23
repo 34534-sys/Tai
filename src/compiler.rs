@@ -29,7 +29,7 @@ struct Lower {
     packed: std::collections::HashSet<usize>,
     next: usize,
     defs: HashMap<String, (usize, Vec<String>, String)>,
-    schemas: HashMap<String, Vec<(String, String)>>,
+    schemas: HashMap<String, Vec<(Rc<str>, String)>>,
     functions: String,
     returns: Option<String>,
 }
@@ -357,7 +357,7 @@ impl Lower {
                     if !seen.insert(k) {
                         return Err(format!("duplicate key {k}"));
                     }
-                    parts.push(format!("({k:?}.to_owned(),{})", self.expression(v)?.0))
+                    parts.push(format!("({k:?}.into(),{})", self.expression(v)?.0))
                 }
                 pair(
                     format!(
@@ -375,7 +375,7 @@ impl Lower {
                     &self
                         .schemas
                         .get(&t)
-                        .and_then(|s| s.iter().find(|(n, _)| n == k))
+                        .and_then(|s| s.iter().find(|(n, _)| **n == **k))
                         .ok_or_else(|| format!("{t} has no field {k}"))?
                         .1
                 };
@@ -618,7 +618,7 @@ impl Lower {
                         let kv = schema
                             .iter()
                             .zip(parts)
-                            .map(|((k, _), v)| format!("({k:?}.to_owned(),{v})"))
+                            .map(|((k, _), v)| format!("({k:?}.into(),{v})"))
                             .collect::<Vec<_>>()
                             .join(",");
                         return pair(

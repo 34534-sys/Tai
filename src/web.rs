@@ -77,7 +77,7 @@ fn parse(head: &str, port: u16, limit: usize, bad_host: u16) -> Http<(Fields, us
             }
             _ => {}
         }
-        if headers.insert(name, txt(value)).is_some() || headers.len() > 100 {
+        if headers.insert(name.into(), txt(value)).is_some() || headers.len() > 100 {
             return Err(400);
         }
     }

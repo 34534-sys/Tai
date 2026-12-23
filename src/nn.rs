@@ -401,8 +401,8 @@ fn train(net: &Network, features: &Value, labels: &Value, opts: &Fields, vm: &mu
     let (mut epochs, mut width, mut lr, mut adam, mut shuffle) =
         (100usize, 32usize, 0.01f32, true, true);
     let mut _device_scope = None;
-    for (name, value) in opts {
-        match (name.as_str(), value) {
+    for (name, value) in opts.iter() {
+        match (name.as_ref(), value) {
             ("epochs", Int(i)) if *i > 0 => epochs = *i as usize,
             ("batch_size", Int(i)) if *i > 0 => width = *i as usize,
             ("lr", x) => lr = x.num()? as f32,
@@ -535,12 +535,12 @@ fn load(path: &str) -> R<Value> {
 pub fn call(name: &str, args: &[Value], vm: &mut Vm) -> R<Value> {
     match (name, args) {
         ("dense", [Int(i), Int(o)]) if *i > 0 && *o > 0 => {
-            Ok(Layer(dense(*i as usize, *o as usize)?))
+            Ok(Layer(Rc::new(dense(*i as usize, *o as usize)?)))
         }
-        ("relu", []) => Ok(Layer(Relu)),
-        ("tanh", []) => Ok(Layer(Tanh)),
-        ("sigmoid", []) => Ok(Layer(Sigmoid)),
-        ("softmax", []) => Ok(Layer(Softmax)),
+        ("relu", []) => Ok(Layer(Rc::new(Relu))),
+        ("tanh", []) => Ok(Layer(Rc::new(Tanh))),
+        ("sigmoid", []) => Ok(Layer(Rc::new(Sigmoid))),
+        ("softmax", []) => Ok(Layer(Rc::new(Softmax))),
         ("tanh" | "sigmoid" | "softmax", [_]) => autograd::call(name, args, vm.workers),
         ("sequential", [Array(list)]) => {
             if list.len() > 128 {
@@ -550,7 +550,7 @@ pub fn call(name: &str, args: &[Value], vm: &mut Vm) -> R<Value> {
                 .iter()
                 .map(|v| {
                     if let Layer(k) = v {
-                        Ok(k)
+                        Ok(*k)
                     } else {
                         Err("expected Layer".to_string())
                     }
@@ -567,7 +567,7 @@ pub fn call(name: &str, args: &[Value], vm: &mut Vm) -> R<Value> {
             })
         }
         ("train", [Model(m), x, y]) => train(m, x, y, &Fields::new(), vm),
-        ("train", [Model(m), x, y, Value::Object(opts)]) if opts.0 == "Dict" => {
+        ("train", [Model(m), x, y, Value::Object(opts)]) if opts.0.as_ref() == "Dict" => {
             train(m, x, y, &opts.1, vm)
         }
         ("predict", [Model(m), x]) => m.forward(T(matrix(x)?), false, vm.workers),

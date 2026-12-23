@@ -10,7 +10,7 @@ pub struct Function(
 #[derive(Clone, Debug)]
 pub enum Stmt {
     Import(String),
-    Struct(String, Vec<(String, String)>),
+    Struct(String, Vec<(Rc<str>, String)>),
     Def(String, Function),
     Bind(Rc<str>, bool, String, Expr),
     Set(Rc<str>, Expr),
@@ -26,7 +26,7 @@ pub enum Stmt {
 }
 #[derive(Clone, Debug)]
 pub enum Expr {
-    Dict(Vec<(String, Expr)>),
+    Dict(Vec<(Rc<str>, Expr)>),
     Field(Box<Expr>, String),
     Not(Box<Expr>),
     Lit(Value),
@@ -293,11 +293,11 @@ impl Parser {
                 let mut fields = vec![];
                 while !self.take("}") {
                     let key = self.name()?;
-                    if fields.iter().any(|(k, _)| k == &key) {
+                    if fields.iter().any(|(k, _): &(Rc<str>, _)| **k == *key) {
                         return Err("duplicate field".into());
                     }
                     self.need(":")?;
-                    fields.push((key, self.ty()?));
+                    fields.push((key.into(), self.ty()?));
                     self.take(",");
                 }
                 Stmt::Struct(n, fields)
@@ -417,11 +417,11 @@ impl Parser {
                     return Err("expected train(model, inputs, targets, options...)".into());
                 }
                 let key = self.name()?;
-                if options.iter().any(|(k, _)| k == &key) {
+                if options.iter().any(|(k, _): &(Rc<str>, _)| **k == *key) {
                     return Err(format!("duplicate training option '{key}'"));
                 }
                 self.need("=")?;
-                options.push((key, self.expr(0)?))
+                options.push((key.into(), self.expr(0)?))
             } else {
                 if !options.is_empty() {
                     return Err("positional argument after training option".into());
@@ -568,7 +568,7 @@ impl Parser {
                 }
                 let key = self.pop()[1..].to_owned();
                 self.need(":")?;
-                entries.push((key, self.expr(0)?));
+                entries.push((key.into(), self.expr(0)?));
                 if !self.take(",") {
                     self.need("}")?;
                     break;

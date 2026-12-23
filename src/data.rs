@@ -345,9 +345,14 @@ fn encode(v: &Value, out: &mut String, d: usize) -> R<()> {
 }
 struct Json<'a> {
     rest: &'a str,
+    /// Names seen, because rows of data repeat the same ones.
+    names: std::collections::HashSet<Rc<str>>,
 }
 fn decode(s: &str) -> R<Value> {
-    let mut p = Json { rest: s };
+    let mut p = Json {
+        rest: s,
+        names: Default::default(),
+    };
     let v = p
         .value(0)
         .map_err(|e| format!("JSON byte {}: {e}", s.len() - p.rest.len() + 1))?;
@@ -416,6 +421,16 @@ impl Json<'_> {
                 c => out.push(c),
             }
         }
+    }
+    fn shared(&mut self, name: String) -> Rc<str> {
+        if let Some(known) = self.names.get(name.as_str()) {
+            return known.clone();
+        }
+        let new: Rc<str> = name.into();
+        if self.names.len() < 256 {
+            self.names.insert(new.clone());
+        }
+        new
     }
     fn digits(&mut self) -> R<()> {
         let old = self.rest;
@@ -486,7 +501,7 @@ impl Json<'_> {
                     if !self.take(':') {
                         return Err("expected colon".into());
                     }
-                    if fields.insert(k, self.value(d + 1)?).is_some() {
+                    if fields.insert(self.shared(k), self.value(d + 1)?).is_some() {
                         return Err("duplicate key".into());
                     }
                     self.space();

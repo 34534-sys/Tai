@@ -331,6 +331,7 @@ impl Statement<'_> {
                     group: Vec::new(),
                 })));
             }
+            let keys: Vec<Rc<str>> = keys.into_iter().map(Rc::from).collect();
             let mut rows = Vec::new();
             while step == ROW {
                 let mut fields = Fields::new();

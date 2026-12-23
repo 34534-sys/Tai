@@ -205,8 +205,8 @@ fn take_batch(cols: &mut [(String, Builder)]) -> R<Value> {
     frame(output)
 }
 fn configure(cols: &mut [(String, Builder)], plan: &Scan) -> R<()> {
-    for (name, ty) in &plan.schema {
-        let Some((_, col)) = cols.iter_mut().find(|c| &c.0 == name) else {
+    for (name, ty) in plan.schema.iter() {
+        let Some((_, col)) = cols.iter_mut().find(|c| c.0 == name.as_ref()) else {
             return Err(format!("missing column '{name}'"));
         };
         *col = match text(ty)? {
@@ -995,7 +995,7 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
                 steps: vec![],
             })));
         }
-        ("scan_csv_as", [Text(path), Value::Object(schema)]) if schema.0 == "Dict" => {
+        ("scan_csv_as", [Text(path), Value::Object(schema)]) if schema.0.as_ref() == "Dict" => {
             return Ok(Value::Scan(Rc::new(Scan {
                 path: path.clone(),
                 schema: schema.1.clone(),
@@ -1013,18 +1013,18 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
         (_, [Table(df), params @ ..]) if is_join(name) => {
             return JoinIndex::new(params)?.apply(name, df);
         }
-        ("read_csv_as", [Text(path), Value::Object(schema)]) if schema.0 == "Dict" => {
+        ("read_csv_as", [Text(path), Value::Object(schema)]) if schema.0.as_ref() == "Dict" => {
             return read(path, Some(&schema.1));
         }
         ("read_csv", [Text(path)]) => return read(path, None),
-        ("dataframe", [Value::Object(d)]) if d.0 == "Dict" => {
+        ("dataframe", [Value::Object(d)]) if d.0.as_ref() == "Dict" => {
             return frame(
                 d.1.iter()
                     .map(|(k, v)| {
                         let Array(a) = v else {
                             return Err(format!("expected array for '{k}'"));
                         };
-                        Ok((k.clone(), a.clone()))
+                        Ok((k.to_string(), a.clone()))
                     })
                     .collect::<R<_>>()?,
             );

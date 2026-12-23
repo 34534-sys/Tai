@@ -44,7 +44,7 @@ mod common {
     }
     pub fn fields(v: &Value) -> R<&Fields> {
         if let Object(d) = v
-            && d.0 == "Dict"
+            && d.0.as_ref() == "Dict"
         {
             Ok(&d.1)
         } else {

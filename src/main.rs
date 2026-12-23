@@ -38,11 +38,13 @@ use std::{
 // Keep short lexical scopes contiguous and reuse storage across calls and loops.
 type Binding = (Value, bool, Option<Rc<str>>);
 type Scope = Vec<(Rc<str>, Binding)>;
+// The name of a struct, and the names and types of its fields.
+type Schema = (Rc<str>, Vec<(Rc<str>, String)>);
 #[derive(Default)]
 struct Vm {
     workers: usize,
     args: Vec<String>,
-    structs: HashMap<String, Vec<(String, String)>>,
+    structs: HashMap<String, Schema>,
     pure: HashMap<String, fast::Pure>,
     jit: std::cell::RefCell<jit::Jit>,
     functions: HashMap<String, Rc<Function>>,
@@ -242,16 +244,16 @@ impl Vm {
         }
     }
     fn create(&mut self, n: &str, v: Vec<Value>) -> R<Value> {
-        let schema = &self.structs[n];
+        let (name, schema) = &self.structs[n];
         if schema.len() != v.len() {
             return Err(format!("{n} expects {} fields", schema.len()));
         }
-        let mut fields = Fields::new();
+        let mut fields = Fields::with_room(schema.len());
         for ((k, t), val) in schema.iter().zip(v) {
             val.check(t)?;
             fields.insert(k.clone(), val);
         }
-        Ok(Value::Object(Rc::new((n.into(), fields))))
+        Ok(Value::Object(Rc::new((name.clone(), fields))))
     }
     fn enter(&mut self, f: &Function, scope: Scope) -> R<Value> {
         if self.depth >= 128 {
@@ -458,7 +460,8 @@ impl Vm {
                 {
                     return Err(format!("duplicate or reserved name {n}"));
                 }
-                self.structs.insert(n.clone(), fields.clone());
+                self.structs
+                    .insert(n.clone(), (n.as_str().into(), fields.clone()));
                 self.callees.clear();
             }
             Def(n, f) => {

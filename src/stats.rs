@@ -186,7 +186,7 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
     match (name, args) {
         ("column", [Array(rows), Value::String(key)]) => column(rows, key),
         ("lm" | "cor", [Array(x), Array(y)]) => pair(name, x, y),
-        ("predict", [Object(model), x]) if model.0 == "Dict" => {
+        ("predict", [Object(model), x]) if model.0.as_ref() == "Dict" => {
             let field = |key: &str| {
                 model
                     .1
