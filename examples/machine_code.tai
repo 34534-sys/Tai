@@ -1,0 +1,14 @@
+// งานตัวเลขที่ทำซ้ำมาก Tai จะแปลงเป็นคำสั่ง CPU ให้เองระหว่างรัน
+// เทียบเวลาได้ด้วย TAI_JIT=off tai run examples/machine_code.tai
+fn fib(n: Int) -> Int {
+    if n <= 1 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+var weight = 0.5
+var loss = 2.0
+for i in 0..2000000 {
+    loss = loss * 0.97 + weight * 0.1
+    weight = weight - (loss - 1.0) * 0.001
+}
+print("fib", fib(27))
+print("weight", fixed(weight, 4), "loss", fixed(loss, 4))

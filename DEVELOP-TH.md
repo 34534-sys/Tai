@@ -74,6 +74,7 @@ demo_dir=$(mktemp -d)
 |---|---|---|
 | ไวยากรณ์และตัวแยกคำ | src/parser.rs | src/fmt.rs, tests/cli.rs |
 | Interpreter และค่าขณะรัน | src/main.rs, src/values.rs | การเช็กชนิด ตัวแปร และข้อผิดพลาด |
+| โค้ดเครื่องระหว่างรัน | src/jit.rs และ `Plan` ใน src/ir.rs, `Pure` ใน src/fast.rs | tests/jit.rs และรันเทสต์ทั้งหมดซ้ำด้วย `TAI_JIT=always` |
 | ตรวจชนิดและสร้าง Native | src/compiler.rs | builtin, Lower::expression, source, compile, cache |
 | ฟังก์ชันจัดการไฟล์ JSON CSV | src/data.rs | tests/data.rs |
 | ไฟล์ โฟลเดอร์ และการเรียกโปรแกรมอื่น | src/files.rs, src/process.rs | tests/files.rs, tests/cases.rs |

@@ -223,6 +223,7 @@ golden! {
     hello: "hello", [], F64;
     infer: "infer", [], F64;
     join: "join", [], F64;
+    machine_code: "machine_code", [], F64;
     math: "math", [], F64, ignore ["elapsed ms"];
     network: "network", [], F32;
     parallel: "parallel", [], F64;

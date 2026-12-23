@@ -19,3 +19,14 @@ toml_edit = "0.22"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 libsqlite3-sys = { version = "0.41", features = ["bundled"] }
+
+# Only these CPUs get machine code. Others keep the interpreter.
+[target.'cfg(any(target_arch = "aarch64", target_arch = "x86_64"))'.dependencies]
+cranelift-codegen = { version = "0.139.1", default-features = false, features = ["std", "unwind", "host-arch"] }
+cranelift-frontend = { version = "0.139.1", default-features = false, features = ["std"] }
+cranelift-jit = "0.139.1"
+cranelift-module = "0.139.1"
+cranelift-native = "0.139.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"

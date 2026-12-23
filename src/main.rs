@@ -7,6 +7,7 @@ mod fmt;
 mod frame;
 mod html;
 mod ir;
+mod jit;
 mod lsp;
 mod math;
 mod metal;
@@ -41,6 +42,7 @@ struct Vm {
     args: Vec<String>,
     structs: HashMap<String, Vec<(String, String)>>,
     pure: HashMap<String, fast::Pure>,
+    jit: std::cell::RefCell<jit::Jit>,
     functions: HashMap<String, Rc<Function>>,
     scopes: Vec<Scope>,
     pool: Vec<Scope>,
@@ -203,7 +205,7 @@ impl Vm {
                     return Ok(Value::Object(Rc::new((n.clone(), fields))));
                 }
                 if let (Some(f), [Value::Int(x)]) = (self.pure.get(n), v.as_slice()) {
-                    return Ok(Value::Int(f.run(*x, self.depth + 1)?));
+                    return Ok(Value::Int(f.run(&self.jit, *x, self.depth + 1)?));
                 }
                 if !self.functions.contains_key(n) {
                     if frame::signature(n).is_some() {
@@ -457,8 +459,7 @@ impl Vm {
             }
             For(n, a, z, b) => {
                 let range = self.eval(a)?.int()?..self.eval(z)?.int()?;
-                if self.integer_loop(n, range.clone(), b)? || self.numeric_loop(n, range.clone(), b)
-                {
+                if self.fast_loop(n, &range, b)? {
                     return Ok(Flow::Next);
                 }
                 for i in range {
@@ -612,11 +613,11 @@ fn main() {
 }
 fn start() {
     // A built program carries its sources; it never reads argv as `tai` commands.
-    let result = match embed::load_self() {
+    let result = jit::check().and_then(|()| match embed::load_self() {
         Some(Ok(files)) => embed::run(&files, std::env::args().skip(1).collect()),
         Some(Err(_)) => Err("embedded program is corrupt".into()),
         None => cli(),
-    };
+    });
     if let Err(e) = result {
         eprintln!("error: {e}");
         std::process::exit(1)

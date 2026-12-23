@@ -1,14 +1,10 @@
 // Specialize pure integer expressions once, retaining checked arithmetic.
 // No user calls except self-recursion. Unsupported shapes stay in the interpreter.
 use super::*;
-enum Op {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Rem,
-}
-enum Node {
+use crate::ir::Op;
+use std::cell::{Cell, RefCell};
+pub const DEEPEST: usize = 128;
+pub enum Node {
     Const(i64),
     Input,
     Acc,
@@ -60,14 +56,17 @@ impl Context<'_> {
     }
 }
 impl Node {
-    fn eval(&self, x: i64, s: i64, f: Option<&Pure>, depth: usize) -> R<i64> {
+    fn eval(&self, x: i64, s: i64, f: Option<(&Pure, &RefCell<jit::Jit>)>, depth: usize) -> R<i64> {
         let eval = |n: &Node| n.eval(x, s, f, depth);
         match self {
             Self::Const(v) => Ok(*v),
             Self::Input => Ok(x),
             Self::Acc => Ok(s),
             Self::Index(v, i) => v.int_at(eval(i)? as usize),
-            Self::Call(a) => f.unwrap().run(eval(a)?, depth + 1),
+            Self::Call(a) => {
+                let (own, jit) = f.unwrap();
+                own.run(jit, eval(a)?, depth + 1)
+            }
             Self::Binary(op, a, b) => {
                 let (a, b) = (eval(a)?, eval(b)?);
                 match op {
@@ -84,8 +83,9 @@ impl Node {
     }
 }
 pub struct Pure {
-    cases: Vec<(Node, Node, Node)>,
-    last: Node,
+    pub cases: Vec<(Node, Node, Node)>,
+    pub last: Node,
+    code: Cell<jit::Code<jit::CallCode>>,
 }
 impl Pure {
     pub fn compile(vm: &Vm, n: &str, f: &Function) -> Option<Self> {
@@ -120,13 +120,27 @@ impl Pure {
         Some(Self {
             cases,
             last: ctx.lower(last)?,
+            code: Cell::new(jit::Code::Cold(0)),
         })
     }
-    pub fn run(&self, x: i64, depth: usize) -> R<i64> {
-        if depth > 128 {
+    pub fn run(&self, jit: &RefCell<jit::Jit>, x: i64, depth: usize) -> R<i64> {
+        if depth > DEEPEST {
             return Err("call depth exceeded".into());
         }
-        let eval = |n: &Node| n.eval(x, 0, Some(self), depth);
+        if let jit::Code::Cold(calls) = self.code.get() {
+            self.code.set(jit.borrow_mut().call_code(self, calls))
+        }
+        if let jit::Code::Ready(code) = self.code.get() {
+            let mut result = 0;
+            // SAFETY: the code was made for this function, `result` outlives the call, and
+            // the engine that owns the code lives in the same Vm.
+            if unsafe { code(x, depth as i64, &mut result) } == 0 {
+                return Ok(result);
+            }
+            // Interpret from here on, or every level of the failed call would try again.
+            self.code.set(jit::Code::Never)
+        }
+        let eval = |n: &Node| n.eval(x, 0, Some((self, jit)), depth);
         for (a, b, v) in &self.cases {
             if eval(a)? <= eval(b)? {
                 return eval(v);
@@ -136,6 +150,9 @@ impl Pure {
     }
 }
 impl Vm {
+    // The interpreter reads variables all the time. Left to the compiler, one more caller
+    // elsewhere stops this being inlined and slows every program by about 10%.
+    #[inline(always)]
     pub(crate) fn read(&self, n: &str) -> Option<&Binding> {
         self.scopes[self.base..]
             .iter()
@@ -153,7 +170,7 @@ impl Vm {
         let [(line, Stmt::Set(n, e))] = body.as_slice() else {
             return Ok(false);
         };
-        let Some((Value::Int(initial), true, _)) = self.read(n) else {
+        let Some(&(Value::Int(initial), true, _)) = self.read(n) else {
             return Ok(false);
         };
         if input == n {
@@ -166,7 +183,7 @@ impl Vm {
             && matches!(left.as_ref(), Expr::Name(k) if k==n)
         {
             let sum = match right.as_ref() {
-                Expr::Name(k) if k == input => range.clone().try_fold(*initial, i64::checked_add),
+                Expr::Name(k) if k == input => range.clone().try_fold(initial, i64::checked_add),
                 Expr::Index(a, i) if range.start >= 0 => {
                     if let Expr::Name(key) = a.as_ref()
                         && key != input
@@ -184,7 +201,7 @@ impl Vm {
                         let mut iter = slice[offset..].iter().chain(slice.iter().cycle());
                         range
                             .clone()
-                            .try_fold(*initial, |acc, _| acc.checked_add(*iter.next()?))
+                            .try_fold(initial, |acc, _| acc.checked_add(*iter.next()?))
                     } else {
                         None
                     }
@@ -206,7 +223,7 @@ impl Vm {
         let Some(node) = ctx.lower(e) else {
             return Ok(false);
         };
-        let mut total = *initial;
+        let mut total = initial;
         for i in range {
             match node.eval(i, total, None, 0) {
                 Ok(v) => total = v,

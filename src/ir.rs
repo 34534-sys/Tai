@@ -23,7 +23,7 @@ impl Kind {
     }
 }
 #[derive(Clone, Copy, Debug)]
-enum Number {
+pub enum Number {
     I(i64),
     F(f64),
 }
@@ -55,7 +55,7 @@ impl Number {
     }
 }
 #[derive(Clone, Copy, Debug)]
-enum Op {
+pub enum Op {
     Add,
     Sub,
     Mul,
@@ -118,29 +118,29 @@ impl Op {
     }
 }
 #[derive(Debug, Clone, Copy)]
-enum Inst {
+pub enum Inst {
     Copy(Reg, Reg),
     Calc(Reg, Op, Reg, Reg),
 }
 #[derive(Clone, Copy)]
-enum Init {
+pub enum Init {
     Counter,
     Outer,
     Temp,
     Constant(Number),
 }
-struct Slot {
-    kind: Kind,
-    init: Init,
+pub struct Slot {
+    pub kind: Kind,
+    pub init: Init,
     mutable: bool,
 }
 #[derive(Default)]
 pub struct Plan {
-    names: HashMap<String, Reg>,
-    slots: Vec<Slot>,
-    ops: Vec<Inst>,
-    captures: Vec<(String, Reg)>,
-    writes: Vec<Reg>,
+    pub names: HashMap<String, Reg>,
+    pub slots: Vec<Slot>,
+    pub ops: Vec<Inst>,
+    pub captures: Vec<(String, Reg)>,
+    pub writes: Vec<Reg>,
 }
 type Lookup<'a> = dyn Fn(&str) -> Option<(&'static str, bool)> + 'a;
 impl Plan {
@@ -266,7 +266,41 @@ impl Plan {
         });
         self.ops.reverse()
     }
-    fn execute(&self, vm: &mut Vm, range: std::ops::Range<i64>) -> Option<()> {
+    /// Everything that decides the machine code, and nothing else: names do not matter.
+    pub fn key(&self) -> Vec<u64> {
+        let mut key = Vec::with_capacity(2 * self.slots.len() + 4 * self.ops.len() + 8);
+        key.push(self.slots.len() as u64);
+        for s in &self.slots {
+            let kind = u64::from(s.kind == Kind::Float);
+            match s.init {
+                Init::Constant(Number::I(x)) => key.extend([2 + kind, x as u64]),
+                Init::Constant(Number::F(x)) => key.extend([2 + kind, x.to_bits()]),
+                _ => key.push(kind),
+            }
+        }
+        for op in &self.ops {
+            match *op {
+                Inst::Copy(d, x) => key.extend([9, d as u64, x as u64]),
+                Inst::Calc(d, op, x, y) => key.extend([op as u64, d as u64, x as u64, y as u64]),
+            }
+        }
+        key.push(u64::MAX);
+        key.extend(self.captures.iter().map(|c| c.1 as u64));
+        key.push(u64::MAX);
+        key.extend(self.writes.iter().map(|&r| r as u64));
+        key
+    }
+    /// Whether building this plan again for the current variables would give the same plan.
+    fn fits(&self, vm: &Vm) -> bool {
+        self.names.iter().all(|(n, &r)| match self.slots[r].init {
+            Init::Outer => vm.read(n).is_some_and(|(v, m, _)| {
+                *m == self.slots[r].mutable && Kind::of(v.ty()) == Some(self.slots[r].kind)
+            }),
+            Init::Temp => vm.read(n).is_none(),
+            Init::Counter | Init::Constant(_) => true,
+        })
+    }
+    pub fn execute(&self, vm: &mut Vm, range: std::ops::Range<i64>) -> Option<()> {
         let mut reg: Vec<_> = self
             .slots
             .iter()
@@ -337,15 +371,36 @@ impl Plan {
     }
 }
 impl Vm {
-    pub fn numeric_loop(&mut self, input: &str, range: std::ops::Range<i64>, body: &Block) -> bool {
+    fn plan(&self, input: &str, range: &std::ops::Range<i64>, body: &Block) -> Option<Plan> {
         if range.end.saturating_sub(range.start) < 32 {
-            return false;
+            return None;
         }
-        let plan = Plan::build(input, body, &|n| {
+        Plan::build(input, body, &|n| {
             let (v, m, _) = self.read(n)?;
             Some((Kind::of(v.ty()).map_or("other", Kind::ty), *m))
-        });
-        plan.is_some_and(|p| p.execute(self, range).is_some())
+        })
+    }
+    pub fn numeric_loop(&mut self, input: &str, range: std::ops::Range<i64>, body: &Block) -> bool {
+        let Some(plan) = self.plan(input, &range, body) else {
+            return false;
+        };
+        plan.execute(self, range).is_some()
+    }
+    /// What is known about this `for` statement, unless its body is not plain arithmetic.
+    pub fn site(
+        &mut self,
+        input: &Rc<str>,
+        range: &std::ops::Range<i64>,
+        body: &Block,
+    ) -> Option<Rc<jit::Site>> {
+        let known = self.jit.borrow().site(input);
+        if let Some(site) = known
+            && site.plan.fits(self)
+        {
+            return Some(site);
+        }
+        let plan = self.plan(input, range, body)?;
+        Some(self.jit.borrow_mut().remember(input, plan))
     }
 }
 
