@@ -1357,13 +1357,13 @@ fn executable_name(mut dst: PathBuf, windows: bool) -> PathBuf {
     dst
 }
 // Whether the program opens a Tai window anywhere, as `--app` requires.
-fn uses_window(block: &Block) -> bool {
-    fn expr(e: &Expr) -> bool {
+/// Whether the program calls one of these built-in names.
+pub fn calls(block: &Block, names: &[&str]) -> bool {
+    fn expr(e: &Expr, names: &[&str]) -> bool {
+        let expr = |e: &Expr| expr(e, names);
         use Expr::*;
         match e {
-            Call(n, args) => {
-                matches!(n.as_str(), "window" | "window_test") || args.iter().any(expr)
-            }
+            Call(n, args) => names.contains(&n.as_str()) || args.iter().any(expr),
             Dict(items) => items.iter().any(|(_, e)| expr(e)),
             Array(items) => items.iter().any(expr),
             Field(a, _) | Not(a) => expr(a),
@@ -1371,14 +1371,19 @@ fn uses_window(block: &Block) -> bool {
             Lit(_) | Name(_) => false,
         }
     }
+    let expr = |e: &Expr| expr(e, names);
+    let calls = |b: &Block| calls(b, names);
     block.iter().any(|(_, s)| match s {
         Stmt::Import(_) | Stmt::Struct(..) | Stmt::Break | Stmt::Continue => false,
-        Stmt::Def(_, f) => uses_window(&f.2),
+        Stmt::Def(_, f) => calls(&f.2),
         Stmt::Bind(.., e) | Stmt::Set(_, e) | Stmt::Return(e) | Stmt::Eval(e) => expr(e),
-        Stmt::If(e, a, b) => expr(e) || uses_window(a) || uses_window(b),
-        Stmt::While(e, b) | Stmt::Each(_, e, b) => expr(e) || uses_window(b),
-        Stmt::For(_, a, b, body) => expr(a) || expr(b) || uses_window(body),
+        Stmt::If(e, a, b) => expr(e) || calls(a) || calls(b),
+        Stmt::While(e, b) | Stmt::Each(_, e, b) => expr(e) || calls(b),
+        Stmt::For(_, a, b, body) => expr(a) || expr(b) || calls(body),
     })
+}
+fn uses_window(block: &Block) -> bool {
+    calls(block, &["window", "window_test"])
 }
 enum Job {
     Native {

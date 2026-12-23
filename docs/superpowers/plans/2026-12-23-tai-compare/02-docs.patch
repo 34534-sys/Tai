@@ -1,0 +1,121 @@
+diff --git a/README.md b/README.md
+index 62e8d7b..7a68875 100644
+--- a/README.md
++++ b/README.md
+@@ -63,6 +63,30 @@ print(total) // 14
+ 
+ ตรวจฝั่งนักพัฒนา: `bash scripts/check_targets.sh` ตรวจชนิดสำหรับ Linux และ Windows จากเครื่องไหนก็ได้ `cargo test --test examples` เทียบผลตัวอย่างกับ tests/golden (สร้างใหม่ด้วย `TAI_BLESS=1`) และ CI (.github/workflows/ci.yml) รัน fmt, clippy -D warnings และ test ครบทั้งสามระบบเมื่อเปิดใช้ GitHub Actions ของบัญชีแล้ว (ตอนนี้ยังปิดอยู่)
+ 
++## เทียบ pipeline ด้วย tai compare
++
++เขียนแต่ละแบบเป็นคนละไฟล์ แล้วให้ Tai รันสลับกันเพื่อหาว่าตัวไหนเร็วและใช้ทรัพยากรน้อย ลองจากโฟลเดอร์หลักของโปรเจกต์:
++
++```sh
++tai compare examples/compare/small.tai examples/compare/large.tai --min-score 0.8 -- examples/points.csv
++```
++
++- ให้ทุกไฟล์พิมพ์คะแนนด้วย `print("score:", ค่า)` ค่ามากดีกว่า ถ้าพิมพ์หลายครั้ง Tai ใช้บรรทัดสุดท้าย
++- `--min-score N` ตัดไฟล์ที่คะแนนต่ำสุดจากทุกรอบไม่ถึง N ส่วน `--runs N` กำหนดจำนวนรอบ ค่าเริ่มต้นคือ 5 และอุ่นเครื่องเพิ่ม 1 รอบ
++- ข้อความหลัง `--` ส่งให้ทุกไฟล์เหมือนกัน อ่านด้วย `args()` ใช้ส่ง path ข้อมูลเพื่อให้ทุกไฟล์ใช้ข้อมูลชุดเดียวกัน
++- time เป็นเวลากลาง memory เป็น RAM สูงสุด และ cpu เป็นเวลางานรวมทุกแกน
++
++| ป้ายในตาราง | ความหมาย |
++|---|---|
++| `best` | เหลือตัวเดียวหลังตัดตัวที่แพ้และไม่ผ่าน |
++| `fastest`, `least memory`, `highest score`, `least cpu` | ดีที่สุดในด้านนั้น แต่มีตัวอื่นดีกว่าในด้านอื่น จึงต้องเลือกตามงาน |
++| `in between` | ไม่ได้ดีที่สุดด้านใด แต่ไม่มีตัวไหนดีกว่าครบทุกด้าน |
++| `beaten by X` | X ไม่แย่กว่าในทุกด้าน และดีกว่าอย่างน้อยหนึ่งด้าน |
++
++เวลา RAM และ CPU ที่ต่างกันไม่เกิน 5% หรือต่างไม่ถึง 5 ms, 1 MB และ 20 ms ตามลำดับ นับว่าเท่ากัน
++
++ทุกไฟล์ถูกรันจริงหลายรอบ จึงต้องรันซ้ำได้ เช่น ใช้ `overwrite_text` แทน `write_text` และไม่ควรมีคำสั่งส่งข้อมูลที่ทำซ้ำไม่ได้ Tai ไม่วัด RAM ของ GPU พลังงาน ดิสก์ หรือเครือข่าย ถ้า pipeline เรียกโปรแกรมอื่น ให้อ่านหมายเหตุใต้ตาราง และใช้ตัวเลขเทียบเฉพาะในคำสั่งเดียวกันบนเครื่องเดียวกัน
++
+ ## ทดลองทำโปรเจกต์แรกด้วย Point Studio
+ 
+ เริ่มจากโฟลเดอร์ที่ต้องการเก็บโปรเจกต์ ใช้ Tai รุ่นพัฒนาที่มี --studio ใน `tai --help`
+diff --git a/START-TH.md b/START-TH.md
+index 5c5847d..394a250 100644
+--- a/START-TH.md
++++ b/START-TH.md
+@@ -64,6 +64,10 @@ tai run -- web
+ 
+ ใช้ `tai build -o studio` แล้ว `./studio` เพื่อรันแบบฝังซอร์ส ต้องมี points.csv ในโฟลเดอร์ที่รัน เก็บ studio.sqlite ไว้เพื่อรักษาประวัติ ใช้ `tai build --native --release -o studio_fast` เมื่อติดตั้ง rustc และเครื่องมือพัฒนา macOS แล้ว
+ 
++## เทียบว่าวิธีไหนดีกว่า
++
++เขียนสองวิธีเป็นคนละไฟล์ แล้วรัน `tai compare แบบแรก.tai แบบสอง.tai` ตารางจะบอกเวลาและ RAM ของแต่ละไฟล์ `best` คือตัวที่ควรใช้ ถ้าเห็น `fastest` กับ `least memory` คนละไฟล์ ให้เลือกตามว่าต้องการเร็วหรือประหยัด RAM ดูการเทียบคะแนนของโมเดลใน README.md
++
+ ## ข้อจำกัด
+ 
+ คำแนะนำเป็นภาษาอังกฤษและครอบคลุมข้อผิดพลาดส่วนหนึ่ง การชี้ตำแหน่งในโมดูลที่ import หรือข้อความหลายภาษาอาจคลาดเคลื่อน โค้ดที่ฝังในโปรแกรมยังอ่านออกได้ ห้ามใส่รหัสลับลงในซอร์ส ไวยากรณ์และ API อาจเปลี่ยนก่อน 1.0
+diff --git a/examples/compare/large.tai b/examples/compare/large.tai
+new file mode 100644
+index 0000000..9e54dd7
+--- /dev/null
++++ b/examples/compare/large.tai
+@@ -0,0 +1,12 @@
++// โมเดลตัวใหญ่ ลองเทียบสองแบบจากโฟลเดอร์หลักของโปรเจกต์:
++// tai compare examples/compare/small.tai examples/compare/large.tai --min-score 0.8 -- examples/points.csv
++paths = args()
++if len(paths) != 1 { fail("expected the path of points.csv") }
++seed(42)
++data = read_csv(paths[0])
++training = data |> filter(test == 0)
++testing = data |> filter(test == 1)
++model = sequential([dense(2, 64), tanh(), dense(64, 3), softmax()])
++train(model, training |> select(x, y), training |> select(west, east, north), epochs = 400, batch_size = 4, optimizer = "adam", lr = 0.02)
++found = predict(model, testing |> select(x, y))
++print("score:", accuracy(found, testing |> select(west, east, north)))
+diff --git a/examples/compare/small.tai b/examples/compare/small.tai
+new file mode 100644
+index 0000000..8404095
+--- /dev/null
++++ b/examples/compare/small.tai
+@@ -0,0 +1,12 @@
++// โมเดลตัวเล็ก ลองเทียบสองแบบจากโฟลเดอร์หลักของโปรเจกต์:
++// tai compare examples/compare/small.tai examples/compare/large.tai --min-score 0.8 -- examples/points.csv
++paths = args()
++if len(paths) != 1 { fail("expected the path of points.csv") }
++seed(42)
++data = read_csv(paths[0])
++training = data |> filter(test == 0)
++testing = data |> filter(test == 1)
++model = sequential([dense(2, 4), tanh(), dense(4, 3), softmax()])
++train(model, training |> select(x, y), training |> select(west, east, north), epochs = 60, batch_size = 4, optimizer = "adam", lr = 0.02)
++found = predict(model, testing |> select(x, y))
++print("score:", accuracy(found, testing |> select(west, east, north)))
+diff --git a/tests/compare.rs b/tests/compare.rs
+index 7f98101..d483451 100644
+--- a/tests/compare.rs
++++ b/tests/compare.rs
+@@ -174,3 +174,30 @@ fn programs_started_by_a_pipeline_are_mentioned() {
+     let (ok, out, err) = dir.compare(&["child.tai", "plain.tai", "--runs", "1"]);
+     assert!(ok && out.contains(note), "{out}{err}");
+ }
++#[test]
++fn the_example_works() {
++    let out = Command::new(env!("CARGO_BIN_EXE_tai"))
++        .current_dir(env!("CARGO_MANIFEST_DIR"))
++        .args([
++            "compare",
++            "examples/compare/small.tai",
++            "examples/compare/large.tai",
++        ])
++        .args([
++            "--runs",
++            "1",
++            "--min-score",
++            "0.8",
++            "--",
++            "examples/points.csv",
++        ])
++        .output()
++        .unwrap();
++    let text = String::from_utf8_lossy(&out.stdout);
++    assert!(
++        out.status.success(),
++        "{}",
++        String::from_utf8_lossy(&out.stderr)
++    );
++    assert!(!text.contains("below"), "{text}");
++}

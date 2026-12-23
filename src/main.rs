@@ -1,4 +1,5 @@
 mod autograd;
+mod compare;
 mod data;
 mod editor;
 mod embed;
@@ -9,6 +10,7 @@ mod html;
 mod ir;
 mod lsp;
 mod math;
+mod measure;
 mod metal;
 mod modules;
 mod nn;
@@ -539,6 +541,7 @@ fn cli() -> R<()> {
     let mut vm = Vm::default();
     match args.first().map(String::as_str) {
         Some("check" | "build") => compiler::command(&args, project_build)?,
+        Some("compare") => compare::command(&args[1..])?,
         Some("bench") if args.len() == 2 => {
             let block = modules::load(&args[1])?;
             let mut times = vec![];
@@ -566,7 +569,7 @@ fn cli() -> R<()> {
         Some("--version" | "-V") => println!("Tai Core {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => {
             println!(
-                "Tai Core {}\n  tai FILE.tai [ARGS...]\n  tai new NAME [--lib | --studio]\n  tai add PATH | remove NAME | list | tree | lock [--check] | vendor [DIR]\n  tai run [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
+                "Tai Core {}\n  tai FILE.tai [ARGS...]\n  tai new NAME [--lib | --studio]\n  tai add PATH | remove NAME | list | tree | lock [--check] | vendor [DIR]\n  tai run [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai compare FILE.tai FILE.tai... [--min-score N] [--runs N] [-- ARGS...]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
                 env!("CARGO_PKG_VERSION")
             );
         }
@@ -588,7 +591,7 @@ fn cli() -> R<()> {
         }
         _ => {
             return Err(
-                "usage: tai check FILE.tai | tai build FILE.tai [-o PATH] [--native [--release]] [--app] | tai run FILE.tai [ARGS...] | tai bench FILE.tai | tai repl | tai --version"
+                "usage: tai check FILE.tai | tai build FILE.tai [-o PATH] [--native [--release]] [--app] | tai run FILE.tai [ARGS...] | tai bench FILE.tai | tai compare FILE.tai FILE.tai... | tai repl | tai --version"
                     .into(),
             );
         }
