@@ -7,7 +7,7 @@ pub struct Symbol {
     pub def: Option<(usize, usize)>,
 }
 pub type Symbols = BTreeMap<String, Symbol>;
-const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file overwrite_text run run_live write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter";
+const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_write db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file overwrite_text run run_live write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter";
 fn info(name: &str) -> String {
     let usage = match name {
         "step" => "step(loss, learning_rate) -> Float64 (updates all connected parameters)",
@@ -40,7 +40,7 @@ fn info(name: &str) -> String {
         "mutate" => "df |> mutate(total = price * qty)",
         "group_by" => "df |> group_by(region, category)",
         "summarize" => "df |> summarize(total = sum(price), orders = count())",
-        "arrange" => "df |> arrange(price)",
+        "arrange" => "df |> arrange(category, desc(price))",
         "fill_na" => "df |> fill_na(price, 0)",
         "drop_na" => "df |> drop_na(price)",
         "print" => "print(values...) -> Unit",
@@ -57,6 +57,7 @@ fn info(name: &str) -> String {
         "db_open" => "db_open(path: String) -> Database",
         "db_execute" => "db_execute(db: Database, sql: String, params: Array) -> Int",
         "db_many" => "db_many(db: Database, sql: String, rows: Array<Array>) -> Int",
+        "db_write" => "db_write(db: Database, table: String, df: DataFrame) -> Int",
         "db_frame" => "db_frame(db: Database, sql: String, params: Array) -> DataFrame",
         "db_query" => "db_query(db: Database, sql: String, params: Array) -> Array<Dict>",
         "db_begin" => "db_begin(db: Database) -> Unit",

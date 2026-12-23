@@ -238,6 +238,8 @@ db_close(db)
 - `db_execute(db, sql, params)` รับคำสั่งเดียวที่ไม่คืนคอลัมน์ คืนจำนวนแถวที่เปลี่ยนโดยตรง เช่น INSERT, UPDATE, DELETE ส่ง [] หากไม่มีพารามิเตอร์ ใช้ ? สำหรับค่าที่รับจากผู้ใช้ ชื่อตารางและ SQL ควรกำหนดในโปรแกรม
 - `db_many(db, sql, rows)` รับ Array ของ Array เตรียม SQL ครั้งเดียว รองรับคำสั่งที่เริ่มด้วย INSERT, UPDATE, DELETE หรือ REPLACE ไม่มี RETURNING ใช้ savepoint เพื่อย้อนชุดที่ล้มเหลวและใช้ร่วมกับธุรกรรมภายนอกได้ กฎ ON CONFLICT ROLLBACK ของ SQLite อาจย้อนธุรกรรมภายนอกด้วย
 - `db_query(db, sql, params)` คืน Array ของ Dict และ `db_frame(db, sql, params)` คืน DataFrame แบบคอลัมน์ ทั้งสองแบบโหลดผลลัพธ์ทั้งหมดลง RAM ใช้ WHERE, LIMIT และเลือกเฉพาะคอลัมน์ที่ต้องการ ตั้งชื่อคอลัมน์ซ้ำให้ต่างกันด้วย AS รองรับคำสั่งอ่านที่คืนคอลัมน์
+- `db_write(db, table, df)` สร้างตารางใหม่จาก DataFrame และคืนจำนวนแถว ชนิดคอลัมน์เป็น INTEGER, REAL หรือ TEXT ตามข้อมูล ถ้ามีตารางชื่อนั้นแล้วหรือเขียนไม่ครบจะไม่เปลี่ยนฐานข้อมูล ใช้ในธุรกรรมที่เปิดอยู่ได้
+- สำรองฐานข้อมูลที่กำลังเปิดด้วย `db_execute(db, "VACUUM INTO ?", ["backup.sqlite"])` และกู้คืนโดยเปิดไฟล์สำรอง
 - ส่ง Int, String, Float32, Float64, Bool หรือ `na()` ได้ Bool เก็บเป็น 0 หรือ 1 และ Unit ผูกเป็น NULL ผลลัพธ์ INTEGER, REAL, TEXT และ NULL กลับเป็น Int, Float64, String และ Missing ตามลำดับ ตรวจด้วย `is_na` ยังไม่รองรับ BLOB โดยตรง ใช้ hex(column) เมื่ออยากได้ข้อความแทน
 - `db_begin(db)` เริ่มธุรกรรม `db_commit(db)` ยืนยัน และ `db_rollback(db)` ย้อนการเปลี่ยนแปลง ใช้ `attempt(...)` รับข้อผิดพลาด การปิดด้วย `db_close(db)` มีผลกับทุกตัวแปรที่อ้างถึง connection เดียวกันและทำให้ธุรกรรมค้างถูกย้อน
 - [ผลวัดบน Mac](benchmarks/sqlite/REPORT.md) และ [ชุดตรวจการบันทึกข้ามการเปิดโปรแกรม](scripts/check_sqlite.py) ใช้กับตัวอย่างใน ZIP ได้
@@ -509,7 +511,7 @@ print(data |> fill_na(price, 0))
 print(data |> drop_na(price))
 ```
 
-ใช้ `read_csv_as("orders.csv", {"id":"String", "amount":"Float64?"})` เพื่ออ่านช่องว่างเปล่าหรือข้อความ NA ใน amount เป็นค่าหาย ใช้ schema เดียวกันได้กับ scan_csv_as ชนิดที่รับค่าหายคือ Int?, Float64? และ String? ส่วน read_csv และ scan_csv แบบเดิมยังคงกฎเดิม ใช้ fill_na หรือ drop_na ก่อนคำนวณคอลัมน์ที่มี NA ส่วน count() นับทุกแถว write_csv ส่งออก NA เป็นช่องเปล่า และ json_encode ส่งออกค่า na() เป็น null
+ใช้ `read_csv_as("orders.csv", {"id":"String", "amount":"Float64?"})` เพื่ออ่านช่องว่างเปล่าหรือข้อความ NA ใน amount เป็นค่าหาย ใช้ schema เดียวกันได้กับ scan_csv_as ชนิดที่รับค่าหายคือ Int?, Float64? และ String? ส่วน read_csv และ scan_csv แบบเดิมยังคงกฎเดิม ถ้าพบช่องว่างในคอลัมน์ตัวเลขจะหยุดและบอกแถวกับคอลัมน์ filter ข้ามแถวที่เป็น NA, mutate ให้ผลเป็น NA และ arrange วาง NA ไว้ท้ายเสมอ ใช้ fill_na หรือ drop_na ก่อน summarize, group_by, sum หรือ mean ส่วน count() นับทุกแถว write_csv ส่งออก NA เป็นช่องเปล่า และ json_encode ส่งออกค่า na() เป็น null
 
 ดูผลการวัดและข้อจำกัดใน benchmarks/join/REPORT.md
 
@@ -572,7 +574,7 @@ print(sum(result.total))
 | df \|> mutate(total = price * qty) | สร้างคอลัมน์ใหม่จากหนึ่งตัวดำเนินการ + - * / % กับคอลัมน์หรือตัวเลข ใช้ 2.0 เมื่อต้องการหารแบบทศนิยม |
 | df \|> group_by(category) | จัดกลุ่มตามหนึ่งหรือหลายคอลัมน์ |
 | df \|> summarize(n = count(), low = min(price), high = max(price)) | รองรับ count, min, max, sum, mean หากไม่จัดกลุ่มจะรวมทั้งตาราง |
-| df \|> arrange(price) | เรียงจากน้อยไปมาก |
+| df \|> arrange(category, desc(price)) | เรียงตามลำดับคอลัมน์ที่เขียน จากน้อยไปมาก หรือมากไปน้อยเมื่อใส่ desc แถวที่เท่ากันคงลำดับเดิม |
 
 เครื่องหมาย `|>` ส่งผลลัพธ์เป็นอาร์กิวเมนต์แรกของขั้นถัดไป ชื่อคอลัมน์ที่มีช่องว่างให้ใส่เครื่องหมายคำพูด เช่น `df |> select("unit price")` ใน VS Code ใช้ snippet `dfsum` และ `dfnew` หลังติดตั้งส่วนขยายที่แนบมา
 

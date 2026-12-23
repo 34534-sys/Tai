@@ -55,6 +55,7 @@ pub fn signature(n: &str) -> Option<(&'static [&'static str], &'static str)> {
         "db_open" => (&["String"], "Database"),
         "db_execute" | "db_many" => (&["Database", "String", "Array"], "Int"),
         "db_frame" => (&["Database", "String", "Array"], "DataFrame"),
+        "db_write" => (&["Database", "String", "DataFrame"], "Int"),
         "db_query" => (&["Database", "String", "Array"], "Array<Dict>"),
         "db_begin" | "db_commit" | "db_rollback" | "db_close" => (&["Database"], "Unit"),
         _ => return None,
@@ -132,7 +133,56 @@ impl Connection {
         let mut s = self.prepare(sql)?;
         s.execute().map(drop)
     }
-    fn batch(&self, sql: &str, rows: &Buffer) -> R<i64> {
+    /// Does all of `work` or, when it fails, nothing. Can be used inside a transaction.
+    fn whole<T>(&self, name: &str, work: impl FnOnce() -> R<T>) -> R<T> {
+        self.command(&format!("SAVEPOINT {name}"))?;
+        let result = work().and_then(|done| self.command(&format!("RELEASE {name}")).map(|_| done));
+        // A conflict with ROLLBACK can already have ended the transaction.
+        if result.is_err() && self.command(&format!("ROLLBACK TO {name}")).is_ok() {
+            self.command(&format!("RELEASE {name}"))?
+        }
+        result
+    }
+    /// Creates a table with the columns and rows of a DataFrame.
+    fn write(&self, table: &str, df: &super::Frame) -> R<i64> {
+        let quote = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+        let types = df.columns.iter().map(|(name, col)| {
+            // One type for the whole column, or none when it holds several.
+            let mut kind = "";
+            for i in df.indices() {
+                let next = match col.get(i).unwrap() {
+                    Value::Missing => continue,
+                    Value::Int(_) | Value::Bool(_) => " INTEGER",
+                    Value::F64(_) | Value::F32(_) => " REAL",
+                    Value::String(_) => " TEXT",
+                    _ => return Err(format!("cannot store column '{name}' in SQLite")),
+                };
+                if kind.is_empty() {
+                    kind = next
+                } else if kind != next {
+                    kind = "";
+                    break;
+                }
+                // The other kinds of column hold one type.
+                if !matches!(col.as_ref(), Buffer::Mixed(_)) {
+                    break;
+                }
+            }
+            Ok(quote(name) + kind)
+        });
+        let types = types.collect::<R<Vec<_>>>()?.join(", ");
+        let table = quote(table);
+        self.whole("tai_write", || {
+            self.command(&format!("CREATE TABLE {table} ({types})"))?;
+            let marks = vec!["?"; df.columns.len()].join(", ");
+            let rows = df.indices().map(|i| {
+                let row = df.columns.iter().map(|(_, c)| c.get(i).unwrap());
+                Ok(Rc::new(Buffer::Mixed(row.collect())))
+            });
+            self.batch(&format!("INSERT INTO {table} VALUES ({marks})"), rows)
+        })
+    }
+    fn batch(&self, sql: &str, rows: impl Iterator<Item = R<Rc<Buffer>>>) -> R<i64> {
         let verb = sql
             .trim_start()
             .split_ascii_whitespace()
@@ -149,15 +199,11 @@ impl Connection {
         if unsafe { sqlite3_column_count(s.raw) } != 0 {
             return Err("db_many does not accept RETURNING".into());
         }
-        self.command("SAVEPOINT tai_batch")?;
-        let result = (|| {
+        self.whole("tai_batch", || {
             let mut total = 0i64;
-            for (i, row) in rows.iter().enumerate() {
-                let Value::Array(values) = row else {
-                    return Err(format!("expected Array at row {}", i + 1));
-                };
-                let count = s
-                    .bind(&values)
+            for (i, row) in rows.enumerate() {
+                let count = row
+                    .and_then(|values| s.bind(&values))
                     .and_then(|_| {
                         // DML and the lack of RETURNING columns were checked before
                         // this loop. Each completed row sets sqlite3_changes.
@@ -169,17 +215,10 @@ impl Connection {
                     .map_err(|e| format!("row {}: {e}", i + 1))?;
                 total = total.checked_add(count).ok_or("row count overflow")?;
             }
+            // The savepoint can only end once no statement is running.
+            drop(s);
             Ok(total)
-        })();
-        drop(s);
-        let result = result.and_then(|total| self.command("RELEASE tai_batch").map(|_| total));
-        if result.is_err() {
-            // A conflict with ROLLBACK can already have ended the transaction.
-            if self.command("ROLLBACK TO tai_batch").is_ok() {
-                self.command("RELEASE tai_batch")?
-            }
-        }
-        result
+        })
     }
 }
 impl Statement<'_> {
@@ -367,7 +406,14 @@ pub fn call(n: &str, v: &[Value]) -> R<Value> {
         ("db_commit", []) => db.command("COMMIT")?,
         ("db_rollback", []) => db.command("ROLLBACK")?,
         ("db_many", [Value::String(sql), Value::Array(rows)]) => {
+            let rows = rows.iter().map(|row| match row {
+                Value::Array(values) => Ok(values),
+                _ => Err("expected Array".into()),
+            });
             return db.batch(sql, rows).map(Value::Int);
+        }
+        ("db_write", [Value::String(table), Value::Frame(df)]) => {
+            return db.write(table, df).map(Value::Int);
         }
         ("db_frame" | "db_query" | "db_execute", [Value::String(sql), Value::Array(values)]) => {
             let mut s = db.prepare(sql)?;

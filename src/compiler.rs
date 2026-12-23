@@ -189,7 +189,7 @@ fn builtin(n: &str, args: &[String]) -> R<String> {
         if i == 0 && scan && (deferred || n == "summarize") {
             continue;
         }
-        if ((n == "group_by" && i == 1) || (frame::is_join(n) && i == 2))
+        if ((matches!(n, "group_by" | "arrange") && i == 1) || (frame::is_join(n) && i == 2))
             && collection(a).0 == "Array"
         {
             continue;

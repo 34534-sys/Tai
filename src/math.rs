@@ -58,6 +58,7 @@ impl Value {
             Int(x) => Ok(*x as f64),
             F32(x) => Ok(*x as f64),
             F64(x) => Ok(*x),
+            Value::Missing => Err("missing value (NA), use fill_na or drop_na first".into()),
             _ => Err(self.unexpected("number")),
         }
     }

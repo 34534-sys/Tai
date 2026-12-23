@@ -237,6 +237,7 @@ golden! {
     sqlite: "sqlite", [], F64;
     stats: "stats", ["examples/samples.csv"], F64;
     stream: "stream", ["examples/sales.csv"], F64;
+    table_lesson: "table_lesson", ["examples/orders.csv"], F64;
     students: "students", [], F64;
     tensor: "tensor", [], F32;
     train_device: "train_device", [], F32;

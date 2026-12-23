@@ -95,13 +95,22 @@ fn csv_int(s: &str) -> Result<i64, std::num::ParseIntError> {
 impl Builder {
     fn push(&mut self, s: &str) -> R<()> {
         let numeric = || s.trim().parse::<f64>().ok().filter(|x| x.is_finite());
+        // An empty cell in a column of numbers is common, so say what to do about it.
+        let bad = |expected: &str| {
+            if matches!(s.trim(), "" | "NA") {
+                "missing number, use read_csv_as or scan_csv_as with \"Int?\" or \"Float64?\""
+                    .to_string()
+            } else {
+                expected.to_string()
+            }
+        };
         match self {
             Self::Nullable(ty, v) => {
                 v.push(if s.is_empty() || s == "NA" {
                     Value::Missing
                 } else {
                     match ty.as_str() {
-                        "Int?" => Int(s.trim().parse().map_err(|_| "expected Int or NA")?),
+                        "Int?" => Int(csv_int(s).map_err(|_| "expected Int or NA")?),
                         "Float64?" => F64(numeric().ok_or("expected finite number or NA")?),
                         _ => Text(Rc::new(s.to_owned())),
                     }
@@ -110,7 +119,7 @@ impl Builder {
             Self::Skip => {}
             Self::FixedInts(v) => v.push(
                 csv_int(s)
-                    .map_err(|_| "expected Int, use scan_csv_as with Float64 for decimals")?,
+                    .map_err(|_| bad("expected Int, use scan_csv_as with Float64 for decimals"))?,
             ),
             Self::Empty => {
                 let t = s.trim();
@@ -131,13 +140,13 @@ impl Builder {
                 if let Ok(i) = csv_int(s) {
                     v.push(i)
                 } else {
-                    let f = numeric().ok_or("expected finite number")?;
+                    let f = numeric().ok_or_else(|| bad("expected finite number"))?;
                     let mut out: Vec<f64> = v.iter().map(|&x| x as f64).collect();
                     out.push(f);
                     *self = Self::Reals(out);
                 }
             }
-            Self::Reals(v) => v.push(numeric().ok_or("expected finite number")?),
+            Self::Reals(v) => v.push(numeric().ok_or_else(|| bad("expected finite number"))?),
             Self::Categories(ids, dict, cache) => {
                 if let Some(&id) = cache.get(s) {
                     ids.push(id)
@@ -183,6 +192,51 @@ impl Builder {
             Self::Strings(v, _) => Buffer::Mixed(v),
             Self::Categories(ids, dict, _) => Buffer::Categories(ids, Rc::new(dict)),
         })
+    }
+}
+/// Finds the fields of a complete record: where each starts and ends, and whether it has
+/// doubled quotes. Gives false for anything unusual, which the strict reader then explains.
+fn split(line: &str, parts: &mut Vec<(usize, usize, bool)>) -> bool {
+    parts.clear();
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    let line = line.strip_suffix('\r').unwrap_or(line).as_bytes();
+    if line.starts_with(b"\xef\xbb\xbf") {
+        return false;
+    }
+    let mut at = 0;
+    loop {
+        if line.get(at) == Some(&b'"') {
+            let start = at + 1;
+            let mut doubled = false;
+            at = start;
+            loop {
+                let Some(next) = line[at..].iter().position(|&b| b == b'"') else {
+                    return false;
+                };
+                at += next + 1;
+                if line.get(at) != Some(&b'"') {
+                    break;
+                }
+                doubled = true;
+                at += 1
+            }
+            parts.push((start, at - 1, doubled))
+        } else {
+            let start = at;
+            while let Some(b) = line.get(at) {
+                match b {
+                    b',' => break,
+                    b'"' | b'\r' | b'\n' => return false,
+                    _ => at += 1,
+                }
+            }
+            parts.push((start, at, false))
+        }
+        match line.get(at) {
+            None => return true,
+            Some(b',') => at += 1,
+            Some(_) => return false,
+        }
     }
 }
 // Most records borrow fields from a reusable line. Delegate quoted records
@@ -259,6 +313,14 @@ fn batches(
     let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
     let mut reader = std::io::BufReader::with_capacity(65536, file);
     let mut line = String::new();
+    let mut parts = vec![];
+    // Spreadsheets often save Thai text in another encoding.
+    let unread = |e: std::io::Error, rec: usize| match e.kind() {
+        std::io::ErrorKind::InvalidData => {
+            format!("CSV record {rec} is not UTF-8 text, save the file as CSV UTF-8")
+        }
+        _ => e.to_string(),
+    };
     let mut rec = 0usize;
     let mut cols: Vec<(String, Builder)> = vec![];
     loop {
@@ -299,7 +361,11 @@ fn batches(
             }
         }
         line.clear();
-        if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+        if reader
+            .read_line(&mut line)
+            .map_err(|e| unread(e, rec + 1))?
+            == 0
+        {
             break;
         }
         rec += 1;
@@ -327,24 +393,35 @@ fn batches(
             let mut quotes = line.matches('"').count();
             while !quotes.is_multiple_of(2) {
                 let start = line.len();
-                if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+                if reader.read_line(&mut line).map_err(|e| unread(e, rec))? == 0 {
                     return Err(format!("unclosed quote at record {rec}"));
                 }
                 quotes += line[start..].matches('"').count();
             }
-            let mut parsed = data::records(line.as_bytes())?;
-            let Some(Array(row)) = parsed
-                .next()
-                .transpose()
-                .map_err(|e| format!("record {rec}: {e}"))?
-            else {
-                return Err("invalid CSV row".into());
-            };
-            if parsed.next().is_some() {
-                return Err(format!("unexpected CR at record {rec}"));
-            }
-            for item in row.iter() {
-                field(text(&item)?)?
+            if split(&line, &mut parts) {
+                for &(start, end, doubled) in &parts {
+                    let item = &line[start..end];
+                    if doubled {
+                        field(&item.replace("\"\"", "\""))?
+                    } else {
+                        field(item)?
+                    }
+                }
+            } else {
+                let mut parsed = data::records(line.as_bytes())?;
+                let Some(Array(row)) = parsed
+                    .next()
+                    .transpose()
+                    .map_err(|e| format!("record {rec}: {e}"))?
+                else {
+                    return Err("invalid CSV row".into());
+                };
+                if parsed.next().is_some() {
+                    return Err(format!("unexpected CR at record {rec}"));
+                }
+                for item in row.iter() {
+                    field(text(&item)?)?
+                }
             }
         } else {
             let row = line.strip_suffix('\n').unwrap_or(&line);
@@ -395,8 +472,88 @@ fn compare(a: &Value, b: &Value) -> R<std::cmp::Ordering> {
         _ => a
             .num()?
             .partial_cmp(&b.num()?)
-            .ok_or("unordered value".into()),
+            // Made only when needed: this runs for every row.
+            .ok_or_else(|| "unordered value".into()),
     }
+}
+/// Checks that a column can be sorted: all text, or all numbers, apart from missing values.
+fn comparable(c: &Buffer, ids: &[usize]) -> R<()> {
+    let Buffer::Mixed(v) = c else { return Ok(()) };
+    let mut present = ids
+        .iter()
+        .map(|&i| &v[i])
+        .filter(|x| !matches!(x, Value::Missing) && !matches!(x, F64(n) if n.is_nan()));
+    if let Some(first) = present.next() {
+        compare(first, first)?;
+        for x in present {
+            compare(first, x)?;
+        }
+    }
+    Ok(())
+}
+/// Sorts rows by a comparable column and keeps the order of equal ones, so sorting by the
+/// last column first sorts by several. Missing values come last, also from high to low,
+/// and so does NaN, whose sign differs between processors.
+fn sort(c: &Buffer, down: bool, ids: &mut Vec<usize>) {
+    const SIGN: u64 = 1 << 63;
+    // Numbers without a sign that are in the same order. Zero has one place.
+    let int = |x: i64| x as u64 ^ SIGN;
+    let real = |x: f64| {
+        let bits = (x + 0.).to_bits();
+        if bits & SIGN == 0 { bits | SIGN } else { !bits }
+    };
+    let mut missing = vec![];
+    let mut rows: Vec<(u64, usize)> = Vec::with_capacity(ids.len());
+    match c {
+        Buffer::Int(v) => rows.extend(ids.iter().map(|&i| (int(v[i]), i))),
+        Buffer::Real(v) => {
+            for &i in ids.iter() {
+                if v[i].is_nan() {
+                    missing.push(i)
+                } else {
+                    rows.push((real(v[i]), i))
+                }
+            }
+        }
+        Buffer::Categories(keys, dict) => {
+            let mut sorted: Vec<_> = (0..dict.len()).collect();
+            sorted.sort_by(|&a, &b| dict[a].cmp(&dict[b]));
+            let mut rank = vec![0; dict.len()];
+            for pair in sorted.windows(2) {
+                // The same text can be in a dictionary twice.
+                rank[pair[1]] = rank[pair[0]] + u64::from(dict[pair[0]] != dict[pair[1]])
+            }
+            rows.extend(ids.iter().map(|&i| (rank[keys[i] as usize], i)))
+        }
+        Buffer::Mixed(v) => {
+            let whole = ids.iter().all(|&i| matches!(v[i], Int(_) | Value::Missing));
+            let mut other = vec![];
+            for &i in ids.iter() {
+                match &v[i] {
+                    Value::Missing => missing.push(i),
+                    Int(x) if whole => rows.push((int(*x), i)),
+                    x => match x.num() {
+                        Ok(x) if x.is_nan() => missing.push(i),
+                        Ok(x) => rows.push((real(x), i)),
+                        Err(_) => other.push(i),
+                    },
+                }
+            }
+            if !other.is_empty() {
+                other.sort_by(|&i, &j| {
+                    let (a, b) = if down { (j, i) } else { (i, j) };
+                    compare(&v[a], &v[b]).unwrap()
+                });
+                other.extend(missing);
+                *ids = other;
+                return;
+            }
+        }
+    }
+    rows.sort_by_key(|&(key, _)| if down { !key } else { key });
+    ids.clear();
+    ids.extend(rows.into_iter().map(|(_, i)| i));
+    ids.extend(missing)
 }
 // Only flat slices cross worker boundaries. On arithmetic failure replay the
 // scalar path so the first error and its source index stay identical.
@@ -538,8 +695,14 @@ fn selected(
     RowMap::Ids(rows)
 }
 
+// A missing value is neither equal to, unlike, above nor below anything, so its row is left out.
 fn filter(df: &Frame, key: &str, op: &str, rhs: &Value, workers: usize) -> R<RowMap> {
     let c = df.col(key)?;
+    if matches!(rhs, Value::Missing) {
+        return Err(format!(
+            "nothing equals a missing value, use drop_na({key}) or is_na"
+        ));
+    }
     let span = match df.rows.as_deref() {
         None => Some(0..df.len()),
         Some(RowMap::Span(r)) => Some(r.clone()),
@@ -561,22 +724,40 @@ fn filter(df: &Frame, key: &str, op: &str, rhs: &Value, workers: usize) -> R<Row
             _ => return Err("invalid comparison".into()),
         });
     }
+    use std::cmp::Ordering;
+    let keep: fn(Ordering) -> bool = match op {
+        ">" => Ordering::is_gt,
+        ">=" => Ordering::is_ge,
+        "<" => Ordering::is_lt,
+        "<=" => Ordering::is_le,
+        "==" => Ordering::is_eq,
+        "!=" => Ordering::is_ne,
+        _ => return Err("invalid comparison".into()),
+    };
     let mut rows = Vec::new();
-    for i in df.indices() {
-        let order = match (c.as_ref(), rhs) {
-            (Buffer::Int(v), Int(x)) => v[i].cmp(x),
-            _ => compare(&c.get(i).unwrap(), rhs)?,
-        };
-        if match op {
-            ">" => order.is_gt(),
-            ">=" => order.is_ge(),
-            "<" => order.is_lt(),
-            "<=" => order.is_le(),
-            "==" => order.is_eq(),
-            "!=" => order.is_ne(),
-            _ => return Err("invalid comparison".into()),
-        } {
+    let mut add = |i: usize, order: Ordering| {
+        if keep(order) {
             rows.push(i)
+        }
+    };
+    match (c.as_ref(), rhs) {
+        (Buffer::Int(v), Int(x)) => df.indices().for_each(|i| add(i, v[i].cmp(x))),
+        (Buffer::Mixed(v), _) => {
+            for i in df.indices() {
+                if !matches!(v[i], Value::Missing) {
+                    add(i, compare(&v[i], rhs)?)
+                }
+            }
+        }
+        // Each text of a dictionary is compared once.
+        (Buffer::Categories(keys, dict), Text(x)) => {
+            let orders: Vec<_> = dict.iter().map(|text| text.cmp(x)).collect();
+            df.indices().for_each(|i| add(i, orders[keys[i] as usize]))
+        }
+        _ => {
+            for i in df.indices() {
+                add(i, compare(&c.get(i).unwrap(), rhs)?)
+            }
         }
     }
     Ok(RowMap::Ids(rows))
@@ -1063,21 +1244,24 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
         }
         ("fill_na", [Text(k), replacement]) => {
             let col = df.col(k)?;
-            if let Buffer::Mixed(values) = col.as_ref()
-                && values.iter().any(|v| matches!(v, Value::Missing))
-            {
+            if let Buffer::Mixed(values) = col.as_ref() {
+                // One decimal makes all of the column decimals, also in a part of a
+                // file where nothing is missing.
+                let decimal = matches!(replacement, F64(_) | Value::F32(_))
+                    || values.iter().any(|v| matches!(v, F64(_)));
+                let widen = |v: &Value| match v {
+                    Int(_) | Value::F32(_) if decimal => F64(v.num().unwrap()),
+                    _ => v.clone(),
+                };
+                let fill = widen(replacement);
                 let filled = values
                     .iter()
-                    .map(|v| {
-                        if matches!(v, Value::Missing) {
-                            replacement.clone()
-                        } else {
-                            v.clone()
-                        }
+                    .map(|v| match v {
+                        Value::Missing => fill.clone(),
+                        _ => widen(v),
                     })
                     .collect::<Vec<_>>();
-                result.columns.iter_mut().find(|c| c.0 == **k).unwrap().1 =
-                    Rc::new(Buffer::Mixed(filled));
+                result.columns.iter_mut().find(|c| c.0 == **k).unwrap().1 = Rc::new(filled.into());
             }
         }
         ("select", [Array(keys)]) => {
@@ -1133,23 +1317,31 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
                 result.group.push(name.to_string());
             }
         }
-        ("arrange", [Text(k)]) => {
-            let col = df.col(k)?;
+        // A column, or several in an Array, where an Array with one column in it is
+        // sorted from high to low.
+        ("arrange", [keys]) => {
+            let mut cols = vec![];
+            let mut add = |item: &Value| {
+                let (name, down) = match item {
+                    Array(one) if one.len() == 1 => (one.get(0).unwrap(), true),
+                    _ => (item.clone(), false),
+                };
+                cols.push((df.col(text(&name)?)?.as_ref(), down));
+                Ok::<_, String>(())
+            };
+            match keys {
+                Array(keys) => keys.iter().try_for_each(|key| add(&key))?,
+                _ => add(keys)?,
+            }
+            if cols.is_empty() {
+                return Err("arrange needs columns".into());
+            }
             let mut ids = df.indices().collect::<Vec<_>>();
-            match col.as_ref() {
-                Buffer::Categories(keys, dict) => {
-                    ids.sort_by(|&i, &j| dict[keys[i] as usize].cmp(&dict[keys[j] as usize]))
-                }
-                Buffer::Int(v) => ids.sort_by_key(|&i| v[i]),
-                Buffer::Real(v) => ids.sort_by(|&i, &j| v[i].total_cmp(&v[j])),
-                Buffer::Mixed(v) => {
-                    if let Some(&first) = ids.first() {
-                        for &i in &ids {
-                            compare(&v[first], &v[i])?;
-                        }
-                    }
-                    ids.sort_by(|&i, &j| compare(&v[i], &v[j]).unwrap());
-                }
+            for (col, _) in &cols {
+                comparable(col, &ids)?
+            }
+            for (col, down) in cols.iter().rev() {
+                sort(col, *down, &mut ids)
             }
             result.rows = Some(Rc::new(RowMap::Ids(ids)))
         }
@@ -1181,26 +1373,62 @@ fn mutate(df: &Frame, alias: &str, name: &str, op: &str, rhs: &Value, workers: u
         out.columns.push((alias.into(), Rc::new(result)));
         return Ok(Value::Frame(Rc::new(out)));
     }
-    let ints = matches!(left.as_ref(), Buffer::Int(_))
-        && (matches!(rhs, Int(_)) || matches!(other.map(|x| x.as_ref()), Some(Buffer::Int(_))));
+    // A column of whole numbers stays one when some are missing. With a decimal
+    // anywhere in it, all of it counts as decimals.
+    let whole = |c: &Buffer| match c {
+        Buffer::Int(_) => true,
+        Buffer::Mixed(v) => df
+            .indices()
+            .all(|i| matches!(v[i], Int(_) | Value::Missing)),
+        _ => false,
+    };
+    let widen = |x: Value, whole: bool| match x {
+        Int(n) if !whole => F64(n as f64),
+        x => x,
+    };
+    let (left_whole, right_whole) = (
+        whole(left),
+        other.map_or(matches!(rhs, Int(_)), |c| whole(c)),
+    );
+    let ints = left_whole && right_whole;
     let mut result = if ints {
         Buffer::Int(vec![0; left.len()])
     } else {
         Buffer::Real(vec![0.; left.len()])
     };
+    let symbol = op.as_bytes()[0];
+    // Rows whose result is missing, because a value it needs is missing.
+    let mut missing = vec![];
     for i in df.indices() {
         let a = left.get(i).unwrap();
-        a.num()?;
         let b = other.map_or_else(|| rhs.clone(), |c| c.get(i).unwrap());
+        if matches!(a, Value::Missing) || matches!(b, Value::Missing) {
+            missing.push(i);
+            continue;
+        }
+        a.num()?;
         b.num()?;
-        let x = a
-            .binary(op, b)
-            .map_err(|e| format!("column '{alias}', source index {i}: {e}"))?;
+        let (a, b) = (widen(a, left_whole), widen(b, right_whole));
+        let x = match (symbol, &a, &b) {
+            (b'+', F64(x), F64(y)) => F64(x + y),
+            (b'-', F64(x), F64(y)) => F64(x - y),
+            (b'*', F64(x), F64(y)) => F64(x * y),
+            _ => a
+                .binary(op, b)
+                .map_err(|e| format!("column '{alias}', source index {i}: {e}"))?,
+        };
         match &mut result {
             Buffer::Int(v) => v[i] = x.int()?,
             Buffer::Real(v) => v[i] = x.num()?,
             _ => unreachable!(),
         }
+    }
+    if !missing.is_empty() {
+        let mut values: Vec<_> = result.iter().collect();
+        for i in missing {
+            values[i] = Value::Missing
+        }
+        result = Buffer::Mixed(values)
     }
     let mut out = df.clone();
     out.columns.push((alias.into(), Rc::new(result)));
@@ -1441,5 +1669,50 @@ impl<'a> JoinIndex<'a> {
             rows: None,
             group: left.group.clone(),
         })))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // Whatever the quick reader accepts, the strict one reads as the same fields.
+    #[test]
+    fn quick_records_match_strict_ones() {
+        let mut seed = 5u64;
+        let mut next = |n: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let mut parts = vec![];
+        let mut taken = 0;
+        for _ in 0..200_000 {
+            let mut line = String::new();
+            for _ in 0..next(9) {
+                line += ["\"", "\"", ",", "a", "ก", "\r", "\n", "\u{feff}", "\"\""][next(9)]
+            }
+            line += ["", "\n", "\r\n"][next(3)];
+            if line.trim_end_matches(['\r', '\n']).is_empty() || !split(&line, &mut parts) {
+                continue;
+            }
+            let quick: Vec<_> = parts
+                .iter()
+                .map(|&(a, b, doubled)| match doubled {
+                    true => line[a..b].replace("\"\"", "\""),
+                    false => line[a..b].to_string(),
+                })
+                .collect();
+            let strict: Vec<_> = data::records(line.as_bytes()).unwrap().collect();
+            let [Ok(Array(strict))] = strict.as_slice() else {
+                panic!("{line:?}")
+            };
+            let strict: Vec<_> = strict
+                .iter()
+                .map(|v| text(&v).unwrap().to_string())
+                .collect();
+            assert_eq!(quick, strict, "{line:?}");
+            taken += 1
+        }
+        assert!(taken > 10_000, "{taken}")
     }
 }

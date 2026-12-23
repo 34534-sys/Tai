@@ -501,7 +501,32 @@ impl Parser {
                     args.push(Expr::Array(cols));
                 }
             }
-            "arrange" => args.push(self.column_name()?),
+            "arrange" => {
+                let mut cols = vec![];
+                loop {
+                    // `desc(price)` sorts from high to low. `desc` alone is a column.
+                    let col = self.column_name()?;
+                    cols.push(
+                        if matches!(&col, Expr::Lit(Value::String(s)) if s.as_str() == "desc")
+                            && self.take("(")
+                        {
+                            let col = self.column_name()?;
+                            self.need(")")?;
+                            Expr::Array(vec![col])
+                        } else {
+                            col
+                        },
+                    );
+                    if !self.take(",") {
+                        break;
+                    }
+                }
+                args.push(if cols.len() == 1 && matches!(cols[0], Expr::Lit(_)) {
+                    cols.remove(0)
+                } else {
+                    Expr::Array(cols)
+                })
+            }
             "filter" => {
                 args.push(self.column_name()?);
                 if !matches!(self.peek(), ">" | ">=" | "<" | "<=" | "==" | "!=") {
