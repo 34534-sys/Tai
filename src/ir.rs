@@ -2,7 +2,7 @@
 // observable effects are admitted into a plan: a call is allowed only when the body of
 // the function can be written out in its place. Jumps only go forward, so every round ends.
 use super::*;
-type Reg = usize;
+pub type Reg = usize;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Int,
@@ -24,13 +24,13 @@ impl Kind {
             _ => None,
         }
     }
-    fn list(self) -> &'static str {
+    pub fn list(self) -> &'static str {
         match self {
             Self::Int => "Array<Int>",
             Self::Float => "Array<Float64>",
         }
     }
-    fn ty(self) -> &'static str {
+    pub fn ty(self) -> &'static str {
         match self {
             Self::Int => "Int",
             Self::Float => "Float64",
@@ -60,12 +60,6 @@ impl Number {
         match self {
             Self::I(x) => Value::Int(x),
             Self::F(x) => Value::F64(x),
-        }
-    }
-    fn rust(self) -> String {
-        match self {
-            Self::I(x) => format!("{x}i64"),
-            Self::F(x) => format!("f64::from_bits({})", x.to_bits()),
         }
     }
 }
@@ -109,27 +103,6 @@ impl Op {
             })),
             _ => None,
         }
-    }
-    fn rust(self, k: Kind, a: Reg, b: Reg) -> String {
-        let (symbol, method) = match self {
-            Self::Add => ("+", "checked_add"),
-            Self::Sub => ("-", "checked_sub"),
-            Self::Mul => ("*", "checked_mul"),
-            Self::Div => ("/", "checked_div"),
-            Self::Rem => ("%", "checked_rem"),
-        };
-        let guard = if matches!(self, Self::Div | Self::Rem) {
-            let zero = if k == Kind::Int { "0" } else { "0.0" };
-            format!("if r{b}=={zero}{{return Err(\"division by zero\".into())}}")
-        } else {
-            String::new()
-        };
-        let expr = if k == Kind::Int {
-            format!("r{a}.{method}(r{b}).ok_or(\"integer overflow\")?")
-        } else {
-            format!("r{a}{symbol}r{b}")
-        };
-        format!("{{{guard}{expr}}}")
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -273,14 +246,14 @@ pub struct Plan {
     /// Functions being written out, innermost last.
     calls: Vec<Inline>,
     /// Most calls inside each other. The interpreter limits them.
-    nested: usize,
+    pub nested: usize,
     /// Expressions read so far.
     size: usize,
 }
 // A function that calls another twice, which calls another twice and so on, would grow
 // without end.
 const MOST_EXPRESSIONS: usize = 4000;
-const MOST_NESTED: usize = 16;
+pub const MOST_NESTED: usize = 16;
 /// A call whose function is written out in place of the call.
 struct Inline {
     function: String,
@@ -311,6 +284,8 @@ type Holes = Vec<usize>;
 pub enum Over<'a> {
     Range,
     Array(&'a Buffer),
+    /// An array of which only the kind is known, as in a program being compiled.
+    List(Kind),
     While(&'a Expr),
 }
 impl<'a> Over<'a> {
@@ -337,13 +312,13 @@ pub enum Ran {
     /// happened. It must run one statement at a time, to report what is wrong.
     Until(i64),
 }
-type Types<'a> = dyn Fn(&str) -> Option<(&'static str, bool)> + 'a;
-type Functions = HashMap<String, Rc<Function>>;
+pub type Types<'a> = dyn Fn(&str) -> Option<(&'static str, bool)> + 'a;
+pub type Functions = HashMap<String, Rc<Function>>;
 /// What names mean outside the loop.
 #[derive(Clone, Copy)]
-struct Lookup<'a> {
-    types: &'a Types<'a>,
-    functions: Option<&'a Functions>,
+pub struct Lookup<'a> {
+    pub types: &'a Types<'a>,
+    pub functions: Option<&'a Functions>,
 }
 impl Lookup<'_> {
     fn get(&self, n: &str) -> Option<(&'static str, bool)> {
@@ -651,14 +626,24 @@ impl Plan {
         let functions = None;
         Self::over(input, Over::Range, body, full, &Lookup { types, functions })
     }
-    fn over(input: &str, over: Over, body: &Block, full: bool, lookup: &Lookup) -> Option<Self> {
+    pub fn over(
+        input: &str,
+        over: Over,
+        body: &Block,
+        full: bool,
+        lookup: &Lookup,
+    ) -> Option<Self> {
         let mut p = Self {
             full,
             ..Self::default()
         };
         let mut id = p.slot(Kind::Int, Init::Counter, false);
-        if let Over::Array(b) = over {
-            let kind = Kind::stored(b)?;
+        let elements = match over {
+            Over::Array(b) => Some(Kind::stored(b)?),
+            Over::List(kind) => Some(kind),
+            Over::Range | Over::While(_) => None,
+        };
+        if let Some(kind) = elements {
             p.arrays.push(List {
                 name: None,
                 kind,
@@ -1114,46 +1099,6 @@ impl Plan {
             }
         }
         Some(true)
-    }
-    pub fn emit(&self, start: &str, end: &str, slot: impl Fn(&str) -> usize) -> String {
-        let mut code = format!("{{let range=({start}).int()?..({end}).int()?;");
-        let mut save = String::new();
-        for (n, r) in &self.captures {
-            let i = slot(n);
-            let (get, set) = match self.slots[*r].kind {
-                Kind::Int => (format!("v{i}"), format!("r{r}")),
-                Kind::Float => (
-                    format!(
-                        "match &v{i}{{Value::F64(x)=>*x,_=>return Err(\"expected Float64\".into())}}"
-                    ),
-                    format!("Value::F64(r{r})"),
-                ),
-            };
-            code.push_str(&format!("let mut r{r}={get};"));
-            if self.writes.contains(r) {
-                save.push_str(&format!("v{i}={set};"))
-            }
-        }
-        for (r, s) in self.slots.iter().enumerate() {
-            if let Init::Constant(x) = s.init {
-                code.push_str(&format!("let r{r}={};", x.rust()))
-            }
-        }
-        code.push_str("for r0 in range{");
-        let mut defined = vec![false; self.slots.len()];
-        for &op in &self.ops {
-            let (d, x) = match op {
-                Inst::Copy(d, x) => (d, format!("r{x}")),
-                Inst::Calc(d, f, a, b) => (d, f.rust(self.slots[d].kind, a, b)),
-                _ => unreachable!("native plans have no jumps"),
-            };
-            if !defined[d] && matches!(self.slots[d].init, Init::Temp) {
-                code.push_str("let mut ");
-                defined[d] = true
-            }
-            code.push_str(&format!("r{d}={x};"))
-        }
-        format!("{code}}}{save}}}")
     }
 }
 impl Open<'_> {

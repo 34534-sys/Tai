@@ -1,5 +1,6 @@
 use super::*;
 use std::{
+    cell::Cell,
     fs,
     path::PathBuf,
     process::{Command, Stdio},
@@ -9,26 +10,28 @@ use std::{
 // cross the source boundary. Unknown types retain runtime checks.
 #[derive(Default)]
 struct Lower {
-    full_runtime: std::cell::Cell<bool>,
-    uses_frame: std::cell::Cell<bool>,
-    uses_stats: std::cell::Cell<bool>,
-    uses_text: std::cell::Cell<bool>,
-    uses_files: std::cell::Cell<bool>,
-    uses_process: std::cell::Cell<bool>,
+    full_runtime: Cell<bool>,
+    uses_frame: Cell<bool>,
+    uses_stats: Cell<bool>,
+    uses_text: Cell<bool>,
+    uses_files: Cell<bool>,
+    uses_process: Cell<bool>,
     int_variants: HashMap<String, usize>,
     formulas: HashMap<String, Function>,
     scalar: Option<usize>,
     mappers: std::collections::HashSet<String>,
-    uses_sqlite: std::cell::Cell<bool>,
-    uses_html: std::cell::Cell<bool>,
-    uses_ui: std::cell::Cell<bool>,
-    uses_web: std::cell::Cell<bool>,
-    uses_data: std::cell::Cell<bool>,
-    uses_args: std::cell::Cell<bool>,
+    uses_sqlite: Cell<bool>,
+    uses_html: Cell<bool>,
+    uses_ui: Cell<bool>,
+    uses_web: Cell<bool>,
+    uses_data: Cell<bool>,
+    uses_args: Cell<bool>,
     scopes: Vec<HashMap<String, (usize, String, bool)>>,
     packed: std::collections::HashSet<usize>,
     next: usize,
     defs: HashMap<String, (usize, Vec<String>, String)>,
+    // Number loops write calls of these out in place.
+    bodies: ir::Functions,
     schemas: HashMap<String, Vec<(Rc<str>, String)>>,
     functions: String,
     returns: Option<String>,
@@ -807,6 +810,7 @@ impl Lower {
                 }
                 Stmt::Def(_, f) => {
                     functions.insert(n.as_str(), i);
+                    self.bodies.insert(n.clone(), Rc::new(f.clone()));
                     if ir::Plan::mapper(f).is_some() {
                         self.mappers.insert(n.clone());
                     }
@@ -1012,11 +1016,11 @@ impl Lower {
                 self.nested(a)?,
                 self.nested(b)?
             )),
-            While(_, c, b) => Ok(format!(
-                "while {}{{{}}}",
-                self.condition(c)?,
-                self.nested(b)?
-            )),
+            While(_, c, b) => {
+                let before = self.parts().map(Cell::get);
+                let slow = format!("while {}{{{}}}", self.condition(c)?, self.nested(b)?);
+                Ok(self.numbers("", loops::Through::While(c), b, slow, before))
+            }
             Each(n, source, b) => {
                 let (expr, item, stream) = if let Some(path) = source.csv_path()? {
                     let (x, t) = self.expression(path)?;
@@ -1028,6 +1032,7 @@ impl Lower {
                     fits(&t, "Array")?;
                     (x, collection(&t).1.to_owned(), false)
                 };
+                let before = self.parts().map(Cell::get);
                 self.scopes.push(HashMap::new());
                 let id = self.declare(n, &item, false)?;
                 let code = self.block(b)?;
@@ -1042,8 +1047,17 @@ impl Lower {
                     } else {
                         "entry"
                     };
+                    let kind = [ir::Kind::Int, ir::Kind::Float]
+                        .into_iter()
+                        .find(|k| k.ty() == item);
+                    let rounds = if kind.is_some() || item.is_empty() {
+                        let slow = format!("for entry in items.iter(){{let v{id}={value};{code}}}");
+                        self.numbers(n, loops::Through::Array(kind), b, slow, before)
+                    } else {
+                        format!("for entry in items.iter(){{let v{id}={value};{code}}}")
+                    };
                     Ok(format!(
-                        "{{let items=match ({expr}){{Value::Array(items)=>items,x=>return Err(format!(\"expected Array, got {{}}\",x.ty()))}};for entry in items.iter(){{let v{id}={value};{code}}}}}"
+                        "{{let items=match ({expr}){{Value::Array(items)=>items,x=>return Err(format!(\"expected Array, got {{}}\",x.ty()))}};{rounds}}}"
                     ))
                 }
             }
@@ -1052,28 +1066,68 @@ impl Lower {
                 let (y, u) = self.expression(z)?;
                 fits(&t, "Int")?;
                 fits(&u, "Int")?;
-                if let Some(plan) = ir::Plan::build(n, b, false, &|name| {
-                    let (_, ty, m) = self.var(name)?;
-                    Some((
-                        match ty.as_str() {
-                            "Int" => "Int",
-                            "Float64" => "Float64",
-                            _ => "other",
-                        },
-                        *m,
-                    ))
-                }) {
-                    return Ok(plan.emit(&x, &y, |name| self.var(name).unwrap().0));
-                }
+                let before = self.parts().map(Cell::get);
                 self.scopes.push(HashMap::new());
                 let i = self.declare(n, "Int", false)?;
                 let code = self.block(b)?;
                 self.scopes.pop();
+                let slow = format!("for i in range{{let v{i}=i;{code}}}");
+                let rounds = self.numbers(n, loops::Through::Range, b, slow, before);
                 Ok(format!(
-                    "for i in ({x}).int()?..({y}).int()?{{let v{i}=i;{code}}}"
+                    "{{let range={}..{};{rounds}}}",
+                    integer(&x),
+                    integer(&y)
                 ))
             }
         }
+    }
+    /// The parts of the runtime that a program may need.
+    fn parts(&self) -> [&Cell<bool>; 12] {
+        [
+            &self.full_runtime,
+            &self.uses_frame,
+            &self.uses_stats,
+            &self.uses_text,
+            &self.uses_files,
+            &self.uses_process,
+            &self.uses_sqlite,
+            &self.uses_html,
+            &self.uses_ui,
+            &self.uses_web,
+            &self.uses_data,
+            &self.uses_args,
+        ]
+    }
+    /// A loop as plain arithmetic where that is possible. `slow` is the same loop in
+    /// ordinary code, and `before` the parts of the runtime needed without it.
+    fn numbers(
+        &self,
+        input: &str,
+        through: loops::Through,
+        body: &Block,
+        slow: String,
+        before: [bool; 12],
+    ) -> String {
+        let held = |n: &str| {
+            self.var(n).map(|(slot, ty, mutable)| loops::Held {
+                slot: *slot,
+                ty,
+                mutable: *mutable,
+                packed: self.packed.contains(slot),
+            })
+        };
+        let mut code = String::new();
+        for plan in loops::plans(input, through, body, &self.bodies, &held) {
+            let (when, fast) = loops::emit(&plan, through, &held, self.returns.is_none());
+            if when.is_empty() {
+                for (part, used) in self.parts().into_iter().zip(before) {
+                    part.set(used)
+                }
+                return format!("{{{fast}}}");
+            }
+            code.push_str(&format!("if {when}{{{fast}}}else "))
+        }
+        format!("{code}{{{slow}}}")
     }
     fn assign(&self, n: &str, e: &Expr) -> R<String> {
         let (i, ty, m) = self.var(n).ok_or_else(|| format!("unknown variable {n}"))?;

@@ -9,6 +9,7 @@ mod frame;
 mod html;
 mod ir;
 mod jit;
+mod loops;
 mod lsp;
 mod math;
 mod measure;
