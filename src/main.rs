@@ -120,12 +120,17 @@ enum Callee {
     /// Only works with numbers.
     Pure(Rc<fast::Pure>, Rc<hot::Own>),
     Struct(Rc<Schema>),
+    /// Needs nothing but its arguments.
+    Direct(Direct),
     Data,
-    Text,
     Math,
-    Basic,
     /// Needs its arguments unevaluated, or their number or types, to be told apart.
     Other,
+}
+/// A built-in function that needs nothing but its arguments.
+fn direct(n: &str) -> Option<Direct> {
+    let data = data::direct(n).or_else(|| text::direct(n));
+    data.or_else(|| basic(n))
 }
 // Only fuse simple variable reads. Expressions with side effects use ordinary evaluation.
 fn column_read(args: &[Expr]) -> Option<(&str, &str)> {
@@ -293,7 +298,7 @@ impl Vm {
         } else if let Some(schema) = self.structs.get(n) {
             Callee::Struct(schema.clone())
         } else if data::signature(n).is_some() {
-            Callee::Data
+            data::direct(n).map_or(Callee::Data, Callee::Direct)
         } else if let Some(f) = self.functions.get(n) {
             let own = Rc::new(hot::Own::new(n, f, self.jit.borrow().any_limit()));
             match self.pure.get(n) {
@@ -305,8 +310,8 @@ impl Vm {
             || stats::signature(n).is_some()
         {
             Callee::Other
-        } else if text::signature(n).is_some() {
-            Callee::Text
+        } else if let Some(f) = text::direct(n) {
+            Callee::Direct(f)
         } else if files::signature(n).is_some()
             || process::signature(n).is_some()
             || metal::FUNCTIONS.contains(&n)
@@ -315,7 +320,7 @@ impl Vm {
         } else if math::BUILTINS.contains(&n) || math::TRAINING.contains(&n) {
             Callee::Math
         } else {
-            Callee::Basic
+            basic(n).map_or(Callee::Other, Callee::Direct)
         }
     }
     fn call(&mut self, n: &Word, args: &[Expr]) -> R<Value> {
@@ -396,10 +401,9 @@ impl Vm {
     }
     fn call_simple(&mut self, callee: &Callee, n: &str, v: &[Value]) -> R<Value> {
         match callee {
+            Callee::Direct(f) => f(v),
             Callee::Data => data::call(n, v, &self.args),
-            Callee::Text => text::call(n, v),
-            Callee::Math => self.builtin(n, v),
-            _ => basic(n, v),
+            _ => self.builtin(n, v),
         }
     }
     #[inline(never)]

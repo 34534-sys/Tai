@@ -668,13 +668,13 @@ impl Lower {
                         } else {
                             &ty
                         };
-                        return pair(
-                            format!(
-                                "{{let inputs=[{}];{module}::call({n:?},&inputs)?}}",
-                                parts.join(",")
-                            ),
-                            ty,
-                        );
+                        let inputs = parts.join(",");
+                        let code = if text::direct(n).is_some() {
+                            format!("text::{n}(&[{inputs}])?")
+                        } else {
+                            format!("{{let inputs=[{inputs}];{module}::call({n:?},&inputs)?}}")
+                        };
+                        return pair(code, ty);
                     }
                     if nn::signature(n, parts.len()).is_some()
                         || (n == "predict" && types[0] == "Model")
@@ -751,13 +751,16 @@ impl Lower {
                         );
                     }
                     if data::signature(n).is_some() {
-                        return pair(
-                            format!(
-                                "{{let inputs=[{}];data::call({n:?},&inputs,&vm.args)?}}",
-                                parts.join(",")
-                            ),
-                            &ty,
-                        );
+                        let inputs = parts.join(",");
+                        let code = if data::direct(n).is_some() {
+                            format!("data::{n}(&[{inputs}])?")
+                        } else {
+                            format!("{{let inputs=[{inputs}];data::call({n:?},&inputs,&vm.args)?}}")
+                        };
+                        return pair(code, &ty);
+                    }
+                    if n == "print" {
+                        return pair(format!("print(&[{}])?", parts.join(",")), &ty);
                     }
                     pair(
                         format!(

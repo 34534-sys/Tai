@@ -15,6 +15,154 @@ struct Head {
     /// `Marks`.
     count: std::cell::Cell<usize>,
 }
+/// Bytes of short texts, a word at a time. A call for them would take longer than the work.
+mod short {
+    /// The word that starts there.
+    /// SAFETY: there must be that many bytes.
+    #[inline(always)]
+    unsafe fn read<T>(from: *const u8, at: usize) -> T {
+        // SAFETY: as promised.
+        unsafe { from.add(at).cast::<T>().read_unaligned() }
+    }
+    /// Whether two texts are the same.
+    #[inline(always)]
+    pub fn same(a: &[u8], b: &[u8]) -> bool {
+        let count = a.len();
+        if count != b.len() {
+            return false;
+        }
+        if count > 32 {
+            return a == b;
+        }
+        let (p, q) = (a.as_ptr(), b.as_ptr());
+        // SAFETY: all words are inside of both texts. The last ones overlap.
+        unsafe {
+            if count >= 8 {
+                let mut at = 0;
+                while at + 8 < count {
+                    if read::<u64>(p, at) != read::<u64>(q, at) {
+                        return false;
+                    }
+                    at += 8
+                }
+                read::<u64>(p, count - 8) == read::<u64>(q, count - 8)
+            } else {
+                last(p, count) == last(q, count)
+            }
+        }
+    }
+    /// All bytes of a text with less than eight, which differ when the texts do.
+    /// SAFETY: there must be that many bytes.
+    #[inline(always)]
+    unsafe fn last(from: *const u8, count: usize) -> u64 {
+        // SAFETY: as promised.
+        unsafe {
+            if count >= 4 {
+                let ends = [0, count - 4].map(|at| u64::from(read::<u32>(from, at)));
+                ends[0] | ends[1] << 32
+            } else if count > 0 {
+                let some = [0, count / 2, count - 1].map(|at| u64::from(*from.add(at)));
+                some[0] | some[1] << 8 | some[2] << 16
+            } else {
+                0
+            }
+        }
+    }
+    /// Where a part, which must not be empty, starts for the first time.
+    #[inline]
+    pub fn find(s: &str, part: &str) -> Option<usize> {
+        const EACH: u64 = 0x0101_0101_0101_0101;
+        const LOW: u64 = 0x7f * EACH;
+        let (all, wanted) = (s.as_bytes(), part.as_bytes());
+        let more = wanted.len() - 1;
+        let places = all.len().checked_sub(more)?;
+        if places < 8 {
+            return (0..places).find(|&at| same(&all[at..=at + more], wanted));
+        }
+        // Looks for the first and the last byte in eight places at once.
+        let [first, last] = [wanted[0], wanted[more]].map(|c| EACH * u64::from(c));
+        let (mut at, mut left) = (0, 64);
+        loop {
+            at = at.min(places - 8);
+            // SAFETY: the last place is followed by the whole part.
+            let [a, b] = unsafe { [at, at + more].map(|i| read::<u64>(all.as_ptr(), i).to_le()) };
+            let other = (a ^ first) | (b ^ last);
+            // The highest bit of every byte that is zero.
+            let mut hits = !(((other & LOW) + LOW) | other | LOW);
+            while hits != 0 {
+                let i = at + hits.trailing_zeros() as usize / 8;
+                if more < 2 || same(&all[i..=i + more], wanted) {
+                    return Some(i);
+                }
+                hits &= hits - 1;
+                left -= 1
+            }
+            if left < 0 {
+                // Too many that only look right. This way takes longer to start.
+                let at = (at..).find(|&i| s.is_char_boundary(i))?;
+                return s[at..].find(part).map(|i| at + i);
+            }
+            if at + 8 >= places {
+                return None;
+            }
+            at += 8
+        }
+    }
+    /// A number for a text, for tables that start at a random `seed`. The upper half of the
+    /// bits is zero.
+    #[inline(always)]
+    pub fn hash(s: &str, seed: u64) -> u64 {
+        fn mix(a: u64, b: u64) -> u64 {
+            let x = u128::from(a) * u128::from(b);
+            x as u64 ^ (x >> 64) as u64
+        }
+        let (p, count) = (s.as_ptr(), s.len());
+        let mut h = seed ^ (count as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        // SAFETY: all words are inside of the text. The last ones overlap.
+        let end = unsafe {
+            if count >= 8 {
+                let mut at = 0;
+                while at + 8 < count {
+                    h = mix(h ^ read::<u64>(p, at), 0xa076_1d64_78bd_642f);
+                    at += 8
+                }
+                read::<u64>(p, count - 8)
+            } else {
+                last(p, count)
+            }
+        };
+        mix(h ^ end, 0xe703_7ed1_a0b4_28db) >> 32
+    }
+    /// Copies bytes to a place that is not one of them.
+    /// SAFETY: both must have room for that many.
+    #[inline(always)]
+    pub unsafe fn copy(from: *const u8, to: *mut u8, count: usize) {
+        /// Both ends, which overlap.
+        /// SAFETY: there must be at least as many bytes as `T` has, and at most twice.
+        #[inline(always)]
+        unsafe fn ends<T>(from: *const u8, to: *mut u8, count: usize) {
+            // SAFETY: as promised.
+            unsafe {
+                let last = count - size_of::<T>();
+                let (a, b) = (read::<T>(from, 0), read::<T>(from, last));
+                to.cast::<T>().write_unaligned(a);
+                to.add(last).cast::<T>().write_unaligned(b)
+            }
+        }
+        // SAFETY: as promised.
+        unsafe {
+            match count {
+                0 => {}
+                1 => *to = *from,
+                2..4 => ends::<u16>(from, to, count),
+                4..8 => ends::<u32>(from, to, count),
+                8..16 => ends::<u64>(from, to, count),
+                16..=32 => ends::<u128>(from, to, count),
+                _ => std::ptr::copy_nonoverlapping(from, to, count),
+            }
+        }
+    }
+}
 /// Where characters are in long text with more than ASCII.
 struct Marks {
     count: usize,
@@ -44,7 +192,7 @@ impl Str {
                 owners: 1.into(),
                 len: 0,
                 room: size - Self::HEAD,
-                count: 1.into(),
+                count: 0.into(),
             });
             Self(at)
         }
@@ -58,7 +206,6 @@ impl Str {
             // SAFETY: nobody else has it, and there is room for all parts.
             unsafe { new.add(s) }
         }
-        new.head().count.set(0);
         new
     }
     fn head(&self) -> &Head {
@@ -75,7 +222,7 @@ impl Str {
         // SAFETY: as promised. `s` cannot be in the free room.
         unsafe {
             let len = self.head().len;
-            std::ptr::copy_nonoverlapping(s.as_ptr(), self.bytes_at().add(len), s.len());
+            short::copy(s.as_ptr(), self.bytes_at().add(len), s.len());
             self.0.as_mut().len = len + s.len()
         }
     }
@@ -188,35 +335,41 @@ impl Str {
     }
     /// The digits of a number.
     fn number(x: i64) -> Self {
-        // Pairs of digits, because dividing is the slow part.
-        const PAIRS: [[u8; 2]; 100] = {
-            let mut all = [[0; 2]; 100];
-            let mut i = 0;
-            while i < 100 {
-                all[i] = [b'0' + i as u8 / 10, b'0' + i as u8 % 10];
-                i += 1
+        const SHORT: usize = 16;
+        let digits = Digits::new(x);
+        let mut new = Self::with_room(digits.len().max(SHORT));
+        // SAFETY: nobody else has it, and there is room for at least that many bytes. Those
+        // after the digits mean nothing.
+        unsafe {
+            if digits.len() <= SHORT {
+                new.bytes_at().cast::<[u8; SHORT]>().write(digits.start());
+                new.0.as_mut().len = digits.len()
+            } else {
+                new.add(digits.as_str())
             }
-            all
-        };
-        let (mut digits, mut at) = ([0; 20], 20);
-        let mut rest = x.unsigned_abs();
-        while rest >= 10 {
-            at -= 2;
-            digits[at..at + 2].copy_from_slice(&PAIRS[(rest % 100) as usize]);
-            rest /= 100
         }
-        if rest > 0 || at == 20 {
-            at -= 1;
-            digits[at] = b'0' + rest as u8
-        }
-        if x < 0 {
-            at -= 1;
-            digits[at] = b'-'
-        }
-        // SAFETY: only ASCII was put there.
-        let new = Self::from(unsafe { std::str::from_utf8_unchecked(&digits[at..]) });
-        new.head().count.set(2 * (20 - at) + 1);
+        new.head().count.set(2 * digits.len() + 1);
         new
+    }
+    /// Adds the digits of a number.
+    fn push_int(&mut self, x: i64) {
+        let digits = Digits::new(x);
+        let (len, room) = (self.head().len, self.head().room);
+        let known = self.head().count.get();
+        let plain = known == 0 || known % 2 == 1;
+        if self.head().owners.get() == 1 && len + Digits::MOST <= room && plain {
+            // SAFETY: just checked. All bytes are copied at once, also those after the digits.
+            unsafe {
+                let to = self.bytes_at().add(len).cast::<[u8; Digits::MOST]>();
+                to.write(digits.start());
+                self.0.as_mut().len = len + digits.len()
+            }
+            if known != 0 {
+                self.head().count.set(known + 2 * digits.len())
+            }
+        } else {
+            self.push_str(digits.as_str())
+        }
     }
     /// The printed form.
     fn show(x: &impl std::fmt::Display) -> Self {
@@ -235,9 +388,34 @@ impl Str {
         new.head().count.set(2 * (to - from) + 1);
         new
     }
-    /// Text that is only ASCII, made from its bytes.
     fn is_ascii(&self) -> bool {
         self.count() == self.len()
+    }
+    /// With other bytes, all of which are ASCII too.
+    fn changed(&self, f: impl Fn(u8) -> u8) -> Self {
+        debug_assert!(self.is_ascii());
+        let mut new = Self::with_room(self.len());
+        // SAFETY: nobody else has it, and there is room for all.
+        unsafe {
+            for (i, c) in self.bytes().enumerate() {
+                new.bytes_at().add(i).write(f(c))
+            }
+            new.0.as_mut().len = self.len()
+        }
+        new.head().count.set(2 * self.len() + 1);
+        new
+    }
+    fn upper(&self) -> Self {
+        if self.is_ascii() {
+            return self.changed(|c| c.to_ascii_uppercase());
+        }
+        self.to_uppercase().into()
+    }
+    fn lower(&self) -> Self {
+        if self.is_ascii() {
+            return self.changed(|c| c.to_ascii_lowercase());
+        }
+        self.to_lowercase().into()
     }
     #[cold]
     #[inline(never)]
@@ -246,6 +424,58 @@ impl Str {
         let layout = Self::layout(Self::HEAD + self.head().room);
         // SAFETY: this was the last owner, and the size is that of `with_room`.
         unsafe { std::alloc::dealloc(self.0.as_ptr().cast(), layout) }
+    }
+}
+/// The digits of a number, at the end of the first 20 bytes.
+struct Digits {
+    all: [u8; 40],
+    at: usize,
+}
+impl Digits {
+    /// As many as the longest number has.
+    const MOST: usize = 20;
+    #[inline(always)]
+    fn new(x: i64) -> Self {
+        // Pairs of digits, because dividing is the slow part.
+        const PAIRS: [[u8; 2]; 100] = {
+            let mut all = [[0; 2]; 100];
+            let mut i = 0;
+            while i < 100 {
+                all[i] = [b'0' + i as u8 / 10, b'0' + i as u8 % 10];
+                i += 1
+            }
+            all
+        };
+        let (mut all, mut at) = ([0; 40], Self::MOST);
+        let mut rest = x.unsigned_abs();
+        while rest >= 10 {
+            at -= 2;
+            all[at..at + 2].copy_from_slice(&PAIRS[(rest % 100) as usize]);
+            rest /= 100
+        }
+        if rest > 0 || at == Self::MOST {
+            at -= 1;
+            all[at] = b'0' + rest as u8
+        }
+        if x < 0 {
+            at -= 1;
+            all[at] = b'-'
+        }
+        Self { all, at }
+    }
+    fn len(&self) -> usize {
+        Self::MOST - self.at
+    }
+    fn as_str(&self) -> &str {
+        // SAFETY: only ASCII was put there.
+        unsafe { std::str::from_utf8_unchecked(&self.all[self.at..Self::MOST]) }
+    }
+    /// The first bytes, some of which are no digits.
+    #[inline(always)]
+    fn start<const N: usize>(&self) -> [u8; N] {
+        const { assert!(N <= Self::MOST) };
+        // SAFETY: there are twice as many.
+        unsafe { self.all.as_ptr().add(self.at).cast::<[u8; N]>().read() }
     }
 }
 /// One character of ASCII. All uses share the same one.
@@ -305,7 +535,7 @@ impl From<String> for Str {
 }
 impl PartialEq for Str {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0 || **self == **other
+        self.0 == other.0 || short::same(self.as_bytes(), other.as_bytes())
     }
 }
 impl Eq for Str {}
@@ -334,6 +564,58 @@ impl std::fmt::Debug for Str {
 mod letters_tests {
     use super::*;
     use std::fmt::Write;
+    #[test]
+    fn short_texts_by_words() {
+        let all: String = (0..100)
+            .map(|i| char::from(b'!' + (i * 7 % 90) as u8))
+            .collect();
+        for (count, from) in (0..70).flat_map(|n| (0..9).map(move |i| (n, i))) {
+            let s = &all[from..from + count];
+            let same = s.to_string();
+            assert!(
+                short::same(s.as_bytes(), same.as_bytes())
+                    && short::hash(s, 5) == short::hash(&same, 5)
+            );
+            assert!(!short::same(
+                s.as_bytes(),
+                &all.as_bytes()[from..=from + count]
+            ));
+            for i in 0..count {
+                let mut other = same.clone().into_bytes();
+                other[i] ^= 1;
+                let other = String::from_utf8(other).unwrap();
+                assert!(!short::same(s.as_bytes(), other.as_bytes()), "{s} {other}");
+                assert!(short::hash(s, 5) != short::hash(&other, 5));
+            }
+            let mut to = [7; 90];
+            // SAFETY: there is room for all of them.
+            unsafe { short::copy(s.as_ptr(), to.as_mut_ptr().add(3), count) }
+            assert_eq!(to[3..3 + count], *s.as_bytes());
+            assert!(to[..3].iter().chain(&to[3 + count..]).all(|x| *x == 7));
+        }
+    }
+    #[test]
+    fn a_part_is_found_where_it_starts() {
+        let mut seed = 5u64;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(11);
+            (seed >> 33) as usize % n
+        };
+        // Few letters, so that many places look right.
+        let letters = ["a", "b", "ก", "ข", "a"];
+        for round in 0..20_000 {
+            let kinds = 1 + round % letters.len();
+            let text: String = (0..next(80)).map(|_| letters[next(kinds)]).collect();
+            let part: String = (0..1 + next(5)).map(|_| letters[next(kinds)]).collect();
+            assert_eq!(short::find(&text, &part), text.find(&part), "{text} {part}");
+        }
+        for part in ["ab", "ba", "aba", "กa", "aก", "b"] {
+            let text = format!("{}{part}", "กaaกกaกaaa".repeat(40));
+            assert_eq!(short::find(&text, part), text.find(part));
+            assert_eq!(short::find(&text, &text), Some(0));
+            assert_eq!(short::find(part, &text), None);
+        }
+    }
     // Every operation beside the same one on an ordinary String.
     #[test]
     fn like_an_ordinary_text() {
@@ -364,7 +646,13 @@ mod letters_tests {
                     if only_ascii && !word.is_ascii() {
                         continue;
                     }
-                    match next(8) {
+                    match next(9) {
+                        8 => {
+                            let x = (next(1 << 40) as i64) >> next(41);
+                            let x = if next(2) == 0 { x } else { -x };
+                            ours.push_int(x);
+                            theirs += &x.to_string()
+                        }
                         0..=3 => {
                             ours.push_str(word);
                             theirs.push_str(word)

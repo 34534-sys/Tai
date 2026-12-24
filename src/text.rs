@@ -42,7 +42,7 @@ fn whole(x: f64) -> R<Value> {
 }
 // Format the stored value. Rust rounds an exact tie to even, so move that case
 // away from zero to agree with round().
-fn fixed(x: f64, digits: usize) -> String {
+fn with_digits(x: f64, digits: usize) -> String {
     let mut out = format!("{x:.digits$}");
     // A tie has at most digits + 1 binary places, so one more decimal is exact.
     let scaled = x * 2f64.powi(digits as i32 + 1);
@@ -82,35 +82,116 @@ fn range(len: usize, start: i64, end: i64) -> R<std::ops::Range<usize>> {
         )),
     }
 }
+/// The function itself, for a place that calls it often.
+pub(super) fn direct(name: &str) -> Option<Direct> {
+    Some(match name {
+        "int" => int,
+        "round" => round,
+        "fixed" => fixed,
+        "replace" => replace,
+        "starts_with" => starts_with,
+        "ends_with" => ends_with,
+        "slice" => slice,
+        _ => return None,
+    })
+}
 pub fn call(name: &str, args: &[Value]) -> R<Value> {
-    let text = |s: String| Ok(Text(s.into()));
-    match (name, args) {
-        ("int" | "round", [Int(x)]) => Ok(Int(*x)),
-        ("int", [x @ (F32(_) | F64(_))]) => whole(x.num()?.trunc()),
-        ("round", [x @ (F32(_) | F64(_))]) => whole(x.num()?.round()),
-        ("fixed", [x @ (Int(_) | F32(_) | F64(_)), Int(digits)]) => {
-            let digits = usize::try_from(*digits)
-                .ok()
-                .filter(|d| *d <= 15)
-                .ok_or("fixed expects 0 to 15 digits")?;
-            match x {
-                // Large Int values do not fit f64 exactly.
-                Int(x) if digits == 0 => text(x.to_string()),
-                Int(x) => text(format!("{x}.{}", "0".repeat(digits))),
-                _ => text(fixed(finite(x.num()?)?, digits)),
-            }
+    match direct(name) {
+        Some(f) => f(args),
+        None => Err(format!("unknown function '{name}'")),
+    }
+}
+#[cold]
+fn misused(name: &str, args: &[Value]) -> R<Value> {
+    let (types, _) = signature(name).ok_or_else(|| format!("unknown function '{name}'"))?;
+    if types.len() != args.len() {
+        return Err(format!("{name} expects {} arguments", types.len()));
+    }
+    if let Some(e) = misuse(name, args[0].ty()) {
+        return Err(e);
+    }
+    for (x, t) in args.iter().zip(types) {
+        if !t.is_empty() && *t != "number" {
+            x.check(t)?
         }
-        ("replace", [Text(_), Text(old), Text(_)]) if old.is_empty() => {
-            Err("replace needs text to look for, got an empty String".into())
+    }
+    Err(format!("invalid arguments for {name}"))
+}
+pub fn int(args: &[Value]) -> R<Value> {
+    match args {
+        [Int(x)] => Ok(Int(*x)),
+        [x @ (F32(_) | F64(_))] => whole(x.num()?.trunc()),
+        _ => misused("int", args),
+    }
+}
+pub fn round(args: &[Value]) -> R<Value> {
+    match args {
+        [Int(x)] => Ok(Int(*x)),
+        [x @ (F32(_) | F64(_))] => whole(x.num()?.round()),
+        _ => misused("round", args),
+    }
+}
+pub fn fixed(args: &[Value]) -> R<Value> {
+    let [x @ (Int(_) | F32(_) | F64(_)), Int(digits)] = args else {
+        return misused("fixed", args);
+    };
+    let digits = usize::try_from(*digits)
+        .ok()
+        .filter(|d| *d <= 15)
+        .ok_or("fixed expects 0 to 15 digits")?;
+    let s = match x {
+        // Large Int values do not fit f64 exactly.
+        Int(x) if digits == 0 => x.to_string(),
+        Int(x) => format!("{x}.{}", "0".repeat(digits)),
+        _ => with_digits(finite(x.num()?)?, digits),
+    };
+    Ok(Text(s.into()))
+}
+pub fn replace(args: &[Value]) -> R<Value> {
+    let [Text(s), Text(old), Text(new)] = args else {
+        return misused("replace", args);
+    };
+    if old.is_empty() {
+        return Err("replace needs text to look for, got an empty String".into());
+    }
+    let Some(mut at) = short::find(s, old) else {
+        return Ok(Text(s.clone()));
+    };
+    let (mut out, mut rest) = (Str::with_room(s.len()), s.as_str());
+    loop {
+        out.push_str(&rest[..at]);
+        out.push_str(new);
+        rest = &rest[at + old.len()..];
+        match short::find(rest, old) {
+            Some(next) => at = next,
+            None => break,
         }
-        ("replace", [Text(s), Text(old), Text(new)]) => text(s.replace(old.as_str(), new)),
-        ("starts_with", [Text(s), Text(part)]) => Ok(Bool(s.starts_with(part.as_str()))),
-        ("ends_with", [Text(s), Text(part)]) => Ok(Bool(s.ends_with(part.as_str()))),
-        ("slice", [Text(s), Int(a), Int(b)]) => {
+    }
+    out.push_str(rest);
+    Ok(Text(out))
+}
+pub fn starts_with(args: &[Value]) -> R<Value> {
+    let [Text(s), Text(part)] = args else {
+        return misused("starts_with", args);
+    };
+    let first = s.as_bytes().get(..part.len());
+    Ok(Bool(first.is_some_and(|x| short::same(x, part.as_bytes()))))
+}
+pub fn ends_with(args: &[Value]) -> R<Value> {
+    let [Text(s), Text(part)] = args else {
+        return misused("ends_with", args);
+    };
+    let from = s.len().checked_sub(part.len());
+    let same = |i: usize| short::same(&s.as_bytes()[i..], part.as_bytes());
+    Ok(Bool(from.is_some_and(same)))
+}
+pub fn slice(args: &[Value]) -> R<Value> {
+    match args {
+        [Text(s), Int(a), Int(b)] => {
             let r = range(s.count(), *a, *b)?;
             Ok(Text(s.part(r.start, r.end)))
         }
-        ("slice", [Array(v), Int(a), Int(b)]) => {
+        [Array(v), Int(a), Int(b)] => {
             let r = range(v.len(), *a, *b)?;
             Ok(Array(Rc::new(match v.as_ref() {
                 Buffer::Int(v) => Buffer::Int(v[r].to_vec()),
@@ -121,20 +202,6 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
                 }
             })))
         }
-        _ => {
-            let (types, _) = signature(name).ok_or_else(|| format!("unknown function '{name}'"))?;
-            if types.len() != args.len() {
-                return Err(format!("{name} expects {} arguments", types.len()));
-            }
-            if let Some(e) = misuse(name, args[0].ty()) {
-                return Err(e);
-            }
-            for (x, t) in args.iter().zip(types) {
-                if !t.is_empty() && *t != "number" {
-                    x.check(t)?
-                }
-            }
-            Err(format!("invalid arguments for {name}"))
-        }
+        _ => misused("slice", args),
     }
 }

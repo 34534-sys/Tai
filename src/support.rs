@@ -143,6 +143,8 @@ pub mod fault {
 /// A call that the code cannot make itself. Its address is part of the code.
 pub struct Outside {
     pub name: Word,
+    /// The function, when it needs nothing but its arguments.
+    pub(super) direct: Option<Direct>,
     pub line: usize,
     /// The kind of value it gives, when the code relies on it.
     pub gives: Option<i64>,
@@ -270,7 +272,7 @@ pub unsafe extern "C" fn append(text: Place, pieces: Given, count: usize) {
 fn write_piece(text: &mut Str, x: &Value) {
     match x {
         Value::String(s) => text.push_str(s),
-        Value::Int(x) => text.push_str(&Str::number(*x)),
+        Value::Int(x) => text.push_int(*x),
         x => {
             let done = std::fmt::Write::write_fmt(text, format_args!("{x}"));
             done.expect("writing to text cannot fail")
@@ -507,7 +509,10 @@ pub unsafe extern "C" fn outside(
     unsafe {
         let call = &*call;
         let args = std::slice::from_raw_parts(args, count);
-        let r = (*(*ctx).vm).apply(&call.name, args);
+        let r = match call.direct {
+            Some(f) => f(args),
+            None => (*(*ctx).vm).apply(&call.name, args),
+        };
         given(ctx, call, r, out)
     }
 }

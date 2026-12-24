@@ -1248,6 +1248,7 @@ impl Emit<'_, '_, '_> {
     fn named(&mut self, name: &Rc<str>, gives: Option<i64>) -> V {
         let at = self.shared.kept.keep(Outside {
             name: Word::from(&**name),
+            direct: direct(name),
             line: self.line,
             gives,
         });

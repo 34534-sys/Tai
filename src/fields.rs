@@ -3,11 +3,12 @@
 // sees the order of the names either way.
 type Named = (Rc<str>, Value);
 #[derive(Clone)]
-#[repr(C, u8)]
 enum Fields {
-    Few(Vec<Named>),
-    Many(Box<Table>),
+    Few(Last, Vec<Named>),
+    Many(Last, Box<Table>),
 }
+/// Where the last name was. Programs often ask for a name and then change its value.
+type Last = std::cell::Cell<u32>;
 /// Names in the order they came, with the places where their hashes lead.
 #[derive(Clone)]
 struct Table {
@@ -34,18 +35,7 @@ impl Table {
         new
     }
     fn hash(&self, name: &str) -> u64 {
-        fn mix(a: u64, b: u64) -> u64 {
-            let x = u128::from(a) * u128::from(b);
-            x as u64 ^ (x >> 64) as u64
-        }
-        let (words, rest) = name.as_bytes().as_chunks::<8>();
-        let mut h = self.seed ^ (name.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        for w in words {
-            h = mix(h ^ u64::from_le_bytes(*w), 0xa076_1d64_78bd_642f)
-        }
-        let mut last = [0; 8];
-        last[..rest.len()].copy_from_slice(rest);
-        mix(h ^ u64::from_le_bytes(last), 0xe703_7ed1_a0b4_28db) >> 32
+        short::hash(name, self.seed)
     }
     /// The item of a name, or the free place where it belongs.
     fn find(&self, name: &str, hash: u64) -> Result<usize, usize> {
@@ -57,7 +47,7 @@ impl Table {
                 return Err(at);
             }
             let item = (place as u32 - 1) as usize;
-            if place >> 32 == hash && *self.items[item].0 == *name {
+            if place >> 32 == hash && short::same(self.items[item].0.as_bytes(), name.as_bytes()) {
                 return Ok(item);
             }
             at = (at + 1) & last
@@ -78,22 +68,22 @@ impl Table {
             self.places[at] = hash << 32 | (i as u64 + 1)
         }
     }
-    /// Changes the value of a name, or adds the name.
-    fn put(&mut self, name: &str, x: Value, new: impl FnOnce() -> Rc<str>) -> Option<Value> {
+    /// The item of a name, and whether it was added just now.
+    fn item(&mut self, name: &str, new: impl FnOnce() -> Rc<str>) -> (usize, bool) {
         let hash = self.hash(name);
         let at = match self.find(name, hash) {
-            Ok(item) => return Some(std::mem::replace(&mut self.items[item].1, x)),
+            Ok(item) => return (item, false),
             Err(at) => at,
         };
         let count = self.items.len() + 1;
         assert!(count < u32::MAX as usize, "too many names in a Dict");
-        self.items.push((new(), x));
+        self.items.push((new(), Value::Unit));
         if 4 * count > 3 * self.places.len() {
             self.spread(2 * self.places.len())
         } else {
             self.places[at] = hash << 32 | count as u64
         }
-        None
+        (count - 1, true)
     }
     fn in_order(&self) -> Vec<&Named> {
         let mut all: Vec<_> = self.items.iter().collect();
@@ -104,27 +94,41 @@ impl Table {
 impl Fields {
     const FEW: usize = 16;
     fn new() -> Self {
-        Self::Few(vec![])
+        Self::Few(Last::default(), vec![])
     }
     fn with_room(n: usize) -> Self {
-        Self::Few(Vec::with_capacity(n.min(Self::FEW)))
+        Self::Few(Last::default(), Vec::with_capacity(n.min(Self::FEW)))
     }
     fn len(&self) -> usize {
         match self {
-            Self::Few(v) => v.len(),
-            Self::Many(t) => t.items.len(),
+            Self::Few(_, v) => v.len(),
+            Self::Many(_, t) => t.items.len(),
         }
     }
     fn get(&self, key: &str) -> Option<&Value> {
-        match self {
-            // Names of the program are shared, so the address is mostly enough.
-            Self::Few(v) => v
-                .iter()
-                .find(|(k, _)| std::ptr::addr_eq(k.as_ptr(), key.as_ptr()))
-                .or_else(|| v.iter().find(|(k, _)| **k == *key))
-                .map(|(_, x)| x),
-            Self::Many(t) => t.position(key).map(|i| &t.items[i].1),
+        self.position(key).map(|i| &self.unordered()[i].1)
+    }
+    /// Where a name is in no order that means anything.
+    fn position(&self, key: &str) -> Option<usize> {
+        let (last, items) = match self {
+            Self::Few(last, v) => (last, v),
+            Self::Many(last, t) => (last, &t.items),
+        };
+        let known = last.get() as usize;
+        if items
+            .get(known)
+            .is_some_and(|x| short::same(x.0.as_bytes(), key.as_bytes()))
+        {
+            return Some(known);
         }
+        let i = match self {
+            Self::Few(_, v) => v
+                .iter()
+                .position(|x| short::same(x.0.as_bytes(), key.as_bytes())),
+            Self::Many(_, t) => t.position(key),
+        }?;
+        last.set(i as u32);
+        Some(i)
     }
     fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()
@@ -135,22 +139,34 @@ impl Fields {
     }
     /// Changes the value of a name, or adds the name, which `new` makes only then.
     fn put(&mut self, key: &str, x: Value, new: impl FnOnce() -> Rc<str>) -> Option<Value> {
-        let v = match self {
-            Self::Many(t) => return t.put(key, x, new),
-            Self::Few(v) => v,
-        };
-        match v.binary_search_by(|(k, _)| (**k).cmp(key)) {
-            Ok(i) => return Some(std::mem::replace(&mut v[i].1, x)),
-            Err(_) if v.len() == Self::FEW => {
+        if let Self::Many(last, t) = self {
+            let known = last.get() as usize;
+            let (i, added) = match t.items.get(known) {
+                Some((k, _)) if short::same(k.as_bytes(), key.as_bytes()) => (known, false),
+                _ => t.item(key, new),
+            };
+            last.set(i as u32);
+            let old = std::mem::replace(&mut t.items[i].1, x);
+            return (!added).then_some(old);
+        }
+        let known = self.position(key);
+        match self {
+            Self::Many(..) => unreachable!(),
+            Self::Few(_, v) if let Some(i) = known => {
+                return Some(std::mem::replace(&mut v[i].1, x));
+            }
+            Self::Few(_, v) if v.len() == Self::FEW => {
                 let mut all = std::mem::take(v);
                 all.push((new(), x));
-                *self = Self::Many(Box::new(Table::new(all)))
+                *self = Self::Many(Last::new(Self::FEW as u32), Box::new(Table::new(all)))
             }
-            Err(i) => {
+            Self::Few(last, v) => {
                 if v.len() == v.capacity() {
                     v.reserve_exact(v.len().max(1))
                 }
-                v.insert(i, (new(), x))
+                let i = v.partition_point(|(k, _)| **k < *key);
+                v.insert(i, (new(), x));
+                last.set(i as u32)
             }
         }
         None
@@ -158,16 +174,16 @@ impl Fields {
     /// In the order of the names.
     fn iter(&self) -> impl Iterator<Item = (&Rc<str>, &Value)> {
         let (few, many) = match self {
-            Self::Few(v) => (&v[..], vec![]),
-            Self::Many(t) => (&[][..], t.in_order()),
+            Self::Few(_, v) => (&v[..], vec![]),
+            Self::Many(_, t) => (&[][..], t.in_order()),
         };
         few.iter().chain(many).map(|(k, x)| (k, x))
     }
     /// In no order that means anything.
     fn unordered(&self) -> &[Named] {
         match self {
-            Self::Few(v) => v,
-            Self::Many(t) => &t.items,
+            Self::Few(_, v) => v,
+            Self::Many(_, t) => &t.items,
         }
     }
 }
@@ -231,7 +247,7 @@ mod fields_tests {
                         .eq(map.iter().map(|(k, x)| (k.as_str(), x)))
                 );
             }
-            assert_eq!(matches!(ours, Fields::Few(_)), map.len() <= Fields::FEW);
+            assert_eq!(matches!(ours, Fields::Few(..)), map.len() <= Fields::FEW);
             // The order in which names came does not matter.
             let all = map.iter().map(|(k, x)| (Rc::from(k.as_str()), x.clone()));
             let same = Fields::from_iter(all.clone().rev());
@@ -244,7 +260,7 @@ mod fields_tests {
     fn takes_no_more_room_than_needed() {
         let named = |n| Fields::from_iter((0..n).map(|i| (i.to_string().into(), Value::Int(i))));
         for (n, room) in [(0, 0), (1, 1), (2, 2), (3, 4), (9, 16), (16, 16)] {
-            let Fields::Few(v) = named(n) else {
+            let Fields::Few(_, v) = named(n) else {
                 panic!("{n}")
             };
             assert_eq!(v.capacity(), room);

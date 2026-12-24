@@ -78,7 +78,153 @@ fn data_dir(
     path.push(name);
     Ok(path)
 }
+/// The function itself, for a place that calls it often.
+pub(super) fn direct(n: &str) -> Option<Direct> {
+    Some(match n {
+        "assert" => assert,
+        "assert_eq" => assert_eq,
+        "str" => str,
+        "parse_int" => parse_int,
+        "parse_float" => parse_float,
+        "trim" => trim,
+        "upper" => upper,
+        "lower" => lower,
+        "contains" => contains,
+        "split" => split,
+        "join" => join,
+        "json_encode" => json_encode,
+        "json_decode" => json_decode,
+        _ => return None,
+    })
+}
+#[cold]
+fn misused(n: &str) -> R<Value> {
+    Err(format!("invalid arguments to {n}"))
+}
+pub fn assert(v: &[Value]) -> R<Value> {
+    match v {
+        [Bool(true)] => Ok(Unit),
+        [Bool(false)] => Err("assertion failed".into()),
+        _ => misused("assert"),
+    }
+}
+pub fn assert_eq(v: &[Value]) -> R<Value> {
+    match v {
+        [a, b] if a == b => Ok(Unit),
+        [a, b] => Err(format!(
+            "assertion failed: {} ({}) != {} ({})",
+            a.show(),
+            a.ty(),
+            b.show(),
+            b.ty()
+        )),
+        _ => misused("assert_eq"),
+    }
+}
+pub fn str(v: &[Value]) -> R<Value> {
+    match v {
+        [Text(s)] => Ok(Text(s.clone())),
+        [Int(x)] => Ok(Text(Str::number(*x))),
+        [x] => Ok(Text(Str::show(x))),
+        _ => misused("str"),
+    }
+}
+pub fn parse_int(v: &[Value]) -> R<Value> {
+    match v {
+        [Text(s)] => s.trim().parse().map(Int).map_err(|_| "invalid Int".into()),
+        _ => misused("parse_int"),
+    }
+}
+pub fn parse_float(v: &[Value]) -> R<Value> {
+    match v {
+        [Text(s)] => finite(s.trim()),
+        _ => misused("parse_float"),
+    }
+}
+pub fn trim(v: &[Value]) -> R<Value> {
+    let [Text(s)] = v else {
+        return misused("trim");
+    };
+    let part = s.trim();
+    Ok(Text(if part.len() == s.len() {
+        s.clone()
+    } else {
+        part.into()
+    }))
+}
+pub fn upper(v: &[Value]) -> R<Value> {
+    match v {
+        [Text(s)] => Ok(Text(s.upper())),
+        _ => misused("upper"),
+    }
+}
+pub fn lower(v: &[Value]) -> R<Value> {
+    match v {
+        [Text(s)] => Ok(Text(s.lower())),
+        _ => misused("lower"),
+    }
+}
+pub fn contains(v: &[Value]) -> R<Value> {
+    match v {
+        [Text(s), Text(p)] => Ok(Bool(p.is_empty() || short::find(s, p).is_some())),
+        _ => misused("contains"),
+    }
+}
+pub fn split(v: &[Value]) -> R<Value> {
+    let [Text(s), Text(p)] = v else {
+        return misused("split");
+    };
+    if p.is_empty() {
+        return Ok(array(s.split("").map(text).collect()));
+    }
+    let (mut parts, mut rest) = (Vec::with_capacity(4), s.as_str());
+    while let Some(at) = short::find(rest, p) {
+        parts.push(text(&rest[..at]));
+        rest = &rest[at + p.len()..]
+    }
+    parts.push(text(rest));
+    Ok(Array(Rc::new(Buffer::Mixed(parts))))
+}
+pub fn join(v: &[Value]) -> R<Value> {
+    let [Array(xs), Text(p)] = v else {
+        return misused("join");
+    };
+    let mut size = 0;
+    for x in xs.iter() {
+        let Text(s) = x else {
+            return Err("join expects strings".into());
+        };
+        size += s.len() + p.len()
+    }
+    let mut out = Str::with_room(size);
+    for (i, x) in xs.iter().enumerate() {
+        if i != 0 {
+            out.push_str(p)
+        }
+        if let Text(s) = x {
+            out.push_str(&s)
+        }
+    }
+    Ok(Text(out))
+}
+pub fn json_encode(v: &[Value]) -> R<Value> {
+    let [x] = v else {
+        return misused("json_encode");
+    };
+    let mut out = String::new();
+    encode(x, &mut out, 0)?;
+    Ok(text(out))
+}
+pub fn json_decode(v: &[Value]) -> R<Value> {
+    match v {
+        [Text(s)] => decode(s),
+        _ => misused("json_decode"),
+    }
+}
 pub fn call(n: &str, v: &[Value], args: &[String]) -> R<Value> {
+    if let Some(f) = direct(n) {
+        return f(v);
+    }
     match (n, v) {
         ("json_response" | "text_response", [Int(status), body]) => {
             if !(200..=599).contains(status) {
@@ -98,21 +244,6 @@ pub fn call(n: &str, v: &[Value], args: &[String]) -> R<Value> {
                 ("body".into(), content),
                 ("json".into(), Bool(json)),
             ])))
-        }
-        ("assert", [Bool(true)]) => Ok(Unit),
-        ("assert", [Bool(false)]) => Err("assertion failed".into()),
-        ("assert_eq", [a, b]) => {
-            if a == b {
-                Ok(Unit)
-            } else {
-                Err(format!(
-                    "assertion failed: {} ({}) != {} ({})",
-                    a.show(),
-                    a.ty(),
-                    b.show(),
-                    b.ty()
-                ))
-            }
         }
         ("read_async", [Text(path)]) => Ok(Value::Task(Rc::new(parallel::ReadTask::start(path)?))),
         ("await_text", [Value::Task(job)]) => job.wait().map(text),
@@ -147,38 +278,9 @@ pub fn call(n: &str, v: &[Value], args: &[String]) -> R<Value> {
             Ok(Unit)
         }
         ("fail", [Text(msg)]) => Err(msg.to_string()),
-        ("str", [Text(s)]) => Ok(Text(s.clone())),
-        ("str", [Int(x)]) => Ok(Text(Str::number(*x))),
-        ("str", [x]) => Ok(Text(Str::show(x))),
-        ("parse_int", [Text(s)]) => s.trim().parse().map(Int).map_err(|_| "invalid Int".into()),
-        ("parse_float", [Text(s)]) => finite(s.trim()),
-        ("trim", [Text(s)]) => Ok(text(s.trim())),
-        ("upper", [Text(s)]) => Ok(text(s.to_uppercase())),
-        ("lower", [Text(s)]) => Ok(text(s.to_lowercase())),
-        ("contains", [Text(s), Text(p)]) => Ok(Bool(s.contains(p.as_str()))),
-        ("split", [Text(s), Text(p)]) => Ok(array(s.split(p.as_str()).map(text).collect())),
-        ("join", [Array(xs), Text(p)]) => {
-            let mut out = String::new();
-            for (i, x) in xs.iter().enumerate() {
-                let Text(s) = x else {
-                    return Err("join expects strings".into());
-                };
-                if i != 0 {
-                    out.push_str(p)
-                }
-                out.push_str(&s)
-            }
-            Ok(text(out))
-        }
-        ("json_encode", [x]) => {
-            let mut out = String::new();
-            encode(x, &mut out, 0)?;
-            Ok(text(out))
-        }
-        ("json_decode", [Text(s)]) => decode(s),
         ("csv_decode", [Text(s)]) => csv(s),
         ("csv_encode", [Array(rows)]) => encode_csv(rows),
-        _ => Err(format!("invalid arguments to {n}")),
+        _ => misused(n),
     }
 }
 fn finite(s: &str) -> R<Value> {

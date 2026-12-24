@@ -44,10 +44,7 @@ impl std::fmt::Display for Value {
         }
     }
 }
-impl Vm {
-    fn standard(&mut self, name: &str, values: &[Value]) -> R<Value> {
-        debug_assert_eq!(name, "print");
-        print_values(values).map_err(|e| e.to_string())?;
-        Ok(Value::Unit)
-    }
+fn print(values: &[Value]) -> R<Value> {
+    print_values(values).map_err(|e| e.to_string())?;
+    Ok(Value::Unit)
 }

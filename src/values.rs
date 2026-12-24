@@ -1,4 +1,6 @@
 type R<T> = Result<T, String>;
+/// A built-in function that needs nothing but its arguments.
+type Direct = fn(&[Value]) -> R<Value>;
 // The layout is fixed, because machine code reads and writes values. Kinds before `String`
 // are plain numbers. All others are a pointer to a block that starts with the number of
 // its owners.
@@ -519,32 +521,57 @@ impl Vm {
         if math::BUILTINS.contains(&n) || math::TRAINING.contains(&n) {
             return self.builtin(n, v);
         }
-        basic(n, v)
+        match basic(n) {
+            Some(f) => f(v),
+            None => Err(format!("unknown function '{n}'")),
+        }
     }
 }
-fn basic(n: &str, v: &[Value]) -> R<Value> {
-    match (n, v) {
-        ("print", _) => {
-            print_values(v).map_err(|e| e.to_string())?;
-            Ok(Value::Unit)
+/// The function itself, for a place that calls it often.
+fn basic(n: &str) -> Option<Direct> {
+    Some(match n {
+        "print" => print,
+        "len" => length,
+        "has" => has,
+        "put" => |v| changed("put", v),
+        "push" => |v| changed("push", v),
+        "set_at" => |v| changed("set_at", v),
+        _ => return None,
+    })
+}
+fn print(v: &[Value]) -> R<Value> {
+    print_values(v).map_err(|e| e.to_string())?;
+    Ok(Value::Unit)
+}
+fn length(v: &[Value]) -> R<Value> {
+    let count = match v {
+        [Value::String(s)] => s.count(),
+        [Value::Array(a)] => a.len(),
+        [Value::Dict(d)] => d.len(),
+        [Value::Struct(s)] => s.values().len(),
+        [Value::Frame(df)] => df.len(),
+        [x] => return Err(format!("len cannot accept {}", x.ty())),
+        _ => return Err("len expects one Array or String".into()),
+    };
+    Ok(Value::Int(count as i64))
+}
+fn has(v: &[Value]) -> R<Value> {
+    match v {
+        [x @ (Value::Dict(_) | Value::Struct(_)), Value::String(k)] => {
+            Ok(Value::Bool(x.part(k).is_some()))
         }
-        ("len", [Value::Dict(d)]) => Ok(Value::Int(d.len() as i64)),
-        ("len", [Value::Struct(s)]) => Ok(Value::Int(s.values().len() as i64)),
-        ("put" | "push" | "set_at", [first, rest @ ..]) => {
+        _ => Err("invalid dictionary arguments".into()),
+    }
+}
+fn changed(n: &str, v: &[Value]) -> R<Value> {
+    match v {
+        [first, rest @ ..] => {
             let mut result = first.clone();
             result.update(n, rest)?;
             Ok(result)
         }
-        ("has", [x @ (Value::Dict(_) | Value::Struct(_)), Value::String(k)]) => {
-            Ok(Value::Bool(x.part(k).is_some()))
-        }
-        ("put" | "has", _) => Err("invalid dictionary arguments".into()),
-        ("len", [Value::Frame(df)]) => Ok(Value::Int(df.len() as i64)),
-        ("len", [Value::Array(a)]) => Ok(Value::Int(a.len() as i64)),
-        ("len", [Value::String(s)]) => Ok(Value::Int(s.count() as i64)),
-        ("len", [x]) => Err(format!("len cannot accept {}", x.ty())),
-        ("len", _) => Err("len expects one Array or String".into()),
-        _ => Err(format!("unknown function '{n}'")),
+        [] if n == "put" => Err("invalid dictionary arguments".into()),
+        [] => Err(format!("unknown function '{n}'")),
     }
 }
 
