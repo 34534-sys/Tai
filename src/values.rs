@@ -63,7 +63,6 @@ impl PartialEq for Value {
 // itself is a mixed one.
 // Machine code knows the order. It reads whole numbers from the first two kinds in the same
 // way, and decimals from the last two.
-#[derive(Clone)]
 #[repr(C, u8)]
 enum Buffer {
     Int(Vec<i64>),
@@ -98,6 +97,12 @@ macro_rules! stored_alike {
             Self::MaybeCategories($v, dict) => Self::MaybeCategories($new, dict.clone()),
         }
     };
+}
+impl Clone for Buffer {
+    fn clone(&self) -> Self {
+        note_copy(self.bytes(self.len()));
+        stored_alike!(self, v => v.clone())
+    }
 }
 impl PartialEq for Buffer {
     fn eq(&self, other: &Self) -> bool {
@@ -220,7 +225,37 @@ impl Buffer {
     }
     /// The values from one place to another, stored the same way.
     fn part(&self, places: std::ops::Range<usize>) -> Self {
+        note_copy(self.bytes(places.len()));
         stored_alike!(self, v => v[places].to_vec())
+    }
+    /// The size of so many of its values.
+    fn bytes(&self, count: usize) -> usize {
+        count
+            * match self {
+                Self::Int(_) | Self::Real(_) | Self::MaybeInt(_) | Self::MaybeReal(_) => 8,
+                // Counting one more owner of each takes as long as copying it.
+                Self::Mixed(_) => 32,
+                Self::Categories(..) | Self::MaybeCategories(..) => 2,
+                Self::Bool(_) => 1,
+            }
+    }
+    /// Only keeps the values from one place to another.
+    fn keep(&mut self, places: std::ops::Range<usize>) {
+        fn only<T>(v: &mut Vec<T>, places: std::ops::Range<usize>) {
+            v.truncate(places.end);
+            v.drain(..places.start);
+            // Memory for many more would stay with a few for as long as they are there.
+            if v.len() < v.capacity() / 4 {
+                v.shrink_to_fit()
+            }
+        }
+        match self {
+            Self::Int(v) | Self::MaybeInt(v) => only(v, places),
+            Self::Real(v) | Self::MaybeReal(v) => only(v, places),
+            Self::Mixed(v) => only(v, places),
+            Self::Categories(v, _) | Self::MaybeCategories(v, _) => only(v, places),
+            Self::Bool(v) => only(v, places),
+        }
     }
     // Only compiled programs use it.
     #[allow(dead_code)]
@@ -245,6 +280,21 @@ impl Buffer {
         };
         // Rust sums nothing to -0, which would print as such.
         Ok(total + 0.)
+    }
+    fn copy<T: Clone>(v: &[T], room: usize) -> Vec<T> {
+        let mut new = Vec::with_capacity(room);
+        new.extend_from_slice(v);
+        new
+    }
+    /// The array without other owners. A copy gets room for so many more values, which would
+    /// move all of it again otherwise.
+    fn own(items: &mut Rc<Self>, more: usize) -> &mut Self {
+        if Rc::get_mut(items).is_none() {
+            let room = items.len() + more;
+            note_copy(items.bytes(room));
+            *items = Rc::new(stored_alike!(&**items, v => Self::copy(v, room)))
+        }
+        Rc::get_mut(items).expect("it has one owner now")
     }
     fn write(items: &mut Rc<Self>, index: Option<usize>, value: &Value) {
         fn put<T>(v: &mut Vec<T>, index: Option<usize>, x: T) {
@@ -278,19 +328,15 @@ impl Buffer {
             (Self::MaybeReal(_), Value::F64(x)) => !no_real(*x),
             _ => false,
         };
+        let more = usize::from(index.is_none());
         if !fits {
-            let room = items.len() + usize::from(index.is_none());
-            fn copy<T: Copy>(v: &[T], room: usize) -> Vec<T> {
-                let mut new = Vec::with_capacity(room);
-                new.extend_from_slice(v);
-                new
-            }
+            let room = items.len() + more;
             *items = Rc::new(match (items.as_ref(), value) {
                 (Self::Int(v), Value::Missing) if !v.contains(&NO_INT) => {
-                    Self::MaybeInt(copy(v, room))
+                    Self::MaybeInt(Self::copy(v, room))
                 }
                 (Self::Real(v), Value::Missing) if !v.iter().any(|x| no_real(*x)) => {
-                    Self::MaybeReal(copy(v, room))
+                    Self::MaybeReal(Self::copy(v, room))
                 }
                 _ => {
                     let mut v = Vec::with_capacity(room);
@@ -299,7 +345,7 @@ impl Buffer {
                 }
             })
         }
-        match (Rc::make_mut(items), value) {
+        match (Self::own(items, more), value) {
             (Self::Int(v) | Self::MaybeInt(v), Value::Int(x)) => put(v, index, *x),
             (Self::Real(v) | Self::MaybeReal(v), Value::F64(x)) => put(v, index, *x),
             (Self::Mixed(v), x) => put(v, index, x.clone()),

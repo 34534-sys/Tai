@@ -201,3 +201,15 @@ pub fn slice(args: &[Value]) -> R<Value> {
         _ => misused("slice", args),
     }
 }
+/// The same for a value that nobody needs any more afterwards. An array with one owner keeps
+/// its place in memory.
+pub fn cut(x: &mut Value, start: i64, end: i64) -> R<()> {
+    if let Array(items) = x
+        && let Some(items) = Rc::get_mut(items)
+    {
+        items.keep(range(items.len(), start, end)?)
+    } else {
+        *x = slice(&[x.clone(), Int(start), Int(end)])?
+    }
+    Ok(())
+}

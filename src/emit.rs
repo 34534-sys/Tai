@@ -9,7 +9,7 @@
 // down for this while all goes well.
 use super::*;
 use crate::{
-    code::{Act, Kind, Node, Program, Step, Ty, Unit, Var},
+    code::{Act, Kind, Node, Program, Step, Ty, Types, Unit, Var, counted},
     ir::{Math, Op, Test},
     jit::{
         ANSWER, DONE, FAILED,
@@ -47,6 +47,8 @@ pub struct Shared {
     pub ctx: Box<Ctx>,
     pub layout: Layout,
     pub kept: Kept,
+    /// Empty values, by their type.
+    empty: Vec<(Ty, i64)>,
 }
 impl Shared {
     pub fn new() -> Option<Self> {
@@ -54,7 +56,30 @@ impl Shared {
             ctx: Box::default(),
             layout: Layout::find()?,
             kept: Kept::default(),
+            empty: vec![],
         })
+    }
+    /// The address of a block that code leaves in place of one that it takes. None: a value
+    /// of this type may be a number, so Unit is enough.
+    fn empty(&mut self, ty: &Ty, types: &Types) -> Option<i64> {
+        // What would be in it makes no difference.
+        let ty = ty.clone().general();
+        if let Some((_, block)) = self.empty.iter().find(|(t, _)| *t == ty) {
+            return Some(*block);
+        }
+        let x = match ty {
+            Ty::Text => Value::String("".into()),
+            Ty::List(_) => Value::Array(Rc::new(vec![].into())),
+            Ty::Dict(_) => dict(Fields::new()),
+            Ty::Struct(id) => Value::Struct(Struct::new(types.records[id].schema.shape, [])),
+            _ => return None,
+        };
+        // SAFETY: values of these types are the address of a block at this place.
+        let block = unsafe { std::ptr::from_ref(&x).cast::<i64>().add(1).read() };
+        // It never ends, because one of its owners is here.
+        self.kept.keep(x);
+        self.empty.push((ty, block));
+        Some(block)
     }
 }
 
@@ -85,6 +110,14 @@ enum Home {
     Value(Spot),
     /// The address of a value that something else owns.
     Lent(Variable),
+}
+/// Where a value is that can be taken away if nobody else sees that.
+struct Source {
+    at: Spot,
+    /// The blocks that it is in. None of them may have another owner.
+    around: Vec<V>,
+    /// Whether it is in one of them at all, and not a copy. None: always.
+    real: Option<V>,
 }
 /// Something that must end when the code leaves, and what is under it.
 struct Live {
@@ -138,6 +171,8 @@ pub struct Emit<'e, 'b, 'p> {
     frame: Option<V>,
     /// Where an answer goes that is no number.
     out: Option<V>,
+    /// A cell whose value went there already.
+    gone: Option<usize>,
 }
 
 /// The register for a value that is just a number.
@@ -148,10 +183,6 @@ fn register(ty: &Ty) -> Option<Type> {
         Ty::Bool => Some(I8),
         _ => None,
     }
-}
-/// Whether values of the type may have owners.
-fn counted(ty: &Ty) -> bool {
-    !matches!(ty, Ty::Never | Ty::Unit) && register(ty).is_none()
 }
 fn kind(ty: &Ty) -> Option<i64> {
     Some(match ty {
@@ -290,6 +321,7 @@ impl Engine {
             given: [zero; 2],
             frame: None,
             out: None,
+            gone: None,
         };
         if is_loop {
             e.whole_loop(&params)
@@ -367,35 +399,15 @@ fn called(steps: &[Step], found: &mut Vec<usize>) {
         if let Kind::Call(u, ..) = x.kind {
             found.push(u)
         }
-        match &x.kind {
-            Kind::And(p) | Kind::Or(p) => inside(&p[1], found),
-            Kind::Attempt(x) => inside(x, found),
-            _ => {}
-        }
-        for x in x.parts() {
+        for x in x.children() {
             inside(x, found)
         }
     }
     for (_, act) in steps {
-        let (nodes, blocks): (Vec<&Node>, Vec<&Vec<Step>>) = match act {
-            Act::Let(_, x)
-            | Act::Assign(_, x)
-            | Act::AssignAny(_, x)
-            | Act::Push(_, x)
-            | Act::Return(x)
-            | Act::Eval(x) => (vec![x], vec![]),
-            Act::SetAt(_, a, b) | Act::Put(_, a, b) => (vec![a, b], vec![]),
-            Act::Append(_, v) | Act::Update(_, _, v) => (v.iter().collect(), vec![]),
-            Act::If(c, a, b) => (vec![c], vec![a, b]),
-            Act::While(c, b) => (vec![c], vec![b]),
-            Act::For(_, a, z, b) | Act::Each(_, a, z, b) => (vec![a, z], vec![b]),
-            Act::Rows(_, path, b) => (path.iter().collect(), vec![b]),
-            Act::Break | Act::Continue => (vec![], vec![]),
-        };
-        for x in nodes {
+        for x in act.nodes() {
             inside(x, found)
         }
-        for b in blocks {
+        for b in act.blocks() {
             called(b, found)
         }
     }
@@ -759,6 +771,7 @@ impl Emit<'_, '_, '_> {
             let Live { what, under, .. } = &self.lives[i];
             at = *under;
             match what.clone() {
+                What::Value(cell, _) if self.gone == Some(cell) => {}
                 What::Value(cell, ty) => self.drop_value(Spot::Cell(cell), &ty),
                 What::Rows => self.close_rows(),
                 What::Attempt => unreachable!("no statement ends in an attempt"),
@@ -852,6 +865,11 @@ impl Emit<'_, '_, '_> {
     }
     /// Puts a value of its own there. The place must have none.
     fn into(&mut self, x: &Node, to: Spot) {
+        if let Kind::Take(place) = &x.kind {
+            let from = self.source(place);
+            let words = self.take(&from, &x.ty);
+            return self.write(words, to);
+        }
         match self.eval(x, Some(to)) {
             Got::Number(v) => self.write_number(Some(v), &x.ty, to),
             Got::Nothing => self.write_number(None, &Ty::Unit, to),
@@ -870,6 +888,10 @@ impl Emit<'_, '_, '_> {
     }
     /// The words of a value of its own, which nobody ends if the program fails now.
     fn taken(&mut self, x: &Node) -> [V; 2] {
+        if let Kind::Take(place) = &x.kind {
+            let from = self.source(place);
+            return self.take(&from, &x.ty);
+        }
         match self.eval(x, None) {
             Got::Number(v) => {
                 let kind = self.int(kind(&x.ty).unwrap_or(tag::UNIT));
@@ -1065,14 +1087,10 @@ impl Emit<'_, '_, '_> {
                 let has = self.ask(support::has as *const (), &args);
                 Got::Number(self.b.ins().ireduce(I8, has))
             }
-            Kind::Lookup(p, as_field) => {
-                let args = [self.value(&p[0]), self.value(&p[1])];
-                let [dict, key] = args.map(|s| self.address(s));
-                let place = self.int(2 * self.line as i64 + i64::from(*as_field));
-                let ctx = self.ctx();
-                let at = self.ask(support::lookup as *const (), &[ctx, dict, key, place]);
-                self.must(at);
-                self.lent(Spot::At(at, 0), &x.ty)
+            Kind::Lookup(p, _) => {
+                let (dict, key) = (self.value(&p[0]), self.value(&p[1]));
+                let at = self.lookup(dict, key, x);
+                self.lent(at, &x.ty)
             }
             Kind::Field(a, i) => {
                 let Ty::Struct(id) = a.ty else {
@@ -1148,6 +1166,37 @@ impl Emit<'_, '_, '_> {
                 }
             }
             Kind::Attempt(a) => self.attempt(a, to, &x.ty),
+            Kind::Take(place) => {
+                let from = self.source(place);
+                let words = self.take(&from, &x.ty);
+                let c = self.cell();
+                self.write(words, Spot::Cell(c));
+                self.own(c, &x.ty);
+                Got::Own(c)
+            }
+            Kind::Changed(f, a, rest) => {
+                let c = self.cell();
+                if let Kind::Take(place) = &a.kind {
+                    let from = self.source(place);
+                    self.change(f, &a.ty, rest, &x.ty, |e| {
+                        let words = e.take(&from, &a.ty);
+                        e.write(words, Spot::Cell(c));
+                        e.own(c, &x.ty);
+                        Spot::Cell(c)
+                    })
+                } else {
+                    self.into(a, Spot::Cell(c));
+                    self.own(c, &a.ty);
+                    self.change(f, &a.ty, rest, &x.ty, |e| {
+                        if a.ty != x.ty {
+                            e.disown(c);
+                            e.own(c, &x.ty)
+                        }
+                        Spot::Cell(c)
+                    })
+                }
+                Got::Own(c)
+            }
             Kind::AnyCalc(op, p) => {
                 let op = support::OPS.iter().position(|o| o == op).unwrap_or(0);
                 self.two(support::calc as *const (), op, p, &x.ty, to)
@@ -1356,6 +1405,19 @@ impl Emit<'_, '_, '_> {
         self.b.ins().brif(ok, next, &[], end, &[]);
         self.enter(next)
     }
+    /// Where the value of a name in a Dict is.
+    fn lookup(&mut self, dict: Spot, key: Spot, x: &Node) -> Spot {
+        let as_field = matches!(x.kind, Kind::Lookup(_, true));
+        let args = [
+            self.ctx(),
+            self.address(dict),
+            self.address(key),
+            self.int(2 * self.line as i64 + i64::from(as_field)),
+        ];
+        let at = self.ask(support::lookup as *const (), &args);
+        self.must(at);
+        Spot::At(at, 0)
+    }
     /// Where a field of a struct is.
     fn field_of(&mut self, s: Spot, record: usize, field: usize) -> Spot {
         let place = self.program.types.records[record].schema.places[field];
@@ -1383,15 +1445,19 @@ impl Emit<'_, '_, '_> {
         self.b.ins().iadd(data, far)
     }
     fn element(&mut self, list: Spot, i: V, ty: &Ty) -> Got {
-        let at = self.shared.layout;
         let p = self.word(list);
+        self.element_in(p, list, i, ty).0
+    }
+    /// An element of the array in a block, and whether it is there and not a copy.
+    fn element_in(&mut self, p: V, list: Spot, i: V, ty: &Ty) -> (Got, V) {
+        let at = self.shared.layout;
         let how = self.b.ins().uload8(I64, FLAGS, p, at.stored);
         let len = self.b.ins().load(I64, FLAGS, p, at.len);
         let data = self.b.ins().load(I64, FLAGS, p, at.data);
         let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, i, len);
         let plain = self.readable(how, ty);
         let good = self.b.ins().band(inside, plain);
-        self.element_of(good, data, list, i, ty)
+        (self.element_of(good, data, list, i, ty), good)
     }
     /// An element, if `good` right from the memory of the array.
     fn element_of(&mut self, good: V, data: V, list: Spot, i: V, ty: &Ty) -> Got {
@@ -1433,15 +1499,30 @@ impl Emit<'_, '_, '_> {
         checks: &[Option<Rc<str>>],
         to: Option<Spot>,
     ) -> Got {
+        enum Passed {
+            Number(V),
+            /// The unit looks at it there.
+            Lent(Spot),
+            /// The unit takes it, from a cell of its own.
+            Own(usize),
+            Last(Source),
+            Shared(Spot),
+        }
         let unit = &self.program.units[u].unit;
         let mut passed = vec![];
-        for ((x, t), check) in args.iter().zip(&unit.args).zip(checks) {
-            let r = register(t);
-            if r.is_some() && check.is_none() {
-                passed.push(Ok(self.number(x)))
+        for (i, (x, t)) in args.iter().zip(&unit.args).enumerate() {
+            passed.push(if register(t).is_some() && checks[i].is_none() {
+                Passed::Number(self.number(x))
+            } else if !unit.takes[i] {
+                Passed::Lent(self.value(x))
+            } else if let Kind::Take(place) = &x.kind {
+                Passed::Last(self.source(place))
             } else {
-                passed.push(Err(self.value(x)))
-            }
+                match self.eval(x, None) {
+                    Got::Own(c) => Passed::Own(c),
+                    got => Passed::Shared(self.settle(got, &x.ty)),
+                }
+            })
         }
         let most = fast::DEEPEST as i64;
         let deep = self
@@ -1450,18 +1531,56 @@ impl Emit<'_, '_, '_> {
             .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, self.depth, most);
         self.fault_if(deep, fault::DEEP);
         for (x, t) in passed.iter().zip(checks) {
-            if let (Err(s), Some(t)) = (x, t) {
-                self.check(*s, t)
+            let Some(t) = t else { continue };
+            match x {
+                Passed::Number(_) => {}
+                Passed::Lent(s) | Passed::Shared(s) => self.check(*s, t),
+                Passed::Own(c) => self.check(Spot::Cell(*c), t),
+                Passed::Last(from) => self.check(from.at, t),
             }
         }
+        // All arguments are there, so nobody needs their old places any more.
         let mut words = vec![];
-        for (x, t) in passed.into_iter().zip(&unit.args) {
-            match (x, register(t)) {
-                (Ok(x), _) => words.push(x),
-                (Err(s), Some(r)) => words.push(self.load(r, s, 8)),
-                (Err(_), None) if *t == Ty::Unit => {}
-                (Err(s), None) => words.push(self.address(s)),
-            }
+        for ((x, a), t) in passed.into_iter().zip(args).zip(&unit.args) {
+            let new = match x {
+                Passed::Number(x) => {
+                    words.push(x);
+                    continue;
+                }
+                Passed::Lent(s) => {
+                    match register(t) {
+                        Some(r) => words.push(self.load(r, s, 8)),
+                        None if *t == Ty::Unit => {}
+                        None => words.push(self.address(s)),
+                    }
+                    continue;
+                }
+                // What is left in a variable must have its type.
+                Passed::Last(Source {
+                    at,
+                    around,
+                    real: None,
+                }) if around.is_empty() && (*t != Ty::Any || a.ty == Ty::Any) => {
+                    words.push(self.address(at));
+                    continue;
+                }
+                Passed::Own(c) => {
+                    self.disown(c);
+                    self.own(c, t);
+                    words.push(self.address(Spot::Cell(c)));
+                    continue;
+                }
+                Passed::Last(from) => self.take(&from, &a.ty),
+                Passed::Shared(s) => {
+                    let words = self.words(s, &a.ty);
+                    self.share(words, &a.ty);
+                    words
+                }
+            };
+            let c = self.cell();
+            self.write(new, Spot::Cell(c));
+            self.own(c, t);
+            words.push(self.address(Spot::Cell(c)))
         }
         let place = counted(&unit.result).then(|| self.result(to));
         if let Some((s, _)) = place {
@@ -1498,6 +1617,151 @@ impl Emit<'_, '_, '_> {
             }
             None => results.get(1).map_or(Got::Nothing, |&x| Got::Number(x)),
         }
+    }
+
+    // Values that nobody needs any more.
+    /// Finds a value that will be taken away.
+    fn source(&mut self, x: &Node) -> Source {
+        match &x.kind {
+            Kind::Var(v) => Source {
+                at: self.variable(*v),
+                around: vec![],
+                real: None,
+            },
+            Kind::Field(a, i) => {
+                let Ty::Struct(id) = a.ty else {
+                    unreachable!("only structs have fields")
+                };
+                let mut from = self.source(a);
+                from.around.push(self.word(from.at));
+                from.at = self.field_of(from.at, id, *i);
+                from
+            }
+            Kind::Element(p) => {
+                let mut from = self.source(&p[0]);
+                let i = self.number(&p[1]);
+                let block = self.word(from.at);
+                let (got, there) = self.element_in(block, from.at, i, &x.ty);
+                from.around.push(block);
+                from.at = self.settle(got, &x.ty);
+                from.real = Some(match from.real {
+                    Some(all) => self.b.ins().band(all, there),
+                    None => there,
+                });
+                from
+            }
+            Kind::Lookup(p, _) => {
+                let mut from = self.source(&p[0]);
+                let key = self.value(&p[1]);
+                from.around.push(self.word(from.at));
+                from.at = self.lookup(from.at, key, x);
+                from
+            }
+            _ => unreachable!("{x:?} is no place"),
+        }
+    }
+    /// Takes the value away and leaves an empty one there. When somebody else may see that,
+    /// the value gets one owner more instead. Gives its words, which nobody ends if the
+    /// program fails now.
+    fn take(&mut self, from: &Source, ty: &Ty) -> [V; 2] {
+        let words = self.words(from.at, ty);
+        let mut alone = from.real;
+        for &block in &from.around {
+            let owners = self.b.ins().load(I64, FLAGS, block, 0);
+            let one = self.b.ins().icmp_imm_u(IntCC::Equal, owners, 1);
+            alone = Some(match alone {
+                Some(all) => self.b.ins().band(all, one),
+                None => one,
+            })
+        }
+        let Some(alone) = alone else {
+            self.leave_empty(from.at, ty);
+            return words;
+        };
+        let (yes, no, done) = (self.block(), self.block(), self.block());
+        self.b.ins().brif(alone, yes, &[], no, &[]);
+        self.enter(yes);
+        self.leave_empty(from.at, ty);
+        self.go(done);
+        self.enter(no);
+        self.share(words, ty);
+        self.go(done);
+        self.enter(done);
+        words
+    }
+    /// Puts an empty value in place of one that somebody else has now.
+    fn leave_empty(&mut self, s: Spot, ty: &Ty) {
+        match self.shared.empty(ty, self.program.types) {
+            Some(block) => {
+                let block = self.int(block);
+                let owners = self.b.ins().load(I64, FLAGS, block, 0);
+                let owners = self.b.ins().iadd_imm_s(owners, 1);
+                self.b.ins().store(FLAGS, owners, block, 0);
+                // It has the same kind as the old one.
+                self.store(block, s, 8)
+            }
+            None => self.write_number(None, &Ty::Unit, s),
+        }
+    }
+    /// Changes a value as this function, or `+`, would change a copy of it. Asks for its
+    /// place when all other arguments are there. `ty` is the type that it has afterwards.
+    fn change(
+        &mut self,
+        f: &Rc<str>,
+        old: &Ty,
+        rest: &[Node],
+        ty: &Ty,
+        place: impl FnOnce(&mut Self) -> Spot,
+    ) {
+        match (&**f, old, rest) {
+            ("push", Ty::List(_), [x]) => {
+                let words = self.taken(x);
+                let to = place(self);
+                self.push(to, ty, words)
+            }
+            ("set_at", Ty::List(_), [i, x]) => {
+                let i = self.number(i);
+                let words = self.taken(x);
+                let to = place(self);
+                self.set_at(to, ty, i, words, &x.ty)
+            }
+            ("put", Ty::Dict(_), [k, x]) => {
+                let k = self.value(k);
+                let c = self.row([x].into_iter());
+                let to = place(self);
+                self.give(c, [x].into_iter());
+                let args = [to, k, Spot::Cell(c)].map(|s| self.address(s));
+                self.outside(support::put as *const (), &args, None);
+            }
+            ("slice", Ty::List(_), [a, b]) => {
+                let (a, b) = (self.number(a), self.number(b));
+                let to = place(self);
+                let line = self.int(self.line as i64);
+                let args = [self.ctx(), self.address(to), a, b, line];
+                let ok = self.ask(support::cut as *const (), &args);
+                self.must(ok)
+            }
+            ("+", Ty::Text, pieces) => {
+                let from = self.look(pieces);
+                let to = place(self);
+                let args = [self.address(to), from, self.int(pieces.len() as i64)];
+                self.outside(support::extend as *const (), &args, None);
+            }
+            _ => {
+                let from = self.row(rest.iter());
+                let to = place(self);
+                let from = self.address(Spot::Cell(from));
+                self.update(f, to, from, rest.len())
+            }
+        }
+    }
+    /// `push`, `set_at`, `put` or `+` for a value of any type.
+    fn update(&mut self, f: &Rc<str>, to: Spot, from: V, count: usize) {
+        let f = self.named(f, None);
+        let count = self.int(count as i64);
+        let args = [self.ctx(), f, self.address(to), from, count];
+        let ok = self.ask(support::update as *const (), &args);
+        self.must(ok)
     }
     /// Goes to one of two blocks.
     fn branch(&mut self, x: &Node, yes: Block, no: Block) {
@@ -1798,6 +2062,16 @@ impl Emit<'_, '_, '_> {
             }
             Act::Assign(v, x) => {
                 let mark = self.mark();
+                // `x = slice(x, ...)` changes the variable itself.
+                if let Kind::Changed(f, a, rest) = &x.kind
+                    && let Kind::Take(place) = &a.kind
+                    && matches!(place.kind, Kind::Var(from) if from == *v)
+                    && a.ty != Ty::Any
+                {
+                    let to = self.variable(*v);
+                    self.change(f, &a.ty, rest, &x.ty, |_| to);
+                    return self.clear(mark);
+                }
                 match self.homes[*v] {
                     Home::Nothing => {
                         self.eval(x, None);
@@ -1837,12 +2111,19 @@ impl Emit<'_, '_, '_> {
             }
             Act::Push(v, x) => {
                 let mark = self.mark();
-                self.push(*v, x);
+                let to = self.variable(*v);
+                let ty = self.unit.vars[*v].ty.clone();
+                let words = self.taken(x);
+                self.push(to, &ty, words);
                 self.clear(mark)
             }
             Act::SetAt(v, i, x) => {
                 let mark = self.mark();
-                self.set_at(*v, i, x);
+                let to = self.variable(*v);
+                let ty = self.unit.vars[*v].ty.clone();
+                let i = self.number(i);
+                let words = self.taken(x);
+                self.set_at(to, &ty, i, words, &x.ty);
                 self.clear(mark)
             }
             Act::Put(v, k, x) => {
@@ -1879,11 +2160,7 @@ impl Emit<'_, '_, '_> {
                     }
                 };
                 let from = self.look(args);
-                let op = self.named(op, None);
-                let count = self.int(args.len() as i64);
-                let args = [self.ctx(), op, self.address(to), from, count];
-                let ok = self.ask(support::update as *const (), &args);
-                self.must(ok);
+                self.update(op, to, from, args.len());
                 self.clear(mark)
             }
             Act::If(c, a, b) => {
@@ -1945,10 +2222,21 @@ impl Emit<'_, '_, '_> {
         let there = self.frame.is_some() || counted(&self.unit.result);
         if there && counted(&x.ty) {
             let out = Spot::At(self.out.expect("a place for the answer"), 0);
-            self.into(x, out);
+            if let Kind::Take(place) = &x.kind
+                && let Kind::Var(v) = place.kind
+                && let Spot::Cell(c) = self.variable(v)
+            {
+                // The variable ends here, so its value just goes on.
+                let words = self.words(Spot::Cell(c), &x.ty);
+                self.write(words, out);
+                self.gone = Some(c)
+            } else {
+                self.into(x, out)
+            }
             if self.open {
                 self.answer(Got::Placed, &x.ty)
             }
+            self.gone = None
         } else {
             let got = self.eval(x, None);
             if self.open {
@@ -2105,20 +2393,19 @@ impl Emit<'_, '_, '_> {
         self.own(c, &ty);
         self.homes[v] = Home::Value(Spot::Cell(c))
     }
-    fn push(&mut self, v: usize, x: &Node) {
-        let to = self.variable(v);
-        let Ty::List(elem) = &self.unit.vars[v].ty else {
+    /// Adds a value of its own, given its words, to an array of this type.
+    fn push(&mut self, to: Spot, list: &Ty, words: [V; 2]) {
+        let Ty::List(elem) = list else {
             unreachable!("not an array")
         };
-        let (elem, at) = ((**elem).clone(), self.shared.layout);
-        let words = self.taken(x);
+        let at = self.shared.layout;
         let p = self.word(to);
         let owners = self.b.ins().load(I64, FLAGS, p, 0);
         let how = self.b.ins().uload8(I64, FLAGS, p, at.stored);
         let len = self.b.ins().load(I64, FLAGS, p, at.len);
         let room = self.b.ins().load(I64, FLAGS, p, at.room);
         let alone = self.b.ins().icmp_imm_u(IntCC::Equal, owners, 1);
-        let plain = self.b.ins().icmp_imm_u(IntCC::Equal, how, storage(&elem));
+        let plain = self.b.ins().icmp_imm_u(IntCC::Equal, how, storage(elem));
         let fits = self.b.ins().icmp(IntCC::UnsignedLessThan, len, room);
         let good = self.b.ins().band(alone, plain);
         let good = self.b.ins().band(good, fits);
@@ -2126,7 +2413,7 @@ impl Emit<'_, '_, '_> {
         self.b.ins().brif(good, fast, &[], slow, &[]);
         self.enter(fast);
         let data = self.b.ins().load(I64, FLAGS, p, at.data);
-        self.put_element(data, len, words, &elem);
+        self.put_element(data, len, words, elem);
         let len = self.b.ins().iadd_imm_s(len, 1);
         self.b.ins().store(FLAGS, len, p, at.len);
         self.go(done);
@@ -2146,20 +2433,18 @@ impl Emit<'_, '_, '_> {
             _ => _ = self.b.ins().store(FLAGS, x, to, 0),
         }
     }
-    fn set_at(&mut self, v: usize, i: &Node, x: &Node) {
-        let to = self.variable(v);
-        let Ty::List(elem) = &self.unit.vars[v].ty else {
+    /// Puts a value of its own, given its words and type, in place of an element.
+    fn set_at(&mut self, to: Spot, list: &Ty, i: V, words: [V; 2], ty: &Ty) {
+        let Ty::List(elem) = list else {
             unreachable!("not an array")
         };
-        let (elem, at) = ((**elem).clone(), self.shared.layout);
-        let i = self.number(i);
-        let words = self.taken(x);
+        let at = self.shared.layout;
         let p = self.word(to);
         let owners = self.b.ins().load(I64, FLAGS, p, 0);
         let how = self.b.ins().uload8(I64, FLAGS, p, at.stored);
         let len = self.b.ins().load(I64, FLAGS, p, at.len);
         let alone = self.b.ins().icmp_imm_u(IntCC::Equal, owners, 1);
-        let plain = self.b.ins().icmp_imm_u(IntCC::Equal, how, storage(&elem));
+        let plain = self.b.ins().icmp_imm_u(IntCC::Equal, how, storage(elem));
         let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, i, len);
         let good = self.b.ins().band(alone, plain);
         let good = self.b.ins().band(good, inside);
@@ -2169,22 +2454,22 @@ impl Emit<'_, '_, '_> {
         self.b.ins().brif(good, fast, &[], slow, &[]);
         self.enter(fast);
         let data = self.b.ins().load(I64, FLAGS, p, at.data);
-        if counted(&elem) {
+        if counted(elem) {
             let far = self.b.ins().ishl_imm_u(i, 4);
             let from = Spot::At(self.b.ins().iadd(data, far), 0);
-            let old = self.words(from, &elem);
+            let old = self.words(from, elem);
             self.write(words, from);
             self.write(old, Spot::Cell(c));
-            self.drop_value(Spot::Cell(c), &elem)
+            self.drop_value(Spot::Cell(c), elem)
         } else {
-            self.put_element(data, i, words, &elem)
+            self.put_element(data, i, words, elem)
         }
         self.go(done);
         self.enter(slow);
         self.write(words, Spot::Cell(c));
-        let has_owner = counted(&x.ty);
+        let has_owner = counted(ty);
         if has_owner {
-            self.own(c, &x.ty)
+            self.own(c, ty)
         }
         let line = self.int(self.line as i64);
         let args = [

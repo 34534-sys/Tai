@@ -254,7 +254,9 @@ impl Str {
         std::alloc::Layout::from_size_align(size, 16).expect("text too long")
     }
     fn of(parts: &[&str]) -> Self {
-        let mut new = Self::with_room(parts.iter().map(|s| s.len()).sum());
+        let size = parts.iter().map(|s| s.len()).sum();
+        note_copy(size);
+        let mut new = Self::with_room(size);
         for s in parts {
             // SAFETY: nobody else has it, and there is room for all parts.
             unsafe { new.add(s) }
@@ -488,6 +490,10 @@ impl Str {
     fn is_ascii(&self) -> bool {
         self.count() == self.len()
     }
+    /// Whether nobody else has it.
+    fn is_alone(&self) -> bool {
+        self.head().owners.get() == 1
+    }
     /// With other bytes, all of which are ASCII too.
     fn changed(&self, f: impl Fn(u8) -> u8) -> Self {
         debug_assert!(self.is_ascii());
@@ -660,6 +666,21 @@ fn ascii(c: u8) -> Str {
         });
     }
     ALL.with(|all| all[usize::from(c)].clone())
+}
+thread_local! {
+    static COPIED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+/// What copies of large values have cost this thread so far, in nodes of a program that the
+/// interpreter runs in the same time. See `hot::Copies`.
+fn copied() -> u64 {
+    COPIED.get()
+}
+#[inline(always)]
+fn note_copy(bytes: usize) {
+    const NODE: usize = 512;
+    if bytes >= NODE {
+        COPIED.set(COPIED.get() + (bytes / NODE) as u64)
+    }
 }
 impl Clone for Str {
     #[inline]

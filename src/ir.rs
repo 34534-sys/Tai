@@ -196,7 +196,7 @@ impl Test {
     }
 }
 /// Built-in functions from one number to Float64. None of them can fail.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Math {
     /// Also how an Int beside a Float64 is converted.
     Real,

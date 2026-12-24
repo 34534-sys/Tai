@@ -233,7 +233,7 @@ pub unsafe extern "C" fn push(list: Place, x: Place) {
         if let Buffer::Mixed(v) = items.as_ref()
             && !v.is_empty()
         {
-            let Buffer::Mixed(v) = Rc::make_mut(items) else {
+            let Buffer::Mixed(v) = Buffer::own(items, 1) else {
                 unreachable!()
             };
             v.push(x)
@@ -301,17 +301,50 @@ fn write_piece(text: &mut Str, x: &Value) {
         }
     }
 }
-fn joined(pieces: &[Value]) -> Str {
+/// About how many bytes the printed forms take.
+fn room(pieces: &[Value]) -> usize {
     // Numbers take little room, and it grows for anything else.
-    let room = |x: &Value| match x {
+    let one = |x: &Value| match x {
         Value::String(s) => s.len(),
         _ => 8,
     };
-    let mut new = Str::with_room(pieces.iter().map(room).sum());
+    pieces.iter().map(one).sum()
+}
+fn joined(pieces: &[Value]) -> Str {
+    let mut new = Str::with_room(room(pieces));
     for x in pieces {
         write_piece(&mut new, x)
     }
     new
+}
+/// Makes a text longer, like `append`. One that is short, or that others have too, gets just
+/// as much room as it needs.
+pub unsafe extern "C" fn extend(text: Place, pieces: Given, count: usize) {
+    const LONG: usize = 256;
+    // SAFETY: see the top.
+    unsafe {
+        let Value::String(old) = &mut *text else {
+            unreachable!("not a text")
+        };
+        if old.len() >= LONG && old.is_alone() {
+            return append(text, pieces, count);
+        }
+        let pieces = std::slice::from_raw_parts(pieces, count);
+        let mut new = Str::with_room(old.len() + room(pieces));
+        new.push_str(old);
+        for x in pieces {
+            write_piece(&mut new, x)
+        }
+        *old = new
+    }
+}
+/// Only keeps a part of the value in a variable, like `slice`.
+pub unsafe extern "C" fn cut(ctx: Context, x: Place, start: i64, end: i64, line: usize) -> usize {
+    // SAFETY: see the top.
+    unsafe {
+        let r = text::cut(&mut *x, start, end);
+        (*ctx).end(line, r, |()| {})
+    }
 }
 /// The printed forms of the pieces as one text.
 pub unsafe extern "C" fn join(pieces: Given, count: usize, out: Place) {

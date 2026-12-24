@@ -42,6 +42,8 @@ enum How {
     After(u64),
     /// Until there is no room for more functions.
     Few(usize),
+    /// Nobody looks at the variables after an error, so loops may take their values.
+    Ends(u64),
 }
 /// The error of a program, then all of its variables, and how many loops and functions
 /// became machine code.
@@ -49,9 +51,10 @@ fn run(src: &str, how: How) -> (Vec<String>, [usize; 2]) {
     let mut vm = Vm::default();
     let (mode, limit) = match how {
         How::Plain => (Mode::Plain, 0),
-        How::Always | How::Functions | How::Few(_) => (Mode::Always, 0),
-        How::After(work) => (Mode::Auto, work),
+        How::Always | How::Functions | How::Few(_) | How::Ends(0) => (Mode::Always, 0),
+        How::After(work) | How::Ends(work) => (Mode::Auto, work),
     };
+    vm.ends = matches!(how, How::Ends(_));
     *vm.jit.borrow_mut() = Jit::for_any_values(mode, limit);
     vm.jit.borrow_mut().hot.only_functions = how == How::Functions;
     if let (How::Few(most), Some(engine)) = (how, vm.jit.borrow_mut().engine.get()) {
@@ -84,6 +87,8 @@ fn in_all_ways(src: &str) -> Result<(Vec<String>, [usize; 2]), String> {
         How::Functions,
         How::After(60),
         How::After(400),
+        How::Ends(0),
+        How::Ends(90),
         few,
     ] {
         let mut left = vec![];
@@ -95,7 +100,9 @@ fn in_all_ways(src: &str) -> Result<(Vec<String>, [usize; 2]), String> {
                 How::Functions => pool::tests::without_pool(|| run(src, how)),
                 _ => run(src, how),
             };
-            for i in 0..wanted.len().max(got.len()) {
+            let all = wanted.len().max(got.len());
+            let failed = matches!(how, How::Ends(_)) && !wanted[0].is_empty();
+            for i in 0..if failed { 1 } else { all } {
                 let [a, b] = [&wanted, &got].map(|v| v.get(i).map_or("", |s| s));
                 if a != b {
                     return Err(format!("{how:?}\nplain: {a}\n code: {b}"));
@@ -474,6 +481,241 @@ fn functions_by_hand() {
     }
 }
 
+/// Values that change where they are, and others that must not.
+#[test]
+fn moves_by_hand() {
+    let swap =
+        "fn swap(xs, i, j) {\n old = xs[i]\n return set_at(set_at(xs, i, xs[j]), j, old)\n}\n";
+    let bag = "struct S { items: Array<Int>, name: String, n: Int }\n";
+    let grow = "fn grow(a) { return push(a, 1) }\n";
+    let cases = [
+        (
+            "SWAP var xs = [5, 3, 9, 1]\nfor k in 0..20 { xs = swap(xs, k % 4, k * 3 % 4) }",
+            "",
+        ),
+        // Somebody else has the array as well.
+        (
+            "SWAP a = [\"a\", \"b\", \"c\"]\nvar b = a\nvar s = []\nfor k in 0..20 {\n old = b\n b = swap(b, k % 3, 1)\n s = push(s, old)\n c = swap(a, 0, 2)\n}",
+            "",
+        ),
+        // It fails after some of it was changed.
+        (
+            "SWAP var xs = [5, 3, 9, 1]\nvar s = []\nfor k in 0..20 {\n r = attempt(swap(xs, k % 4, k % 6))\n if r.ok { xs = r.value } else { s = push(s, xs) }\n}",
+            "",
+        ),
+        (
+            "SWAP var xs = [5, 3, 9, 1]\nfor k in 0..20 { xs = swap(xs, 0, k) }",
+            "line 3: index out of bounds",
+        ),
+        (
+            "fn sort(xs, a, b) {\n if b - a < 1 { return xs }\n var v = xs\n p = v[b]\n var i = a\n for j in a..b { if v[j] < p {\n  t = v[i]\n  v = set_at(v, i, v[j])\n  v = set_at(v, j, t)\n  i = i + 1\n } }\n t = v[i]\n v = set_at(v, i, v[b])\n v = set_at(v, b, t)\n v = sort(v, a, i - 1)\n return sort(v, i + 1, b)\n}\nvar xs = []\nfor i in 0..40 { xs = push(xs, i * 17 % 41) }\nys = sort(xs, 0, 39)\nfor i in 0..5 { xs = sort(xs, 0, 39 - i) }",
+            "",
+        ),
+        (
+            "fn add(h, x) {\n var v = push(h, x)\n var i = len(v) - 1\n while i > 0 && v[(i - 1) / 2] > v[i] {\n  up = (i - 1) / 2\n  t = v[up]\n  v = set_at(v, up, v[i])\n  v = set_at(v, i, t)\n  i = up\n }\n return v\n}\nvar h = []\nfor i in 0..40 { h = add(h, 0.5 * f64(i * 7 % 41)) }",
+            "",
+        ),
+        // Arrays in arrays, and in a Dict.
+        (
+            "var g = []\nfor i in 0..4 { g = push(g, [i, i]) }\nfirst = g\nfor i in 0..30 {\n g = set_at(g, i % 4, set_at(g[i % 4], i % 2, i))\n g = set_at(g, i % 3, push(g[i % 3], i))\n}",
+            "",
+        ),
+        (
+            "var g = [[[1], [2]], [[3], [4]]]\nfor i in 0..30 { g = set_at(g, i % 2, set_at(g[i % 2], 1, push(g[i % 2][1], i))) }",
+            "",
+        ),
+        (
+            "var g = [[1, 2], [3, 4]]\nfor i in 0..30 {\n var row = g[i % 2]\n row = set_at(row, 0, i)\n if i % 7 == 0 { row = push(row, row[0]) }\n g = set_at(g, i % 2, row)\n if i % 5 == 0 { row = push(row, 0) }\n}",
+            "",
+        ),
+        // The row is read again before it comes back.
+        (
+            "var g = [[1, 2], [3, 4]]\nvar s = []\nfor i in 0..30 {\n var row = g[i % 2]\n row = set_at(row, 0, i)\n s = push(s, g[i % 2][0] + len(g))\n g = set_at(g, i % 2, row)\n}",
+            "",
+        ),
+        (
+            "var g = [[1, 2], [3, 4]]\nfor i in 0..30 { g = set_at(g, i % 2, push(g[(i + 1) % 2], i)) }",
+            "",
+        ),
+        (
+            "var g = [[1, 2], [3, 4]]\nvar i = 0\nwhile i < 30 {\n var row = g[i % 2]\n i = i + 1\n row = push(row, i)\n g = set_at(g, i % 2, row)\n}",
+            "",
+        ),
+        (
+            "var d = {}\nfor i in 0..40 {\n k = str(i % 5)\n if has(d, k) { d = put(d, k, push(d[k], i)) } else { d = put(d, k, [i]) }\n}",
+            "",
+        ),
+        (
+            "var d = {\"a\": [1], \"b\": [2]}\nfor i in 0..40 { d = put(d, \"a\", push(d.b, len(d.a))) }",
+            "",
+        ),
+        (
+            "var d = {\"a\": {\"n\": 1}}\nfor i in 0..20 { d = put(d, \"a\", put(d.a, str(i), put(d.a, \"n\", i))) }",
+            "",
+        ),
+        (
+            "var d = {\"a\": [1]}\nfor i in 0..20 { d = put(d, \"a\", push(d.a, d.c)) }",
+            "line 2: missing field c",
+        ),
+        // Structs that are made again with one field changed.
+        (
+            "BAG var s = S([], \"\", 0)\nfor i in 0..40 { s = S(push(s.items, i), s.name, s.n + 1) }",
+            "",
+        ),
+        (
+            "BAG fn add(s, x) { return S(push(s.items, x), s.name + str(x), s.n + 1) }\nvar s = S([], \"\", 0)\nvar all = []\nfor i in 0..40 {\n s = add(s, i)\n if i % 9 == 0 { all = push(all, s) }\n}",
+            "",
+        ),
+        (
+            "BAG var s = S([1], \"\", 0)\nfor i in 0..40 { s = S(push(s.items, len(s.items)), s.name, s.items[0]) }",
+            "",
+        ),
+        (
+            "BAG var s = S([1], \"\", 0)\nfor i in 0..40 { s = S(push(s.items, i), s.name, 7 / (20 - i)) }",
+            "line 3: division by zero",
+        ),
+        (
+            "BAG var all = [S([1], \"a\", 1), S([2], \"b\", 2)]\nfor i in 0..40 {\n one = all[i % 2]\n all = set_at(all, i % 2, S(push(one.items, i), one.name, one.n))\n}",
+            "",
+        ),
+        // The same array twice.
+        (
+            "fn both(a, b) {\n c = push(a, 7)\n return push(c, len(b))\n}\nvar xs = [1]\nfor i in 0..20 { xs = both(xs, xs) }",
+            "",
+        ),
+        (
+            "GROW fn both(a, b) { return len(a) * 100 + len(b) }\nfn alike(a) {\n b = push(a, 1)\n return slice(b, 0, len(b) - 1)\n}\nvar s = []\nfor i in 0..20 {\n var xs = [i]\n s = push(s, both(xs, grow(xs)))\n var ys = [i]\n s = push(s, both(grow(ys), ys))\n var zs = [i]\n if zs == alike(zs) { s = push(s, 0) }\n}",
+            "",
+        ),
+        // Somebody still needs it: the next round, what comes after the loop, one of two
+        // blocks, the round after `continue`, and the Dict that gets a name.
+        (
+            "GROW xs = [1, 2]\nvar s = []\nfor i in 0..20 { s = push(s, grow(xs)) }",
+            "",
+        ),
+        (
+            "GROW fn last(n) {\n var xs = []\n var ys = []\n for i in 0..n {\n  xs = [i]\n  ys = grow(xs)\n }\n return [xs, ys]\n}\nvar s = []\nfor i in 0..20 { s = push(s, last(i)) }",
+            "",
+        ),
+        (
+            "GROW var s = []\nfor i in 0..20 {\n var xs = [i, 2]\n ys = grow(xs)\n if i % 2 == 0 { s = push(s, len(xs)) } else { s = push(s, len(ys)) }\n}",
+            "",
+        ),
+        (
+            "GROW fn some(n) {\n var s = []\n var xs = [1]\n for i in 0..n {\n  k = len(xs)\n  if i % 2 == 0 {\n   s = push(s, grow(xs))\n   continue\n  }\n  xs = [k, i]\n }\n return s\n}\nvar s = []\nfor i in 0..20 { s = some(i) }",
+            "",
+        ),
+        (
+            "fn line(s) { return s + \",\" }\nfn add(d, i) {\n k = str(i % 7)\n return put(d, k, line(k))\n}\nvar d = {}\nfor i in 0..20 {\n k = str(i % 7)\n d = put(d, k + \"b\", line(k))\n d = put(d, k, line(k))\n d = add(d, i)\n}",
+            "",
+        ),
+        ("var xs = [[1]]\nfor i in 0..5 { xs = push(xs, xs) }", ""),
+        (
+            "var xs = [[1]]\nfor i in 0..5 { xs = set_at(xs, 0, xs) }",
+            "",
+        ),
+        (
+            "var d = {\"a\": 1}\nfor i in 0..5 { d = put(d, str(i), d) }",
+            "",
+        ),
+        // A shorter array.
+        (
+            "var q = [1, 2, 3]\nvar t = 0\nwhile len(q) > 0 {\n x = q[0]\n q = slice(q, 1, len(q))\n t = t + x\n if t < 60 { q = push(q, x + 1) }\n}",
+            "",
+        ),
+        (
+            "var q = [\"a\", \"b\", \"c\"]\nfor i in 0..20 {\n old = q\n q = push(slice(q, 1, len(q)), q[0] + old[1])\n}",
+            "",
+        ),
+        (
+            "var q = [1, 2, 3]\nfor i in 0..20 { q = slice(q, 0, len(q) - 1) }",
+            "line 2: slice out of bounds, got 0 to -1 for length 0",
+        ),
+        (
+            "fn left(xs) { return len(xs) }\nvar xs = [1, 2, 3, 4, 5]\nvar t = 0\nwhile left(xs) > 0 {\n xs = slice(xs, 1, len(xs))\n t = t + 1\n}",
+            "",
+        ),
+        // Text that gets longer inside of something else.
+        (
+            "BAG var d = {\"a\": \"ก\"}\nvar s = S([], \"\", 0)\nfor i in 0..300 {\n d = put(d, \"a\", d.a + \"é\")\n s = S(s.items, s.name + \"ab\", i)\n}",
+            "",
+        ),
+        (
+            "fn line(s, i) { return s + str(i) + \",\" }\nvar s = \"\"\nvar half = \"\"\nfor i in 0..200 {\n s = line(s, i)\n if i == 100 { half = s }\n}",
+            "",
+        ),
+        // Whoever leaves a loop or a function early.
+        (
+            "fn upto(xs, n) {\n var v = xs\n for x in v {\n  v = push(v, x)\n  if len(v) > n { return v }\n  if len(v) == n { break }\n }\n v = push(v, 0)\n return v\n}\nvar s = []\nfor i in 0..20 { s = push(s, upto([1, 2, 3], i % 8)) }",
+            "",
+        ),
+        (
+            "var xs = []\nvar ys = [0]\nfor i in 0..40 {\n if i % 3 == 0 {\n  xs = ys\n  continue\n }\n ys = push(xs, i)\n if i == 35 { break }\n xs = []\n}",
+            "",
+        ),
+        // Any type.
+        (
+            "fn put_in(x, i) {\n if i % 2 == 0 { return push(x, i) }\n return x\n}\nvar xs = [1]\nvar mixed = [1, \"a\"]\nfor i in 0..20 {\n xs = put_in(xs, i)\n mixed = put_in(mixed, i)\n}",
+            "",
+        ),
+        (
+            "var parts = [[1], {\"a\": 1}, \"x\"]\nfor i in 0..20 { parts = set_at(parts, 0, push(parts[0], i)) }",
+            "",
+        ),
+    ];
+    for (src, error) in cases {
+        let mut src = src.to_string();
+        for (name, text) in [("SWAP ", swap), ("BAG ", bag), ("GROW ", grow)] {
+            src = src.replace(name, text)
+        }
+        let (all, made) = agree(&src);
+        assert_eq!(all[0], error, "{src}");
+        assert!(made[0] > 0, "no code for\n{src}")
+    }
+}
+/// Work on a large value takes no memory for copies of it.
+#[test]
+fn changes_need_no_copies() {
+    let start = "struct S { items: Array<Int>, n: Int }\nfn many(n) {\n var xs = []\n for i in 0..n { xs = push(xs, i) }\n return xs\n}\n";
+    let programs = [
+        "fn swap(xs, i, j) {\n old = xs[i]\n return set_at(set_at(xs, i, xs[j]), j, old)\n}\nvar xs = many(20000)\nfor i in 0..5000 { xs = swap(xs, i, i * 3) }",
+        "fn add(xs, i) {\n var v = xs\n v = push(v, i)\n if i % 2 == 0 { return v }\n return set_at(v, i, 0)\n}\nvar xs = many(20000)\nfor i in 0..5000 { xs = add(xs, i) }",
+        "fn half(xs, n) {\n if n == 0 { return xs }\n return half(set_at(xs, n, 0), n / 2)\n}\nvar xs = many(20000)\nfor i in 0..5000 { xs = half(xs, i) }",
+        "var g = [many(20000), many(20000)]\nfor i in 0..5000 { g = set_at(g, i % 2, set_at(g[i % 2], i, 0)) }",
+        "var g = [many(20000), many(20000)]\nfor i in 0..5000 {\n var row = g[i % 2]\n row = set_at(row, i, 0)\n g = set_at(g, i % 2, row)\n}",
+        "var d = {\"a\": many(20000)}\nfor i in 0..5000 { d = put(d, \"a\", push(d.a, d[\"a\"][i])) }",
+        "var s = S(many(20000), 0)\nfor i in 0..5000 { s = S(set_at(s.items, i, s.n), s.n + 1) }",
+        "fn add(s, x) { return S(push(s.items, x), s.n + 1) }\nvar s = S(many(20000), 0)\nfor i in 0..5000 { s = add(s, i) }",
+        "var q = many(20000)\nfor i in 0..5000 { q = slice(q, 0, len(q) - 1) }",
+        "var d = {\"a\": \"0123456789\"}\nfor i in 0..5 { d = put(d, \"a\", d.a + d.a + d.a + d.a + d.a + d.a) }\nfor i in 0..5000 { d = put(d, \"a\", d.a + \"b\") }",
+    ];
+    let check = |src: &str, how: How, most: usize| {
+        pool::tests::with_pool(|| {
+            let before = memory::taken();
+            let (all, _) = run(src, how);
+            assert_eq!(all[0], "", "{src}");
+            let new = memory::taken() - before;
+            assert!(new < most, "{new} bytes for\n{src}")
+        })
+    };
+    for src in programs {
+        // One copy in each round would be some hundred MB.
+        check(&format!("{start}{src}"), How::Ends(0), 30 << 20)
+    }
+    // Copies also count for the time after which code is worth making, so that few rounds
+    // with very large values do not make them all.
+    let few = [
+        "fn swap(xs, i, j) {\n old = xs[i]\n return set_at(set_at(xs, i, xs[j]), j, old)\n}\nvar xs = many(200000)\nfor i in 0..400 { xs = swap(xs, i, i * 3) }",
+        "fn cut(xs) { return slice(xs, 0, len(xs) - 1) }\nvar xs = many(200000)\nvar i = 0\nwhile i < 400 {\n xs = cut(xs)\n i = i + 1\n}",
+        "fn turn(xs, n) {\n if n == 0 { return xs }\n return turn(push(xs, n), n - 1)\n}\nvar xs = many(200000)\nxs = turn(xs, 100)\nxs = turn(xs, 100)\nxs = turn(xs, 100)\nxs = turn(xs, 100)",
+        "fn add(d, k) { return put(d, k, len(d)) }\nvar d = {}\nfor i in 0..20000 { d = put(d, str(i), i) }\nfor i in 0..400 { d = add(d, str(i * 7)) }",
+        "fn line(s, i) { return s + str(i) }\nvar s = \"0123456789\"\nfor i in 0..17 { s = s + s }\nfor i in 0..400 { s = line(s, i) }",
+    ];
+    for src in few {
+        check(&format!("{start}{src}"), How::Ends(HOT), 150 << 20)
+    }
+}
+
 /// The type of a value in a random program.
 #[derive(Clone, PartialEq, Debug)]
 enum T {
@@ -482,6 +724,8 @@ enum T {
     Bool,
     Text,
     Point,
+    /// A struct with values that have owners of their own.
+    Bag,
     List(Box<T>),
     Dict(Box<T>),
     Any,
@@ -544,12 +788,21 @@ impl Writer {
         [T::Int, T::Int, T::Real, T::Bool, T::Text, T::Text, T::Point][self.next(7)].clone()
     }
     fn some_type(&mut self) -> T {
-        match self.next(12) {
+        match self.next(14) {
             0..5 => self.plain_type(),
             5..8 => T::List(Box::new(self.plain_type())),
-            8 => T::List(Box::new(T::List(Box::new(self.plain_type())))),
-            9 | 10 => T::Dict(Box::new(self.plain_type())),
+            8 | 9 => T::Dict(Box::new(self.plain_type())),
+            10..13 => self.nested_type(),
             _ => T::Any,
+        }
+    }
+    /// The type of a value with arrays in it.
+    fn nested_type(&mut self) -> T {
+        let list = Box::new(T::List(Box::new(self.plain_type())));
+        match self.next(3) {
+            0 => T::List(list),
+            1 => T::Dict(list),
+            _ => T::Bag,
         }
     }
     /// The type as a program writes it, when it can.
@@ -560,6 +813,7 @@ impl Writer {
             T::Bool => "Bool",
             T::Text => "String",
             T::Point => "P",
+            T::Bag => "B",
             T::List(t) => match **t {
                 T::Int => "Array<Int>",
                 T::Real => "Array<Float64>",
@@ -616,6 +870,12 @@ impl Writer {
                     _ => format!("{d}[{}]", self.key()),
                 };
             }
+        }
+        if self.one_in(6)
+            && let Some(field) = Self::field(t)
+            && let Some(b) = self.var(&T::Bag, false)
+        {
+            return format!("{b}.{field}");
         }
         let d = deep - 1;
         if matches!(t, T::Bool | T::Text | T::Any) && self.one_in(8) {
@@ -707,6 +967,16 @@ impl Writer {
                 self.expr(&T::Real, d),
                 self.expr(&T::Text, d)
             ),
+            T::Bag => {
+                let [ints, counts] = [T::List, T::Dict].map(|f| f(Box::new(T::Int)));
+                format!(
+                    "B({}, {}, {}, {})",
+                    self.expr(&ints, d),
+                    self.expr(&counts, d),
+                    self.expr(&T::Text, d),
+                    self.expr(&T::Int, d)
+                )
+            }
             T::List(of) => match self.next(7) {
                 0..3 => {
                     let n = self.next(4);
@@ -757,6 +1027,16 @@ impl Writer {
                 }
             },
         }
+    }
+    /// The field of a bag that has this type.
+    fn field(t: &T) -> Option<&'static str> {
+        Some(match t {
+            T::List(of) if **of == T::Int => "xs",
+            T::Dict(of) if **of == T::Int => "d",
+            T::Text => "s",
+            T::Int => "n",
+            _ => return None,
+        })
     }
     /// Something that often fails, and its type.
     fn risky(&mut self, deep: usize) -> (String, T) {
@@ -820,6 +1100,10 @@ impl Writer {
                 let (a, s) = (self.leaf(&T::Int), self.leaf(&T::Text));
                 format!("P({a}, 0.5, {s})")
             }
+            T::Bag => {
+                let (n, s) = (self.leaf(&T::Int), self.leaf(&T::Text));
+                format!("B([{n}, 4], {{\"a\": {n}}}, {s}, 1)")
+            }
             T::List(of) => {
                 let n = self.next(3);
                 let items: Vec<_> = (0..n).map(|_| self.leaf(of)).collect();
@@ -860,12 +1144,19 @@ impl Writer {
         match t {
             T::Text => self.line(&format!("if len({n}) > 60 {{ {n} = \"z\" }}")),
             T::List(_) => self.line(&format!("if len({n}) > 9 {{ {n} = slice({n}, 0, 3) }}")),
+            T::Bag => {
+                let long = format!("len({n}.s) > 60 || len({n}.xs) > 9");
+                self.line(&format!(
+                    "if {long} {{ {n} = B([7], {n}.d, \"z\", {n}.n) }}"
+                ))
+            }
             _ => {}
         }
     }
     fn statement(&mut self, deep: usize) {
         self.cost += self.rounds;
-        match self.next(16) {
+        match self.next(22) {
+            16.. => self.change(),
             0..3 => self.declare(2),
             3..7 => {
                 let t = self.some_type();
@@ -934,7 +1225,10 @@ impl Writer {
                 let ok = self.pick(&[".ok", "[\"ok\"]"]);
                 let value = self.pick(&[".value", "[\"value\"]"]);
                 match self.var(&t, true) {
-                    Some(n) => self.line(&format!("if {r}{ok} {{ {n} = {r}{value} }}")),
+                    Some(n) => {
+                        self.line(&format!("if {r}{ok} {{ {n} = {r}{value} }}"));
+                        self.shorten(&n, &t)
+                    }
                     None => self.line(&format!("str({r}{value})")),
                 }
             }
@@ -955,8 +1249,137 @@ impl Writer {
             }
         }
     }
+    /// Changes a part of a value, or has a function change it.
+    fn change(&mut self) {
+        let of = self.plain_type();
+        let list = T::List(Box::new(of.clone()));
+        let what = self.next(9);
+        let t = match what {
+            0..3 => T::List(Box::new(list.clone())),
+            3 => T::Dict(Box::new(list.clone())),
+            4 | 5 => T::Bag,
+            6 | 7 => list.clone(),
+            _ => {
+                let gives: Vec<_> = self.calls.iter().map(|c| c.gives.clone()).collect();
+                match gives.len() {
+                    0 => T::Bag,
+                    n => gives[self.next(n)].clone(),
+                }
+            }
+        };
+        let Some(n) = self.var(&t, true) else {
+            return self.declare_as(t, 1);
+        };
+        let x = self.leaf(&of);
+        // Now and then somebody else has it too, or looks at it.
+        let look = |w: &mut Self, n: &str| {
+            if w.one_in(4) {
+                let line = w.pick(&["str(#)", "same = #", "if # == # { str(1) }"]);
+                w.line(&line.replace('#', n))
+            }
+        };
+        match what {
+            // A row changes where it is.
+            0 => {
+                let i = self.place(&n, 1);
+                let other = if self.one_in(5) {
+                    self.place(&n, 1)
+                } else {
+                    i.clone()
+                };
+                let row = match self.next(4) {
+                    0 => format!("slice({n}[{other}], 0, len({n}[{other}]) / 2)"),
+                    1 => format!("set_at(push({n}[{other}], {x}), 0, {x})"),
+                    _ => format!("push({n}[{other}], {x})"),
+                };
+                self.line(&format!(
+                    "if len({n}) > 0 {{ {n} = set_at({n}, {i}, {row}) }}"
+                ))
+            }
+            // It goes out and comes back.
+            1 | 2 => {
+                let (i, row) = (self.place(&n, 1), self.name());
+                self.line(&format!("if len({n}) > 0 {{\nvar {row} = {n}[{i}]"));
+                look(self, &n);
+                self.line(&format!("{row} = push({row}, {x})"));
+                if self.one_in(2) {
+                    self.line(&format!("{row} = set_at({row}, 0, {row}[len({row}) - 1])"))
+                }
+                look(self, &row);
+                self.shorten(&row, &list);
+                self.line(&format!("{n} = set_at({n}, {i}, {row})"));
+                look(self, &row);
+                self.line("}")
+            }
+            3 => {
+                let k = self.key();
+                self.line(&format!(
+                    "if has({n}, {k}) {{ {n} = put({n}, {k}, push({n}[{k}], {x})) }} else {{ {n} = put({n}, {k}, [{x}]) }}"
+                ))
+            }
+            4 | 5 => {
+                let xs = match self.next(4) {
+                    0 => format!("{n}.xs"),
+                    1 => format!("set_at(push({n}.xs, {n}.n), 0, 3)"),
+                    2 => format!("slice({n}.xs, len({n}.xs) / 2, len({n}.xs))"),
+                    _ => format!("push({n}.xs, len({n}.s))"),
+                };
+                let d = match self.next(3) {
+                    0 => format!("put({n}.d, {}, {n}.n)", self.key()),
+                    _ => format!("{n}.d"),
+                };
+                let s = self.pick(&["#.s", "#.s + str(#.n)", "\"-\" + #.s"]);
+                let s = s.replace('#', &n);
+                let last = self.pick(&["#.n", "#.n + 1", "len(#.xs)"]).replace('#', &n);
+                self.line(&format!("{n} = B({xs}, {d}, {s}, {last})"))
+            }
+            6 => {
+                let (i, j, old) = (self.place(&n, 1), self.place(&n, 1), self.name());
+                self.line(&format!("if len({n}) > 1 {{\n{old} = {n}[{i}]"));
+                self.line(&format!("{n} = set_at({n}, {i}, {n}[{j}])"));
+                look(self, &n);
+                self.line(&format!("{n} = set_at({n}, {j}, {old})\n}}"))
+            }
+            7 => {
+                let cut = self.pick(&[
+                    "slice(#, 1, len(#))",
+                    "slice(#, 0, len(#) - 1)",
+                    "slice(#, len(#) / 3, len(#) / 2)",
+                    "slice(#, 0, len(#))",
+                ]);
+                let cut = cut.replace('#', &n);
+                self.line(&format!("if len({n}) > 0 {{ {n} = {cut} }}"))
+            }
+            // The function gets the variable that takes its answer.
+            _ => {
+                let left = 1500usize.saturating_sub(self.cost) / self.rounds;
+                let good = |c: &&Call| c.gives == t && c.args.contains(&t) && c.cost < left;
+                let Some(call) = self.calls.iter().find(good) else {
+                    return;
+                };
+                let (name, args) = (call.name.clone(), call.args.clone());
+                self.cost += call.cost * self.rounds;
+                let mut there = false;
+                let args: Vec<_> = args
+                    .iter()
+                    .map(|a| {
+                        if *a == t && (!there || self.one_in(3)) {
+                            there = true;
+                            return n.clone();
+                        }
+                        self.expr(a, 1)
+                    })
+                    .collect();
+                self.line(&format!("{n} = {name}({})", args.join(", ")))
+            }
+        }
+        self.shorten(&n, &t)
+    }
     fn declare(&mut self, deep: usize) {
         let t = self.some_type();
+        self.declare_as(t, deep)
+    }
+    fn declare_as(&mut self, t: T, deep: usize) {
         let mut n = self.name();
         // Sometimes a name that hides another one.
         if self.one_in(8) && self.block > 0 {
@@ -1044,8 +1467,19 @@ impl Writer {
     }
     fn function(&mut self) {
         let name = format!("f{}", self.calls.len());
-        let args: Vec<_> = (0..self.next(4)).map(|_| self.some_type()).collect();
-        let gives = self.some_type();
+        let mut args: Vec<_> = (0..self.next(4)).map(|_| self.some_type()).collect();
+        if self.one_in(3) {
+            args.insert(0, self.nested_type())
+        }
+        if self.one_in(4)
+            && let Some(t) = args.first()
+        {
+            args.push(t.clone())
+        }
+        let gives = match args.first() {
+            Some(t) if self.one_in(2) => t.clone(),
+            _ => self.some_type(),
+        };
         let mut head = vec![];
         let outer = std::mem::take(&mut self.vars);
         for t in &args {
@@ -1076,10 +1510,19 @@ impl Writer {
             let x = self.expr(&gives, 1);
             self.line(&format!("if left <= 0 {{ return {x} }}"))
         }
+        // A parameter cannot change itself, so that functions begin like this.
+        if args.first() == Some(&gives) && self.one_in(2) {
+            let (n, old) = (self.name(), self.vars[0].0.clone());
+            self.line(&format!("var {n} = {old}"));
+            self.vars.push((n, gives.clone(), true))
+        }
         for _ in 0..1 + self.next(4) {
             self.statement(2)
         }
-        let x = self.expr(&gives, 2);
+        let x = match self.var(&gives, true) {
+            Some(n) if self.one_in(2) => n,
+            _ => self.expr(&gives, 2),
+        };
         if again {
             let args: Vec<_> = args.iter().map(|t| self.expr(t, 1)).collect();
             let args = ["left - 1".to_string()].into_iter().chain(args);
@@ -1111,6 +1554,7 @@ impl Writer {
     }
     fn program(mut self) -> String {
         self.line("struct P { a: Int, x: Float64, s: String }");
+        self.line("struct B { xs: Array<Int>, d: Dict<Int>, s: String, n: Int }");
         self.line("fn abs_int(n: Int) -> Int { if n < 0 { return 0 - n }\n return n }");
         for _ in 0..self.next(4) {
             self.function()
@@ -1141,6 +1585,9 @@ fn random_programs(from: u64, count: u64, workers: usize) {
                         break;
                     }
                     let src = Writer::new(seed).program();
+                    if std::env::var("TAI_SHOW").is_ok() {
+                        println!("{src}")
+                    }
                     // Only one at a time can have the pool.
                     let (all, made) = match worker {
                         0 => agree(&src),
@@ -1181,6 +1628,11 @@ mod memory {
     };
     thread_local! {
         static LIVE: Cell<isize> = const { Cell::new(0) };
+        static TAKEN: Cell<usize> = const { Cell::new(0) };
+    }
+    /// All bytes that this thread ever asked for.
+    pub fn taken() -> usize {
+        TAKEN.get()
     }
     /// Blocks in use. Those of the pool are counted there, because machine code takes them
     /// itself.
@@ -1203,6 +1655,7 @@ mod memory {
             unsafe {
                 let new = Pool.alloc(layout);
                 if !new.is_null() {
+                    let _ = TAKEN.try_with(|x| x.set(x.get() + layout.size()));
                     count(new, 1);
                     new.write_bytes(0xc5, layout.size())
                 }

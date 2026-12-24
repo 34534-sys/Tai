@@ -2,10 +2,19 @@
 // order of the names holds best. More are found by their hash. Whoever goes through them
 // sees the order of the names either way.
 type Named = (Rc<str>, Value);
-#[derive(Clone)]
 enum Fields {
     Few(Last, Vec<Named>),
     Many(Last, Box<Table>),
+}
+impl Clone for Fields {
+    fn clone(&self) -> Self {
+        // Each name and value also gets an owner more.
+        note_copy(self.len() * 3 * size_of::<Named>());
+        match self {
+            Self::Few(last, v) => Self::Few(last.clone(), v.clone()),
+            Self::Many(last, t) => Self::Many(last.clone(), t.clone()),
+        }
+    }
 }
 /// Where the last name was. Programs often ask for a name and then change its value.
 type Last = std::cell::Cell<u32>;

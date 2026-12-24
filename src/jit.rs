@@ -370,6 +370,21 @@ impl Jit {
             _ => i64::from(ENOUGH - self.seen(id)),
         }
     }
+    /// Counts copies in the rounds of a loop, which code may not need.
+    pub fn copied(&mut self, id: Loop, work: u64, body: &Block) {
+        if work > 0 {
+            let limit = self.loop_limit();
+            self.hot.copied(id, work, body, limit)
+        }
+    }
+    /// The same limit as for functions.
+    pub fn loop_limit(&self) -> Option<u64> {
+        #[cfg(test)]
+        if self.hot.only_functions {
+            return None;
+        }
+        self.any_limit()
+    }
     /// Remembers rounds that the interpreter ran.
     pub fn note(&mut self, id: Loop, rounds: i64) {
         match self.sites.get(id.0) {

@@ -84,6 +84,10 @@ impl Ty {
         }
     }
 }
+/// Whether values of the type may have owners. All others are only numbers.
+pub fn counted(ty: &Ty) -> bool {
+    !matches!(ty, Never | Unit | Int | Real | Bool)
+}
 /// What is known about a struct type.
 pub struct Record {
     pub schema: Rc<Schema>,
@@ -322,6 +326,12 @@ pub enum Kind {
     Checked(Rc<str>, Box<Node>),
     /// What `attempt` says about the value.
     Attempt(Box<Node>),
+    /// The value of a place that nobody reads again before it gets a new one. An empty value
+    /// stays there. See `moves`.
+    Take(Box<Node>),
+    /// `push`, `set_at`, `put`, `slice` or `+` with a first value that is changed as it is
+    /// when nobody else has it. That happens after all others are there.
+    Changed(Rc<str>, Box<Node>, Vec<Node>),
     // The rest works on any values, as the interpreter does.
     AnyCalc(Op, Pair),
     AnyTest(Test, Pair),
@@ -387,6 +397,8 @@ pub struct Unit {
     pub body: Vec<Step>,
     /// What `return` gives, or the end of the function.
     pub result: Ty,
+    /// The parameters whose values the unit takes. They must be in cells of their own.
+    pub takes: Vec<bool>,
 }
 /// Finds the variables around a loop.
 pub type Around<'a> = dyn Fn(&str) -> Option<&'a Binding> + 'a;
@@ -404,6 +416,8 @@ pub struct Look {
     pub most: usize,
     /// Nothing, so that the code is good for all of them.
     pub general: bool,
+    /// Whether somebody may look at the variables around a loop after an error.
+    pub lasting: bool,
 }
 #[derive(Clone, Copy)]
 pub enum Through<'a> {
@@ -476,6 +490,7 @@ impl<'a> Program<'a> {
                 return None;
             }
             if !changed {
+                moves::find(&mut all.units, !look.lasting);
                 return Some(all);
             }
         }
@@ -528,6 +543,7 @@ impl<'a> Program<'a> {
             vars,
             body: body.unwrap_or_default(),
             result,
+            takes: vec![],
         };
         changed || new || draft.bad || self.units.len() > known
     }
@@ -599,7 +615,7 @@ struct Maker<'m, 'a> {
     changed: bool,
     size: usize,
 }
-fn node(ty: Ty, kind: Kind) -> Node {
+pub fn node(ty: Ty, kind: Kind) -> Node {
     Node { ty, kind }
 }
 fn constant(v: Value) -> Node {
@@ -623,7 +639,7 @@ fn float(x: Node) -> Node {
         _ => node(Real, Kind::Float(Box::new(x))),
     }
 }
-fn address<T>(x: &T) -> usize {
+pub fn address<T>(x: &T) -> usize {
     std::ptr::from_ref(x).addr()
 }
 impl Maker<'_, '_> {
@@ -1207,44 +1223,111 @@ fn answer_of(n: &str, args: &[Ty]) -> Ty {
         _ => Any,
     }
 }
+/// All nodes right inside of another one, with `iter` or `iter_mut`.
+macro_rules! inside {
+    ($kind:expr, $iter:ident, $first:path) => {
+        match $kind {
+            Kind::Const(_) | Kind::Var(_) | Kind::Given(_) | Kind::Random => vec![],
+            Kind::Calc(_, p)
+            | Kind::Compare(_, p)
+            | Kind::Same(_, p)
+            | Kind::And(p)
+            | Kind::Or(p)
+            | Kind::Element(p)
+            | Kind::Letter(p)
+            | Kind::Has(p)
+            | Kind::Lookup(p, _)
+            | Kind::Power(p)
+            | Kind::AnyCalc(_, p)
+            | Kind::AnyTest(_, p)
+            | Kind::AnyIndex(p) => p.$iter().collect(),
+            Kind::Float(x)
+            | Kind::Not(x)
+            | Kind::Length(x)
+            | Kind::Field(x, _)
+            | Kind::Math(_, x)
+            | Kind::Whole(x, _)
+            | Kind::Checked(_, x)
+            | Kind::Attempt(x)
+            | Kind::Take(x)
+            | Kind::AnyField(x, _)
+            | Kind::Column(_, x, _) => vec![x],
+            Kind::Join(v)
+            | Kind::Make(_, v, _)
+            | Kind::List(v)
+            | Kind::Call(_, v, _)
+            | Kind::Outside(_, v)
+            | Kind::Interpret(_, v)
+            | Kind::Dead(v) => v.$iter().collect(),
+            Kind::Dict(v) => v.$iter().map(|(_, x)| x).collect(),
+            Kind::Changed(_, x, v) => std::iter::once($first(x)).chain(v).collect(),
+        }
+    };
+}
 impl Node {
+    /// All nodes right inside of this one.
+    pub fn children(&self) -> Vec<&Node> {
+        inside!(&self.kind, iter, Box::as_ref)
+    }
+    pub fn children_mut(&mut self) -> Vec<&mut Node> {
+        inside!(&mut self.kind, iter_mut, Box::as_mut)
+    }
     /// What must be there first.
     pub fn parts(&self) -> Vec<&Node> {
-        use Kind::*;
         match &self.kind {
-            Const(_) | Var(_) | Given(_) | Random => vec![],
-            Calc(_, p)
-            | Compare(_, p)
-            | Same(_, p)
-            | Element(p)
-            | Letter(p)
-            | Has(p)
-            | Lookup(p, _)
-            | Power(p)
-            | AnyCalc(_, p)
-            | AnyTest(_, p)
-            | AnyIndex(p) => p.iter().collect(),
             // The right side may never be needed.
-            And(p) | Or(p) => vec![&p[0]],
+            Kind::And(p) | Kind::Or(p) => vec![&p[0]],
             // It may fail, and the rest still goes on.
-            Attempt(_) => vec![],
-            Float(x)
-            | Not(x)
-            | Length(x)
-            | Field(x, _)
-            | Math(_, x)
-            | Whole(x, _)
-            | Checked(_, x)
-            | AnyField(x, _)
-            | Column(_, x, _) => vec![x],
-            Join(v)
-            | Make(_, v, _)
-            | List(v)
-            | Call(_, v, _)
-            | Outside(_, v)
-            | Interpret(_, v)
-            | Dead(v) => v.iter().collect(),
-            Dict(v) => v.iter().map(|(_, x)| x).collect(),
+            Kind::Attempt(_) => vec![],
+            _ => self.children(),
         }
+    }
+}
+/// The nodes of a statement, or its blocks.
+macro_rules! nodes {
+    ($act:expr, $iter:ident) => {
+        match $act {
+            Act::Let(_, x)
+            | Act::Assign(_, x)
+            | Act::AssignAny(_, x)
+            | Act::Push(_, x)
+            | Act::If(x, ..)
+            | Act::While(x, _)
+            | Act::Return(x)
+            | Act::Eval(x) => vec![x],
+            Act::SetAt(_, a, b)
+            | Act::Put(_, a, b)
+            | Act::For(_, a, b, _)
+            | Act::Each(_, a, b, _) => vec![a, b],
+            Act::Append(_, v) | Act::Update(_, _, v) => v.$iter().collect(),
+            Act::Rows(_, path, _) => path.$iter().collect(),
+            Act::Break | Act::Continue => vec![],
+        }
+    };
+}
+macro_rules! blocks {
+    ($act:expr) => {
+        match $act {
+            Act::If(_, a, b) => vec![a, b],
+            Act::While(_, b)
+            | Act::For(_, _, _, b)
+            | Act::Each(_, _, _, b)
+            | Act::Rows(_, _, b) => vec![b],
+            _ => vec![],
+        }
+    };
+}
+impl Act {
+    pub fn nodes(&self) -> Vec<&Node> {
+        nodes!(self, iter)
+    }
+    pub fn nodes_mut(&mut self) -> Vec<&mut Node> {
+        nodes!(self, iter_mut)
+    }
+    pub fn blocks(&self) -> Vec<&Vec<Step>> {
+        blocks!(self)
+    }
+    pub fn blocks_mut(&mut self) -> Vec<&mut Vec<Step>> {
+        blocks!(self)
     }
 }

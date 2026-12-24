@@ -24,6 +24,7 @@ mod math;
 mod measure;
 mod metal;
 mod modules;
+mod moves;
 mod nn;
 mod parallel;
 mod pool;
@@ -113,6 +114,9 @@ struct Vm {
     /// Where the innermost block starts.
     scope: usize,
     depth: usize,
+    /// Whether the program ends with its first error, so that nobody looks at the variables
+    /// after that.
+    ends: bool,
     // Inside attempt(...), a program reads the reason, so no place is added to it.
     attempts: usize,
     rng: u64,
@@ -380,7 +384,7 @@ impl Vm {
     }
     fn call_pure<V>(&mut self, pure: &fast::Pure, own: &hot::Own, v: V) -> R<Value>
     where
-        V: AsRef<[Value]> + IntoIterator<Item = Value>,
+        V: AsRef<[Value]> + AsMut<[Value]> + IntoIterator<Item = Value>,
     {
         match self.compiled(pure, &own.f, v.as_ref()) {
             Some(x) => Ok(x),
@@ -668,9 +672,11 @@ impl Vm {
             While(id, c, b) => {
                 // Counts on from earlier runs of the same loop.
                 let mut wait = self.jit.borrow().wait(*id);
-                let mut rounds = 0;
+                let (mut rounds, mut copies) = (0, hot::Copies::new());
                 loop {
-                    if rounds == wait {
+                    let much = copies.much();
+                    if rounds == wait || much > 0 {
+                        self.jit.borrow_mut().copied(*id, much, b);
                         match self.fast_while(*id, c, b, rounds) {
                             Fast::Done => return Ok(Flow::Next),
                             Fast::Answer(x) => return Ok(Flow::Return(x)),
@@ -699,40 +705,56 @@ impl Vm {
                         Value::Array(xs) => xs,
                         x => return Err(x.unexpected("Array")),
                     };
-                    let all = 0..xs.len() as i64;
-                    let from = match self.fast_loop(*id, n, all, Some(&xs), b) {
-                        Fast::Done => return Ok(Flow::Next),
-                        Fast::Answer(x) => return Ok(Flow::Return(x)),
-                        Fast::Failed(e) => return Err(e),
-                        Fast::From(i) => i,
-                    };
-                    for x in xs.iter().skip(from as usize) {
-                        match self.round(n, x, b)? {
-                            Flow::Next | Flow::Continue => {}
-                            Flow::Break => break,
-                            done => return Ok(done),
-                        }
-                    }
+                    return self.rounds(*id, n, 0..xs.len() as i64, Some(&xs), b);
                 }
             }
             For(id, n, a, z, b) => {
                 let range = self.eval(a)?.int()?..self.eval(z)?.int()?;
-                let from = match self.fast_loop(*id, n, range.clone(), None, b) {
-                    Fast::Done => return Ok(Flow::Next),
-                    Fast::Answer(x) => return Ok(Flow::Return(x)),
-                    Fast::Failed(e) => return Err(e),
-                    Fast::From(i) => i,
-                };
-                for i in from..range.end {
-                    match self.round(n, Value::Int(i), b)? {
-                        Flow::Next | Flow::Continue => {}
-                        Flow::Break => break,
-                        done => return Ok(done),
-                    }
-                }
+                return self.rounds(*id, n, range, None, b);
             }
         }
         Ok(Flow::Next)
+    }
+    /// The rounds of a `for` loop, for numbers or the values of an array.
+    #[inline(never)]
+    fn rounds(
+        &mut self,
+        id: Loop,
+        n: &Rc<str>,
+        mut left: std::ops::Range<i64>,
+        source: Option<&Rc<Buffer>>,
+        b: &Block,
+    ) -> R<Flow> {
+        let mut copies = hot::Copies::new();
+        let mut fast = self.fast_loop(id, n, left.clone(), source, b);
+        loop {
+            match fast {
+                Fast::Done => return Ok(Flow::Next),
+                Fast::Answer(x) => return Ok(Flow::Return(x)),
+                Fast::Failed(e) => return Err(e),
+                Fast::From(i) => left.start = i,
+            }
+            let much = loop {
+                let Some(i) = left.next() else {
+                    return Ok(Flow::Next);
+                };
+                let x = match source {
+                    Some(xs) => xs.get(i as usize).unwrap(),
+                    None => Value::Int(i),
+                };
+                match self.round(n, x, b)? {
+                    Flow::Next | Flow::Continue => {}
+                    Flow::Break => return Ok(Flow::Next),
+                    done => return Ok(done),
+                }
+                let much = copies.much();
+                if much > 0 {
+                    break much;
+                }
+            };
+            self.jit.borrow_mut().copied(id, much, b);
+            fast = self.hot_loop(id, n, left.clone(), source, b)
+        }
     }
     /// Runs the body of a loop with a value for its variable.
     #[inline(always)]
@@ -828,6 +850,7 @@ impl Vm {
 fn run_block(block: &Block, args: Vec<String>, name: &str) -> R<()> {
     let mut vm = Vm {
         args,
+        ends: true,
         ..Vm::default()
     };
     let done = vm.program(block, false);
@@ -864,7 +887,10 @@ fn cli() -> R<()> {
             let block = compiler::load(&args[1])?;
             let mut times = vec![];
             for i in 0..10 {
-                let mut runner = Vm::default();
+                let mut runner = Vm {
+                    ends: true,
+                    ..Vm::default()
+                };
                 let start = std::time::Instant::now();
                 runner.program(&block, false)?;
                 if i > 0 {

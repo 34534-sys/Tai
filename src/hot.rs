@@ -15,8 +15,9 @@ use std::{
 /// (variables around the loop and a place for its answer, first round, end, depth) -> DONE,
 /// FAILED or ANSWER.
 type LoopEntry = unsafe extern "C" fn(*mut Value, i64, i64, i64) -> i64;
-/// (arguments, place for the answer, depth) -> 0 when it failed.
-type CallEntry = unsafe extern "C" fn(*const Value, *mut Value, i64) -> i64;
+/// (arguments, place for the answer, depth) -> 0 when it failed. The code may take arguments
+/// away, and then leaves empty values there.
+type CallEntry = unsafe extern "C" fn(*mut Value, *mut Value, i64) -> i64;
 
 /// Nodes of the program after which code is worth making. The interpreter takes about as
 /// long for them.
@@ -26,6 +27,25 @@ const ROUNDS: u64 = 32;
 /// Of one loop or function, for values of other types. One more takes any elements.
 const MOST_FORMS: usize = 4;
 
+/// Notices copies of large values. Code often changes them where they are, so it is worth
+/// making sooner then.
+pub struct Copies(u64);
+impl Copies {
+    pub fn new() -> Self {
+        Self(copied())
+    }
+    /// The work for them since the last time, or 0 until it is worth looking for code again.
+    #[inline(always)]
+    pub fn much(&mut self) -> u64 {
+        let all = copied();
+        let new = all - self.0;
+        if new < HOT / 8 {
+            return 0;
+        }
+        self.0 = all;
+        new
+    }
+}
 /// What the code for all loops and functions shares.
 #[derive(Default)]
 pub struct Hot {
@@ -48,6 +68,9 @@ struct Warm<F> {
     limit: Cell<Option<u64>>,
     /// How often the code was looked for.
     asked: Cell<u32>,
+    /// How many calls of the function the interpreter is in, and all copies up to the last
+    /// time that they were counted for it.
+    inside: Cell<(u32, u64)>,
     forms: RefCell<Vec<Rc<F>>>,
 }
 struct LoopForm {
@@ -84,16 +107,38 @@ impl<F> Warm<F> {
             work: Cell::new(0),
             limit: Cell::new(limit),
             asked: Cell::new(0),
+            inside: Cell::default(),
             forms: RefCell::default(),
         }
+    }
+    fn add(&self, work: u64) {
+        self.work.set(self.work.get().saturating_add(work))
+    }
+    /// Begins a call. Copies since the last one that began or ended are work of the function
+    /// if it is still inside of another.
+    #[inline(always)]
+    fn enter(&self) {
+        let (calls, seen) = self.inside.get();
+        let all = copied();
+        if calls > 0 {
+            self.add(all - seen)
+        }
+        self.inside.set((calls + 1, all))
+    }
+    #[inline(always)]
+    fn leave(&self) {
+        let (calls, seen) = self.inside.get();
+        let all = copied();
+        self.add(all - seen);
+        self.inside.set((calls - 1, all))
     }
     /// Counts rounds or calls, and says whether there were enough.
     #[inline(always)]
     fn hot(&self, rounds: u64) -> bool {
-        let work = self.weight.saturating_mul(rounds);
-        let work = self.work.get().saturating_add(work);
-        self.work.set(work);
-        self.limit.get().is_some_and(|limit| work >= limit)
+        self.add(self.weight.saturating_mul(rounds));
+        self.limit
+            .get()
+            .is_some_and(|limit| self.work.get() >= limit)
     }
     /// The rounds after which there will be enough.
     fn wait(&self) -> i64 {
@@ -124,6 +169,9 @@ impl Hot {
         if let Some(Some(warm)) = self.loops.get(id.0) {
             warm.hot(rounds);
         }
+    }
+    pub fn copied(&mut self, id: Loop, work: u64, body: &Block, limit: Option<u64>) {
+        self.warm(id, || weight(body), limit).add(work)
     }
     fn warm(
         &mut self,
@@ -207,10 +255,12 @@ impl Vm {
     ) -> R<Flow> {
         // Counts on from earlier runs of the same loop.
         let mut wait = self.jit.borrow().hot.wait(id);
-        let mut rounds = 0;
+        let (mut rounds, mut copies) = (0, Copies::new());
         loop {
-            if rounds == wait {
+            let much = copies.much();
+            if rounds == wait || much > 0 {
                 self.jit.borrow().hot.note(id, rounds as u64);
+                self.jit.borrow_mut().copied(id, much, body);
                 match self.loop_code(id, Through::Rows(input), 0, body) {
                     Ok(form) => {
                         // SAFETY: nothing else uses the context now.
@@ -243,9 +293,7 @@ impl Vm {
         body: &Block,
     ) -> Result<Rc<LoopForm>, i64> {
         let mut jit = self.jit.borrow_mut();
-        let limit = jit.any_limit();
-        #[cfg(test)]
-        let limit = limit.filter(|_| !jit.hot.only_functions);
+        let limit = jit.loop_limit();
         let warm = jit.hot.warm(id, || weight(body), limit);
         drop(jit);
         if !warm.hot(rounds) {
@@ -263,8 +311,12 @@ impl Vm {
         if count > MOST_FORMS {
             return Err(i64::MAX);
         }
-        let general = count == MOST_FORMS;
-        match self.new_loop(through, body, Look { most, general }) {
+        let look = Look {
+            most,
+            general: count == MOST_FORMS,
+            lasting: self.depth == 0 && !self.ends,
+        };
+        match self.new_loop(through, body, look) {
             Some(form) => {
                 let form = Rc::new(form);
                 warm.forms.borrow_mut().push(form.clone());
@@ -359,23 +411,25 @@ impl Vm {
     }
     /// Calls a function of the program.
     #[inline(always)]
-    pub fn call_own<V>(&mut self, own: &Own, v: V) -> R<Value>
+    pub fn call_own<V>(&mut self, own: &Own, mut v: V) -> R<Value>
     where
-        V: AsRef<[Value]> + IntoIterator<Item = Value>,
+        V: AsMut<[Value]> + IntoIterator<Item = Value>,
     {
-        if own.warm.hot(1)
-            && let Some(answer) = self.hot_call(own, v.as_ref())
-        {
-            return answer;
-        }
-        self.enter(&own.f, v)
+        own.warm.enter();
+        let answer = match own.warm.hot(1) {
+            true => self.hot_call(own, v.as_mut()),
+            false => None,
+        };
+        let answer = answer.unwrap_or_else(|| self.enter(&own.f, v));
+        own.warm.leave();
+        answer
     }
     /// None: the interpreter must run it, also to say what is wrong with the arguments.
     #[inline(never)]
-    fn hot_call(&mut self, own: &Own, args: &[Value]) -> Option<R<Value>> {
+    fn hot_call(&mut self, own: &Own, args: &mut [Value]) -> Option<R<Value>> {
         let f = &own.f;
         let wrong = |((_, t), x): (&(_, String), &Value)| x.check(t).is_err();
-        if self.depth >= fast::DEEPEST || f.0.iter().zip(args).any(wrong) {
+        if self.depth >= fast::DEEPEST || f.0.iter().zip(&*args).any(wrong) {
             return None;
         }
         let form = self.call_form(own, args)?;
@@ -384,7 +438,7 @@ impl Vm {
         let ctx = self.context();
         // SAFETY: the arguments have the types for which the code was made. The engine that
         // owns the code lives in this Vm.
-        let status = unsafe { (form.code)(args.as_ptr(), answer.as_mut_ptr(), depth) };
+        let status = unsafe { (form.code)(args.as_mut_ptr(), answer.as_mut_ptr(), depth) };
         if status == 0 {
             let e = failure(ctx);
             return Some(Err(self.placed(e, |e| f.annotate(e))));
@@ -415,8 +469,12 @@ impl Vm {
         if forms.len() > MOST_FORMS {
             return None;
         }
-        let general = forms.len() == MOST_FORMS;
-        let form = self.new_call(&mut jit, own, args, Look { most, general });
+        let look = Look {
+            most,
+            general: forms.len() == MOST_FORMS,
+            lasting: false,
+        };
+        let form = self.new_call(&mut jit, own, args, look);
         let Some(form) = form.map(Rc::new) else {
             own.warm.limit.set(None);
             return None;

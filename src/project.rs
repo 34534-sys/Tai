@@ -474,7 +474,10 @@ fn tests() -> R<()> {
                 modules::load_in(&graph, f, None)?
             };
             compiler::validate(&block)?;
-            let mut vm = Vm::default();
+            let mut vm = Vm {
+                ends: true,
+                ..Vm::default()
+            };
             vm.program(&block, false).and(all_printed())
         };
         match run() {
