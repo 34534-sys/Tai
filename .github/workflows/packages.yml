@@ -1,0 +1,83 @@
+# Packs and tries the downloads of a release. Publishing them is a step of the owner.
+name: packages
+on:
+  push:
+    branches: ['release/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest system library on offer, so that Tai also starts on older Linux.
+          - { system: linux-x86_64, os: ubuntu-22.04, flags: '' }
+          # The C library goes inside, so that Windows needs nothing installed first.
+          - { system: windows-x86_64, os: windows-latest, flags: '-C target-feature=+crt-static' }
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: ${{ matrix.flags }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked
+      - name: Licences of what is inside
+        run: python scripts/notices.py --check
+      - name: Pack and try
+        run: python scripts/package.py target/release/tai dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tai-${{ matrix.system }}
+          path: dist/*
+          if-no-files-found: error
+  clean-linux:
+    # Another Linux, with no Rust, no compiler and none of our files.
+    needs: pack
+    runs-on: ubuntu-latest
+    container: debian:12-slim
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tai-linux-x86_64
+      - name: Install and use
+        run: |
+          sha256sum -c tai-*.sha256
+          tar -xzf tai-*.tar.gz
+          cd tai-*-linux-x86_64
+          for tool in cargo rustc cc gcc python3; do ! command -v $tool || exit 1; done
+          bash install.sh
+          export PATH="$HOME/.local/bin:$PATH"
+          tai main.tai | grep 60
+          tai build examples/greeting.tai -o hello && ./hello
+          tai new demo --studio && cd demo && tai test && tai run
+  clean-windows:
+    # A second machine that gets only the package.
+    needs: pack
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tai-windows-x86_64
+      - name: Install and use
+        shell: powershell
+        run: |
+          $zip = Get-Item tai-*.zip
+          $wanted = ((Get-Content "$zip.sha256" -Raw) -split '\s+')[0]
+          if ((Get-FileHash $zip).Hash -ne $wanted) { throw 'another SHA-256' }
+          Expand-Archive $zip .
+          Set-Location $zip.BaseName
+          .\install.ps1
+          tai --version
+          tai main.tai
+          tai build examples/greeting.tai -o hello.exe
+          .\hello.exe
+          if ($LASTEXITCODE) { throw 'the built program failed' }
+          tai new demo --studio
+          Set-Location demo
+          tai test
+          tai run
+          if ($LASTEXITCODE) { throw 'the project failed' }

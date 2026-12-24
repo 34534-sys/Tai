@@ -23,6 +23,33 @@ if total > 0 {
 - ใช้ `import lib` ด้านบนไฟล์เพื่อเรียกฟังก์ชันจาก lib.tai ในโมดูลให้ใช้เฉพาะ import และคำประกาศฟังก์ชันหรือ struct
 - ใช้ `|>` ส่งตารางไปขั้นต่อไป ดู examples/dataframe.tai และรัน `tai examples/dataframe.tai examples/sales.csv`
 
+## ถ้าเคยเขียน Python
+
+| Python | Tai |
+|---|---|
+| `total = 0` แล้ว `total = 5` | `var total = 0` แล้ว `total = 5` |
+| `def double(x):` | `fn double(x) = x * 2` หรือ `fn double(x) { return x * 2 }` |
+| `if x > 1:` กับการย่อหน้า | `if x > 1 { ... }` |
+| `elif` | `else if` |
+| `for i in range(5):` | `for i in 0..5 { ... }` |
+| `and`, `or`, `not` | `&&`, `\|\|`, `!` |
+| `True`, `False` | `true`, `false` |
+| `7 / 2` ได้ 3.5 และ `7 // 2` ได้ 3 | `7 / 2.0` ได้ 3.5 และ `7 / 2` ได้ 3 |
+| `2 ** 3` | `pow(2, 3)` |
+| `'ข้อความ'` | `"ข้อความ"` |
+| `f"{a + b}"` | `total = a + b` แล้ว `f"{total}"` |
+| `name.upper()` | `upper(name)` |
+| `items.append(4)` | `items = push(items, 4)` |
+| `items[0] = 9` | `items = set_at(items, 0, 9)` |
+| `items[-1]` | `items[len(items) - 1]` |
+| `items[1:3]` | `slice(items, 1, 3)` |
+| `d["a"] = 1` | `d = put(d, "a", 1)` |
+| `"a" in d` | `has(d, "a")` |
+| `float("1.5")`, `int("12")` | `parse_float("1.5")`, `parse_int("12")` |
+| `try: ... except:` | `r = attempt(...)` แล้วดู `r.ok` |
+
+ถ้าเผลอเขียนแบบ Python ข้อความผิดพลาดจะบอกแบบของ Tai ให้ โดยใช้ชื่อตัวแปรของคุณ ความคิดเห็นใช้ `#` หรือ `//` ก็ได้
+
 ## เงื่อนไขและลูป
 
 ต่อเงื่อนไขด้วย `else if` ใช้ `break` ออกจากลูปชั้นในสุด และ `continue` ข้ามไปรอบถัดไป ใช้ได้กับ while, ช่วงตัวเลข, Array และ csv_rows สองคำนี้เป็นคำสงวน ใช้ตั้งชื่อไม่ได้
