@@ -1357,14 +1357,19 @@ fn main(){{if let Err(e)=run(&mut Vm{{args:{init},..Vm::default()}},0){{eprintln
 pub fn validate(block: &Block) -> R<()> {
     Lower::default().program(block).map(drop)
 }
+/// Reads a program and checks all of it, so a mistake shows before any line has run.
+pub fn load(file: &str) -> R<Block> {
+    let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
+    validate(&block).map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+    Ok(block)
+}
 pub fn command(args: &[String], project_build: bool) -> R<()> {
     let file = args.get(1).ok_or("expected FILE.tai")?;
     if args[0] == "check" {
-        let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
         if args.len() != 2 {
             return Err("usage: tai check FILE.tai".into());
         }
-        validate(&block).map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+        load(file)?;
         println!("checked {file}");
         return Ok(());
     }

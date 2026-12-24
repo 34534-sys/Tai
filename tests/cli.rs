@@ -79,6 +79,33 @@ fn nested_calls_fit_the_stack() {
     assert!(out.contains("tai> 120\n"), "{out}");
 }
 #[test]
+fn run_checks_the_whole_program_first() {
+    let dir = std::env::temp_dir().join(format!("tai-first-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let program = r#"print("starts")
+write_text("made.txt", "x")
+fn double(x: Int) -> Int = x * 2
+if 1 > 2 { print(double("a")) }
+"#;
+    std::fs::write(dir.join("main.tai"), program).unwrap();
+    for command in ["run", "bench", "check"] {
+        let out = tai()
+            .args([command, "main.tai"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        assert!(out.stdout.is_empty(), "{command} ran a line");
+        assert!(
+            error.starts_with("error: main.tai: line 4: expected Int, got String"),
+            "{command}: {error}"
+        );
+        assert!(!dir.join("made.txt").exists(), "{command} wrote a file");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
 fn file_error() {
     let path = std::env::temp_dir().join(format!("tai-file-error-{}.tai", std::process::id()));
     std::fs::write(&path, "x = 1\nx += 1").unwrap();

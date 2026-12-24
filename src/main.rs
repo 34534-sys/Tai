@@ -807,7 +807,7 @@ fn cli() -> R<()> {
         Some("check" | "build") => compiler::command(&args, project_build)?,
         Some("compare") => compare::command(&args[1..])?,
         Some("bench") if args.len() == 2 => {
-            let block = modules::load(&args[1])?;
+            let block = compiler::load(&args[1])?;
             let mut times = vec![];
             for i in 0..10 {
                 let mut runner = Vm::default();
@@ -825,9 +825,8 @@ fn cli() -> R<()> {
         }
         Some("run") if args.len() >= 2 => {
             let path = &args[1];
-            modules::load(path)
-                .and_then(|block| run_block(&block, args[2..].to_vec(), path))
-                .map_err(|e| editor::explain(path, e))?;
+            let block = compiler::load(path)?;
+            run_block(&block, args[2..].to_vec(), path).map_err(|e| editor::explain(path, e))?;
         }
         Some("--version" | "-V") => println!("Tai Core {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => {

@@ -1,0 +1,3 @@
+print("starts")
+fn double(x: Int) -> Int = x * 2
+if 1 > 2 { print(double("a")) }

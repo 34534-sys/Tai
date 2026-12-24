@@ -1,0 +1,3 @@
+line 3: expected Int, got String — help: Use a whole number, e.g. count: Int = 3 [T110]
+  3 | if 1 > 2 { print(double("a")) }
+    | ^
