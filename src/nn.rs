@@ -449,10 +449,12 @@ fn train(net: &Network, features: &Value, labels: &Value, opts: &Fields, vm: &mu
 
 // Data-only little-endian format. Validate layout and byte count before
 // allocating weights. Never deserialize source code or executable objects.
-const MAGIC: &[u8; 8] = b"TAI-NN\0\x01";
+const MAGIC: &[u8; 7] = b"TAI-NN\0";
+const FORMAT: u8 = 1;
 fn write_network(net: &Network, file: std::fs::File) -> std::io::Result<()> {
     let mut out = std::io::BufWriter::with_capacity(65536, file);
     out.write_all(MAGIC)?;
+    out.write_all(&[FORMAT])?;
     out.write_all(&(net.layers.len() as u32).to_le_bytes())?;
     for l in &net.layers {
         let (id, a, b) = match l.kind {
@@ -497,8 +499,14 @@ fn load(path: &str) -> R<Value> {
     let f = std::fs::File::open(path).map_err(|e| format!("load {path}: {e}"))?;
     let meta = f.metadata().map_err(|e| e.to_string())?;
     let mut r = std::io::BufReader::with_capacity(65536, f);
-    if !meta.is_file() || &read::<8>(&mut r)? != MAGIC {
-        return Err("unsupported model format".into());
+    if !meta.is_file() || &read::<7>(&mut r)? != MAGIC {
+        return Err(format!("{path} is not a Tai model file"));
+    }
+    let [format] = read(&mut r)?;
+    if format != FORMAT {
+        return Err(format!(
+            "{path} has model format {format}, this Tai reads format {FORMAT}. Use a newer Tai"
+        ));
     }
     let n = u32::from_le_bytes(read(&mut r)?) as usize;
     if !(1..=128).contains(&n) {
