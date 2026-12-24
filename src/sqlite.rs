@@ -364,6 +364,12 @@ impl Statement<'_> {
                 if step != DONE {
                     return Err(self.db.error());
                 }
+                // Those that started with a missing value.
+                for (_, column) in &mut columns {
+                    if let Some(Buffer::Mixed(v)) = Rc::get_mut(column) {
+                        *column = Rc::new(std::mem::take(v).into())
+                    }
+                }
                 return Ok(Value::Frame(Rc::new(super::Frame {
                     columns,
                     rows: None,

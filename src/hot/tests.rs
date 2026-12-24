@@ -264,6 +264,31 @@ fn loops_by_hand() {
             "var xs = [1, \"a\", 0.5, true]\nvar t = 0\nfor x in xs { t = t + x }",
             "line 3: expected String, got Int",
         ),
+        // Arrays that hold missing values, that have room for them and that lose it.
+        (
+            "var xs = [1, na(), 3]\nvar n = 0\nvar t = 0\nfor i in 0..30 {\n x = xs[i % 3]\n if is_na(x) { n = n + 1 } else { t = t + x }\n}\nfor x in xs { if x == na() { n = n + 1 } }",
+            "",
+        ),
+        (
+            "var xs = [2.5, na()]\nvar t = 0.0\nfor i in 0..30 { t = t + xs[i / 20] }",
+            "line 3: expected number, got Missing",
+        ),
+        (
+            "var xs = set_at([1, na()], 1, 5)\nvar t = 0\nfor i in 0..40 {\n t = xs[i % len(xs)]\n xs = push(xs, i % 5 - 9223372036854775807 - 1)\n xs = set_at(xs, i / 2, t)\n}\nfor x in xs { t = x }",
+            "",
+        ),
+        (
+            "var xs = set_at([0.5, na()], 1, 1.5)\nvar t = 0.0\nfor i in 0..40 {\n t = t + xs[i % len(xs)]\n xs = push(xs, t)\n xs = set_at(xs, i / 2, xs[i])\n}\nfor x in xs { t = t + x }",
+            "",
+        ),
+        (
+            "var xs = [1]\nvar ys = [0.5]\nfor i in 0..40 {\n if i % 9 == 4 { xs = push(xs, na())\n ys = set_at(ys, i / 9, na()) }\n xs = push(xs, i)\n ys = push(ys, 0.5)\n}",
+            "",
+        ),
+        (
+            "var xs = []\nvar n = 0\nfor i in 0..40 {\n xs = push(xs, i % 3 == 0)\n if xs[i / 2] { n = n + 1 }\n xs = set_at(xs, i / 3, n > 5)\n}\nfor x in xs { if x { n = n + 1 } }\nfor i in 0..20 { xs = push(xs, i) }",
+            "",
+        ),
         (
             "var i = 0\nvar s = \"\"\nwhile i < 20 {\n i = i + 1\n if i % 3 == 0 { continue }\n if i == 17 { break }\n s = s + str(i)\n}",
             "",
@@ -592,7 +617,7 @@ impl Writer {
                 self.expr(&T::Real, d),
                 self.expr(&T::Text, d)
             ),
-            T::List(of) => match self.next(6) {
+            T::List(of) => match self.next(7) {
                 0..3 => {
                     let n = self.next(4);
                     let items: Vec<_> = (0..n).map(|_| self.expr(of, d)).collect();
@@ -600,6 +625,12 @@ impl Writer {
                 }
                 3 => format!("push({}, {})", self.expr(t, d), self.expr(of, d)),
                 4 => format!("slice({}, 0, 1)", self.leaf_list(t, of)),
+                // Has room for a missing value.
+                5 => format!(
+                    "set_at([{}, na()], 1, {})",
+                    self.expr(of, d),
+                    self.expr(of, d)
+                ),
                 _ if **of == T::Text => {
                     format!("split({} + \"-b-c\", \"-\")", self.expr(of, d))
                 }
@@ -618,13 +649,18 @@ impl Writer {
                     self.expr(of, d)
                 ),
             },
-            T::Any => match self.next(4) {
+            T::Any => match self.next(5) {
                 0 => {
                     let (a, b) = (self.expr(t, d), self.expr(t, d));
                     let test = self.pick(&["==", "!="]);
                     format!("({a} {test} {b})")
                 }
                 1 => format!("[1, \"a\", 0.5, true][{}]", self.next(4)),
+                2 => format!(
+                    "{}[{}]",
+                    self.pick(&["[1, na(), 3]", "[na(), 2.5, na()]"]),
+                    self.next(3)
+                ),
                 _ => {
                     let t = self.some_type();
                     self.expr(&t, d)

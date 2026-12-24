@@ -35,8 +35,9 @@ fn number_at(a: &Buffer, source: usize, i: usize) -> R<f64> {
     let x = match a {
         Buffer::Int(v) => v[source] as f64,
         Buffer::Real(v) => v[source],
-        Buffer::Categories(_, _) => return Err(format!("expected number at index {i}")),
-        Buffer::Mixed(v) => v[source]
+        _ => a
+            .get(source)
+            .unwrap()
             .num()
             .map_err(|_| format!("expected number at index {i}"))?,
     };

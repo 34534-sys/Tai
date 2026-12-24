@@ -69,14 +69,18 @@ fn text(v: &Value) -> R<&str> {
 }
 const BATCH: usize = 4096;
 enum Builder {
-    Categories(Vec<u16>, Words),
-    Nullable(Kind, Vec<Value>),
     Skip,
-    FixedInts(Vec<i64>),
     Empty,
     Ints(Vec<i64>),
+    FixedInts(Vec<i64>),
     Reals(Vec<f64>),
-    Strings(Vec<Value>, Words),
+    MaybeInts(Vec<i64>),
+    /// The same with the one whole number that stands for a missing value.
+    AnyInts(Vec<Value>),
+    MaybeReals(Vec<f64>),
+    /// And whether some may be missing.
+    Categories(Vec<u16>, Words, bool),
+    Strings(Vec<Value>, Words, bool),
 }
 /// Different texts in the order they came, up to a number of them.
 struct Words {
@@ -112,18 +116,20 @@ impl Words {
     }
 }
 impl Builder {
-    fn texts() -> Self {
-        Self::Categories(vec![], Words::new())
+    fn texts(maybe: bool) -> Self {
+        Self::Categories(vec![], Words::new(), maybe)
     }
     /// What the next cells have to be, once that is known.
     fn kind(&self) -> Option<Kind> {
         Some(match self {
             Self::Empty => return None,
             Self::Skip => Kind::Skip,
-            Self::Nullable(kind, _) => *kind,
             Self::Ints(_) => Kind::Number,
             Self::FixedInts(_) => Kind::Int,
             Self::Reals(_) => Kind::Real,
+            Self::MaybeInts(_) | Self::AnyInts(_) => Kind::MaybeInt,
+            Self::MaybeReals(_) => Kind::MaybeReal,
+            Self::Categories(_, _, true) | Self::Strings(_, _, true) => Kind::MaybeText,
             Self::Categories(..) | Self::Strings(..) => Kind::Text,
         })
     }
@@ -131,10 +137,12 @@ impl Builder {
     fn reserve(&mut self, rows: usize) {
         match self {
             Self::Skip | Self::Empty => (),
-            Self::Categories(v, _) => v.reserve_exact(rows.saturating_sub(v.len())),
-            Self::Ints(v) | Self::FixedInts(v) => v.reserve_exact(rows.saturating_sub(v.len())),
-            Self::Reals(v) => v.reserve_exact(rows.saturating_sub(v.len())),
-            Self::Nullable(_, v) | Self::Strings(v, _) => {
+            Self::Categories(v, ..) => v.reserve_exact(rows.saturating_sub(v.len())),
+            Self::Ints(v) | Self::FixedInts(v) | Self::MaybeInts(v) => {
+                v.reserve_exact(rows.saturating_sub(v.len()))
+            }
+            Self::Reals(v) | Self::MaybeReals(v) => v.reserve_exact(rows.saturating_sub(v.len())),
+            Self::AnyInts(v) | Self::Strings(v, ..) => {
                 v.reserve_exact(rows.saturating_sub(v.len()))
             }
         }
@@ -151,22 +159,13 @@ impl Builder {
             }
             (Self::Reals(v), Cells::Ints(x)) => v.extend(x.into_iter().map(|x| x as f64)),
             (Self::Reals(v), Cells::Reals(x)) => v.extend(x),
-            (Self::Nullable(_, v), Cells::MaybeInts(x)) => {
-                v.extend(x.into_iter().map(|x| x.map_or(Value::Missing, Int)))
-            }
-            (Self::Nullable(_, v), Cells::MaybeReals(x)) => {
-                v.extend(x.into_iter().map(|x| x.map_or(Value::Missing, F64)))
-            }
-            (Self::Nullable(_, v), Cells::Texts(x)) => {
-                let different: Vec<Str> = x.different.iter().map(|s| (&**s).into()).collect();
-                let text = |s: Option<&Str>| s.map_or(Value::Missing, |s| Text(s.clone()));
-                v.extend(x.ids.iter().map(|i| text(different.get(*i as usize))));
-                v.extend(x.all.iter().map(|s| {
-                    let s = s.as_deref();
-                    s.map_or(Value::Missing, |s| Text(s.into()))
-                }))
-            }
-            (Self::Categories(ids, words), Cells::Texts(x)) => {
+            (Self::MaybeInts(v), Cells::MaybeInts(x)) => v.extend(x),
+            (Self::AnyInts(v), Cells::MaybeInts(x)) => v.extend(x.into_iter().map(|x| match x {
+                NO_INT => Value::Missing,
+                x => Int(x),
+            })),
+            (Self::MaybeReals(v), Cells::MaybeReals(x)) => v.extend(x),
+            (Self::Categories(ids, words, _), Cells::Texts(x)) => {
                 let numbers: Option<Vec<_>> = x
                     .different
                     .iter()
@@ -175,27 +174,33 @@ impl Builder {
                 if let Some(numbers) = numbers
                     && x.all.is_empty()
                 {
-                    ids.extend(x.ids.iter().map(|i| numbers[*i as usize]))
+                    // Not one of them: it is missing.
+                    let number = |i: &u16| numbers.get(*i as usize).copied().unwrap_or(NO_TEXT);
+                    ids.extend(x.ids.iter().map(number))
                 } else {
                     self.spell();
                     self.extend(Cells::Texts(x))
                 }
             }
-            (Self::Strings(v, words), Cells::Texts(x)) => {
+            (Self::Strings(v, words, _), Cells::Texts(x)) => {
                 let different: Vec<_> = x.different.iter().map(|s| words.text(s)).collect();
-                v.extend(x.ids.iter().map(|i| different[*i as usize].clone()));
-                v.extend(x.all.iter().flatten().map(|s| words.text(s)))
+                let text = |i: &u16| different.get(*i as usize).cloned();
+                v.extend(x.ids.iter().map(|i| text(i).unwrap_or(Value::Missing)));
+                for s in &x.all {
+                    v.push(s.as_deref().map_or(Value::Missing, |s| words.text(s)))
+                }
             }
             _ => (),
         }
     }
     /// A column with long or many different texts returns to plain values.
     fn spell(&mut self) {
-        if let Self::Categories(ids, words) = self {
+        if let Self::Categories(ids, words, maybe) = self {
             let words = std::mem::replace(words, Words::new());
             let mut values = Vec::with_capacity(ids.capacity());
-            values.extend(ids.iter().map(|&id| Text(words.all[id as usize].clone())));
-            *self = Self::Strings(values, words)
+            let text = |id: &u16| words.all.get(*id as usize).map(|s| Text(s.clone()));
+            values.extend(ids.iter().map(|id| text(id).unwrap_or(Value::Missing)));
+            *self = Self::Strings(values, words, *maybe)
         }
     }
     fn push(&mut self, s: &str) -> R<()> {
@@ -210,17 +215,25 @@ impl Builder {
             }
         };
         match self {
-            Self::Nullable(kind, v) => {
-                v.push(if cells::missing(s) {
-                    Value::Missing
-                } else {
-                    match kind {
-                        Kind::MaybeInt => Int(csv_int(s).ok_or("expected Int or NA")?),
-                        Kind::MaybeReal => F64(numeric().ok_or("expected finite number or NA")?),
-                        _ => Text(s.into()),
+            Self::MaybeInts(v) => match cells::missing(s) {
+                true => v.push(NO_INT),
+                false => match csv_int(s).ok_or("expected Int or NA")? {
+                    NO_INT => {
+                        let all = Buffer::MaybeInt(std::mem::take(v));
+                        let one = std::iter::once(Int(NO_INT));
+                        *self = Self::AnyInts(all.iter().chain(one).collect())
                     }
-                });
-            }
+                    x => v.push(x),
+                },
+            },
+            Self::AnyInts(v) => v.push(match cells::missing(s) {
+                true => Value::Missing,
+                false => Int(csv_int(s).ok_or("expected Int or NA")?),
+            }),
+            Self::MaybeReals(v) => v.push(match cells::missing(s) {
+                true => NO_REAL,
+                false => numeric().ok_or("expected finite number or NA")?,
+            }),
             Self::Skip => {}
             Self::FixedInts(v) => {
                 v.push(csv_int(s).ok_or_else(|| {
@@ -230,7 +243,7 @@ impl Builder {
             Self::Empty => {
                 let t = s.trim();
                 if t.len() > 1 && t.starts_with('0') && t.bytes().all(|b| b.is_ascii_digit()) {
-                    *self = Self::texts();
+                    *self = Self::texts(false);
                 } else if let Ok(i) = t.parse::<i64>() {
                     *self = Self::Ints(vec![i]);
                     return Ok(());
@@ -238,7 +251,7 @@ impl Builder {
                     *self = Self::Reals(vec![f]);
                     return Ok(());
                 } else {
-                    *self = Self::texts()
+                    *self = Self::texts(false)
                 }
                 self.push(s)?
             }
@@ -253,7 +266,9 @@ impl Builder {
                 }
             }
             Self::Reals(v) => v.push(numeric().ok_or_else(|| bad("expected finite number"))?),
-            Self::Categories(ids, words) => {
+            Self::Categories(ids, _, true) if cells::missing(s) => ids.push(NO_TEXT),
+            Self::Strings(v, _, true) if cells::missing(s) => v.push(Value::Missing),
+            Self::Categories(ids, words, _) => {
                 if let Some(id) = words.id(s) {
                     ids.push(id as u16)
                 } else {
@@ -261,19 +276,21 @@ impl Builder {
                     self.push(s)?
                 }
             }
-            Self::Strings(v, words) => v.push(words.text(s)),
+            Self::Strings(v, words, _) => v.push(words.text(s)),
         }
         Ok(())
     }
     fn finish(self) -> Rc<Buffer> {
         Rc::new(match self {
-            Self::Empty => Buffer::Mixed(vec![]),
-            Self::Nullable(_, v) => Buffer::Mixed(v),
             Self::Skip => unreachable!(),
+            Self::Empty => Buffer::Mixed(vec![]),
             Self::Ints(v) | Self::FixedInts(v) => Buffer::Int(v),
             Self::Reals(v) => Buffer::Real(v),
-            Self::Strings(v, _) => Buffer::Mixed(v),
-            Self::Categories(ids, words) => Buffer::Categories(ids, Rc::new(words.all)),
+            Self::MaybeInts(v) => Buffer::MaybeInt(v),
+            Self::MaybeReals(v) => Buffer::MaybeReal(v),
+            Self::AnyInts(v) | Self::Strings(v, ..) => Buffer::Mixed(v),
+            Self::Categories(ids, words, false) => Buffer::Categories(ids, Rc::new(words.all)),
+            Self::Categories(ids, words, true) => Buffer::MaybeCategories(ids, Rc::new(words.all)),
         })
     }
 }
@@ -328,12 +345,13 @@ fn take_batch(cols: &mut [(String, Builder)]) -> R<Value> {
     let mut output = Vec::new();
     for (name, col) in cols {
         let next = match col {
-            Builder::Nullable(kind, _) => Builder::Nullable(*kind, vec![]),
             Builder::Skip => continue,
             Builder::Empty => Builder::Empty,
             Builder::Ints(_) | Builder::FixedInts(_) => Builder::FixedInts(Vec::new()),
             Builder::Reals(_) => Builder::Reals(Vec::new()),
-            Builder::Strings(..) | Builder::Categories(..) => Builder::texts(),
+            Builder::MaybeInts(_) | Builder::AnyInts(_) => Builder::MaybeInts(Vec::new()),
+            Builder::MaybeReals(_) => Builder::MaybeReals(Vec::new()),
+            Builder::Categories(.., maybe) | Builder::Strings(.., maybe) => Builder::texts(*maybe),
         };
         output.push((name.clone(), std::mem::replace(col, next).finish()));
     }
@@ -345,12 +363,12 @@ fn configure(cols: &mut [(String, Builder)], plan: &Scan) -> R<()> {
             return Err(format!("missing column '{name}'"));
         };
         *col = match text(ty)? {
-            "Int?" => Builder::Nullable(Kind::MaybeInt, vec![]),
-            "Float64?" => Builder::Nullable(Kind::MaybeReal, vec![]),
-            "String?" => Builder::Nullable(Kind::MaybeText, vec![]),
+            "Int?" => Builder::MaybeInts(vec![]),
+            "Float64?" => Builder::MaybeReals(vec![]),
+            "String?" => Builder::texts(true),
             "Int" => Builder::FixedInts(vec![]),
             "Float64" => Builder::Reals(vec![]),
-            "String" => Builder::texts(),
+            "String" => Builder::texts(false),
             _ => {
                 return Err(format!(
                     "unknown CSV type for '{name}', expected Int, Float64 or String"
@@ -664,7 +682,17 @@ fn sort(c: &Buffer, down: bool, ids: &mut Vec<usize>) {
     let mut rows: Vec<(u64, usize)> = Vec::with_capacity(ids.len());
     match c {
         Buffer::Int(v) => rows.extend(ids.iter().map(|&i| (int(v[i]), i))),
-        Buffer::Real(v) => {
+        Buffer::MaybeInt(v) => {
+            for &i in ids.iter() {
+                match v[i] {
+                    NO_INT => missing.push(i),
+                    x => rows.push((int(x), i)),
+                }
+            }
+        }
+        Buffer::Bool(v) => rows.extend(ids.iter().map(|&i| (u64::from(v[i]), i))),
+        // What stands for a missing one is not a number either.
+        Buffer::Real(v) | Buffer::MaybeReal(v) => {
             for &i in ids.iter() {
                 if v[i].is_nan() {
                     missing.push(i)
@@ -673,7 +701,7 @@ fn sort(c: &Buffer, down: bool, ids: &mut Vec<usize>) {
                 }
             }
         }
-        Buffer::Categories(keys, dict) => {
+        Buffer::Categories(keys, dict) | Buffer::MaybeCategories(keys, dict) => {
             let mut sorted: Vec<_> = (0..dict.len()).collect();
             sorted.sort_by(|&a, &b| dict[a].cmp(&dict[b]));
             let mut rank = vec![0; dict.len()];
@@ -681,7 +709,12 @@ fn sort(c: &Buffer, down: bool, ids: &mut Vec<usize>) {
                 // The same text can be in a dictionary twice.
                 rank[pair[1]] = rank[pair[0]] + u64::from(dict[pair[0]] != dict[pair[1]])
             }
-            rows.extend(ids.iter().map(|&i| (rank[keys[i] as usize], i)))
+            for &i in ids.iter() {
+                match rank.get(keys[i] as usize) {
+                    Some(rank) => rows.push((*rank, i)),
+                    None => missing.push(i),
+                }
+            }
         }
         Buffer::Mixed(v) => {
             let whole = ids.iter().all(|&i| matches!(v[i], Int(_) | Value::Missing));
@@ -884,33 +917,15 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
     match (name, &args[1..]) {
         ("drop_na", [Text(k)]) => {
             let col = df.col(k)?;
-            if let Buffer::Mixed(values) = col.as_ref()
-                && let Some(present) = columns::present(values, &Rows::of(df), workers)
+            if let Some(present) = columns::present(col, &Rows::of(df), workers)
                 && present.len() != df.len()
             {
                 result.rows = Some(Rc::new(present))
             }
         }
         ("fill_na", [Text(k), replacement]) => {
-            let col = df.col(k)?;
-            if let Buffer::Mixed(values) = col.as_ref() {
-                // One decimal makes all of the column decimals, also in a part of a
-                // file where nothing is missing.
-                let decimal = matches!(replacement, F64(_) | Value::F32(_))
-                    || values.iter().any(|v| matches!(v, F64(_)));
-                let widen = |v: &Value| match v {
-                    Int(_) | Value::F32(_) if decimal => F64(v.num().unwrap()),
-                    _ => v.clone(),
-                };
-                let fill = widen(replacement);
-                let filled = values
-                    .iter()
-                    .map(|v| match v {
-                        Value::Missing => fill.clone(),
-                        _ => widen(v),
-                    })
-                    .collect::<Vec<_>>();
-                result.columns.iter_mut().find(|c| c.0 == **k).unwrap().1 = Rc::new(filled.into());
+            if let Some(filled) = fill(df.col(k)?, replacement, workers) {
+                result.columns.iter_mut().find(|c| c.0 == **k).unwrap().1 = Rc::new(filled)
             }
         }
         ("select", [Array(keys)]) => {
@@ -999,6 +1014,61 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
     Ok(Table(Rc::new(result)))
 }
 
+/// A column with another value for each missing one. Gives nothing if it has no room for
+/// missing ones.
+fn fill(c: &Buffer, replacement: &Value, workers: usize) -> Option<Buffer> {
+    /// One decimal makes all of the column decimals, also in a part of a file where nothing
+    /// is missing.
+    fn any(c: &Buffer) -> bool {
+        match c {
+            Buffer::MaybeReal(v) => v.iter().any(|x| !no_real(*x)),
+            Buffer::Mixed(v) => v.iter().any(|x| matches!(x, F64(_))),
+            _ => false,
+        }
+    }
+    let decimal = matches!(replacement, F64(_) | Value::F32(_)) || any(c);
+    let n = c.len();
+    match (c, replacement) {
+        (Buffer::Int(_) | Buffer::Real(_) | Buffer::Categories(..) | Buffer::Bool(_), _) => {
+            return None;
+        }
+        (Buffer::MaybeInt(v), Int(new)) => {
+            let filled = |i: usize| Some(if v[i] == NO_INT { *new } else { v[i] });
+            return column(n, workers, filled).map(Buffer::Int);
+        }
+        (Buffer::MaybeInt(v), F64(_) | Value::F32(_)) => {
+            let new = replacement.num().unwrap();
+            let filled = |i: usize| Some(if v[i] == NO_INT { new } else { v[i] as f64 });
+            return column(n, workers, filled).map(Buffer::Real);
+        }
+        (Buffer::MaybeReal(v), Int(_) | F64(_) | Value::F32(_)) if decimal => {
+            let new = replacement.num().unwrap();
+            let filled = |i: usize| Some(if no_real(v[i]) { new } else { v[i] });
+            return column(n, workers, filled).map(Buffer::Real);
+        }
+        (Buffer::MaybeCategories(ids, dict), Text(new)) if dict.len() < NO_TEXT.into() => {
+            let new_id = dict.len() as u16;
+            let mut dict = dict.as_ref().clone();
+            dict.push(new.clone());
+            let filled = |id: &u16| if *id == NO_TEXT { new_id } else { *id };
+            return Some(Buffer::Categories(
+                ids.iter().map(filled).collect(),
+                Rc::new(dict),
+            ));
+        }
+        _ => (),
+    }
+    let widen = |v: Value| match v {
+        Int(_) | Value::F32(_) if decimal => F64(v.num().unwrap()),
+        _ => v,
+    };
+    let new = widen(replacement.clone());
+    let filled = c.iter().map(|v| match v {
+        Value::Missing => new.clone(),
+        _ => widen(v),
+    });
+    Some(filled.collect::<Vec<_>>().into())
+}
 fn mutate(df: &Frame, alias: &str, name: &str, op: &str, rhs: &Value, workers: usize) -> R<Value> {
     if alias.is_empty() || df.col(alias).is_ok() {
         return Err(format!("empty or duplicate column '{alias}'"));
@@ -1037,7 +1107,8 @@ fn compute(
     // A column of whole numbers stays one when some are missing. With a decimal
     // anywhere in it, all of it counts as decimals.
     let whole = |c: &Buffer| match c {
-        Buffer::Int(_) => true,
+        Buffer::Int(_) | Buffer::MaybeInt(_) => true,
+        Buffer::MaybeReal(v) => rows.iter().all(|i| no_real(v[i])),
         Buffer::Mixed(v) => rows.iter().all(|i| matches!(v[i], Int(_) | Value::Missing)),
         _ => false,
     };
@@ -1082,7 +1153,7 @@ fn compute(
         for i in missing {
             values[i] = Value::Missing
         }
-        result = Buffer::Mixed(values)
+        result = values.into()
     }
     Ok(result)
 }
@@ -1130,19 +1201,41 @@ fn export(df: &Frame, path: &str) -> R<Value> {
     Ok(Value::Unit)
 }
 
-fn gather(c: &Rc<Buffer>, ids: &[usize], missing: bool, workers: usize) -> Rc<Buffer> {
-    let all = |i: usize| c.get(ids[i]).unwrap_or(Value::Missing);
-    Rc::new(match c.as_ref() {
-        Buffer::Categories(keys, dict) if !missing => {
-            Buffer::Categories(ids.iter().map(|&i| keys[i]).collect(), dict.clone())
+/// The values in some rows. `gaps` says that some of them are no rows of the column, and then
+/// its values are missing there.
+fn gather(c: &Buffer, ids: &[usize], gaps: bool, workers: usize) -> Rc<Buffer> {
+    fn some<T: Copy + Default + Send + Sync>(
+        v: &[T],
+        ids: &[usize],
+        gap: T,
+        workers: usize,
+    ) -> Vec<T> {
+        let value = |i: usize| Some(v.get(ids[i]).copied().unwrap_or(gap));
+        column(ids.len(), workers, value).unwrap()
+    }
+    Rc::new(match c {
+        Buffer::MaybeInt(v) => Buffer::MaybeInt(some(v, ids, NO_INT, workers)),
+        Buffer::MaybeReal(v) => Buffer::MaybeReal(some(v, ids, NO_REAL, workers)),
+        Buffer::MaybeCategories(v, dict) => {
+            Buffer::MaybeCategories(some(v, ids, NO_TEXT, workers), dict.clone())
         }
-        Buffer::Int(v) if !missing => {
-            Buffer::Int(column(ids.len(), workers, |i| Some(v[ids[i]])).unwrap())
+        Buffer::Int(v) if !gaps => Buffer::Int(some(v, ids, 0, workers)),
+        Buffer::Real(v) if !gaps => Buffer::Real(some(v, ids, 0., workers)),
+        Buffer::Bool(v) if !gaps => Buffer::Bool(some(v, ids, false, workers)),
+        Buffer::Categories(v, dict) if !gaps => {
+            Buffer::Categories(some(v, ids, 0, workers), dict.clone())
         }
-        Buffer::Real(v) if !missing => {
-            Buffer::Real(column(ids.len(), workers, |i| Some(v[ids[i]])).unwrap())
+        Buffer::Int(v) if !v.contains(&NO_INT) => Buffer::MaybeInt(some(v, ids, NO_INT, workers)),
+        Buffer::Real(v) if !v.iter().any(|x| no_real(*x)) => {
+            Buffer::MaybeReal(some(v, ids, NO_REAL, workers))
         }
-        _ => Buffer::Mixed((0..ids.len()).map(all).collect()),
+        Buffer::Categories(v, dict) => {
+            Buffer::MaybeCategories(some(v, ids, NO_TEXT, workers), dict.clone())
+        }
+        c => {
+            let value = |i: &usize| c.get(*i).unwrap_or(Value::Missing);
+            Buffer::Mixed(ids.iter().map(value).collect())
+        }
     })
 }
 struct JoinIndex<'a> {
@@ -1343,10 +1436,10 @@ mod tests {
                 );
                 wrong[0] += usize::from(right.is_err())
             }
-            if let Buffer::Mixed(v) = a {
-                let kept = part.iter().filter(|i| !matches!(v[*i], Value::Missing));
-                let found = columns::present(v, &part, workers).unwrap();
-                assert_eq!(list(&found), kept.collect::<Vec<_>>())
+            let kept = part.iter().filter(|i| !a.lacks(*i));
+            match columns::present(a, &part, workers) {
+                Some(found) => assert_eq!(list(&found), kept.collect::<Vec<_>>()),
+                None => assert_eq!(kept.count(), part.len()),
             }
             let right = match r.next(2) {
                 0 if !matches!(number, Text(_) | Value::Missing) => Err(&number),
@@ -1359,9 +1452,10 @@ mod tests {
                     let right = right.unwrap();
                     let all = |c: &Buffer| c.iter().map(|x| show(&x)).collect::<Vec<_>>();
                     assert_eq!(all(&found), all(&right), "{round} {op}");
-                    let same = std::mem::discriminant(&found) == std::mem::discriminant(&right);
-                    assert!(same, "{round} {op}");
-                    quick[usize::from(matches!(found, Buffer::Mixed(_)))] += 1
+                    // The sum of no rows is a whole number for one kind only.
+                    let ints = [&found, &right].map(|c| matches!(c, Buffer::Int(_)));
+                    assert_eq!(ints[0], ints[1], "{round} {op}");
+                    quick[usize::from(found.iter().any(|x| x == Value::Missing))] += 1
                 }
                 (None, Ok(_)) => slow += 1,
                 (None, Err(_)) => wrong[1] += 1,
@@ -1484,6 +1578,10 @@ mod tests {
                                 Buffer::Real(_) => "real",
                                 Buffer::Mixed(_) => "mixed",
                                 Buffer::Categories(..) => "texts",
+                                Buffer::Bool(_) => "bool",
+                                Buffer::MaybeInt(_) => "whole?",
+                                Buffer::MaybeReal(_) => "real?",
+                                Buffer::MaybeCategories(..) => "texts?",
                             };
                             c.iter().for_each(|x| out += &format!(" {}", show(&x)));
                         }

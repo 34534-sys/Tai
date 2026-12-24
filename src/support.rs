@@ -40,9 +40,12 @@ pub mod tag {
 }
 /// How an array stores its elements, as the first byte.
 pub mod stored {
+    /// Like the next kind, in which numbers may be missing.
     pub const INT: i64 = 0;
-    pub const REAL: i64 = 1;
     pub const MIXED: i64 = 2;
+    pub const BOOL: i64 = 5;
+    /// Like the next kind, in which numbers may be missing. It is the last one.
+    pub const REAL: i64 = 6;
 }
 /// Where the parts of values are in memory.
 #[derive(Clone, Copy, Debug)]
@@ -83,8 +86,9 @@ impl Layout {
             unsafe { ptr::from_ref(x).cast::<usize>().read() }
         }
         let order = words(&few(1i64, 2))?;
-        let same =
-            words(&few(1f64, 2.))? == order && words(&few(Value::Unit, Value::Int(3)))? == order;
+        let same = words(&few(1f64, 2.))? == order
+            && words(&few(Value::Unit, Value::Int(3)))? == order
+            && words(&few(false, true))? == order;
         // The owners come first, and what they own after 16 bytes.
         let list = Rc::new(Buffer::Int(few(3, 4)));
         let other = list.clone();
@@ -98,10 +102,10 @@ impl Layout {
             name: "",
             fields: &[],
         };
-        let first = |x: &Value| {
-            // SAFETY: a value starts with a byte for its kind.
-            unsafe { ptr::from_ref(x).cast::<u8>().read() }
-        };
+        fn first<T>(x: &T) -> i64 {
+            // SAFETY: a value and an array start with a byte for their kind.
+            unsafe { ptr::from_ref(x).cast::<u8>().read() }.into()
+        }
         let kinds = [
             (Value::Int(1), tag::INT),
             (Value::F64(1.), tag::REAL),
@@ -112,7 +116,16 @@ impl Layout {
             (Value::Dict(dict.clone()), tag::DICT),
             (Value::Struct(Struct::new(&SHAPE, [])), tag::STRUCT),
         ];
-        let kinds = kinds.iter().all(|(x, tag)| i64::from(first(x)) == *tag);
+        let arrays = [
+            (Buffer::Int(vec![]), stored::INT),
+            (Buffer::MaybeInt(vec![]), stored::INT + 1),
+            (Buffer::Mixed(vec![]), stored::MIXED),
+            (Buffer::Bool(vec![]), stored::BOOL),
+            (Buffer::Real(vec![]), stored::REAL),
+            (Buffer::MaybeReal(vec![]), stored::REAL + 1),
+        ];
+        let kinds = kinds.iter().all(|(x, tag)| first(x) == *tag)
+            && arrays.iter().all(|(x, how)| first(x) == *how);
         let sizes = size_of::<Value>() == 16 && size_of::<Buffer>() == 40;
         let after = |word: usize| (COUNTS + 8 + 8 * word) as i32;
         let [data, len, room] = order;
@@ -402,12 +415,15 @@ pub unsafe extern "C" fn element(
             unreachable!("not an array")
         };
         let x = match items.as_ref() {
-            Buffer::Int(v) => v.get(i).map(|x| Value::Int(*x)),
-            Buffer::Real(v) => v.get(i).map(|x| Value::F64(*x)),
             Buffer::Mixed(v) => v.get(i).map(|x| ptr::read(x)),
-            Buffer::Categories(ids, names) => ids
-                .get(i)
-                .map(|&id| Value::String(ptr::read(&raw const names[usize::from(id)]))),
+            Buffer::Categories(ids, names) | Buffer::MaybeCategories(ids, names) => {
+                ids.get(i).map(|&id| match id {
+                    NO_TEXT => Value::Missing,
+                    id => Value::String(ptr::read(&raw const names[usize::from(id)])),
+                })
+            }
+            // These hold nothing that has owners.
+            numbers => numbers.get(i),
         };
         let r = x.ok_or_else(|| fault::ALL[fault::BOUNDS as usize].into());
         (*ctx).end(line, r, |x| out.write(x))

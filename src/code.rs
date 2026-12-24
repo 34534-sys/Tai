@@ -139,8 +139,13 @@ impl Types {
                 b if b.len() == 0 => Never.list(),
                 Buffer::Int(_) => Int.list(),
                 Buffer::Real(_) => Real.list(),
+                Buffer::Bool(_) => Bool.list(),
                 Buffer::Mixed(v) => self.all(v.iter(), structs, left).list(),
                 Buffer::Categories(..) => Text.list(),
+                b if !Self::complete(b, left) => Any.list(),
+                Buffer::MaybeInt(_) => Int.list(),
+                Buffer::MaybeReal(_) => Real.list(),
+                Buffer::MaybeCategories(..) => Text.list(),
             },
             Value::Dict(d) => {
                 let values = d.unordered().iter().map(|(_, x)| x);
@@ -154,6 +159,15 @@ impl Types {
             },
             _ => Any,
         }
+    }
+    /// Whether nothing is missing in an array that has room for that. False also when that
+    /// takes a look at more than `left` values.
+    fn complete(b: &Buffer, left: &mut usize) -> bool {
+        if b.len() > *left {
+            return false;
+        }
+        *left -= b.len();
+        b.complete()
     }
     fn all<'a>(
         &mut self,
@@ -186,8 +200,11 @@ impl Types {
             | (Value::Unit, Unit) => true,
             (Value::Array(b), List(t)) => match (b.as_ref(), &**t) {
                 (_, Any) | (Buffer::Int(_), Int) | (Buffer::Real(_), Real) => true,
-                (Buffer::Categories(..), Text) => true,
+                (Buffer::Bool(_), Bool) | (Buffer::Categories(..), Text) => true,
                 (b, _) if b.len() == 0 => true,
+                (Buffer::MaybeInt(_), Int)
+                | (Buffer::MaybeReal(_), Real)
+                | (Buffer::MaybeCategories(..), Text) => Self::complete(b, left),
                 (Buffer::Mixed(v), t) => self.all_fit(v.iter(), t, left),
                 _ => false,
             },

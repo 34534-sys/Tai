@@ -70,19 +70,24 @@ enum Key<'a> {
     Bool(bool),
 }
 fn key(c: &Buffer, i: usize) -> R<Key<'_>> {
+    if c.lacks(i) {
+        return Err("missing group key, use fill_na or drop_na".into());
+    }
     match c {
-        Buffer::Int(v) => Ok(Key::Int(v[i])),
-        Buffer::Categories(ids, dict) => Ok(Key::Text(&dict[ids[i] as usize])),
-        Buffer::Real(v) if v[i].is_finite() => Ok(Key::Real(v[i])),
+        Buffer::Int(v) | Buffer::MaybeInt(v) => Ok(Key::Int(v[i])),
+        Buffer::Categories(ids, dict) | Buffer::MaybeCategories(ids, dict) => {
+            Ok(Key::Text(&dict[ids[i] as usize]))
+        }
+        Buffer::Real(v) | Buffer::MaybeReal(v) if v[i].is_finite() => Ok(Key::Real(v[i])),
+        Buffer::Real(_) | Buffer::MaybeReal(_) => Err("non-finite group key".into()),
+        Buffer::Bool(v) => Ok(Key::Bool(v[i])),
         Buffer::Mixed(v) => match &v[i] {
             Text(s) => Ok(Key::Text(s)),
             Int(x) => Ok(Key::Int(*x)),
             F64(x) if x.is_finite() => Ok(Key::Real(*x)),
-            Value::Missing => Err("missing group key, use fill_na or drop_na".into()),
             Value::Bool(x) => Ok(Key::Bool(*x)),
             _ => Err("expected a homogeneous grouping column".into()),
         },
-        _ => Err("non-finite group key".into()),
     }
 }
 /// The number of no key.
@@ -237,17 +242,30 @@ fn number(
     let mut proper = true;
     match c {
         Buffer::Int(v) => rows.fill(out, |i| find(Key::Int(v[i]))),
-        Buffer::Real(v) => rows.fill(out, |i| {
+        Buffer::MaybeInt(v) => rows.fill(out, |i| {
+            if v[i] != NO_INT {
+                return find(Key::Int(v[i]));
+            }
+            proper = false;
+            NONE
+        }),
+        Buffer::Bool(v) => rows.fill(out, |i| find(Key::Bool(v[i]))),
+        // What stands for a missing one is not finite.
+        Buffer::Real(v) | Buffer::MaybeReal(v) => rows.fill(out, |i| {
             if v[i].is_finite() {
                 return find(Key::Real(v[i]));
             }
             proper = false;
             NONE
         }),
-        Buffer::Categories(ids, dict) => {
+        Buffer::Categories(ids, dict) | Buffer::MaybeCategories(ids, dict) => {
             seen.dictionary.resize(dict.len(), LATER);
             rows.fill(out, |i| {
                 let id = ids[i] as usize;
+                if id >= seen.dictionary.len() {
+                    proper = false;
+                    return NONE;
+                }
                 if seen.dictionary[id] == LATER {
                     seen.dictionary[id] = find(Key::Text(&dict[id]))
                 }
@@ -378,7 +396,7 @@ pub struct Matches {
 fn check(cols: &[&Buffer], rows: &Rows) -> R<()> {
     for i in rows.iter() {
         for c in cols {
-            if matches!(c, Buffer::Mixed(v) if matches!(v[i], Value::Missing)) {
+            if c.lacks(i) {
                 break;
             }
             key(c, i)?;
@@ -447,14 +465,14 @@ enum Number {
 }
 /// The value of a row that goes into a total.
 fn input(c: &Buffer, i: usize) -> R<Number> {
+    if c.lacks(i) {
+        return Err("missing aggregate input, use fill_na or drop_na".into());
+    }
     let x = match c {
-        Buffer::Int(v) => return Ok(Number::Int(v[i])),
-        Buffer::Real(v) => v[i],
+        Buffer::Int(v) | Buffer::MaybeInt(v) => return Ok(Number::Int(v[i])),
+        Buffer::Real(v) | Buffer::MaybeReal(v) => v[i],
         Buffer::Mixed(v) => match &v[i] {
             Int(x) => return Ok(Number::Int(*x)),
-            Value::Missing => {
-                return Err("missing aggregate input, use fill_na or drop_na".into());
-            }
             x => x.num()?,
         },
         _ => c.get(i).unwrap().num()?,
@@ -473,17 +491,21 @@ enum Numbers<'a> {
 impl<'a> Numbers<'a> {
     /// Gives nothing if one of the values is no proper number.
     fn new(c: &'a Buffer, rows: &Rows) -> Option<Self> {
-        let finite = |v: &[f64]| v.iter().fold(true, |all, x| all & x.is_finite());
-        match c {
-            Buffer::Int(v) => Some(Self::Ints(match rows {
+        fn some<'a, T: Copy>(v: &'a [T], rows: &Rows) -> Cow<'a, [T]> {
+            match rows {
                 Rows::Span(r) => v[r.clone()].into(),
                 Rows::Ids(_) => rows.map(|i| v[i]).into(),
-            })),
-            Buffer::Real(v) => {
-                let v: Cow<_> = match rows {
-                    Rows::Span(r) => v[r.clone()].into(),
-                    Rows::Ids(_) => rows.map(|i| v[i]).into(),
-                };
+            }
+        }
+        let finite = |v: &[f64]| v.iter().fold(true, |all, x| all & x.is_finite());
+        match c {
+            Buffer::Int(v) => Some(Self::Ints(some(v, rows))),
+            Buffer::MaybeInt(v) => {
+                let v = some(v, rows);
+                (!v.contains(&NO_INT)).then_some(Self::Ints(v))
+            }
+            Buffer::Real(v) | Buffer::MaybeReal(v) => {
+                let v = some(v, rows);
                 finite(&v).then_some(Self::Reals(v))
             }
             Buffer::Mixed(v) => {
@@ -513,7 +535,7 @@ impl<'a> Numbers<'a> {
                 let all = rows.iter().map(|i| input(c, i).ok());
                 Some(Self::Both(all.collect::<Option<_>>()?))
             }
-            Buffer::Categories(..) => None,
+            Buffer::Categories(..) | Buffer::MaybeCategories(..) | Buffer::Bool(_) => None,
         }
     }
 }
@@ -942,6 +964,22 @@ pub mod tests {
                 _ => self.next(100_000) as f64 / 997.,
             }
         }
+        /// Texts and missing values by their numbers.
+        fn texts(all: &[Value]) -> Option<Buffer> {
+            let mut words: Vec<Str> = vec![];
+            let mut ids = vec![];
+            for x in all {
+                ids.push(match x {
+                    Value::Missing => NO_TEXT,
+                    Text(s) => {
+                        words.push(s.clone());
+                        words.iter().position(|x| x == s)? as u16
+                    }
+                    _ => return None,
+                })
+            }
+            Some(Buffer::MaybeCategories(ids, Rc::new(words)))
+        }
         /// Every kind of column. In some of them a few values are odd.
         fn column(&mut self, rows: usize) -> Rc<Buffer> {
             let (kind, sort) = (self.next(9), self.next(3));
@@ -981,7 +1019,12 @@ pub mod tests {
                             _ => Text(words[self.next(words.len())].clone()),
                         }
                     };
-                    Buffer::Mixed((0..rows).map(value).collect())
+                    let all: Vec<_> = (0..rows).map(value).collect();
+                    match (all.first(), self.next(4)) {
+                        (_, 0) => Buffer::Mixed(all),
+                        (Some(Text(_)), _) => Self::texts(&all).unwrap_or(Buffer::Mixed(all)),
+                        _ => all.into(),
+                    }
                 }
             })
         }

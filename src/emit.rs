@@ -163,6 +163,7 @@ fn storage(elem: &Ty) -> i64 {
     match elem {
         Ty::Int => stored::INT,
         Ty::Real => stored::REAL,
+        Ty::Bool => stored::BOOL,
         _ => stored::MIXED,
     }
 }
@@ -1302,13 +1303,25 @@ impl Emit<'_, '_, '_> {
         let p = self.word(s);
         Spot::At(p, (support::FIELDS + place * CELL) as i32)
     }
-    /// How many bytes an element takes, and where its number or value is in them.
-    fn stride(elem: &Ty) -> (i64, i32) {
-        match (storage(elem), register(elem)) {
-            (stored::MIXED, Some(_)) => (4, 8),
-            (stored::MIXED, None) => (4, 0),
-            _ => (3, 0),
-        }
+    /// Whether elements can be read right from the memory of an array that is stored in this
+    /// way. Nothing is missing in an array of numbers, even if there is room for that.
+    fn readable(&mut self, how: V, elem: &Ty) -> V {
+        let test = match storage(elem) {
+            stored::INT => return self.b.ins().icmp_imm_u(IntCC::UnsignedLessThan, how, 2),
+            stored::REAL => IntCC::UnsignedGreaterThanOrEqual,
+            _ => IntCC::Equal,
+        };
+        self.b.ins().icmp_imm_u(test, how, storage(elem))
+    }
+    /// The address of an element.
+    fn place(&mut self, data: V, i: V, elem: &Ty) -> V {
+        let shift = match storage(elem) {
+            stored::BOOL => return self.b.ins().iadd(data, i),
+            stored::MIXED => 4,
+            _ => 3,
+        };
+        let far = self.b.ins().ishl_imm_u(i, shift);
+        self.b.ins().iadd(data, far)
     }
     fn element(&mut self, list: Spot, i: V, ty: &Ty) -> Got {
         let at = self.shared.layout;
@@ -1317,7 +1330,7 @@ impl Emit<'_, '_, '_> {
         let len = self.b.ins().load(I64, FLAGS, p, at.len);
         let data = self.b.ins().load(I64, FLAGS, p, at.data);
         let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, i, len);
-        let plain = self.b.ins().icmp_imm_u(IntCC::Equal, how, storage(ty));
+        let plain = self.readable(how, ty);
         let good = self.b.ins().band(inside, plain);
         self.element_of(good, data, list, i, ty)
     }
@@ -1328,11 +1341,9 @@ impl Emit<'_, '_, '_> {
         let answer = self.b.append_block_param(done, r.unwrap_or(I64));
         self.b.ins().brif(good, fast, &[], slow, &[]);
         self.enter(fast);
-        let (shift, more) = Self::stride(ty);
-        let far = self.b.ins().ishl_imm_u(i, shift);
-        let from = self.b.ins().iadd(data, far);
+        let from = self.place(data, i, ty);
         let x = match r {
-            Some(r) => self.b.ins().load(r, FLAGS, from, more),
+            Some(r) => self.b.ins().load(r, FLAGS, from, 0),
             None => from,
         };
         self.b.ins().jump(done, &[x.into()]);
@@ -1932,7 +1943,7 @@ impl Emit<'_, '_, '_> {
         let how = self.b.ins().uload8(I64, FLAGS, p, at.stored);
         let len = self.b.ins().load(I64, FLAGS, p, at.len);
         let data = self.b.ins().load(I64, FLAGS, p, at.data);
-        let plain = self.b.ins().icmp_imm_u(IntCC::Equal, how, storage(&elem));
+        let plain = self.readable(how, &elem);
         let i = self.b.declare_var(I64);
         self.b.def_var(i, from);
         self.counted_loop(i, len, |e, next, end| {
@@ -2024,13 +2035,11 @@ impl Emit<'_, '_, '_> {
         self.enter(done)
     }
     fn put_element(&mut self, data: V, i: V, [kind, x]: [V; 2], elem: &Ty) {
-        let mixed = storage(elem) == stored::MIXED;
-        let far = self.b.ins().ishl_imm_u(i, if mixed { 4 } else { 3 });
-        let to = self.b.ins().iadd(data, far);
-        if mixed {
-            self.write([kind, x], Spot::At(to, 0))
-        } else {
-            self.b.ins().store(FLAGS, x, to, 0);
+        let to = self.place(data, i, elem);
+        match storage(elem) {
+            stored::MIXED => self.write([kind, x], Spot::At(to, 0)),
+            stored::BOOL => _ = self.b.ins().istore8(FLAGS, x, to, 0),
+            _ => _ = self.b.ins().store(FLAGS, x, to, 0),
         }
     }
     fn set_at(&mut self, v: usize, i: &Node, x: &Node) {

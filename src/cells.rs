@@ -24,8 +24,9 @@ pub enum Cells<'a> {
     Skip,
     Ints(Vec<i64>),
     Reals(Vec<f64>),
-    MaybeInts(Vec<Option<i64>>),
-    MaybeReals(Vec<Option<f64>>),
+    /// With `NO_INT` or `NO_REAL` for each missing one.
+    MaybeInts(Vec<i64>),
+    MaybeReals(Vec<f64>),
     Texts(Texts<'a>),
 }
 #[derive(Debug, PartialEq)]
@@ -41,7 +42,7 @@ pub struct Piece<'a> {
 /// Texts that are often the same.
 #[derive(Default)]
 pub struct Texts<'a> {
-    /// For every row the number of its text.
+    /// For every row the number of its text, or `NO_TEXT`.
     pub ids: Vec<u16>,
     pub different: Vec<Cow<'a, str>>,
     /// The text of every row instead, when there are too many different ones.
@@ -60,7 +61,6 @@ impl std::fmt::Debug for Texts<'_> {
     }
 }
 impl<'a> Texts<'a> {
-    pub const MISSING: u16 = u16::MAX;
     /// So many different texts are put together, if they are not longer than that.
     pub const MOST: usize = if cfg!(test) { 60 } else { 4096 };
     pub const LONGEST: usize = 128;
@@ -69,7 +69,7 @@ impl<'a> Texts<'a> {
             return self.all.push(s);
         }
         let Some(s) = s else {
-            return self.ids.push(Self::MISSING);
+            return self.ids.push(NO_TEXT);
         };
         let hash = short::hash(&s, self.seed);
         let known = |i: usize| short::same(self.different[i].as_bytes(), s.as_bytes());
@@ -272,27 +272,27 @@ pub fn parse<'a>(bytes: &'a [u8], kinds: &[Kind], most: usize) -> Option<Piece<'
                 }
                 Cells::MaybeInts(v) => match whole(bytes, at) {
                     Some((x, end)) if matches!(bytes[end], b',' | b'\n' | b'\r') => {
-                        v.push(Some(x));
+                        v.push(x);
                         end
                     }
                     _ => {
                         let (s, end) = field(text, at)?;
                         v.push(if missing(&s) {
-                            None
+                            NO_INT
                         } else {
-                            Some(csv_int(&s)?)
+                            csv_int(&s).filter(|x| *x != NO_INT)?
                         });
                         end
                     }
                 },
                 Cells::MaybeReals(v) => match decimal(bytes, at) {
                     Some((x, end)) if matches!(bytes[end], b',' | b'\n' | b'\r') => {
-                        v.push(Some(x));
+                        v.push(x);
                         end
                     }
                     _ => {
                         let (s, end) = field(text, at)?;
-                        v.push(if missing(&s) { None } else { Some(real(&s)?) });
+                        v.push(if missing(&s) { NO_REAL } else { real(&s)? });
                         end
                     }
                 },

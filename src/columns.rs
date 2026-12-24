@@ -16,18 +16,13 @@ enum Item<'a> {
     Missing,
     Other,
 }
-/// A value that other threads may look at. Only values without owners can be made.
+/// A value that other threads may look at.
 #[repr(transparent)]
 struct Shared(Value);
 // SAFETY: `get` reads what a value is and never touches the number of owners that some have.
 // Nobody changes the values while they are borrowed.
 unsafe impl Sync for Shared {}
-// SAFETY: those that are not borrowed are plain numbers or missing.
-unsafe impl Send for Shared {}
 impl Shared {
-    fn new<T: Number>(x: T, missing: bool) -> Self {
-        Self(if missing { Value::Missing } else { x.value() })
-    }
     fn all(values: &[Value]) -> &[Self] {
         // SAFETY: both types have the same layout.
         unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), values.len()) }
@@ -100,15 +95,41 @@ pub fn filter(
                 choose(v, rows, wanted, workers, |x| order(*x as f64, k))
             }
         },
+        Buffer::MaybeInt(v) => match (than, number) {
+            (Value::Int(k), _) => choose(v, rows, wanted, workers, |x| match *x {
+                NO_INT => MISSING,
+                x => order(x, *k),
+            }),
+            (_, k) => {
+                let k = k.ok()?;
+                choose(v, rows, wanted, workers, |x| match *x {
+                    NO_INT => MISSING,
+                    x => order(x as f64, k),
+                })
+            }
+        },
         Buffer::Real(v) => {
             let k = number.ok()?;
             choose(v, rows, wanted, workers, |x| order(*x, k))
         }
-        Buffer::Categories(ids, dict) => {
+        Buffer::MaybeReal(v) => {
+            let k = number.ok()?;
+            choose(v, rows, wanted, workers, |x| match no_real(*x) {
+                true => MISSING,
+                false => order(*x, k),
+            })
+        }
+        Buffer::Categories(ids, dict) | Buffer::MaybeCategories(ids, dict) => {
             let Value::String(k) = than else { return None };
             // Each text is compared once.
             let known: Vec<_> = dict.iter().map(|x| texts(x, k)).collect();
-            choose(ids, rows, wanted, workers, |id| known[*id as usize])
+            choose(ids, rows, wanted, workers, |id| {
+                known.get(*id as usize).copied().unwrap_or(MISSING)
+            })
+        }
+        Buffer::Bool(v) => {
+            let Value::Bool(k) = than else { return None };
+            choose(v, rows, wanted, workers, |x| order(*x, *k))
         }
         Buffer::Mixed(v) => {
             let v = Shared::all(v);
@@ -146,13 +167,28 @@ pub fn filter(
         }
     }
 }
-/// The rows that have a value.
-pub fn present(v: &[Value], rows: &Rows, workers: usize) -> Option<RowMap> {
-    let missing = |x: &Shared| Compared {
-        missing: matches!(x.get(), Item::Missing),
-        ..Compared::default()
-    };
-    choose(Shared::all(v), rows, [true; 3], workers, missing)
+/// The rows that have a value, for a column in which some may be missing.
+pub fn present(c: &Buffer, rows: &Rows, workers: usize) -> Option<RowMap> {
+    fn those<T: Sync>(
+        v: &[T],
+        rows: &Rows,
+        workers: usize,
+        missing: impl Fn(&T) -> bool + Sync,
+    ) -> Option<RowMap> {
+        choose(v, rows, [true; 3], workers, |x| Compared {
+            missing: missing(x),
+            ..Compared::default()
+        })
+    }
+    match c {
+        Buffer::Int(_) | Buffer::Real(_) | Buffer::Categories(..) | Buffer::Bool(_) => None,
+        Buffer::Mixed(v) => those(Shared::all(v), rows, workers, |x| {
+            matches!(x.get(), Item::Missing)
+        }),
+        Buffer::MaybeInt(v) => those(v, rows, workers, |x| *x == NO_INT),
+        Buffer::MaybeReal(v) => those(v, rows, workers, |x| no_real(*x)),
+        Buffer::MaybeCategories(ids, _) => those(ids, rows, workers, |id| *id == NO_TEXT),
+    }
 }
 fn choose<T: Sync>(
     values: &[T],
@@ -252,6 +288,8 @@ const LANE: usize = 512;
 enum Numbers<'a> {
     Ints(&'a [i64]),
     Reals(&'a [f64]),
+    MaybeInts(&'a [i64]),
+    MaybeReals(&'a [f64]),
     Mixed(&'a [Shared]),
     Int(i64),
     Real(f64),
@@ -267,29 +305,37 @@ impl<'a> Numbers<'a> {
         Some(match c {
             Buffer::Int(v) => Self::Ints(v),
             Buffer::Real(v) => Self::Reals(v),
+            Buffer::MaybeInt(v) => Self::MaybeInts(v),
+            Buffer::MaybeReal(v) => Self::MaybeReals(v),
             Buffer::Mixed(v) => Self::Mixed(Shared::all(v)),
-            Buffer::Categories(..) => return None,
+            Buffer::Categories(..) | Buffer::MaybeCategories(..) | Buffer::Bool(_) => return None,
         })
     }
     /// Gives nothing if there is something else than Int, Float64 and missing values.
     fn kinds(&self, rows: &Rows) -> Option<Kinds> {
-        let Self::Mixed(v) = self else {
-            return Some(Kinds {
-                reals: matches!(self, Self::Reals(_) | Self::Real(_)),
-                missing: false,
-            });
-        };
-        let mut all = [false; 3];
-        let mut see = |x: &Shared| {
-            all[0] |= matches!(x.0, Value::F64(_));
-            all[1] |= matches!(x.0, Value::Missing);
-            all[2] |= !matches!(x.0, Value::Int(_) | Value::F64(_) | Value::Missing)
-        };
-        match rows {
-            Rows::Span(r) => v[r.clone()].iter().for_each(see),
-            Rows::Ids(ids) => ids.iter().for_each(|i| see(&v[*i])),
+        fn see<T>(v: &[T], rows: &Rows, f: impl FnMut(&T)) {
+            let mut f = f;
+            match rows {
+                Rows::Span(r) => v[r.clone()].iter().for_each(f),
+                Rows::Ids(ids) => ids.iter().for_each(|i| f(&v[*i])),
+            }
         }
-        let [reals, missing, others] = all;
+        let [mut reals, mut missing, mut others] = [false; 3];
+        match self {
+            Self::Ints(_) | Self::Int(_) => (),
+            Self::Reals(_) | Self::Real(_) => reals = true,
+            Self::MaybeInts(v) => see(v, rows, |x| missing |= *x == NO_INT),
+            // Without a single one it may as well hold whole numbers.
+            Self::MaybeReals(v) => see(v, rows, |x| {
+                missing |= no_real(*x);
+                reals |= !no_real(*x)
+            }),
+            Self::Mixed(v) => see(v, rows, |x| {
+                reals |= matches!(x.0, Value::F64(_));
+                missing |= matches!(x.0, Value::Missing);
+                others |= !matches!(x.0, Value::Int(_) | Value::F64(_) | Value::Missing)
+            }),
+        }
         (!others).then_some(Kinds { reals, missing })
     }
     /// Copies the numbers of some rows. Instead of a missing one there is a 1, with a mark.
@@ -310,42 +356,62 @@ impl<'a> Numbers<'a> {
                 }
             }
         }
+        let mut own = [false; LANE];
         match self {
-            Self::Ints(v) => copy(rows, v, to, |x| T::int(*x)),
-            Self::Reals(v) => copy(rows, v, to, |x| T::real(*x)),
+            Self::Ints(v) => return copy(rows, v, to, |x| T::int(*x)),
+            Self::Reals(v) => return copy(rows, v, to, |x| T::real(*x)),
+            Self::Int(x) => return *to = [T::int(*x); LANE],
+            Self::Real(x) => return *to = [T::real(*x); LANE],
+            Self::MaybeInts(v) => {
+                copy(rows, v, to, |x| T::int(if *x == NO_INT { 1 } else { *x }));
+                copy(rows, v, &mut own, |x| *x == NO_INT)
+            }
+            Self::MaybeReals(v) => {
+                copy(rows, v, to, |x| match no_real(*x) {
+                    true => T::int(1),
+                    false => T::real(*x),
+                });
+                copy(rows, v, &mut own, |x| no_real(*x))
+            }
             Self::Mixed(v) => {
                 copy(rows, v, to, |x| match x.get() {
                     Item::Int(x) => T::int(x),
                     Item::Real(x) => T::real(x),
                     _ => T::int(1),
                 });
-                let mut own = [false; LANE];
-                copy(rows, v, &mut own, |x| matches!(x.0, Value::Missing));
-                for (all, own) in missing.iter_mut().zip(own) {
-                    *all |= own
-                }
+                copy(rows, v, &mut own, |x| matches!(x.0, Value::Missing))
             }
-            Self::Int(x) => *to = [T::int(*x); LANE],
-            Self::Real(x) => *to = [T::real(*x); LANE],
+        }
+        for (all, own) in missing.iter_mut().zip(own) {
+            *all |= own
         }
     }
 }
 trait Number: Copy + Default + Send + Sync + 'static {
+    /// What stands for a missing one.
+    const GAP: Self;
     fn int(x: i64) -> Self;
     fn real(x: f64) -> Self;
-    fn value(self) -> Value;
+    /// Whether no number is the one that stands for a missing one.
+    fn clear(all: &[Self; LANE], skip: &[bool; LANE]) -> bool;
     /// Gives false for a row that needs a closer look.
     fn compute(op: u8, a: &mut [Self; LANE], b: &[Self; LANE], skip: &[bool; LANE]) -> bool;
 }
 impl Number for i64 {
+    const GAP: Self = NO_INT;
     fn int(x: i64) -> Self {
         x
     }
     fn real(_: f64) -> Self {
         unreachable!()
     }
-    fn value(self) -> Value {
-        Value::Int(self)
+    #[inline(always)]
+    fn clear(all: &[Self; LANE], skip: &[bool; LANE]) -> bool {
+        let mut fine = true;
+        for (x, skip) in all.iter().zip(skip) {
+            fine &= (*x != NO_INT) | skip
+        }
+        fine
     }
     #[inline(always)]
     fn compute(op: u8, a: &mut [Self; LANE], b: &[Self; LANE], skip: &[bool; LANE]) -> bool {
@@ -378,14 +444,16 @@ impl Number for i64 {
     }
 }
 impl Number for f64 {
+    const GAP: Self = NO_REAL;
     fn int(x: i64) -> Self {
         x as f64
     }
     fn real(x: f64) -> Self {
         x
     }
-    fn value(self) -> Value {
-        Value::F64(self)
+    fn clear(_: &[Self; LANE], _: &[bool; LANE]) -> bool {
+        // No calculation gives this one.
+        true
     }
     #[inline(always)]
     fn compute(op: u8, a: &mut [Self; LANE], b: &[Self; LANE], skip: &[bool; LANE]) -> bool {
@@ -435,17 +503,12 @@ pub fn compute(
         len: left.len(),
         workers,
     };
-    Some(match (x.reals || y.reals, x.missing || y.missing) {
-        (false, false) => Buffer::Int(job.run(|x, _| x)?),
-        (true, false) => Buffer::Real(job.run(|x, _| x)?),
-        (reals, true) => {
-            let all = if reals {
-                job.run::<f64, _>(Shared::new)
-            } else {
-                job.run::<i64, _>(Shared::new)
-            };
-            Buffer::Mixed(all?.into_iter().map(|x| x.0).collect())
-        }
+    let gaps = x.missing || y.missing;
+    Some(match (x.reals || y.reals, gaps) {
+        (false, false) => Buffer::Int(job.run(gaps)?),
+        (true, false) => Buffer::Real(job.run(gaps)?),
+        (false, true) => Buffer::MaybeInt(job.run(gaps)?),
+        (true, true) => Buffer::MaybeReal(job.run(gaps)?),
     })
 }
 struct Job<'a> {
@@ -458,15 +521,15 @@ struct Job<'a> {
     workers: usize,
 }
 impl Job<'_> {
-    /// `make` gets every result, and whether it is missing instead.
-    fn run<T: Number, U: Send>(&self, make: impl Fn(T, bool) -> U + Sync) -> Option<Vec<U>> {
+    /// `gaps` says whether some results are missing.
+    fn run<T: Number>(&self, gaps: bool) -> Option<Vec<T>> {
         let mut out = Box::new_uninit_slice(self.len);
         let odd = AtomicBool::new(false);
-        let zero = || make(T::default(), false);
+        let zero = T::default();
         match self.rows {
             Rows::Span(r) => {
-                out[..r.start].iter_mut().for_each(|x| _ = x.write(zero()));
-                out[r.end..].iter_mut().for_each(|x| _ = x.write(zero()));
+                out[..r.start].iter_mut().for_each(|x| _ = x.write(zero));
+                out[r.end..].iter_mut().for_each(|x| _ = x.write(zero));
                 let piece = parallel::piece(r.len(), self.workers).next_multiple_of(LANE);
                 let parts = out[r.clone()].chunks_mut(piece).enumerate().collect();
                 parallel::jobs(parts, |(i, part)| {
@@ -474,9 +537,9 @@ impl Job<'_> {
                     for (i, part) in part.chunks_mut(LANE).enumerate() {
                         let start = start + i * LANE;
                         let rows = Rows::Span(start..start + part.len());
-                        let (x, none, fine) = self.lane(&rows);
-                        for ((to, x), none) in part.iter_mut().zip(x).zip(none) {
-                            to.write(make(x, none));
+                        let (x, fine) = self.lane::<T>(&rows, gaps);
+                        for (to, x) in part.iter_mut().zip(x) {
+                            to.write(x);
                         }
                         if !fine {
                             return odd.store(true, Relaxed);
@@ -485,11 +548,11 @@ impl Job<'_> {
                 })
             }
             Rows::Ids(ids) => {
-                out.iter_mut().for_each(|x| _ = x.write(zero()));
+                out.iter_mut().for_each(|x| _ = x.write(zero));
                 for ids in ids.chunks(LANE) {
-                    let (x, none, fine) = self.lane(&Rows::Ids(ids));
-                    for ((i, x), none) in ids.iter().zip(x).zip(none) {
-                        out[*i].write(make(x, none));
+                    let (x, fine) = self.lane(&Rows::Ids(ids), gaps);
+                    for (i, x) in ids.iter().zip(x) {
+                        out[*i].write(x);
                     }
                     if !fine {
                         return None;
@@ -504,13 +567,19 @@ impl Job<'_> {
         // those before and after it.
         Some(unsafe { out.assume_init() }.into_vec())
     }
-    /// The results for some rows, which of them are missing, and whether all are fine.
+    /// The results for some rows, and whether all are fine.
     #[inline(always)]
-    fn lane<T: Number>(&self, rows: &Rows) -> ([T; LANE], [bool; LANE], bool) {
+    fn lane<T: Number>(&self, rows: &Rows, gaps: bool) -> ([T; LANE], bool) {
         let (mut x, mut y, mut none) = ([T::int(1); LANE], [T::int(1); LANE], [false; LANE]);
         self.a.read(rows, &mut x, &mut none);
         self.b.read(rows, &mut y, &mut none);
-        let fine = T::compute(self.op, &mut x, &y, &none);
-        (x, none, fine)
+        let mut fine = T::compute(self.op, &mut x, &y, &none);
+        if gaps {
+            fine &= T::clear(&x, &none);
+            for (x, none) in x.iter_mut().zip(none) {
+                *x = if none { T::GAP } else { *x }
+            }
+        }
+        (x, fine)
     }
 }

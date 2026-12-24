@@ -193,14 +193,7 @@ pub fn slice(args: &[Value]) -> R<Value> {
         }
         [Array(v), Int(a), Int(b)] => {
             let r = range(v.len(), *a, *b)?;
-            Ok(Array(Rc::new(match v.as_ref() {
-                Buffer::Int(v) => Buffer::Int(v[r].to_vec()),
-                Buffer::Real(v) => Buffer::Real(v[r].to_vec()),
-                Buffer::Mixed(v) => Buffer::Mixed(v[r].to_vec()),
-                Buffer::Categories(ids, names) => {
-                    Buffer::Categories(ids[r].to_vec(), names.clone())
-                }
-            })))
+            Ok(Array(Rc::new(v.part(r))))
         }
         _ => misused("slice", args),
     }
