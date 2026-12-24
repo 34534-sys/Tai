@@ -351,8 +351,11 @@ impl Value {
                     }
                 }
                 Self::Object(o) => {
-                    for x in o.1.values() {
-                        x.check(elem)?
+                    // The first one in the order of the names is reported.
+                    if o.1.unordered().iter().any(|(_, x)| x.check(elem).is_err()) {
+                        for (_, x) in o.1.iter() {
+                            x.check(elem)?
+                        }
                     }
                 }
                 _ => return Err(format!("invalid collection {t}")),
@@ -535,11 +538,7 @@ impl Value {
         match (op, self, args) {
             ("put", Self::Object(obj), [Self::String(key), value]) if obj.0.as_ref() == "Dict" => {
                 let fields = &mut Rc::make_mut(obj).1;
-                if let Some(old) = fields.get_mut(key.as_ref()) {
-                    *old = value.clone()
-                } else {
-                    fields.insert(key.as_str().into(), value.clone());
-                }
+                fields.put(key, value.clone(), || key.as_str().into());
             }
             ("push", Self::Array(items), [v]) => Buffer::write(items, None, v),
             ("set_at", Self::Array(items), [Self::Int(i), v]) => {
@@ -602,159 +601,5 @@ impl std::fmt::Display for Value {
                 f.write_str("]")
             }
         }
-    }
-}
-
-// The named values of a Dict or struct, in the order of their names. Most hold a few
-// names, and a map takes several hundred bytes even for one, so those are kept in a list.
-// Names are shared: every struct of a type uses the same ones.
-type Named = (Rc<str>, Value);
-#[derive(Clone)]
-enum Fields {
-    Few(Vec<Named>),
-    Many(std::collections::BTreeMap<Rc<str>, Value>),
-}
-impl Fields {
-    const FEW: usize = 16;
-    fn new() -> Self {
-        Self::Few(vec![])
-    }
-    fn with_room(n: usize) -> Self {
-        Self::Few(Vec::with_capacity(n.min(Self::FEW)))
-    }
-    /// From names that are all different and in order.
-    fn sorted(v: Vec<Named>) -> Self {
-        if v.len() > Self::FEW {
-            return v.into_iter().collect();
-        }
-        Self::Few(v)
-    }
-    fn len(&self) -> usize {
-        match self {
-            Self::Few(v) => v.len(),
-            Self::Many(m) => m.len(),
-        }
-    }
-    fn get(&self, key: &str) -> Option<&Value> {
-        match self {
-            // Names of the program are shared, so the address is mostly enough.
-            Self::Few(v) => v
-                .iter()
-                .find(|(k, _)| std::ptr::addr_eq(k.as_ptr(), key.as_ptr()))
-                .or_else(|| v.iter().find(|(k, _)| **k == *key))
-                .map(|(_, x)| x),
-            Self::Many(m) => m.get(key),
-        }
-    }
-    fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
-        match self {
-            Self::Few(v) => v
-                .iter_mut()
-                .find(|(k, _)| k.as_ref() == key)
-                .map(|(_, x)| x),
-            Self::Many(m) => m.get_mut(key),
-        }
-    }
-    fn contains_key(&self, key: &str) -> bool {
-        self.get(key).is_some()
-    }
-    /// Gives back the value that the name had.
-    fn insert(&mut self, key: Rc<str>, x: Value) -> Option<Value> {
-        let v = match self {
-            Self::Many(m) => return m.insert(key, x),
-            Self::Few(v) => v,
-        };
-        match v.binary_search_by(|(k, _)| k.cmp(&key)) {
-            Ok(i) => return Some(std::mem::replace(&mut v[i].1, x)),
-            Err(_) if v.len() == Self::FEW => {
-                let mut all: std::collections::BTreeMap<_, _> = std::mem::take(v).into_iter().collect();
-                all.insert(key, x);
-                *self = Self::Many(all)
-            }
-            Err(i) => {
-                if v.len() == v.capacity() {
-                    v.reserve_exact(v.len().max(1))
-                }
-                v.insert(i, (key, x))
-            }
-        }
-        None
-    }
-    fn iter(&self) -> impl Iterator<Item = (&Rc<str>, &Value)> {
-        let (few, many) = match self {
-            Self::Few(v) => (Some(v), None),
-            Self::Many(m) => (None, Some(m)),
-        };
-        let few = few.into_iter().flatten().map(|(k, x)| (k, x));
-        few.chain(many.into_iter().flatten())
-    }
-    fn values(&self) -> impl Iterator<Item = &Value> {
-        self.iter().map(|(_, x)| x)
-    }
-}
-impl FromIterator<Named> for Fields {
-    fn from_iter<I: IntoIterator<Item = Named>>(items: I) -> Self {
-        let mut all = Self::new();
-        for (k, x) in items {
-            all.insert(k, x);
-        }
-        all
-    }
-}
-impl PartialEq for Fields {
-    fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().eq(other.iter())
-    }
-}
-impl<const N: usize> From<[Named; N]> for Fields {
-    fn from(items: [Named; N]) -> Self {
-        let mut all = Self::with_room(N);
-        for (k, x) in items {
-            all.insert(k, x);
-        }
-        all
-    }
-}
-#[cfg(test)]
-mod fields_tests {
-    use super::*;
-    // Grows past the limit between the two forms, with names put again on the way.
-    #[test]
-    fn like_an_ordinary_map() {
-        let mut seed = 7u64;
-        for most in [1, 2, 5, Fields::FEW, Fields::FEW + 1, 40] {
-            let mut ours = Fields::new();
-            let mut map = std::collections::BTreeMap::new();
-            for i in 0..200 {
-                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                let key = format!("ชื่อ{}", (seed >> 33) as usize % most);
-                assert_eq!(ours.get(&key), map.get(&key));
-                assert_eq!(ours.contains_key(&key), map.contains_key(&key));
-                let copy = ours.clone();
-                let old = ours.insert(key.as_str().into(), Value::Int(i));
-                assert_eq!(old, map.insert(key.clone(), Value::Int(i)));
-                assert!(copy != ours, "a copy must not change");
-                if let Some(x) = ours.get_mut(&key) {
-                    *x = Value::Int(i + 1000)
-                }
-                map.insert(key, Value::Int(i + 1000));
-                assert_eq!(ours.len(), map.len());
-                assert!(
-                    ours.iter()
-                        .map(|(k, x)| (k.as_ref(), x))
-                        .eq(map.iter().map(|(k, x)| (k.as_str(), x)))
-                );
-            }
-            assert_eq!(matches!(ours, Fields::Few(_)), map.len() <= Fields::FEW);
-        }
-    }
-    #[test]
-    fn takes_no_more_room_than_needed() {
-        let named = |n| Fields::from_iter((0..n).map(|i| (i.to_string().into(), Value::Int(i))));
-        for (n, room) in [(0, 0), (1, 1), (2, 2), (3, 4), (9, 16), (16, 16)] {
-            let Fields::Few(v) = named(n) else { panic!("{n}") };
-            assert_eq!(v.capacity(), room);
-        }
-        assert!(std::mem::size_of::<Value>() <= 16 && std::mem::size_of::<Named>() <= 32);
     }
 }

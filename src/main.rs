@@ -22,6 +22,7 @@ mod tensor;
 mod ui;
 mod web;
 include!("values.rs");
+include!("fields.rs");
 include!("output.rs");
 mod compiler;
 mod files;

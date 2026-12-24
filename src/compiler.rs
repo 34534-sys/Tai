@@ -1281,7 +1281,7 @@ fn main(){{if let Err(e)=run(&mut Vm{{args:{init},..Vm::default()}},0){{eprintln
 "#,
         include_str!("output.rs"),
         if full {
-            include_str!("values.rs")
+            concat!(include_str!("values.rs"), include_str!("fields.rs"))
         } else {
             include_str!("scalar_runtime.rs")
         },
