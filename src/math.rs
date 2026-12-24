@@ -91,6 +91,14 @@ pub fn binary(a: &Value, op: &str, b: &Value) -> R<Value> {
     };
     Ok(if wide { F64(z) } else { F32(z as f32) })
 }
+/// SplitMix64, for simulations that can be repeated.
+pub fn random(state: &mut u64) -> f64 {
+    *state = state.wrapping_add(0x9e3779b97f4a7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+    ((z ^ (z >> 31)) >> 11) as f64 / 9007199254740992.
+}
 fn numeric_pairs(n: &str, pairs: impl Iterator<Item = (f64, f64)>) -> R<Value> {
     if n == "dot" {
         Ok(F64(pairs.map(|(x, y)| x * y).sum::<f64>() + 0.))
@@ -217,14 +225,7 @@ impl Vm {
                 self.rng = *x as u64;
                 Ok(Value::Unit)
             }
-            ("random", []) => {
-                // SplitMix64 for reproducible simulations
-                self.rng = self.rng.wrapping_add(0x9e3779b97f4a7c15);
-                let mut z = self.rng;
-                z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-                Ok(F64(((z ^ (z >> 31)) >> 11) as f64 / 9007199254740992.))
-            }
+            ("random", []) => Ok(F64(random(&mut self.rng))),
             ("clock_ms", []) => Ok(F64(self
                 .start
                 .get_or_insert_with(std::time::Instant::now)

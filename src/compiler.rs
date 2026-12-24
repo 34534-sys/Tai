@@ -43,20 +43,14 @@ fn scalar_body(name: &str, block: &Block) -> bool {
         match e {
             Expr::Lit(Value::Int(_)) | Expr::Name(_) => true,
             Expr::Call(n, args) => n == name && args.iter().all(|a| int(name, a)),
-            Expr::Binary(op, a, b) => {
-                matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") && int(name, a) && int(name, b)
-            }
+            Expr::Binary(Operator::Calc(_), a, b) => int(name, a) && int(name, b),
             _ => false,
         }
     }
     block.iter().all(|(_, s)| match s {
         Stmt::Return(e) => int(name, e),
-        Stmt::If(Expr::Binary(op, a, b), yes, no) => {
-            matches!(op.as_str(), "<" | "<=" | ">" | ">=" | "==" | "!=")
-                && int(name, a)
-                && int(name, b)
-                && scalar_body(name, yes)
-                && scalar_body(name, no)
+        Stmt::If(Expr::Binary(Operator::Test(_), a, b), yes, no) => {
+            int(name, a) && int(name, b) && scalar_body(name, yes) && scalar_body(name, no)
         }
         _ => false,
     })
@@ -311,7 +305,7 @@ impl Lower {
         // Default to the complete runtime for any new expression or builtin.
         match e {
             Lit(_) | Name(_) | Not(_) | Binary(..) => (),
-            Call(n, _) if n == "print" || self.defs.contains_key(n) => (),
+            Call(n, _) if n == "print" || self.defs.contains_key(&**n) => (),
             _ => self.full_runtime.set(true),
         }
         let pair = |c: String, t: &str| Ok((c, t.to_owned()));
@@ -382,7 +376,7 @@ impl Lower {
                         .ok_or_else(|| format!("{t} has no field {k}"))?
                         .1
                 };
-                pair(format!("field({x},{k:?})?"), ty)
+                pair(format!("field({},{k:?})?", borrowed(a, &x)), ty)
             }
             Index(a, i) => {
                 let (x, t) = self.expression(a)?;
@@ -403,7 +397,7 @@ impl Lower {
                     _ => return Err(format!("cannot index {t}")),
                 }
                 pair(
-                    format!("index({x},{y})?"),
+                    format!("index({},{})?", borrowed(a, &x), borrowed(i, &y)),
                     if t == "String" {
                         "String"
                     } else {
@@ -414,8 +408,10 @@ impl Lower {
             Binary(op, a, b) => {
                 let (x, t) = self.expression(a)?;
                 let (y, u) = self.expression(b)?;
-                let op = op.as_str();
-                if matches!(op, "&&" | "||") {
+                let logic = matches!(op, Operator::And | Operator::Or);
+                let cmp = matches!(op, Operator::Test(_));
+                let op = op.text();
+                if logic {
                     fits(&t, "Bool")?;
                     fits(&u, "Bool")?;
                     return pair(
@@ -423,7 +419,6 @@ impl Lower {
                         "Bool",
                     );
                 }
-                let cmp = matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=");
                 if t == "Int" && u == "Int" {
                     let (x, y) = (integer(&x), integer(&y));
                     if cmp && self.scalar.is_some() {
@@ -498,7 +493,8 @@ impl Lower {
                 pair(format!("({x}).binary({op:?},{y})?"), ty)
             }
             Call(n, args) => {
-                if matches!(n.as_str(), "window" | "window_test") {
+                let n = &*n.name;
+                if matches!(n, "window" | "window_test") {
                     let (config, script, key) = window_args(n, args)?;
                     let (id, sig, ret) = self.defs.get(key).ok_or("unknown window handler")?;
                     if self.schemas.contains_key(key) || sig != &["Dict"] || ret != "Dict" {
@@ -522,7 +518,7 @@ impl Lower {
                         "Dict",
                     );
                 }
-                if matches!(n.as_str(), "serve" | "serve_n") {
+                if matches!(n, "serve" | "serve_n") {
                     let (port, count, key) = server_args(n, args)?;
                     let (id, sig, ret) = self.defs.get(key).ok_or("unknown HTTP handler")?;
                     if self.schemas.contains_key(key) || sig != &["Dict"] || ret != "Dict" {
@@ -551,6 +547,7 @@ impl Lower {
                     let [a, b, Name(key)] = args.as_slice() else {
                         return Err("expected parallel_map(start, end, function)".into());
                     };
+                    let key = &*key.name;
                     if !self.mappers.contains(key) {
                         return Err(
                             "parallel_map requires a pure arithmetic Int -> Int function".into(),
@@ -581,7 +578,7 @@ impl Lower {
                 {
                     return pair(format!("Value::Int(v{id}.len() as i64)"), "Int");
                 }
-                if matches!(n.as_str(), "sum" | "mean")
+                if matches!(n, "sum" | "mean")
                     && !self.defs.contains_key(n)
                     && let Some((base, key)) = column_read(args)
                     && let Some((id, ty, _)) = self.var(base)
@@ -1021,7 +1018,7 @@ impl Lower {
                 let slow = format!("while {}{{{}}}", self.condition(c)?, self.nested(b)?);
                 Ok(self.numbers("", loops::Through::While(c), b, slow, before))
             }
-            Each(n, source, b) => {
+            Each(_, n, source, b) => {
                 let (expr, item, stream) = if let Some(path) = source.csv_path()? {
                     let (x, t) = self.expression(path)?;
                     fits(&t, "String")?;
@@ -1061,7 +1058,7 @@ impl Lower {
                     ))
                 }
             }
-            For(n, a, z, b) => {
+            For(_, n, a, z, b) => {
                 let (x, t) = self.expression(a)?;
                 let (y, u) = self.expression(z)?;
                 fits(&t, "Int")?;
@@ -1441,7 +1438,14 @@ fn executable_name(mut dst: PathBuf, windows: bool) -> PathBuf {
     }
     dst
 }
-// Whether the program opens a Tai window anywhere, as `--app` requires.
+/// Code for a value that is only read, without a copy of the variable it is in.
+fn borrowed(e: &Expr, x: &str) -> String {
+    let variable = x.strip_suffix(".clone()");
+    match variable.filter(|_| matches!(e, Expr::Name(_))) {
+        Some(v) => format!("&{v}"),
+        None => format!("&{x}"),
+    }
+}
 /// Whether the program calls one of these built-in names.
 pub fn calls(block: &Block, names: &[&str]) -> bool {
     calls_where(block, &mut |n| names.contains(&n))
@@ -1464,8 +1468,8 @@ fn calls_where(block: &Block, hit: &mut dyn FnMut(&str) -> bool) -> bool {
         Stmt::Def(_, f) => calls_where(&f.2, hit),
         Stmt::Bind(.., e) | Stmt::Set(_, e) | Stmt::Return(e) | Stmt::Eval(e) => expr(e, hit),
         Stmt::If(e, a, b) => expr(e, hit) || calls_where(a, hit) || calls_where(b, hit),
-        Stmt::While(_, e, b) | Stmt::Each(_, e, b) => expr(e, hit) || calls_where(b, hit),
-        Stmt::For(_, a, b, body) => expr(a, hit) || expr(b, hit) || calls_where(body, hit),
+        Stmt::While(_, e, b) | Stmt::Each(_, _, e, b) => expr(e, hit) || calls_where(b, hit),
+        Stmt::For(_, _, a, b, body) => expr(a, hit) || expr(b, hit) || calls_where(body, hit),
     })
 }
 // Mappers go first: parallel_map names one without calling it, and they call nothing.

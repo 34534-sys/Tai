@@ -7,7 +7,8 @@ edition = "2024"
 strip = true
 lto = true
 panic = "abort"
-opt-level = "s"
+opt-level = 3
+codegen-units = 1
 
 [dependencies]
 unicode-ident = "1.0.27"

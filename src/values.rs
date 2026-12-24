@@ -121,6 +121,8 @@ impl Buffer {
                 .map(|&id| Value::String(dict[id as usize].clone())),
         }
     }
+    // Only compiled programs use it.
+    #[allow(dead_code)]
     fn int_at(&self, i: usize) -> R<i64> {
         if let Self::Int(v) = self {
             v.get(i)
@@ -331,7 +333,7 @@ impl Value {
         }
     }
     fn check(&self, t: &str) -> R<()> {
-        if t.is_empty() {
+        if t.is_empty() || t == self.ty() {
             return Ok(());
         }
         let (base, elem) = collection(t);
@@ -445,7 +447,7 @@ fn integers(a: i64, op: &str, b: i64) -> R<Value> {
     }
     .ok_or("integer overflow")?))
 }
-fn field(a: Value, key: &str) -> R<Value> {
+fn field(a: &Value, key: &str) -> R<Value> {
     match a {
         Value::Frame(df) => df.extract(key),
         Value::Object(o) => o
@@ -456,12 +458,12 @@ fn field(a: Value, key: &str) -> R<Value> {
         _ => Err("expected struct or Dict".into()),
     }
 }
-fn index(a: Value, key: Value) -> R<Value> {
+fn index(a: &Value, key: &Value) -> R<Value> {
     if let Value::Frame(df) = a {
         let Value::String(key) = key else {
             return Err("expected column name".into());
         };
-        return df.extract(&key);
+        return df.extract(key);
     }
     if let Value::Object(o) = a {
         let Value::String(k) = key else {
@@ -483,6 +485,12 @@ fn index(a: Value, key: Value) -> R<Value> {
         _ => return Err("expected Array or String".into()),
     }
     .ok_or_else(|| "index out of bounds".into())
+}
+thread_local! {
+    static DICT: Rc<str> = "Dict".into();
+}
+fn dict(fields: Fields) -> Value {
+    Value::Object(Rc::new((DICT.with(Rc::clone), fields)))
 }
 impl Vm {
     fn standard(&mut self, n: &str, v: &[Value]) -> R<Value> {
@@ -614,6 +622,13 @@ impl Fields {
     fn with_room(n: usize) -> Self {
         Self::Few(Vec::with_capacity(n.min(Self::FEW)))
     }
+    /// From names that are all different and in order.
+    fn sorted(v: Vec<Named>) -> Self {
+        if v.len() > Self::FEW {
+            return v.into_iter().collect();
+        }
+        Self::Few(v)
+    }
     fn len(&self) -> usize {
         match self {
             Self::Few(v) => v.len(),
@@ -622,7 +637,12 @@ impl Fields {
     }
     fn get(&self, key: &str) -> Option<&Value> {
         match self {
-            Self::Few(v) => v.iter().find(|(k, _)| k.as_ref() == key).map(|(_, x)| x),
+            // Names of the program are shared, so the address is mostly enough.
+            Self::Few(v) => v
+                .iter()
+                .find(|(k, _)| std::ptr::addr_eq(k.as_ptr(), key.as_ptr()))
+                .or_else(|| v.iter().find(|(k, _)| **k == *key))
+                .map(|(_, x)| x),
             Self::Many(m) => m.get(key),
         }
     }

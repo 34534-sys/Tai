@@ -82,7 +82,7 @@ pub fn plans(
             } else if h.packed {
                 Kind::Int.list()
             } else {
-                let known = [Kind::Int, Kind::Float].map(|k| [k.ty(), k.list()]);
+                let known = [Kind::Int, Kind::Float, Kind::Bool].map(|k| [k.ty(), k.list()]);
                 let known = known.as_flattened().iter().find(|t| **t == h.ty);
                 known.copied().unwrap_or("other")
             };
@@ -93,7 +93,11 @@ pub fn plans(
             functions: Some(functions),
         };
         let size = plans.iter().map(|p| p.ops.len()).sum::<usize>();
+        // Loops inside get plans of their own, and the code around them is compiled anyway.
         if let Some(plan) = Plan::over(input, over, body, true, &lookup)
+            && !plan.looped
+            && plan.answer.is_none()
+            && plan.random.is_none()
             && targets(&plan).len() <= MOST_TARGETS
             && size + plan.ops.len() <= MOST_OPERATIONS
         {
@@ -134,10 +138,10 @@ impl Uses<'_> {
             }
             Expr::Call(f, args) => {
                 for (i, e) in args.iter().enumerate() {
-                    let list = if self.functions.contains_key(f) {
+                    let list = if self.functions.contains_key(&**f) {
                         self.parameter(f, i)
                     } else {
-                        i == 0 && matches!(f.as_str(), "len" | "set_at")
+                        i == 0 && matches!(&**f, "len" | "set_at")
                     };
                     self.argument(e, list)
                 }
@@ -164,6 +168,7 @@ impl Uses<'_> {
                     self.block(no)
                 }
                 Stmt::Return(e) => self.expr(e),
+                // No plan here has loops inside.
                 _ => {}
             }
         }
@@ -217,16 +222,22 @@ pub fn emit(plan: &Plan, through: Through, held: &Holder, outermost: bool) -> (S
         let wrap = match kind {
             Kind::Int => "Int",
             Kind::Float => "F64",
+            Kind::Bool => "Bool",
+        };
+        // Registers hold a Bool as 0 or 1.
+        let (from, to) = match kind {
+            Kind::Bool => (" as i64", "!=0"),
+            Kind::Int | Kind::Float => ("", ""),
         };
         let whole = kind == Kind::Int && h.ty == "Int";
         code.push_str(&if whole {
             format!("let mut r{r}=v{i};")
         } else if h.ty.is_empty() {
             needs.push(format!("let Value::{wrap}(x{r})=&v{i}"));
-            format!("let mut r{r}=*x{r};")
+            format!("let mut r{r}=*x{r}{from};")
         } else {
             format!(
-                "let mut r{r}=match &v{i}{{Value::{wrap}(x)=>*x,x=>return Err(format!(\"expected {}, got {{}}\",x.ty()))}};",
+                "let mut r{r}=match &v{i}{{Value::{wrap}(x)=>*x{from},x=>return Err(format!(\"expected {}, got {{}}\",x.ty()))}};",
                 kind.ty()
             )
         });
@@ -234,7 +245,7 @@ pub fn emit(plan: &Plan, through: Through, held: &Holder, outermost: bool) -> (S
             save.push_str(&if whole {
                 format!("v{i}=r{r};")
             } else {
-                format!("v{i}=Value::{wrap}(r{r});")
+                format!("v{i}=Value::{wrap}(r{r}{to});")
             })
         }
     }
@@ -247,6 +258,7 @@ pub fn emit(plan: &Plan, through: Through, held: &Holder, outermost: bool) -> (S
             let store = match a.kind {
                 Kind::Int => "Int",
                 Kind::Float => "Real",
+                Kind::Bool => unreachable!("no array stores Bools as numbers"),
             };
             let place = a.name.as_ref().map(|n| held(n).expect("a known array"));
             needs.push(match place {
@@ -295,11 +307,7 @@ fn round(plan: &Plan) -> String {
     let mut code = String::new();
     let mut made: Vec<Reg> = vec![];
     for op in &plan.ops {
-        if let Inst::Copy(d, _)
-        | Inst::Calc(d, ..)
-        | Inst::Load(d, ..)
-        | Inst::Length(d, _)
-        | Inst::Math(d, ..) = *op
+        if let Some(d) = op.target()
             && matches!(plan.slots[d].init, Init::Temp)
             && !made.contains(&d)
         {
@@ -310,7 +318,7 @@ fn round(plan: &Plan) -> String {
         code.push_str(&format!(
             "let mut r{d}=0{};",
             match plan.slots[d].kind {
-                Kind::Int => "i64",
+                Kind::Int | Kind::Bool => "i64",
                 Kind::Float => "f64",
             }
         ))
@@ -367,6 +375,14 @@ fn round(plan: &Plan) -> String {
             Inst::Store(a, i, x) => {
                 format!("*a{a}.get_mut(r{i} as usize).ok_or(\"index out of bounds\")?=r{x};")
             }
+            Inst::Power(d, x, y) => format!("r{d}=(r{x} as f64).powf(r{y} as f64);"),
+            Inst::Whole(d, x, nearest) => format!(
+                "r{d}={{let x=r{x}.{}();if (-9223372036854775808.0..9223372036854775808.0).contains(&x){{x as i64}}else{{return Err(if x.is_finite(){{\"integer overflow\"}}else{{\"expected a finite number\"}}.into())}}}};",
+                if nearest { "round" } else { "trunc" }
+            ),
+            Inst::Next(_) | Inst::Random(..) | Inst::Call(..) | Inst::Return(_) => {
+                unreachable!("`plans` leaves these to the ordinary code")
+            }
         })
     }
     if targets.last() == Some(&plan.ops.len()) {
@@ -383,14 +399,14 @@ fn calc(op: Op, kind: Kind, a: Reg, b: Reg) -> String {
         Op::Rem => ("%", "checked_rem"),
     };
     let result = match kind {
-        Kind::Int => format!("r{a}.{method}(r{b}).ok_or(\"integer overflow\")?"),
+        Kind::Int | Kind::Bool => format!("r{a}.{method}(r{b}).ok_or(\"integer overflow\")?"),
         Kind::Float => format!("r{a}{symbol}r{b}"),
     };
     if !matches!(op, Op::Div | Op::Rem) {
         return result;
     }
     let zero = match kind {
-        Kind::Int => "0",
+        Kind::Int | Kind::Bool => "0",
         Kind::Float => "0.0",
     };
     format!("{{if r{b}=={zero}{{return Err(\"division by zero\".into())}}{result}}}")

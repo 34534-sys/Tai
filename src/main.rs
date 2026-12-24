@@ -30,30 +30,57 @@ mod process;
 mod project;
 mod stats;
 mod text;
+use jit::Fast;
 use parser::*;
 use std::{
     collections::HashMap,
     io::{self, Write},
     rc::Rc,
 };
-// Keep short lexical scopes contiguous and reuse storage across calls and loops.
+/// The value of a variable, whether it can change, and the type its elements must have.
 type Binding = (Value, bool, Option<Rc<str>>);
-type Scope = Vec<(Rc<str>, Binding)>;
-// The name of a struct, and the names and types of its fields.
-type Schema = (Rc<str>, Vec<(Rc<str>, String)>);
+/// A struct type. Its values keep their fields in the order of the names.
+struct Schema {
+    name: Rc<str>,
+    fields: Vec<(Rc<str>, String)>,
+    /// What to swap, in turn, to get from the order of the declaration to that order.
+    swaps: Vec<(usize, usize)>,
+}
+impl Schema {
+    fn new(name: &str, fields: &[(Rc<str>, String)]) -> Self {
+        let mut names: Vec<_> = fields.iter().map(|f| f.0.clone()).collect();
+        let mut swaps = vec![];
+        for i in 0..names.len() {
+            let least = (i..names.len()).min_by_key(|&j| &names[j]).unwrap_or(i);
+            if least != i {
+                names.swap(i, least);
+                swaps.push((i, least))
+            }
+        }
+        Self {
+            name: shared(name),
+            fields: fields.to_vec(),
+            swaps,
+        }
+    }
+}
 #[derive(Default)]
 struct Vm {
     workers: usize,
     args: Vec<String>,
-    structs: HashMap<String, Schema>,
-    pure: HashMap<String, fast::Pure>,
+    structs: HashMap<String, Rc<Schema>>,
+    pure: HashMap<String, Rc<fast::Pure>>,
     jit: std::cell::RefCell<jit::Jit>,
     functions: HashMap<String, Rc<Function>>,
     // What each called name turned out to be. Cleared when a name is defined.
-    callees: HashMap<String, Callee>,
-    scopes: Vec<Scope>,
-    pool: Vec<Scope>,
+    callees: Vec<(Rc<str>, Callee)>,
+    // The variables of all running functions. Scopes follow the text of the program, so a
+    // use of a name always finds its variable at the same distance from `base`.
+    stack: Vec<(Rc<str>, Binding)>,
+    /// Where the running function starts.
     base: usize,
+    /// Where the innermost block starts.
+    scope: usize,
     depth: usize,
     // Inside attempt(...), a program reads the reason, so no place is added to it.
     attempts: usize,
@@ -63,9 +90,10 @@ struct Vm {
 // Finding what a name means takes many comparisons, so calls do it once per name.
 #[derive(Clone)]
 enum Callee {
-    /// The flag: `pure` may have a faster form.
-    Function(Rc<Function>, bool),
-    Struct,
+    Function(Rc<Function>),
+    /// Might become machine code.
+    Pure(Rc<fast::Pure>, Rc<Function>),
+    Struct(Rc<Schema>),
     Data,
     Text,
     Math,
@@ -105,15 +133,40 @@ enum Flow {
     Break,
     Continue,
 }
+fn unknown(n: &str) -> String {
+    format!("unknown variable '{n}'")
+}
 impl Vm {
+    /// Where the variable is that this use of a name means.
+    #[inline(always)]
+    fn find(&self, n: &Word) -> Option<usize> {
+        let at = self.base + n.at.get();
+        if let Some((name, _)) = self.stack.get(at)
+            && Rc::ptr_eq(name, &n.name)
+        {
+            debug_assert_eq!(self.search(n), Some(at), "{n:?}");
+            return Some(at);
+        }
+        self.locate(n)
+    }
+    #[inline(never)]
+    fn locate(&self, n: &Word) -> Option<usize> {
+        let at = self.search(n)?;
+        n.at.set(at - self.base);
+        Some(at)
+    }
+    fn search(&self, n: &str) -> Option<usize> {
+        let mut own = self.stack[self.base..].iter();
+        Some(self.base + own.rposition(|(name, _)| **name == *n)?)
+    }
+    pub(crate) fn read(&self, n: &str) -> Option<&Binding> {
+        Some(&self.stack[self.search(n)?].1)
+    }
     fn lookup(&mut self, n: &str) -> R<&mut Binding> {
-        self.scopes[self.base..]
-            .iter_mut()
-            .rev()
-            .flat_map(|s| s.iter_mut().rev())
-            .find(|(k, _)| k.as_ref() == n)
-            .map(|(_, v)| v)
-            .ok_or_else(|| format!("unknown variable '{n}'"))
+        match self.search(n) {
+            Some(at) => Ok(&mut self.stack[at].1),
+            None => Err(unknown(n)),
+        }
     }
     fn boolean(&mut self, e: &Expr) -> R<bool> {
         match self.eval(e)? {
@@ -124,39 +177,80 @@ impl Vm {
     fn eval(&mut self, e: &Expr) -> R<Value> {
         use Expr::*;
         match e {
-            Dict(items) => {
-                let mut d = Fields::new();
-                for (k, e) in items {
-                    if d.insert(k.clone(), self.eval(e)?).is_some() {
-                        return Err(format!("duplicate key {k}"));
-                    }
-                }
-                Ok(Value::Object(Rc::new(("Dict".into(), d))))
-            }
-            Field(a, k) => field(self.eval(a)?, k),
-            Not(a) => Ok(Value::Bool(!self.boolean(a)?)),
-            Binary(op, a, b) if op.as_bytes() == b"&&" => {
-                Ok(Value::Bool(self.boolean(a)? && self.boolean(b)?))
-            }
-            Binary(op, a, b) if op == "||" => Ok(Value::Bool(self.boolean(a)? || self.boolean(b)?)),
             Lit(v) => Ok(v.clone()),
-            Name(n) => Ok(self.lookup(n)?.0.clone()),
-            Binary(op, a, b) => self.eval(a)?.binary(op, self.eval(b)?),
-            Array(items) => Ok(Value::Array(Rc::new(self.values(items)?.into()))),
-            Index(a, i) => {
-                let a = self.eval(a)?;
-                let key = self.eval(i)?;
-                index(a, key)
-            }
+            Name(n) => match self.find(n) {
+                Some(at) => Ok(self.stack[at].1.0.clone()),
+                None => Err(unknown(n)),
+            },
+            Binary(op, a, b) => match op {
+                Operator::Calc(op) => {
+                    let (a, b) = (self.eval(a)?, self.eval(b)?);
+                    op.on(a, b)
+                }
+                Operator::Test(test) => {
+                    let (a, b) = (self.eval(a)?, self.eval(b)?);
+                    test.on(a, b)
+                }
+                Operator::And => Ok(Value::Bool(self.boolean(a)? && self.boolean(b)?)),
+                Operator::Or => Ok(Value::Bool(self.boolean(a)? || self.boolean(b)?)),
+            },
             Call(n, args) => self.call(n, args),
+            // Reading part of a variable does not copy the whole.
+            Field(a, k) => match &**a {
+                Name(n) => match self.find(n) {
+                    Some(at) => field(&self.stack[at].1.0, k),
+                    None => Err(unknown(n)),
+                },
+                _ => field(&self.eval(a)?, k),
+            },
+            Index(a, i) => match &**a {
+                Name(n) => {
+                    let at = self.find(n).ok_or_else(|| unknown(n))?;
+                    let key = self.eval(i)?;
+                    index(&self.stack[at].1.0, &key)
+                }
+                _ => {
+                    let a = self.eval(a)?;
+                    index(&a, &self.eval(i)?)
+                }
+            },
+            Not(a) => Ok(Value::Bool(!self.boolean(a)?)),
+            Array(items) => Ok(Value::Array(Rc::new(self.values(items)?.into()))),
+            Dict(items) => self.dict(items),
         }
     }
-    fn callee(&mut self, n: &str) -> Callee {
-        if let Some(known) = self.callees.get(n) {
+    #[inline(never)]
+    fn dict(&mut self, items: &[(Rc<str>, Expr)]) -> R<Value> {
+        let mut fields = Fields::with_room(items.len());
+        for (k, e) in items {
+            if fields.insert(k.clone(), self.eval(e)?).is_some() {
+                return Err(format!("duplicate key {k}"));
+            }
+        }
+        Ok(dict(fields))
+    }
+    #[inline(always)]
+    fn callee(&mut self, n: &Word) -> Callee {
+        if let Some((name, known)) = self.callees.get(n.at.get())
+            && Rc::ptr_eq(name, &n.name)
+        {
             return known.clone();
         }
+        self.resolve(n)
+    }
+    #[inline(never)]
+    fn resolve(&mut self, n: &Word) -> Callee {
+        let at = self.callees.iter().position(|(name, _)| **name == **n);
+        let at = at.unwrap_or_else(|| {
+            self.callees.push((n.name.clone(), self.meaning(n)));
+            self.callees.len() - 1
+        });
+        n.at.set(at);
+        self.callees[at].1.clone()
+    }
+    fn meaning(&self, n: &str) -> Callee {
         // The same order as in `call_other`.
-        let new = if matches!(
+        if matches!(
             n,
             "window"
                 | "window_test"
@@ -170,12 +264,15 @@ impl Vm {
             || html::known(n)
         {
             Callee::Other
-        } else if self.structs.contains_key(n) {
-            Callee::Struct
+        } else if let Some(schema) = self.structs.get(n) {
+            Callee::Struct(schema.clone())
         } else if data::signature(n).is_some() {
             Callee::Data
         } else if let Some(f) = self.functions.get(n) {
-            Callee::Function(f.clone(), self.pure.contains_key(n))
+            match self.pure.get(n) {
+                Some(pure) => Callee::Pure(pure.clone(), f.clone()),
+                None => Callee::Function(f.clone()),
+            }
         } else if frame::signature(n).is_some()
             || (0..=4).any(|argc| nn::signature(n, argc).is_some())
             || stats::signature(n).is_some()
@@ -192,33 +289,41 @@ impl Vm {
             Callee::Math
         } else {
             Callee::Basic
-        };
-        self.callees.insert(n.into(), new.clone());
-        new
+        }
     }
-    fn call(&mut self, n: &str, args: &[Expr]) -> R<Value> {
+    fn call(&mut self, n: &Word, args: &[Expr]) -> R<Value> {
         let callee = self.callee(n);
-        match callee {
-            Callee::Function(f, pure) if f.0.len() == args.len() => {
-                let mut scope = self.pool.pop().unwrap_or_default();
-                for ((k, _), e) in f.0.iter().zip(args) {
-                    let x = self.eval(e)?;
-                    if pure
-                        && let Value::Int(x) = x
-                        && let Some(f) = self.pure.get(n)
-                    {
-                        self.pool.push(scope);
-                        return Ok(Value::Int(f.run(&self.jit, x, self.depth + 1)?));
-                    }
-                    scope.push((k.clone(), (x, false, None)));
+        match &callee {
+            Callee::Function(f) if f.0.len() == args.len() => match args {
+                [a] => {
+                    let a = self.eval(a)?;
+                    self.enter(f, [a])
                 }
-                self.enter(&f, scope)
-            }
-            Callee::Struct => {
-                let v = self.values(args)?;
-                self.create(n, v)
-            }
-            Callee::Function(..) | Callee::Other => self.call_other(n, args),
+                [a, b] => {
+                    let v = [self.eval(a)?, self.eval(b)?];
+                    self.enter(f, v)
+                }
+                _ => {
+                    let v = self.values(args)?;
+                    self.enter(f, v)
+                }
+            },
+            Callee::Pure(pure, f) if f.0.len() == args.len() => match args {
+                [a] => {
+                    let v = [self.eval(a)?];
+                    self.call_pure(pure, f, v)
+                }
+                [a, b] => {
+                    let v = [self.eval(a)?, self.eval(b)?];
+                    self.call_pure(pure, f, v)
+                }
+                _ => {
+                    let v = self.values(args)?;
+                    self.call_pure(pure, f, v)
+                }
+            },
+            Callee::Struct(schema) => self.create(schema, args),
+            Callee::Function(_) | Callee::Pure(..) | Callee::Other => self.call_other(n, args),
             // Most calls have few arguments, which need no allocation.
             _ => match args {
                 [a] => {
@@ -236,6 +341,15 @@ impl Vm {
             },
         }
     }
+    fn call_pure<V>(&mut self, pure: &fast::Pure, f: &Function, v: V) -> R<Value>
+    where
+        V: AsRef<[Value]> + IntoIterator<Item = Value>,
+    {
+        match self.compiled(pure, f, v.as_ref()) {
+            Some(x) => Ok(x),
+            None => self.enter(f, v),
+        }
+    }
     fn call_simple(&mut self, callee: &Callee, n: &str, v: &[Value]) -> R<Value> {
         match callee {
             Callee::Data => data::call(n, v, &self.args),
@@ -244,28 +358,50 @@ impl Vm {
             _ => basic(n, v),
         }
     }
-    fn create(&mut self, n: &str, v: Vec<Value>) -> R<Value> {
-        let (name, schema) = &self.structs[n];
-        if schema.len() != v.len() {
-            return Err(format!("{n} expects {} fields", schema.len()));
+    #[inline(never)]
+    fn create(&mut self, schema: &Schema, args: &[Expr]) -> R<Value> {
+        let mut fields = Vec::with_capacity(schema.fields.len());
+        if args.len() != schema.fields.len() {
+            self.values(args)?;
+            return Err(format!(
+                "{} expects {} fields",
+                schema.name,
+                schema.fields.len()
+            ));
         }
-        let mut fields = Fields::with_room(schema.len());
-        for ((k, t), val) in schema.iter().zip(v) {
-            val.check(t)?;
-            fields.insert(k.clone(), val);
+        for ((k, _), e) in schema.fields.iter().zip(args) {
+            fields.push((k.clone(), self.eval(e)?))
         }
-        Ok(Value::Object(Rc::new((name.clone(), fields))))
+        for ((_, t), (_, x)) in schema.fields.iter().zip(&fields) {
+            x.check(t)?
+        }
+        for &(i, j) in &schema.swaps {
+            fields.swap(i, j)
+        }
+        Ok(Value::Object(Rc::new((
+            schema.name.clone(),
+            Fields::sorted(fields),
+        ))))
     }
-    fn enter(&mut self, f: &Function, scope: Scope) -> R<Value> {
+    fn enter(&mut self, f: &Function, args: impl IntoIterator<Item = Value>) -> R<Value> {
         if self.depth >= 128 {
             return Err("call depth exceeded".into());
         }
-        for ((_, t), (_, (x, ..))) in f.0.iter().zip(&scope) {
-            x.check(t)?
+        let start = self.stack.len();
+        let mut fits = Ok(());
+        for ((k, t), x) in f.0.iter().zip(args) {
+            if fits.is_ok() {
+                fits = x.check(t)
+            }
+            self.stack.push((k.clone(), (x, false, None)));
         }
-        let outer = std::mem::replace(&mut self.base, self.scopes.len());
+        if let Err(e) = fits {
+            self.stack.truncate(start);
+            return Err(e);
+        }
+        let outer = std::mem::replace(&mut self.base, start);
         self.depth += 1;
-        let result = self.nested(&f.2, scope);
+        let result = self.nested(&f.2, start);
         self.depth -= 1;
         self.base = outer;
         let x = match result.map_err(|e| self.placed(e, |e| f.annotate(e)))? {
@@ -286,7 +422,7 @@ impl Vm {
             let config = self.eval(config)?;
             let script = script.map(|v| self.eval(v)).transpose()?;
             return ui::run(config, script, |event| {
-                self.eval(&Expr::Call(key.to_owned(), vec![Expr::Lit(event)]))
+                self.eval(&Expr::Call(key.into(), vec![Expr::Lit(event)]))
             });
         }
         if matches!(n, "serve" | "serve_n") {
@@ -298,7 +434,7 @@ impl Vm {
             let port = self.eval(port)?.int()?;
             let count = count.map(|e| self.eval(e)?.int()).transpose()?;
             return web::serve(port, count, |req| {
-                self.eval(&Expr::Call(key.to_owned(), vec![Expr::Lit(req)]))
+                self.eval(&Expr::Call(key.into(), vec![Expr::Lit(req)]))
             });
         }
         if n == "parallel_map" {
@@ -307,7 +443,7 @@ impl Vm {
             };
             let plan = self
                 .functions
-                .get(key)
+                .get(&**key)
                 .and_then(|f| ir::Plan::mapper(f))
                 .ok_or("parallel_map requires a pure arithmetic Int -> Int function")?;
             let start = self.eval(a)?.int()?;
@@ -345,9 +481,6 @@ impl Vm {
         if n == "csv_rows" || data::signature(n).is_some() {
             return data::call(n, &v, &self.args);
         }
-        if let (Some(f), [Value::Int(x)]) = (self.pure.get(n), v.as_slice()) {
-            return Ok(Value::Int(f.run(&self.jit, *x, self.depth + 1)?));
-        }
         if !self.functions.contains_key(n) {
             if frame::signature(n).is_some() {
                 return frame::call(n, &v, self.workers);
@@ -379,12 +512,12 @@ impl Vm {
     fn values(&mut self, v: &[Expr]) -> R<Vec<Value>> {
         v.iter().map(|e| self.eval(e)).collect()
     }
-    fn nested(&mut self, b: &Block, s: Scope) -> R<Flow> {
-        self.scopes.push(s);
+    /// Runs a block whose variables start at `start`, which may include some already there.
+    fn nested(&mut self, b: &Block, start: usize) -> R<Flow> {
+        let outer = std::mem::replace(&mut self.scope, start);
         let r = self.run(b, false);
-        let mut scope = self.scopes.pop().unwrap();
-        scope.clear();
-        self.pool.push(scope);
+        self.scope = outer;
+        self.stack.truncate(start);
         r
     }
     #[cold]
@@ -462,7 +595,7 @@ impl Vm {
                     return Err(format!("duplicate or reserved name {n}"));
                 }
                 self.structs
-                    .insert(n.clone(), (n.as_str().into(), fields.clone()));
+                    .insert(n.clone(), Rc::new(Schema::new(n, fields)));
                 self.callees.clear();
             }
             Def(n, f) => {
@@ -482,42 +615,24 @@ impl Vm {
                 {
                     return Err(format!("duplicate function '{n}'"));
                 }
-                if let Some(code) = fast::Pure::compile(self, n, f) {
-                    self.pure.insert(n.clone(), code);
+                if let Some(pure) = fast::Pure::new(n, f) {
+                    self.pure.insert(n.clone(), Rc::new(pure));
                 }
                 self.functions.insert(n.clone(), Rc::new(f.clone()));
                 self.callees.clear();
             }
             Bind(n, m, t, e) => {
-                if !m && t.is_empty() && self.update_binding(n, e)? {
+                // Without `var` or a type this changes a variable that is already there.
+                let set = !m && t.is_empty() && n.at.get() != Word::NEW;
+                if set && self.update_binding(n, e)? {
                     return Ok(Flow::Next);
                 }
                 let v = self.eval(e)?;
                 v.check(t)?;
-                if !m && t.is_empty() && self.lookup(n).is_ok() {
+                if set && self.find(n).is_some() {
                     self.assign(n, v)?
                 } else {
-                    let guard = if t.is_empty() && matches!(v, Value::Array(_) | Value::Object(_)) {
-                        match e {
-                            Expr::Name(key) => self.read(key).and_then(|binding| binding.2.clone()),
-                            Expr::Call(key, _) if key == "parallel_map" => {
-                                Some(Rc::from("Array<Int>"))
-                            }
-                            Expr::Call(key, _) => data::signature(key)
-                                .map(|s| s.1)
-                                .or_else(|| self.functions.get(key).map(|f| f.1.as_str()))
-                                .filter(|ty| ty.contains('<'))
-                                .map(Rc::from),
-                            _ => None,
-                        }
-                    } else {
-                        t.contains('<').then(|| Rc::from(t.as_str()))
-                    };
-                    let scope = self.scopes.last_mut().unwrap();
-                    if scope.iter().any(|(k, _)| k == n) {
-                        return Err(format!("duplicate variable '{n}'"));
-                    }
-                    scope.push((n.clone(), (v, *m, guard)));
+                    self.bind(n, *m, t, e, v)?
                 }
             }
             Set(n, e) => {
@@ -542,34 +657,38 @@ impl Vm {
                 }
             }
             If(c, a, b) => {
-                let c = self.boolean(c)?;
-                if !c && b.is_empty() {
-                    return Ok(Flow::Next);
+                let b = if self.boolean(c)? { a } else { b };
+                if !b.is_empty() {
+                    return self.nested(b, self.stack.len());
                 }
-                let scope = self.pool.pop().unwrap_or_default();
-                return self.nested(if c { a } else { b }, scope);
             }
             While(id, c, b) => {
-                let mut rounds = 0u64;
-                while self.boolean(c)? {
-                    let scope = self.pool.pop().unwrap_or_default();
-                    match self.nested(b, scope)? {
+                // Counts on from earlier runs of the same loop.
+                let mut rounds = self.jit.borrow().seen(*id);
+                loop {
+                    if rounds == jit::ENOUGH {
+                        match self.fast_while(*id, c, b) {
+                            Fast::Done => break,
+                            Fast::Answer(x) => return Ok(Flow::Return(x)),
+                            Fast::From(_) => {}
+                        }
+                    }
+                    if !self.boolean(c)? {
+                        break;
+                    }
+                    match self.nested(b, self.stack.len())? {
                         Flow::Next | Flow::Continue => {}
                         Flow::Break => break,
                         done => return Ok(done),
                     }
-                    rounds += 1;
-                    if rounds == 32 && self.fast_while(id, c, b) {
-                        break;
-                    }
+                    rounds = rounds.saturating_add(1);
                 }
+                self.jit.borrow_mut().note(*id, rounds)
             }
-            Each(n, source, b) => {
+            Each(id, n, source, b) => {
                 if let Some(path) = source.csv_path()? {
                     for row in data::rows(self.eval(path)?)? {
-                        let mut scope = self.pool.pop().unwrap_or_default();
-                        scope.push((n.clone(), (row?, false, None)));
-                        match self.nested(b, scope)? {
+                        match self.round(n, row?, b)? {
                             Flow::Next | Flow::Continue => {}
                             Flow::Break => break,
                             done => return Ok(done),
@@ -581,13 +700,13 @@ impl Vm {
                         x => return Err(x.unexpected("Array")),
                     };
                     let all = 0..xs.len() as i64;
-                    let Some(from) = self.fast_loop(n, &all, ir::Over::Array(&xs), b)? else {
-                        return Ok(Flow::Next);
+                    let from = match self.fast_loop(*id, n, all, ir::Over::Array(&xs), b) {
+                        Fast::Done => return Ok(Flow::Next),
+                        Fast::Answer(x) => return Ok(Flow::Return(x)),
+                        Fast::From(i) => i,
                     };
                     for x in xs.iter().skip(from as usize) {
-                        let mut scope = self.pool.pop().unwrap_or_default();
-                        scope.push((n.clone(), (x, false, None)));
-                        match self.nested(b, scope)? {
+                        match self.round(n, x, b)? {
                             Flow::Next | Flow::Continue => {}
                             Flow::Break => break,
                             done => return Ok(done),
@@ -595,15 +714,15 @@ impl Vm {
                     }
                 }
             }
-            For(n, a, z, b) => {
+            For(id, n, a, z, b) => {
                 let range = self.eval(a)?.int()?..self.eval(z)?.int()?;
-                let Some(from) = self.fast_loop(n, &range, ir::Over::Range, b)? else {
-                    return Ok(Flow::Next);
+                let from = match self.fast_loop(*id, n, range.clone(), ir::Over::Range, b) {
+                    Fast::Done => return Ok(Flow::Next),
+                    Fast::Answer(x) => return Ok(Flow::Return(x)),
+                    Fast::From(i) => i,
                 };
                 for i in from..range.end {
-                    let mut scope = self.pool.pop().unwrap_or_default();
-                    scope.push((n.clone(), (Value::Int(i), false, None)));
-                    match self.nested(b, scope)? {
+                    match self.round(n, Value::Int(i), b)? {
                         Flow::Next | Flow::Continue => {}
                         Flow::Break => break,
                         done => return Ok(done),
@@ -613,23 +732,80 @@ impl Vm {
         }
         Ok(Flow::Next)
     }
-    fn update_binding(&mut self, n: &str, e: &Expr) -> R<bool> {
-        let Ok((old, true, _)) = self.lookup(n) else {
+    /// Runs the body of a loop with a value for its variable.
+    #[inline(always)]
+    fn round(&mut self, n: &Rc<str>, x: Value, b: &Block) -> R<Flow> {
+        let start = self.stack.len();
+        self.stack.push((n.clone(), (x, false, None)));
+        self.nested(b, start)
+    }
+    /// Makes a variable in the innermost block.
+    fn bind(&mut self, n: &Word, mutable: bool, t: &str, e: &Expr, v: Value) -> R<()> {
+        let guard = if t.is_empty() && matches!(v, Value::Array(_) | Value::Object(_)) {
+            match e {
+                Expr::Name(key) => self.read(key).and_then(|binding| binding.2.clone()),
+                Expr::Call(key, _) if key == "parallel_map" => Some(Rc::from("Array<Int>")),
+                Expr::Call(key, _) => data::signature(key)
+                    .map(|s| s.1)
+                    .or_else(|| self.functions.get(&**key).map(|f| f.1.as_str()))
+                    .filter(|ty| ty.contains('<'))
+                    .map(Rc::from),
+                _ => None,
+            }
+        } else {
+            t.contains('<').then(|| Rc::from(t))
+        };
+        if n.at.get() != Word::NEW {
+            if self.stack[self.scope..].iter().any(|(k, _)| **k == **n) {
+                return Err(format!("duplicate variable '{n}'"));
+            }
+            n.at.set(Word::NEW)
+        }
+        self.stack.push((n.name.clone(), (v, mutable, guard)));
+        Ok(())
+    }
+    fn update_binding(&mut self, n: &Word, e: &Expr) -> R<bool> {
+        if !matches!(
+            e,
+            Expr::Call(..) | Expr::Binary(Operator::Calc(ir::Op::Add), ..)
+        ) {
+            return Ok(false);
+        }
+        let Some(at) = self.find(n) else {
+            return Ok(false);
+        };
+        let (old, true, _) = &self.stack[at].1 else {
             return Ok(false);
         };
         let Some((op, args)) = e.update_of(n, old.ty()) else {
             return Ok(false);
         };
-        let operands = self.values(args)?;
-        let (old, _, guard) = self.lookup(n)?;
+        match args {
+            [a] => {
+                let v = [self.eval(a)?];
+                self.update(at, op, &v)?
+            }
+            [a, b] => {
+                let v = [self.eval(a)?, self.eval(b)?];
+                self.update(at, op, &v)?
+            }
+            _ => {
+                let v = self.values(args)?;
+                self.update(at, op, &v)?
+            }
+        }
+        Ok(true)
+    }
+    fn update(&mut self, at: usize, op: &str, operands: &[Value]) -> R<()> {
+        let (old, _, guard) = &mut self.stack[at].1;
         if let (Some(ty), Some(x)) = (guard, operands.last()) {
             x.check(collection(ty).1)?
         }
-        old.update(op, &operands)?;
-        Ok(true)
+        old.update(op, operands)
     }
-    fn assign(&mut self, n: &str, x: Value) -> R<()> {
-        let (old, m, guard) = self.lookup(n)?;
+    fn assign(&mut self, n: &Word, x: Value) -> R<()> {
+        let at = self.find(n).ok_or_else(|| unknown(n))?;
+        let (old, m, guard) = &mut self.stack[at].1;
         if !*m {
             return Err(format!("'{n}' is immutable, declare with var"));
         }
@@ -638,9 +814,6 @@ impl Vm {
         Ok(())
     }
     fn execute(&mut self, src: &str, echo: bool) -> R<()> {
-        if self.scopes.is_empty() {
-            self.scopes.push(Scope::new())
-        }
         self.program(&parse(src)?, echo)
     }
 }
@@ -650,7 +823,6 @@ fn run_block(block: &Block, args: Vec<String>, name: &str) -> R<()> {
         args,
         ..Vm::default()
     };
-    vm.scopes.push(Scope::new());
     vm.program(block, false).map_err(|e| format!("{name}: {e}"))
 }
 fn cli() -> R<()> {
@@ -682,7 +854,6 @@ fn cli() -> R<()> {
             let mut times = vec![];
             for i in 0..10 {
                 let mut runner = Vm::default();
-                runner.scopes.push(Scope::new());
                 let start = std::time::Instant::now();
                 runner.program(&block, false)?;
                 if i > 0 {

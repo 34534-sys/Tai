@@ -442,7 +442,6 @@ fn tests() -> R<()> {
             };
             compiler::validate(&block)?;
             let mut vm = Vm::default();
-            vm.scopes.push(Scope::new());
             vm.program(&block, false)?;
             Ok(())
         };

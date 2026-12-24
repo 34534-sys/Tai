@@ -1,68 +1,82 @@
-// Machine code for hot number loops and self-recursive Int functions. The interpreter
-// stays the reference: compiled code only reports "this failed", and the interpreter then
-// runs the work again to produce the error. All use of Cranelift, and of the memory it
-// fills, is in this file.
+// Machine code for hot number loops and functions. The interpreter stays the reference:
+// compiled code only reports "this failed", and the interpreter then runs the work again to
+// produce the error. All use of Cranelift, and of the memory it fills, is in this file.
 use super::*;
 use std::{
     cell::{Cell, RefCell},
     sync::OnceLock,
 };
-/// (start, end, registers) -> DONE, FAILED or STOPPED.
+/// (start, end, registers) -> DONE, FAILED, STOPPED or ANSWER.
 pub type LoopCode = unsafe extern "C" fn(i64, i64, *mut i64) -> i32;
-/// (argument, depth, result) -> 0 on success.
-pub type CallCode = unsafe extern "C" fn(i64, i64, *mut i64) -> i32;
+/// (arguments, depth, answer) -> 0 on success.
+pub type CallCode = unsafe extern "C" fn(*const i64, i64, *mut i64) -> i32;
 
 const DONE: i32 = 0;
 const FAILED: i32 = 1;
 const STOPPED: i32 = 2;
+/// The loop ran `return`, and the answer is in the first register.
+const ANSWER: i32 = 3;
 
 // Interpreting this many operations takes about as long as the first compilation.
 const HOT_OPERATIONS: u64 = 400_000;
-const HOT_CALLS: u64 = 40_000;
 const MOST_LOOPS: usize = 256;
 
-/// One `for` statement: the plan from its last run, and how hot it is.
+/// One loop of the program: the plan from its last run, and how hot it is.
 pub struct Site {
-    _name: Rc<str>,
     pub plan: ir::Plan,
     code: Cell<Code<LoopCode>>,
     registers: RefCell<Vec<i64>>,
 }
-/// What a `for` statement was found to be. Holding the name keeps its address from being
-/// reused, so the address identifies the statement.
+/// What a loop was found to be.
 #[derive(Clone)]
 pub enum Known {
+    /// Nothing yet, after this many rounds.
+    Seen(u32),
     Site(Rc<Site>),
     /// Does more than arithmetic, whatever the types are.
-    Other(#[expect(dead_code)] Rc<str>),
+    Other,
 }
+/// Rounds after which a loop is looked at. A plan costs about as much as so many rounds.
+pub const ENOUGH: u32 = 32;
 impl Site {
-    /// None: not compiled.
-    pub fn run(
+    /// Runs a part of the rounds, of which `left` are still to come: as machine code when
+    /// the loop is hot. None: one of them fails, and nothing has happened.
+    fn run(
         &self,
         vm: &mut Vm,
-        range: &std::ops::Range<i64>,
+        range: std::ops::Range<i64>,
+        left: u64,
         source: Option<&Buffer>,
     ) -> Option<ir::Ran> {
+        let plan = &self.plan;
         if let Code::Cold(work) = self.code.get() {
-            let rounds = range.end.saturating_sub(range.start).max(0) as u64;
-            let work = work.saturating_add(rounds.saturating_mul(self.plan.ops.len() as u64));
-            self.code
-                .set(vm.jit.borrow_mut().loop_code(&self.plan, work))
+            // Rounds with a loop inside take longer than this, which shows when they run.
+            let soon = left.saturating_mul(plan.ops.len() as u64);
+            let code = vm
+                .jit
+                .borrow_mut()
+                .loop_code(plan, work.saturating_add(soon));
+            if let Code::Cold(_) = code {
+                let mut work = work;
+                let most = vm.jit.borrow().limit;
+                let ran = plan.execute(vm, range, source, &mut work, most);
+                self.code.set(Code::Cold(work));
+                return ran;
+            }
+            self.code.set(code)
         }
         let Code::Ready(code) = self.code.get() else {
-            return None;
+            return plan.execute(vm, range, source, &mut 0, u64::MAX);
         };
         let mut registers = self.registers.borrow_mut();
-        for (n, r) in &self.plan.captures {
-            registers[*r] = match vm.read(n)?.0 {
-                Value::Int(x) => x,
-                Value::F64(x) => x.to_bits() as i64,
-                _ => return None,
-            }
+        for (n, r) in &plan.captures {
+            registers[*r] = plan.slots[*r].kind.word(&vm.stack[vm.find(n)?].1.0)?
         }
-        let mut at = self.plan.slots.len();
-        self.plan.views(vm, source, |x| {
+        if let Some(r) = plan.random {
+            registers[r] = vm.rng as i64
+        }
+        let mut at = plan.slots.len();
+        plan.views(vm, source, |x| {
             registers[at] = x;
             at += 1
         })?;
@@ -70,87 +84,112 @@ impl Site {
         // room for, and the engine that owns it lives as long as the Vm. The arrays cannot
         // move while it runs, and it checks every index.
         let end = match unsafe { code(range.start, range.end, registers.as_mut_ptr()) } {
-            DONE => ir::Ran::Done(ir::End::Rounds),
-            STOPPED => ir::Ran::Done(ir::End::Stopped),
-            // It leaves the state before the failed round, and its number.
-            _ if self.plan.stores() => ir::Ran::Until(registers[0]),
-            _ => return Some(ir::Ran::Until(range.start)),
-        };
-        for (n, r) in &self.plan.captures {
-            if self.plan.writes.contains(r) {
-                vm.lookup(n).ok()?.0 = match self.plan.slots[*r].kind {
-                    ir::Kind::Int => Value::Int(registers[*r]),
-                    ir::Kind::Float => Value::F64(f64::from_bits(registers[*r] as u64)),
+            DONE => ir::End::Rounds,
+            STOPPED => ir::End::Stopped,
+            // The variables end with the function.
+            ANSWER => {
+                if let Some(r) = plan.random {
+                    vm.rng = registers[r] as u64
                 }
+                return Some(ir::Ran::Done(ir::End::Answer(
+                    plan.answer?.value(registers[0]),
+                )));
+            }
+            // It leaves the state before the failed round, and its number.
+            _ if plan.stores() => {
+                self.leave(vm, &registers)?;
+                return Some(ir::Ran::Until(registers[0]));
+            }
+            _ => return None,
+        };
+        self.leave(vm, &registers)?;
+        Some(ir::Ran::Done(end))
+    }
+    /// Puts what the machine code left in the registers into the variables.
+    fn leave(&self, vm: &mut Vm, registers: &[i64]) -> Option<()> {
+        let plan = &self.plan;
+        for (n, r) in &plan.captures {
+            if plan.writes.contains(r) {
+                let at = vm.find(n)?;
+                vm.stack[at].1.0 = plan.slots[*r].kind.value(registers[*r])
             }
         }
-        Some(end)
+        if let Some(r) = plan.random {
+            vm.rng = registers[r] as u64
+        }
+        Some(())
     }
 }
-
+/// How far a loop came without the interpreter.
+pub enum Fast {
+    Done,
+    /// `return` in the loop.
+    Answer(Value),
+    /// The rounds from this one on must run one statement at a time.
+    From(i64),
+}
 impl Vm {
-    /// Runs a loop of plain arithmetic: as machine code when hot, else by the interpreters
-    /// made for it. Some: the rounds from there on must run one statement at a time.
+    /// Runs a loop of plain arithmetic: as machine code when hot, else by the interpreter
+    /// made for it.
     // Out of line, because growing the main interpreter function slows every program.
     #[inline(never)]
     pub fn fast_loop(
         &mut self,
-        input: &Rc<str>,
-        range: &std::ops::Range<i64>,
+        id: Loop,
+        input: &str,
+        range: std::ops::Range<i64>,
         over: ir::Over,
         body: &Block,
-    ) -> R<Option<i64>> {
-        let rest = |ran: Option<ir::Ran>| match ran {
-            Some(ir::Ran::Done(_)) => None,
-            Some(ir::Ran::Until(i)) => Some(i),
-            None => Some(range.start),
+    ) -> Fast {
+        // Working in parts limits what an error repeats.
+        const MOST: i64 = 1 << 16;
+        let mut from = range.start;
+        let left = range.end.saturating_sub(from).max(0) as u64;
+        let seen = u64::from(self.jit.borrow().seen(id)).saturating_add(left);
+        if seen < u64::from(ENOUGH) {
+            self.jit.borrow_mut().note(id, seen as u32);
+            return Fast::From(from);
+        }
+        let Some(site) = self.site(id, input, over, body) else {
+            return Fast::From(from);
         };
-        // It takes the input for the counter, so it is only for ranges.
-        let integers = |vm: &mut Self| {
-            Ok::<_, String>(
-                matches!(over, ir::Over::Range) && vm.integer_loop(input, range.clone(), body)?,
-            )
-        };
-        if self.jit.borrow().off() {
-            if integers(self)? {
-                return Ok(None);
+        let mut size = MOST;
+        while from < range.end {
+            let to = range.end.min(from.saturating_add(size));
+            let left = range.end.saturating_sub(from) as u64;
+            match site.run(self, from..to, left, over.array()) {
+                Some(ir::Ran::Done(ir::End::Rounds)) => from = to,
+                Some(ir::Ran::Done(ir::End::Stopped)) => return Fast::Done,
+                Some(ir::Ran::Done(ir::End::Answer(x))) => return Fast::Answer(x),
+                Some(ir::Ran::Paused(i)) => from = i,
+                Some(ir::Ran::Until(i)) => return Fast::From(i),
+                // Halves find the round that fails, and repeat about as much as was done.
+                None if to - from > 1 => size = (to - from) / 2,
+                None => return Fast::From(from),
             }
-            return Ok(rest(self.numeric_loop(input, range.clone(), over, body)));
         }
-        let site = self.site(input, range, over, body);
-        let ran = site.as_ref().and_then(|s| s.run(self, range, over.array()));
-        if ran.is_some() {
-            return Ok(rest(ran));
-        }
-        if integers(self)? {
-            return Ok(None);
-        }
-        Ok(rest(site.and_then(|s| {
-            s.plan.execute(self, range.clone(), over.array())
-        })))
+        Fast::Done
     }
-    /// Runs the rest of a `while` loop of plain arithmetic. False: the loop has not ended,
-    /// so go on one statement at a time.
+    /// The same for the rest of a `while` loop.
     #[inline(never)]
-    pub fn fast_while(&mut self, id: &Rc<str>, condition: &Expr, body: &Block) -> bool {
+    pub fn fast_while(&mut self, id: Loop, condition: &Expr, body: &Block) -> Fast {
         // All state is in outer variables, so the loop can move between interpreter and
-        // machine code after any round. Working in parts limits what an error repeats.
+        // machine code after any round.
         const MOST: i64 = 1 << 16;
         let over = ir::Over::While(condition);
-        let mut rounds = 64;
-        let Some(site) = self.site(id, &(0..rounds), over, body) else {
-            return false;
+        let (mut rounds, mut fails) = (64, false);
+        let Some(site) = self.site(id, "while", over, body) else {
+            return Fast::From(0);
         };
         loop {
-            let part = 0..rounds;
-            let ran = match site.run(self, &part, None) {
-                Some(ran) => Some(ran),
-                None => site.plan.execute(self, part, None),
-            };
-            match ran {
-                Some(ir::Ran::Done(ir::End::Stopped)) => return true,
+            match site.run(self, 0..rounds, rounds as u64, None) {
+                Some(ir::Ran::Done(ir::End::Stopped)) => return Fast::Done,
+                Some(ir::Ran::Done(ir::End::Answer(x))) => return Fast::Answer(x),
+                Some(ir::Ran::Done(ir::End::Rounds)) if fails => {}
                 Some(ir::Ran::Done(ir::End::Rounds)) => rounds = (rounds * 4).min(MOST),
-                Some(ir::Ran::Until(_)) | None => return false,
+                Some(ir::Ran::Paused(_)) => {}
+                None if rounds > 1 => (rounds, fails) = (rounds / 2, true),
+                Some(ir::Ran::Until(_)) | None => return Fast::From(0),
             }
         }
     }
@@ -161,6 +200,9 @@ enum Mode {
     Auto,
     Off,
     Always,
+    /// Not even the interpreter for plans, as something to compare with.
+    #[cfg(test)]
+    Plain,
 }
 fn parse(value: Option<&str>) -> R<Mode> {
     match value {
@@ -200,11 +242,15 @@ enum State {
 }
 pub struct Jit {
     mode: Mode,
+    /// Operations after which code is worth compiling.
+    limit: u64,
     engine: State,
     loops: HashMap<Vec<u64>, Code<LoopCode>>,
-    sites: HashMap<usize, Known>,
+    /// By the number of the loop.
+    sites: Vec<Known>,
+    /// Loops and functions.
     #[cfg(test)]
-    pub compiled: usize,
+    pub compiled: [usize; 2],
 }
 impl Default for Jit {
     fn default() -> Self {
@@ -215,18 +261,29 @@ impl Jit {
     fn new(mode: Mode) -> Self {
         Self {
             mode,
+            limit: HOT_OPERATIONS,
             engine: State::Untried,
             loops: HashMap::new(),
-            sites: HashMap::new(),
+            sites: vec![],
             #[cfg(test)]
-            compiled: 0,
+            compiled: [0; 2],
         }
     }
-    pub fn off(&self) -> bool {
-        self.mode == Mode::Off || matches!(self.engine, State::Unavailable)
+    /// Whether to compile everything at once, for tests.
+    pub fn always(&self) -> bool {
+        self.mode == Mode::Always
     }
-    fn hot(&self, work: u64, limit: u64) -> bool {
-        self.mode == Mode::Always || work >= limit
+    pub fn off(&self) -> bool {
+        self.mode == Mode::Off || self.plain() || matches!(self.engine, State::Unavailable)
+    }
+    fn hot(&self, work: u64) -> bool {
+        self.always() || work >= self.limit
+    }
+    pub fn plain(&self) -> bool {
+        #[cfg(test)]
+        return self.mode == Mode::Plain;
+        #[cfg(not(test))]
+        false
     }
     fn compile<F>(&mut self, make: impl FnOnce(&mut engine::Engine) -> Option<F>) -> Code<F> {
         if let State::Untried = self.engine {
@@ -236,42 +293,47 @@ impl Jit {
         let State::Ready(engine) = &mut self.engine else {
             return Code::Never;
         };
-        let code = make(engine).map_or(Code::Never, Code::Ready);
-        #[cfg(test)]
-        {
-            self.compiled += 1
+        make(engine).map_or(Code::Never, Code::Ready)
+    }
+    pub fn known(&self, id: Loop) -> Known {
+        self.sites.get(id.0).cloned().unwrap_or(Known::Seen(0))
+    }
+    /// The rounds of a loop that nothing is known about, `ENOUGH` when it has a plan, and
+    /// more when it never will.
+    pub fn seen(&self, id: Loop) -> u32 {
+        match self.sites.get(id.0) {
+            Some(Known::Seen(rounds)) => *rounds,
+            Some(Known::Site(_)) => ENOUGH,
+            Some(Known::Other) => ENOUGH + 1,
+            None => 0,
         }
-        code
     }
-    pub fn known(&self, name: &Rc<str>) -> Option<Known> {
-        self.sites
-            .get(&(Rc::as_ptr(name) as *const u8 as usize))
-            .cloned()
+    /// Remembers the rounds, until there are enough.
+    pub fn note(&mut self, id: Loop, rounds: u32) {
+        if rounds < ENOUGH {
+            self.set(id, Known::Seen(rounds))
+        }
     }
-    pub fn remember(&mut self, name: &Rc<str>, plan: ir::Plan) -> Rc<Site> {
+    pub fn set(&mut self, id: Loop, known: Known) {
+        if self.sites.len() <= id.0 {
+            self.sites.resize(id.0 + 1, Known::Seen(0))
+        }
+        self.sites[id.0] = known
+    }
+    pub fn remember(&mut self, id: Loop, plan: ir::Plan) -> Rc<Site> {
         let site = Rc::new(Site {
-            _name: name.clone(),
             registers: RefCell::new(vec![0; plan.slots.len() + 2 * plan.arrays.len()]),
             code: Cell::new(Code::Cold(0)),
             plan,
         });
-        self.note(name, Known::Site(site.clone()));
+        self.set(id, Known::Site(site.clone()));
         site
-    }
-    pub fn skip(&mut self, name: &Rc<str>) {
-        self.note(name, Known::Other(name.clone()))
-    }
-    fn note(&mut self, name: &Rc<str>, known: Known) {
-        let at = Rc::as_ptr(name) as *const u8 as usize;
-        if self.sites.len() < MOST_LOOPS || self.sites.contains_key(&at) {
-            self.sites.insert(at, known);
-        }
     }
     fn loop_code(&mut self, plan: &ir::Plan, work: u64) -> Code<LoopCode> {
         if self.off() {
             return Code::Never;
         }
-        if !self.hot(work, HOT_OPERATIONS) {
+        if !self.hot(work) {
             return Code::Cold(work);
         }
         // The key is the whole plan, so a loop whose variables change type is another loop.
@@ -283,17 +345,26 @@ impl Jit {
             return Code::Never;
         }
         let code = self.compile(|e| e.number_loop(plan));
+        #[cfg(test)]
+        {
+            self.compiled[0] += usize::from(matches!(code, Code::Ready(_)))
+        }
         self.loops.insert(key, code);
         code
     }
-    /// What to use for the next call after one more interpreted call.
-    pub fn call_code(&mut self, f: &fast::Pure, calls: u64) -> Code<CallCode> {
+    /// What to use for the next call of a function that has been interpreted this long.
+    pub fn call_code(&mut self, plan: &ir::Plan, work: u64) -> Code<CallCode> {
         if self.off() {
             Code::Never
-        } else if self.hot(calls, HOT_CALLS) {
-            self.compile(|e| e.function(f))
+        } else if self.hot(work) {
+            let code = self.compile(|e| e.function(plan));
+            #[cfg(test)]
+            {
+                self.compiled[1] += usize::from(matches!(code, Code::Ready(_)))
+            }
+            code
         } else {
-            Code::Cold(calls + 1)
+            Code::Cold(work)
         }
     }
 }
@@ -309,7 +380,7 @@ mod engine {
         pub fn number_loop(&mut self, _: &ir::Plan) -> Option<LoopCode> {
             match *self {}
         }
-        pub fn function(&mut self, _: &fast::Pure) -> Option<CallCode> {
+        pub fn function(&mut self, _: &ir::Plan) -> Option<CallCode> {
             match *self {}
         }
     }
@@ -321,14 +392,14 @@ mod engine {
     use cranelift_codegen::{
         Context,
         ir::{
-            AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Signature, Value as V,
+            AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Signature, Type, Value as V,
             condcodes::{FloatCC, IntCC},
             types::{F64, I32, I64},
         },
         isa::CallConv,
         settings::{self, Configurable},
     };
-    use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+    use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
     use cranelift_jit::{JITBuilder, JITModule};
     use cranelift_module::{FuncId, Linkage, Module};
 
@@ -348,6 +419,12 @@ mod engine {
     }
     extern "C" fn log(x: f64) -> f64 {
         Math::Log.eval(x)
+    }
+    extern "C" fn power(x: f64, y: f64) -> f64 {
+        x.powf(y)
+    }
+    extern "C" fn round(x: f64) -> f64 {
+        x.round()
     }
     // Where the code goes on a Mac. Signed programs may run new code only from memory made
     // with MAP_JIT, and need the entitlement com.apple.security.cs.allow-jit. Without it
@@ -542,7 +619,12 @@ mod engine {
             b.switch_to_block(entry);
             let failed = b.create_block();
             b.set_cold_block(failed);
-            let mut body_builder = Body { b, entry, failed };
+            let mut body_builder = Body {
+                b,
+                entry,
+                failed,
+                call: module.target_config().default_call_conv,
+            };
             body(&mut body_builder, module, id);
             let mut b = body_builder.b;
             b.seal_all_blocks();
@@ -567,183 +649,60 @@ mod engine {
         pub fn number_loop(&mut self, plan: &ir::Plan) -> Option<LoopCode> {
             let _writing = memory::Writing::start();
             let sig = self.entry_signature()?;
-            let mut float = sig.clone();
-            float.params = vec![AbiParam::new(F64); 2];
-            float.returns = vec![AbiParam::new(F64)];
             let id = self.define(sig, |body, _, _| {
                 let [start, end, registers] = body.params();
-                let ty = |k: Kind| if k == Kind::Int { I64 } else { F64 };
-                let vars: Vec<_> = plan
-                    .slots
-                    .iter()
-                    .map(|s| body.b.declare_var(ty(s.kind)))
-                    .collect();
-                for (slot, &var) in plan.slots.iter().zip(&vars) {
-                    if let Init::Constant(x) = slot.init {
-                        let x = match x {
-                            Number::I(x) => body.int(x),
-                            Number::F(x) => body.b.ins().f64const(x),
-                        };
-                        body.b.def_var(var, x)
-                    }
-                }
-                let at = |r: usize| i32::try_from(r * 8).unwrap_or(i32::MAX);
+                let mut parts = body.parts(plan, Around::Loop(registers));
                 let flags = MemFlagsData::trusted();
-                for &(_, r) in &plan.captures {
-                    let x = body
-                        .b
-                        .ins()
-                        .load(ty(plan.slots[r].kind), flags, registers, at(r));
-                    body.b.def_var(vars[r], x)
+                let captures = plan.captures.iter().map(|c| c.1);
+                for r in captures.chain(plan.random) {
+                    let kind = ty(plan.slots[r].kind);
+                    let x = body.b.ins().load(kind, flags, registers, at(r));
+                    body.b.def_var(parts.vars[r], x)
                 }
-                let arrays: Vec<[V; 2]> = (0..plan.arrays.len())
-                    .map(|a| {
-                        [0, 1].map(|part| {
-                            let from = at(plan.slots.len() + 2 * a + part);
-                            body.b.ins().load(I64, flags, registers, from)
-                        })
-                    })
-                    .collect();
-                body.b.def_var(vars[0], start);
+                for a in 0..plan.arrays.len() {
+                    let view = [0, 1].map(|part| {
+                        let from = at(plan.slots.len() + 2 * a + part);
+                        body.b.ins().load(I64, flags, registers, from)
+                    });
+                    parts.arrays.push(view)
+                }
+                body.b.def_var(parts.vars[0], start);
                 // Test at the end of each round, so a round has one jump.
                 let (round, done) = (body.block(), body.block());
                 let any = body.b.ins().icmp(IntCC::SignedLessThan, start, end);
                 body.b.ins().brif(any, round, &[], done, &[]);
                 body.b.switch_to_block(round);
-                // What a failed round must put back: variables, and for each store the
-                // address (0 when it did not run) and the old element.
+                // What a failed round must put back.
                 let stores = plan.stores();
                 let mut before = vec![];
-                let mut undo = vec![];
                 if stores {
                     for &r in &plan.writes {
                         let old = body.b.declare_var(ty(plan.slots[r].kind));
-                        let x = body.b.use_var(vars[r]);
+                        let x = body.b.use_var(parts.vars[r]);
                         body.b.def_var(old, x);
                         before.push((r, old))
                     }
                     for op in &plan.ops {
                         if let Inst::Store(a, ..) = *op {
-                            let old = [I64, ty(plan.arrays[a].kind)].map(|t| body.b.declare_var(t));
-                            let zero = body.int(0);
-                            body.b.def_var(old[0], zero);
-                            let x = match plan.arrays[a].kind {
-                                Kind::Int => zero,
-                                Kind::Float => body.b.ins().f64const(0.),
-                            };
-                            body.b.def_var(old[1], x);
-                            undo.push(old)
-                        }
-                    }
-                }
-                let mut store = 0;
-                // Every place that a jump goes to starts a block. The last one, after all
-                // instructions, moves on to the next round.
-                let mut starts = vec![None; plan.ops.len() + 1];
-                for op in &plan.ops {
-                    if let Inst::Jump(to) | Inst::Branch { to, .. } = *op {
-                        starts[to].get_or_insert_with(|| body.block());
-                    }
-                }
-                // False after a jump, where nothing falls through.
-                let mut open = true;
-                let mut stopped = None;
-                for (&op, start) in plan.ops.iter().zip(&starts) {
-                    let this = store;
-                    store += usize::from(matches!(op, Inst::Store(..)));
-                    if let Some(start) = *start {
-                        if open {
-                            body.b.ins().jump(start, &[]);
-                        }
-                        body.b.switch_to_block(start);
-                        open = true
-                    }
-                    if !open {
-                        // Code after break or continue in the same block.
-                        continue;
-                    }
-                    match op {
-                        Inst::Copy(d, x) => {
-                            let x = body.b.use_var(vars[x]);
-                            body.b.def_var(vars[d], x)
-                        }
-                        Inst::Calc(d, op, x, y) => {
-                            let constant = match plan.slots[y].init {
-                                Init::Constant(Number::I(c)) => Some(c),
-                                _ => None,
-                            };
-                            let (x, y) = (body.b.use_var(vars[x]), body.b.use_var(vars[y]));
-                            let x = match plan.slots[d].kind {
-                                Kind::Int => body.integer(op, x, y, constant),
-                                Kind::Float => body.real(op, x, y, &float),
-                            };
-                            body.b.def_var(vars[d], x)
-                        }
-                        Inst::Branch {
-                            test,
-                            a,
-                            b,
-                            when,
-                            to,
-                        } => {
-                            let kind = plan.slots[a].kind;
-                            let (a, b) = (body.b.use_var(vars[a]), body.b.use_var(vars[b]));
-                            let yes = body.compare(kind, test, a, b);
-                            let other = body.block();
-                            let to = starts[to].unwrap_or(other);
-                            let (then, or) = if when { (to, other) } else { (other, to) };
-                            body.b.ins().brif(yes, then, &[], or, &[]);
-                            body.b.switch_to_block(other)
-                        }
-                        Inst::Load(d, a, i) => {
-                            let i = body.b.use_var(vars[i]);
-                            let from = body.element(arrays[a], i);
-                            let x = body.b.ins().load(ty(plan.slots[d].kind), flags, from, 0);
-                            body.b.def_var(vars[d], x)
-                        }
-                        Inst::Store(a, i, x) => {
-                            let (i, x) = (body.b.use_var(vars[i]), body.b.use_var(vars[x]));
-                            let to = body.element(arrays[a], i);
-                            let old = body.b.ins().load(ty(plan.arrays[a].kind), flags, to, 0);
-                            body.b.def_var(undo[this][0], to);
-                            body.b.def_var(undo[this][1], old);
-                            body.b.ins().store(flags, x, to, 0);
-                        }
-                        Inst::Length(d, a) => body.b.def_var(vars[d], arrays[a][1]),
-                        Inst::Math(d, f, a) => {
-                            let x = body.b.use_var(vars[a]);
-                            let x = match plan.slots[a].kind {
-                                Kind::Int => body.b.ins().fcvt_from_sint(F64, x),
-                                Kind::Float => x,
-                            };
-                            let x = body.math(f, x);
-                            body.b.def_var(vars[d], x)
-                        }
-                        Inst::Jump(to) => {
-                            if let Some(to) = starts[to] {
-                                body.b.ins().jump(to, &[]);
+                            let kind = plan.arrays[a].kind;
+                            let old = [I64, ty(kind)].map(|t| body.b.declare_var(t));
+                            for (old, kind) in old.into_iter().zip([Kind::Int, kind]) {
+                                let zero = body.zero(kind);
+                                body.b.def_var(old, zero)
                             }
-                            open = false
-                        }
-                        Inst::Stop => {
-                            let to = *stopped.get_or_insert_with(|| body.block());
-                            body.b.ins().jump(to, &[]);
-                            open = false
+                            parts.undo.push(old)
                         }
                     }
                 }
-                let next = starts[plan.ops.len()].unwrap_or_else(|| body.block());
-                if open {
-                    body.b.ins().jump(next, &[]);
-                }
-                body.b.switch_to_block(next);
+                body.instructions(&mut parts);
+                let vars = &parts.vars;
                 let i = body.b.use_var(vars[0]);
                 // Cannot pass i64::MAX, because i is below `end`.
                 let i = body.b.ins().iadd_imm_s(i, 1);
                 body.b.def_var(vars[0], i);
                 let more = body.b.ins().icmp(IntCC::SignedLessThan, i, end);
                 body.b.ins().brif(more, round, &[], done, &[]);
-                let ends = [(Some(done), DONE), (stopped, STOPPED)];
+                let ends = [(Some(done), DONE), (parts.stopped, STOPPED)];
                 for (block, status) in ends {
                     let Some(block) = block else { continue };
                     body.b.switch_to_block(block);
@@ -755,7 +714,7 @@ mod engine {
                 }
                 body.b.switch_to_block(body.failed);
                 // The newest first, for elements stored twice.
-                for [to, old] in undo.into_iter().rev() {
+                for &[to, old] in parts.undo.iter().rev() {
                     let (put, next) = (body.block(), body.block());
                     let to = body.b.use_var(to);
                     body.b.ins().brif(to, put, &[], next, &[]);
@@ -779,46 +738,52 @@ mod engine {
             // SAFETY: the function was built with entry_signature, which matches LoopCode.
             Some(unsafe { std::mem::transmute::<*const u8, LoopCode>(code) })
         }
-        pub fn function(&mut self, f: &fast::Pure) -> Option<CallCode> {
+        pub fn function(&mut self, plan: &ir::Plan) -> Option<CallCode> {
             let _writing = memory::Writing::start();
+            let (count, answer) = (plan.parameters(), plan.answer?);
+            let kinds: Vec<_> = plan.slots[..count].iter().map(|s| ty(s.kind)).collect();
             // Calls itself with two results in registers. That is not a C signature, so
             // a small entry function wraps it.
             let mut sig = Signature::new(CallConv::Tail);
-            sig.params = vec![AbiParam::new(I64); 2];
-            sig.returns = vec![AbiParam::new(I64), AbiParam::new(I32)];
+            sig.params = kinds.iter().map(|&t| AbiParam::new(t)).collect();
+            sig.params.push(AbiParam::new(I64));
+            sig.returns = vec![AbiParam::new(ty(answer)), AbiParam::new(I32)];
             let inner = self.define(sig, |body, module, id| {
                 let own = module.declare_func_in_func(id, body.b.func);
-                let [x, depth] = body.params();
-                let deep =
-                    body.b
-                        .ins()
-                        .icmp_imm_s(IntCC::SignedGreaterThan, depth, fast::DEEPEST as i64);
+                let given = body.b.block_params(body.entry).to_vec();
+                let depth = given[count];
+                // Counts the calls that are written out as if every one of them ran.
+                let deepest = (fast::DEEPEST - plan.nested) as i64;
+                let deep = body
+                    .b
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedGreaterThan, depth, deepest);
                 body.fail_if(deep);
-                let me = Own { own, x, depth };
-                for (a, b, value) in &f.cases {
-                    let (a, b) = (body.node(a, &me), body.node(b, &me));
-                    let yes = body.b.ins().icmp(IntCC::SignedLessThanOrEqual, a, b);
-                    let (take, next) = (body.block(), body.block());
-                    body.b.ins().brif(yes, take, &[], next, &[]);
-                    body.b.switch_to_block(take);
-                    let v = body.node(value, &me);
-                    body.answer(v, 0);
-                    body.b.switch_to_block(next);
+                let mut parts = body.parts(plan, Around::Function(own, depth));
+                for (&var, &x) in parts.vars.iter().zip(&given[..count]) {
+                    body.b.def_var(var, x)
                 }
-                let v = body.node(&f.last, &me);
-                body.answer(v, 0);
+                body.instructions(&mut parts);
+                // Every way through the function has ended in `return`.
+                body.b.ins().jump(body.failed, &[]);
                 body.b.switch_to_block(body.failed);
-                let zero = body.int(0);
+                let zero = body.zero(answer);
                 body.answer(zero, 1)
             })?;
             let sig = self.entry_signature()?;
             let id = self.define(sig, |body, module, _| {
                 let inner = module.declare_func_in_func(inner, body.b.func);
-                let [x, depth, result] = body.params();
-                let call = body.b.ins().call(inner, &[x, depth]);
+                let [from, depth, result] = body.params();
+                let flags = MemFlagsData::trusted();
+                let mut args: Vec<_> = kinds
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &t)| body.b.ins().load(t, flags, from, at(i)))
+                    .collect();
+                args.push(depth);
+                let call = body.b.ins().call(inner, &args);
                 let results = body.b.inst_results(call);
                 let (v, status) = (results[0], results[1]);
-                let flags = MemFlagsData::trusted();
                 body.b.ins().store(flags, v, result, 0);
                 body.b.ins().return_(&[status]);
                 body.b.switch_to_block(body.failed);
@@ -829,16 +794,40 @@ mod engine {
             Some(unsafe { std::mem::transmute::<*const u8, CallCode>(code) })
         }
     }
+    fn ty(kind: Kind) -> Type {
+        match kind {
+            Kind::Float => F64,
+            Kind::Int | Kind::Bool => I64,
+        }
+    }
+    /// Where a register is in memory.
+    fn at(r: usize) -> i32 {
+        i32::try_from(r * 8).unwrap_or(i32::MAX)
+    }
 
-    struct Own {
-        own: FuncRef,
-        x: V,
-        depth: V,
+    /// What the instructions of a plan are part of.
+    enum Around {
+        /// The address of the registers.
+        Loop(V),
+        /// The function itself, and how deep the current call is.
+        Function(FuncRef, V),
+    }
+    struct Parts<'p> {
+        plan: &'p ir::Plan,
+        around: Around,
+        vars: Vec<Variable>,
+        /// Address and length.
+        arrays: Vec<[V; 2]>,
+        /// For each store the address, 0 when it did not run, and the old element.
+        undo: Vec<[Variable; 2]>,
+        stopped: Option<Block>,
     }
     struct Body<'a> {
         b: FunctionBuilder<'a>,
         entry: Block,
         failed: Block,
+        /// How the CPU calls C functions.
+        call: CallConv,
     }
     impl Body<'_> {
         fn params<const N: usize>(&self) -> [V; N] {
@@ -849,6 +838,12 @@ mod engine {
         }
         fn int(&mut self, x: i64) -> V {
             self.b.ins().iconst(I64, x)
+        }
+        fn zero(&mut self, kind: Kind) -> V {
+            match kind {
+                Kind::Float => self.b.ins().f64const(0.),
+                Kind::Int | Kind::Bool => self.int(0),
+            }
         }
         fn status(&mut self, x: i32) {
             let x = self.b.ins().iconst(I32, i64::from(x));
@@ -873,7 +868,7 @@ mod engine {
         }
         fn compare(&mut self, kind: Kind, test: Test, a: V, b: V) -> V {
             match kind {
-                Kind::Int => {
+                Kind::Int | Kind::Bool => {
                     let test = match test {
                         Test::Less => IntCC::SignedLessThan,
                         Test::LessEqual => IntCC::SignedLessThanOrEqual,
@@ -924,7 +919,19 @@ mod engine {
             self.fail_if(overflow);
             v
         }
-        fn real(&mut self, op: Op, x: V, y: V, remainder_signature: &Signature) -> V {
+        /// Calls a function from numbers to a number.
+        fn outside(&mut self, f: usize, args: &[V]) -> V {
+            // The one of the entry function, because this may be a function that is called
+            // in another way.
+            let mut sig = Signature::new(self.call);
+            sig.params = vec![AbiParam::new(F64); args.len()];
+            sig.returns = vec![AbiParam::new(F64)];
+            let sig = self.b.import_signature(sig);
+            let f = self.int(f as i64);
+            let call = self.b.ins().call_indirect(sig, f, args);
+            self.b.inst_results(call)[0]
+        }
+        fn real(&mut self, op: Op, x: V, y: V) -> V {
             if let Op::Div | Op::Rem = op {
                 // True for -0.0 too, false for NaN.
                 let zero = self.b.ins().f64const(0.);
@@ -937,10 +944,8 @@ mod engine {
                 Op::Mul => self.b.ins().fmul(x, y),
                 Op::Div => self.b.ins().fdiv(x, y),
                 Op::Rem => {
-                    let sig = self.b.import_signature(remainder_signature.clone());
-                    let f = self.int(remainder as extern "C" fn(f64, f64) -> f64 as usize as i64);
-                    let call = self.b.ins().call_indirect(sig, f, &[x, y]);
-                    self.b.inst_results(call)[0]
+                    let f = remainder as extern "C" fn(f64, f64) -> f64;
+                    self.outside(f as usize, &[x, y])
                 }
             }
         }
@@ -954,43 +959,220 @@ mod engine {
                 Math::Exp => exp,
                 Math::Log => log,
             };
-            let mut sig = Signature::new(self.b.func.signature.call_conv);
-            sig.params = vec![AbiParam::new(F64)];
-            sig.returns = vec![AbiParam::new(F64)];
-            let sig = self.b.import_signature(sig);
-            let f = self.int(f as usize as i64);
-            let call = self.b.ins().call_indirect(sig, f, &[x]);
-            self.b.inst_results(call)[0]
+            self.outside(f as usize, &[x])
         }
-        fn node(&mut self, n: &fast::Node, me: &Own) -> V {
-            use fast::Node::*;
-            match n {
-                Const(x) => self.int(*x),
-                Input => me.x,
-                Binary(op, a, b) => {
-                    let constant = match **b {
-                        Const(c) => Some(c),
-                        _ => None,
+        /// A register as Float64.
+        fn float(&mut self, p: &Parts, r: usize) -> V {
+            let x = self.b.use_var(p.vars[r]);
+            match p.plan.slots[r].kind {
+                Kind::Float => x,
+                Kind::Int | Kind::Bool => self.b.ins().fcvt_from_sint(F64, x),
+            }
+        }
+        fn parts<'p>(&mut self, plan: &'p ir::Plan, around: Around) -> Parts<'p> {
+            let vars: Vec<_> = plan
+                .slots
+                .iter()
+                .map(|s| self.b.declare_var(ty(s.kind)))
+                .collect();
+            for (slot, &var) in plan.slots.iter().zip(&vars) {
+                if let Init::Constant(x) = slot.init {
+                    let x = match x {
+                        Number::I(x) => self.int(x),
+                        Number::F(x) => self.b.ins().f64const(x),
                     };
-                    let (a, b) = (self.node(a, me), self.node(b, me));
-                    self.integer(*op, a, b, constant)
-                }
-                Call(a) => {
-                    let a = self.node(a, me);
-                    let depth = self.b.ins().iadd_imm_s(me.depth, 1);
-                    let call = self.b.ins().call(me.own, &[a, depth]);
-                    let results = self.b.inst_results(call);
-                    let (v, status) = (results[0], results[1]);
-                    self.fail_if(status);
-                    v
-                }
-                // Pure::compile creates these only for loops, which never get here.
-                Acc | Index(..) => {
-                    let yes = self.b.ins().iconst(I32, 1);
-                    self.fail_if(yes);
-                    self.int(0)
+                    self.b.def_var(var, x)
                 }
             }
+            Parts {
+                plan,
+                around,
+                vars,
+                arrays: vec![],
+                undo: vec![],
+                stopped: None,
+            }
+        }
+        /// All instructions of a plan. What comes after them goes on from the last one.
+        fn instructions(&mut self, p: &mut Parts) {
+            let plan = p.plan;
+            let flags = MemFlagsData::trusted();
+            let mut store = 0;
+            // Every place that a jump goes to starts a block.
+            let mut starts = vec![None; plan.ops.len() + 1];
+            for op in &plan.ops {
+                if let Inst::Jump(to) | Inst::Branch { to, .. } = *op {
+                    starts[to].get_or_insert_with(|| self.block());
+                }
+            }
+            // False after a jump, where nothing falls through.
+            let mut open = true;
+            for (&op, start) in plan.ops.iter().zip(&starts) {
+                let this = store;
+                store += usize::from(matches!(op, Inst::Store(..)));
+                if let Some(start) = *start {
+                    if open {
+                        self.b.ins().jump(start, &[]);
+                    }
+                    self.b.switch_to_block(start);
+                    open = true
+                }
+                if !open {
+                    // Code after break or continue in the same block.
+                    continue;
+                }
+                let result = match op {
+                    Inst::Copy(d, x) => (d, self.b.use_var(p.vars[x])),
+                    Inst::Calc(d, op, x, y) => {
+                        let constant = match plan.slots[y].init {
+                            Init::Constant(Number::I(c)) => Some(c),
+                            _ => None,
+                        };
+                        let (x, y) = (self.b.use_var(p.vars[x]), self.b.use_var(p.vars[y]));
+                        let x = match plan.slots[d].kind {
+                            Kind::Float => self.real(op, x, y),
+                            Kind::Int | Kind::Bool => self.integer(op, x, y, constant),
+                        };
+                        (d, x)
+                    }
+                    Inst::Next(r) => {
+                        let x = self.b.use_var(p.vars[r]);
+                        (r, self.b.ins().iadd_imm_s(x, 1))
+                    }
+                    Inst::Load(d, a, i) => {
+                        let i = self.b.use_var(p.vars[i]);
+                        let from = self.element(p.arrays[a], i);
+                        let kind = ty(plan.slots[d].kind);
+                        (d, self.b.ins().load(kind, flags, from, 0))
+                    }
+                    Inst::Length(d, a) => (d, p.arrays[a][1]),
+                    Inst::Math(d, f, x) => {
+                        let x = self.float(p, x);
+                        (d, self.math(f, x))
+                    }
+                    Inst::Power(d, x, y) => {
+                        let args = [self.float(p, x), self.float(p, y)];
+                        let f = power as extern "C" fn(f64, f64) -> f64;
+                        (d, self.outside(f as usize, &args))
+                    }
+                    Inst::Whole(d, x, nearest) => {
+                        let mut x = self.b.use_var(p.vars[x]);
+                        // So large that they have no fraction, so the limits are the same
+                        // before and after rounding. NaN is not between them either.
+                        let least = self.b.ins().f64const(-9223372036854775808.0);
+                        let most = self.b.ins().f64const(9223372036854775808.0);
+                        let least = self.b.ins().fcmp(FloatCC::GreaterThanOrEqual, x, least);
+                        let most = self.b.ins().fcmp(FloatCC::LessThan, x, most);
+                        let fits = self.b.ins().band(least, most);
+                        let bad = self.b.ins().icmp_imm_s(IntCC::Equal, fits, 0);
+                        self.fail_if(bad);
+                        if nearest {
+                            x = self.outside(round as extern "C" fn(f64) -> f64 as usize, &[x])
+                        }
+                        (d, self.b.ins().fcvt_to_sint_sat(I64, x))
+                    }
+                    Inst::Random(d, r) => {
+                        // The steps of `math::random`.
+                        let mix = |body: &mut Self, z: V, by: i64| {
+                            let half = body.b.ins().ushr_imm_u(z, by);
+                            body.b.ins().bxor(z, half)
+                        };
+                        let step = self.int(0x9e3779b97f4a7c15_u64 as i64);
+                        let state = self.b.use_var(p.vars[r]);
+                        let state = self.b.ins().iadd(state, step);
+                        self.b.def_var(p.vars[r], state);
+                        let mut z = state;
+                        for (by, times) in [(30, 0xbf58476d1ce4e5b9_u64), (27, 0x94d049bb133111eb)]
+                        {
+                            let times = self.int(times as i64);
+                            z = mix(self, z, by);
+                            z = self.b.ins().imul(z, times)
+                        }
+                        z = mix(self, z, 31);
+                        z = self.b.ins().ushr_imm_u(z, 11);
+                        let x = self.b.ins().fcvt_from_sint(F64, z);
+                        let all = self.b.ins().f64const(9007199254740992.);
+                        (d, self.b.ins().fdiv(x, all))
+                    }
+                    Inst::Call(d, from, around) => {
+                        let Around::Function(own, depth) = p.around else {
+                            unreachable!("only functions call themselves")
+                        };
+                        let mut args: Vec<_> = plan.passed[from..from + plan.parameters()]
+                            .iter()
+                            .map(|&r| self.b.use_var(p.vars[r]))
+                            .collect();
+                        args.push(self.b.ins().iadd_imm_s(depth, 1 + around as i64));
+                        let call = self.b.ins().call(own, &args);
+                        let results = self.b.inst_results(call);
+                        let (x, status) = (results[0], results[1]);
+                        self.fail_if(status);
+                        (d, x)
+                    }
+                    Inst::Store(a, i, x) => {
+                        let (i, x) = (self.b.use_var(p.vars[i]), self.b.use_var(p.vars[x]));
+                        let to = self.element(p.arrays[a], i);
+                        let old = self.b.ins().load(ty(plan.arrays[a].kind), flags, to, 0);
+                        self.b.def_var(p.undo[this][0], to);
+                        self.b.def_var(p.undo[this][1], old);
+                        self.b.ins().store(flags, x, to, 0);
+                        continue;
+                    }
+                    Inst::Branch {
+                        test,
+                        a,
+                        b,
+                        when,
+                        to,
+                    } => {
+                        let kind = plan.slots[a].kind;
+                        let (a, b) = (self.b.use_var(p.vars[a]), self.b.use_var(p.vars[b]));
+                        let yes = self.compare(kind, test, a, b);
+                        let other = self.block();
+                        let to = starts[to].unwrap_or(other);
+                        let (then, or) = if when { (to, other) } else { (other, to) };
+                        self.b.ins().brif(yes, then, &[], or, &[]);
+                        self.b.switch_to_block(other);
+                        continue;
+                    }
+                    Inst::Jump(to) => {
+                        if let Some(to) = starts[to] {
+                            self.b.ins().jump(to, &[]);
+                        }
+                        open = false;
+                        continue;
+                    }
+                    Inst::Stop => {
+                        let to = *p.stopped.get_or_insert_with(|| self.block());
+                        self.b.ins().jump(to, &[]);
+                        open = false;
+                        continue;
+                    }
+                    Inst::Return(x) => {
+                        let x = self.b.use_var(p.vars[x]);
+                        match p.around {
+                            Around::Function(..) => self.answer(x, 0),
+                            Around::Loop(registers) => {
+                                self.b.ins().store(flags, x, registers, 0);
+                                if let Some(r) = plan.random {
+                                    let x = self.b.use_var(p.vars[r]);
+                                    self.b.ins().store(flags, x, registers, at(r));
+                                }
+                                self.status(ANSWER)
+                            }
+                        }
+                        open = false;
+                        continue;
+                    }
+                };
+                let (d, x) = result;
+                self.b.def_var(p.vars[d], x)
+            }
+            let next = starts[plan.ops.len()].unwrap_or_else(|| self.block());
+            if open {
+                self.b.ins().jump(next, &[]);
+            }
+            self.b.switch_to_block(next)
         }
     }
 }
@@ -1002,9 +1184,22 @@ mod tests {
         *vm.jit.borrow_mut() = Jit::new(mode);
         vm
     }
-    // Everything a program can observe: its error, then its variables bit by bit.
-    fn observe(src: &str, mode: Mode, names: &[&str]) -> (Vec<String>, usize) {
+    // Everything a program can observe: its error, then its variables bit by bit. And how
+    // many loops and functions became machine code.
+    fn observe(src: &str, mode: Mode, names: &[&str]) -> (Vec<String>, [usize; 2]) {
+        watch(src, mode, HOT_OPERATIONS, names)
+    }
+    fn watch(src: &str, mode: Mode, limit: u64, names: &[&str]) -> (Vec<String>, [usize; 2]) {
+        // Test threads have less stack than the program.
+        let deep = std::thread::Builder::new().stack_size(64 << 20);
+        std::thread::scope(|s| {
+            let all = deep.spawn_scoped(s, || state(src, mode, limit, names));
+            all.unwrap().join().unwrap()
+        })
+    }
+    fn state(src: &str, mode: Mode, limit: u64, names: &[&str]) -> (Vec<String>, [usize; 2]) {
         let mut vm = vm(mode);
+        vm.jit.borrow_mut().limit = limit;
         let error = vm.execute(src, false).err().unwrap_or_default();
         let mut out = vec![error];
         for n in names {
@@ -1012,6 +1207,7 @@ mod tests {
                 Some(Value::F64(x)) if x.is_nan() => "NaN".into(),
                 Some(Value::F64(x)) => format!("{:x}", x.to_bits()),
                 Some(Value::Int(x)) => x.to_string(),
+                Some(Value::Bool(x)) => x.to_string(),
                 Some(Value::Array(b)) => match b.as_ref() {
                     Buffer::Real(v) => {
                         let bits = |x: &f64| if x.is_nan() { 1 } else { x.to_bits() };
@@ -1023,6 +1219,7 @@ mod tests {
             })
         }
         let compiled = vm.jit.borrow().compiled;
+        out.push(vm.rng.to_string());
         (out, compiled)
     }
     struct Random(u64);
@@ -1100,7 +1297,7 @@ mod tests {
             let (slow, none) = observe(&src, Mode::Off, &names);
             let (fast, _) = observe(&src, Mode::Always, &names);
             assert_eq!(slow, fast, "{src}");
-            assert_eq!(none, 0);
+            assert_eq!(none, [0, 0]);
             if slow[0].is_empty() {
                 passed += 1
             } else {
@@ -1131,7 +1328,7 @@ mod tests {
             let (slow, _) = observe(&src, Mode::Off, &["z"]);
             let (fast, n) = observe(&src, Mode::Always, &["z"]);
             assert_eq!(slow, fast, "{src}");
-            compiled += n;
+            compiled += n[1];
             if slow[0].is_empty() {
                 passed += 1
             } else {
@@ -1147,7 +1344,7 @@ mod tests {
         let slow = observe(src, Mode::Off, names).0;
         let (fast, compiled) = observe(src, Mode::Always, names);
         assert_eq!(slow, fast, "{src}");
-        (fast, compiled)
+        (fast, compiled[0])
     }
     #[test]
     fn errors_keep_their_line_and_earlier_changes() {
@@ -1207,8 +1404,9 @@ mod tests {
         let f = "fn f(n: Int) -> Int {\n if n <= 0 { return 0 }\n return f(n - 1) + 1\n}\n";
         let mut limit = None;
         for n in 120..135 {
-            let (seen, compiled) = agree(&format!("{f}z = f({n})"), &["z"]);
-            assert_eq!(compiled, 1);
+            let src = format!("{f}z = f({n})");
+            let (seen, _) = agree(&src, &["z"]);
+            assert_eq!(observe(&src, Mode::Always, &[]).1, [0, 1]);
             if limit.is_none() && !seen[0].is_empty() {
                 assert!(seen[0].contains("call depth exceeded"));
                 limit = Some(n)
@@ -1227,15 +1425,22 @@ mod tests {
         assert_eq!(agree(src, &["t"]).1, 1);
         // The default waits until the work is worth it.
         let short = src.replace("3000", "300");
-        assert_eq!(observe(&short, Mode::Auto, &["t"]).1, 0);
+        assert_eq!(observe(&short, Mode::Auto, &["t"]).1, [0, 0]);
         let long = src.replace("3000", "30000");
-        assert_eq!(observe(&long, Mode::Auto, &["t"]).1, 1);
+        assert_eq!(observe(&long, Mode::Auto, &["t"]).1, [1, 0]);
     }
     #[test]
     fn a_loop_may_see_other_types_next_time() {
         let src = "fn f(start, step) {\n var a = start\n for i in 0..50 { a = a * step + step }\n return a\n}\nx = f(1, 1)\ny = f(1.0, 0.5)\nz = f(2, 1)\nw = f(1.5, 0.25)";
-        let (seen, compiled) = agree(src, &["x", "y", "z", "w"]);
-        assert_eq!((seen[0].as_str(), compiled), ("", 2));
+        // The whole function, again each time the types change.
+        let names = ["x", "y", "z", "w"];
+        assert_eq!(agree(src, &names).0[0], "");
+        assert_eq!(observe(src, Mode::Always, &[]).1, [0, 4]);
+        // With an array only the loop.
+        let src = src.replace("step) {", "step, xs) {");
+        let src = src.replace("1)", "1, [])").replace("5)", "5, [])");
+        assert_eq!(agree(&src, &names).0[0], "");
+        assert_eq!(observe(&src, Mode::Always, &[]).1, [2, 0]);
         // A name that is new in one call and already taken in the next.
         let src = "var a = 1\nfn f(b) {\n var r = 0\n if b > 0 { t = 9 }\n for i in 0..40 { t = i + b; r = r + t }\n return r\n}\nx = f(0)\ny = f(3)";
         agree(src, &["x", "y"]);
@@ -1256,7 +1461,7 @@ mod tests {
         vm.execute(src, false).unwrap();
         assert!(vm.read("t").unwrap().0 == Value::Int(4950));
         assert!(vm.read("z").unwrap().0 == Value::Int(144));
-        assert_eq!(vm.jit.borrow().compiled, 0);
+        assert_eq!(vm.jit.borrow().compiled, [0, 0]);
     }
     #[test]
     fn settings() {
@@ -1274,7 +1479,7 @@ mod tests {
         assert_eq!(slow, observe(src, Mode::Off, names).0, "{src}");
         let (fast, compiled) = observe(src, Mode::Always, names);
         assert_eq!(slow, fast, "{src}");
-        (fast, compiled)
+        (fast, compiled[0])
     }
     impl Random {
         fn test(&mut self, ints: &[&str], reals: &[&str], deep: usize) -> String {
@@ -1656,15 +1861,14 @@ mod tests {
             (
                 "fn f(p) { return 10 / (50 - p) }",
                 "a = f(i)",
-                // The loop, and then the function when the loop is run again.
-                2,
+                1,
                 "division by zero",
             ),
             // The result is not used, but the call can still fail.
             (
                 "fn f(p) { return 10 / (50 - p) }",
                 "t = f(i)\n a = i",
-                2,
+                1,
                 "division by zero",
             ),
             ("fn f(p) { if p > 50 { return p } }", "a = f(i + 60)", 0, ""),
@@ -1709,7 +1913,16 @@ mod tests {
             ),
             // Numbers of both kinds together.
             ("", "x = x + i * 0.5\n if x > a { a = a + 1 }", 1, ""),
-            ("", "x = sqrt(i) + abs(0 - i) + pow(x, 0.5)", 0, ""),
+            ("", "x = sqrt(i) + abs(0 - i) + pow(x, 0.5)", 1, ""),
+            ("", "a = a + int(x) + round(i * 0.5)\n x = x + 0.25", 1, ""),
+            ("", "x = x * 1e30\n a = int(x)", 1, "integer overflow"),
+            (
+                "",
+                "x = log(50 - i)\n a = round(x)",
+                1,
+                "expected a finite number",
+            ),
+            ("", "x = x + random()", 1, ""),
             ("", "x = sqrt(0 - i) + f64(i)", 1, ""),
             ("", "x = sqrt(true)", 0, "expected number"),
         ] {
@@ -1723,18 +1936,16 @@ mod tests {
     }
     #[test]
     fn calls_stop_at_the_same_depth() {
-        // Test threads have less stack than the program.
-        let deep = std::thread::Builder::new().stack_size(64 << 20);
-        deep.spawn(calls_near_the_limit).unwrap().join().unwrap()
-    }
-    fn calls_near_the_limit() {
         // d calls itself down to a loop whose body needs two more calls.
         for n in 122..130 {
             let src = format!(
-                "fn f(p) {{ return g(p) + 1 }}\nfn g(p) {{ return p % 5 }}\nfn d(n, x) {{\n if n > 0 {{ return d(n - 1, x) }}\n var a = 0\n for i in 0..40 {{ //\n a = f(a)\n }}\n return a\n}}\nz = d({n}, 1)"
+                "fn f(p) {{ return g(p) + 1 }}\nfn g(p) {{ return p % 5 }}\nfn d(n, x) {{\n if n > 0 {{ return d(n - 1, x) }}\n var a = 0\n for i in 0..40 {{ //\n a = f(a)\n }}\n return a\n}}\nz = d({n}, [1])"
             );
             let (seen, compiled) = agree_with_statements(&src, &["z"]);
             assert_eq!(compiled == 1, seen[0].is_empty(), "{n} {seen:?}");
+            // All of it is one function when every argument is a number.
+            let src = src.replace("[1]", "1");
+            assert_eq!(agree_with_statements(&src, &["z"]).0, seen);
         }
     }
     #[test]
@@ -1851,5 +2062,342 @@ mod tests {
             n == 1 && seen[1] == seen[3] && seen[1] != seen[2],
             "{n} {seen:?}"
         );
+    }
+    /// What a random body with loops inside may use.
+    #[derive(Clone)]
+    struct Scope {
+        ints: Vec<String>,
+        reals: Vec<String>,
+        /// What `return` may give, in a function.
+        answers: Vec<String>,
+        arrays: bool,
+        inside: bool,
+    }
+    impl Scope {
+        fn new(ints: &[&str], reals: &[&str]) -> Self {
+            let all = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+            Self {
+                ints: all(ints),
+                reals: all(reals),
+                answers: vec![],
+                arrays: false,
+                inside: false,
+            }
+        }
+    }
+    impl Random {
+        fn int(&mut self, of: &Scope) -> String {
+            let all: Vec<_> = of.ints.iter().map(String::as_str).collect();
+            self.expr(&all, 1)
+        }
+        fn real(&mut self, of: &Scope) -> String {
+            let all: Vec<_> = of.reals.iter().map(String::as_str).collect();
+            self.expr(&all, 1)
+        }
+        fn truth(&mut self, of: &Scope) -> String {
+            if self.next(4) == 0 {
+                return self
+                    .pick(&["p", "!p", "p == true", "p != (a > b)", "p && a > 5"])
+                    .into();
+            }
+            let [ints, reals] =
+                [&of.ints, &of.reals].map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
+            self.test(&ints, &reals, 1)
+        }
+        /// Statements with loops inside loops. `made` gives new names.
+        fn nest(&mut self, of: &Scope, deep: usize, made: &mut usize) -> String {
+            let mut out = String::new();
+            for _ in 0..1 + self.next(3) {
+                *made += 1;
+                let k = *made;
+                let mut inner = of.clone();
+                inner.inside = true;
+                out += &match self.next(if deep == 0 { 9 } else { 14 }) {
+                    0 | 1 => format!("a = {} % 1009\n", self.int(of)),
+                    2 => format!("b = ({} % 97 + 97) % 97\n", self.int(of)),
+                    3 => format!("x = {}\n", self.real(of)),
+                    4 => format!("p = {}\n", self.truth(of)),
+                    5 => format!("t{k} = {}\ny = t{k}\n", self.real(of)),
+                    6 => format!(
+                        "if {} {{\n{}}} else {{\n{}}}\n",
+                        self.truth(of),
+                        self.nest(of, 0, made),
+                        self.nest(of, 0, made)
+                    ),
+                    7 if of.inside => {
+                        let exit = self.pick(&["continue", "break"]);
+                        format!("if {} {{ {exit} }}\n", self.truth(of))
+                    }
+                    8 if !of.answers.is_empty() => {
+                        let x = of.answers[self.next(of.answers.len())].clone();
+                        format!("if {} {{ return {x} }}\n", self.truth(of))
+                    }
+                    7 | 8 => String::new(),
+                    11 | 12 => {
+                        let most = self.pick(&["3", "b % 6", "a % 4"]);
+                        let more = self.truth(of);
+                        let body = self.nest(&inner, deep - 1, made);
+                        format!(
+                            "var w{k} = 0\nwhile w{k} < {most} && ({more}) {{\nw{k} = w{k} + 1\n{body}}}\n"
+                        )
+                    }
+                    n => {
+                        // Loops may share a name, also with a variable around them.
+                        let own = format!("j{k}");
+                        let name = self
+                            .pick(&[own.as_str(), &own, &own, "j", "j", "y"])
+                            .to_string();
+                        let over = if n == 13 && of.arrays {
+                            inner.reals.push(name.clone());
+                            self.pick(&["ys", "ys", "xs"]).into()
+                        } else {
+                            inner.ints.push(name.clone());
+                            format!(
+                                "{}..{}",
+                                self.pick(&["0", "0", "1", "b % 3", "(0 - 2)"]),
+                                self.pick(&["4", "2", "b % 6", "a % 5", "(0 - 1)"])
+                            )
+                        };
+                        let body = self.nest(&inner, deep - 1, made);
+                        format!("for {name} in {over} {{\n{body}}}\n")
+                    }
+                }
+            }
+            out
+        }
+    }
+    // The interpreter alone, with plans, with machine code at once, and with machine code
+    // that comes in the middle of the work.
+    fn all_agree(src: &str, names: &[&str]) -> (Vec<String>, [usize; 2]) {
+        let slow = observe(src, Mode::Plain, names);
+        assert_eq!(slow.1, [0, 0]);
+        assert_eq!(slow.0, observe(src, Mode::Off, names).0, "plan\n{src}");
+        let fast = observe(src, Mode::Always, names);
+        assert_eq!(slow.0, fast.0, "machine code\n{src}");
+        for limit in [40, 700] {
+            let (seen, _) = watch(src, Mode::Auto, limit, names);
+            assert_eq!(slow.0, seen, "after {limit}\n{src}");
+        }
+        fast
+    }
+    const NUMBERS: &str = "var a = 1\nvar b = 2\nvar x = 2.5\nvar y = 1.5\nvar p = true\n";
+    const SHORT: &str = "xs = [3, 1, 4, 1, 5]\nys = [0.5, 1.5, 0.0, 2.5, 1e300]\n";
+    #[test]
+    fn random_loops_inside_loops_match_the_interpreter() {
+        let mut r = Random(0x1005);
+        let (mut failed, mut passed, mut compiled) = (0, 0, 0);
+        for _ in 0..1500 {
+            let mut of = Scope::new(
+                &["a", "b", "1", "3", "i", "xs[b % 5]", "len(xs)", "(0 - 2)"],
+                &["x", "y", "0.5", "1.25", "ys[b % 5]", "f64(a)"],
+            );
+            of.arrays = true;
+            of.inside = true;
+            if r.next(4) == 0 {
+                of.reals.push("random()".into());
+                of.ints.push("int(random() * 9)".into())
+            }
+            let body = r.nest(&of, 2, &mut 0);
+            let head = r.pick(&["for i in 0..40", "for i in 0..90", "for i in xs"]);
+            let src = if head == "for i in xs" {
+                // Often enough to be looked at.
+                format!("{SHORT}{NUMBERS}seed(5)\nfor k in 0..9 {{ 0\n{head} {{\n{body}}}\n}}")
+            } else {
+                format!("{SHORT}{NUMBERS}seed(5)\n{head} {{\n{body}}}")
+            };
+            let (seen, n) = all_agree(&src, &["a", "b", "x", "y", "p"]);
+            compiled += n[0].min(1);
+            if seen[0].is_empty() {
+                passed += 1
+            } else {
+                failed += 1
+            }
+        }
+        assert!(
+            passed > 300 && failed > 100 && compiled > 1000,
+            "{passed} {failed} {compiled}"
+        );
+    }
+    #[test]
+    fn random_functions_with_loops_match_the_interpreter() {
+        let mut r = Random(0xF00D);
+        let (mut failed, mut passed, mut compiled) = (0, 0, [0, 0]);
+        for _ in 0..1500 {
+            let mut of = Scope::new(
+                &["a", "b", "1", "3", "i", "(0 - 2)"],
+                &["x", "y", "0.5", "1.25", "sqrt(b)"],
+            );
+            of.arrays = r.next(3) == 0;
+            if of.arrays {
+                of.ints.push("xs[b % 5]".into())
+            }
+            if r.next(5) == 0 {
+                of.reals.push("random()".into())
+            }
+            let (answers, first) = match r.next(3) {
+                0 => (["a", "b", "a * b - i"], "0"),
+                1 => (["x", "y", "0.25"], "0.5"),
+                _ => (["p", "a > b", "true"], "false"),
+            };
+            of.answers = answers.map(String::from).to_vec();
+            let body = r.nest(&of, 2, &mut 0);
+            let more = r.nest(&of, 1, &mut 50);
+            let arrays = if of.arrays { SHORT } else { "" };
+            let last = of.answers[r.next(3)].clone();
+            // With the 0 the function is called, without it the loop has a copy of it.
+            let called = r.pick(&["", "0\n"]);
+            let src = format!(
+                "fn f(i: Int, x0) {{\n{arrays}{}{body}{more}return {last}\n}}\nseed(3)\nvar r = {first}\nvar n = 0\nfor k in 0..45 {{\n{called}r = f(k - 3, 0.5)\nn = n + 1\n}}\ns = f(7, 2.5)",
+                NUMBERS
+                    .replace("a = 1", "a = i")
+                    .replace("x = 2.5", "x = x0")
+            );
+            let (seen, n) = all_agree(&src, &["r", "n", "s"]);
+            compiled[0] += n[0].min(1);
+            compiled[1] += n[1];
+            if seen[0].is_empty() {
+                passed += 1
+            } else {
+                failed += 1
+            }
+        }
+        assert!(
+            passed > 300 && failed > 100 && compiled.iter().all(|&n| n > 400),
+            "{passed} {failed} {compiled:?}"
+        );
+    }
+    #[test]
+    fn random_recursion_matches_the_interpreter() {
+        let mut r = Random(0x2EC);
+        let (mut failed, mut passed, mut compiled) = (0, 0, 0);
+        for _ in 0..1500 {
+            // One call in each call may go deep, and two only a few steps.
+            let (calls, n) = if r.next(2) == 0 {
+                (
+                    1,
+                    r.pick(&["5", "60", "63", "64", "65", "126", "127", "128", "129"]),
+                )
+            } else {
+                (2, r.pick(&["3", "7", "10"]))
+            };
+            let kind = r.next(3);
+            let k = ["k + 1", "k * 0.5 + 1.0", "!k"][kind];
+            let plain = [
+                ["n", "n - k", "k % 7"],
+                ["k", "k + n", "0.5"],
+                ["k", "n > 5", "!k"],
+            ][kind];
+            let call = |r: &mut Random| {
+                // Some go through another function, which counts too.
+                let f = r.pick(&["f", "f", "g"]);
+                format!("{f}(n - {}, {k})", 1 + r.next(2))
+            };
+            let (one, two) = (call(&mut r), call(&mut r));
+            let step = match (kind, calls) {
+                (0, 1) => format!("{} + {one}", r.pick(&plain)),
+                (0, _) => format!("{one} % 1009 - {two}"),
+                (1, 1) => format!("{one} * {}", r.pick(&plain)),
+                (1, _) => format!("{one} / 2.0 + {two}"),
+                (_, 1) => format!("{} != {one}", r.pick(&plain)),
+                _ => format!("{one} && !{two}"),
+            };
+            let end = match r.next(4) {
+                0 => "10 / (n - n)".to_string(),
+                _ => r.pick(&plain).to_string(),
+            };
+            let start = ["1", "1.5", "true"][kind];
+            let src = format!(
+                "fn f(n: Int, k) {{\n if n <= {} {{ return {end} }}\n return {step}\n}}\nfn g(n, k) {{ return f(n, k) }}\nfn h(n, k) {{ return g(n, k) }}\nz = f({n}, {start})\nw = h({n}, {start})",
+                r.next(3)
+            );
+            let (seen, n) = all_agree(&src, &["z", "w"]);
+            compiled += n[1];
+            if seen[0].is_empty() {
+                passed += 1
+            } else {
+                failed += 1
+            }
+        }
+        assert!(
+            passed > 300 && failed > 300 && compiled > 1500,
+            "{passed} {failed} {compiled}"
+        );
+    }
+    #[test]
+    fn loops_inside_by_hand() {
+        for (code, compiled) in [
+            // The last value of the counter does not leave the loop.
+            ("for i in 0..40 { for j in 0..i { a = a + j } }", 1),
+            (
+                "for i in 0..40 { for j in i..9223372036854775807 { if j > i + 3 { break }\n a = a + 1 } }",
+                1,
+            ),
+            // The end is read once.
+            (
+                "for i in 0..40 { b = 3\n for j in 0..b { b = b + 1\n a = a + b } }",
+                1,
+            ),
+            // The inner name hides the outer one, and then it is back.
+            (
+                "for i in 0..40 { for i in 5..7 { a = a + i }\n a = a + i }",
+                1,
+            ),
+            (
+                "for i in 0..40 { for a in 5..7 { b = b + a }\n a = a + 1 }",
+                1,
+            ),
+            // `break` and `continue` mean the nearest loop.
+            (
+                "for i in 0..40 { while true { if a % 7 == 0 { a = a + 1\n break }\n a = a + 1 }\n if i == 30 { break } }",
+                1,
+            ),
+            (
+                "for i in 0..40 { for j in 0..9 { if j % 2 == 0 { continue }\n a = a + j }\n if i > 20 { continue }\n b = b + 1 }",
+                1,
+            ),
+            // An array is not written inside, or while a loop goes through it. Then only the
+            // loop inside is compiled.
+            (
+                "for i in 0..40 { for j in 0..5 { xs = set_at(xs, j, i) } }",
+                1,
+            ),
+            (
+                "for i in 0..40 { for v in xs { a = a + v }\n xs = set_at(xs, i % 5, i) }",
+                1,
+            ),
+            (
+                "for i in 0..40 { for j in 0..5 { a = a + xs[j] }\n xs = set_at(xs, i % 5, i) }",
+                1,
+            ),
+            // Names of a round end with it.
+            (
+                "for i in 0..40 { for j in 0..3 { t = j\n var u = t\n u = u + 1\n a = a + u }\n t = i\n a = a + t }",
+                1,
+            ),
+            // More instructions than any limit in a single round.
+            (
+                "for i in 0..33 { for j in 0..2000 { a = (a * 3 + j) % 1009 } }",
+                1,
+            ),
+            // The loop inside is the first one with enough rounds.
+            (
+                "var n = 0\nwhile n < 35 { n = n + 1\n var m = 0\n while m < n { m = m + 1\n a = a + m * n } }",
+                2,
+            ),
+        ] {
+            let src = format!("var xs = [3, 1, 4, 1, 5]\n{NUMBERS}{code}");
+            let (seen, n) = all_agree(&src, &["a", "b", "xs"]);
+            assert_eq!((seen[0].as_str(), n[0]), ("", compiled), "{code}");
+        }
+    }
+    #[test]
+    fn an_error_far_inside_is_found_again() {
+        // The error is in one of many million rounds. The interpreter alone would need
+        // minutes for them.
+        let src = "var a = 0\nfor i in 0..40000 {\n for j in 0..500 {\n  a = (a + j) % 1009\n  if i == 39000 && j == 77 { a = a / (j - 77) }\n }\n}";
+        let start = std::time::Instant::now();
+        let (seen, _) = observe(src, Mode::Auto, &[]);
+        assert!(seen[0].contains("line 5") && seen[0].contains("division by zero"));
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 }

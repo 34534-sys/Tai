@@ -33,9 +33,6 @@ fn text(s: impl Into<String>) -> Value {
 fn array(v: Vec<Value>) -> Value {
     Array(Rc::new(v.into()))
 }
-fn dict(fields: Fields) -> Value {
-    Object(Rc::new(("Dict".into(), fields)))
-}
 pub fn result(r: R<Value>) -> Value {
     let (ok, value, error) = match r {
         Ok(v) => (true, v, text("")),

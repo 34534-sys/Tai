@@ -1,4 +1,10 @@
 use super::*;
+use crate::ir::{Op, Test};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 pub type Block = Vec<(usize, Stmt)>;
 #[derive(Clone, Debug)]
 pub struct Function(
@@ -12,13 +18,12 @@ pub enum Stmt {
     Import(String),
     Struct(String, Vec<(Rc<str>, String)>),
     Def(String, Function),
-    Bind(Rc<str>, bool, String, Expr),
-    Set(Rc<str>, Expr),
+    Bind(Word, bool, String, Expr),
+    Set(Word, Expr),
     If(Expr, Block, Block),
-    /// The text only gives the statement an identity, like the name in `For`.
-    While(Rc<str>, Expr, Block),
-    Each(Rc<str>, Expr, Block),
-    For(Rc<str>, Expr, Expr, Block),
+    While(Loop, Expr, Block),
+    Each(Loop, Rc<str>, Expr, Block),
+    For(Loop, Rc<str>, Expr, Expr, Block),
     Return(Expr),
     Break,
     Continue,
@@ -27,14 +32,109 @@ pub enum Stmt {
 #[derive(Clone, Debug)]
 pub enum Expr {
     Dict(Vec<(Rc<str>, Expr)>),
-    Field(Box<Expr>, String),
+    Field(Box<Expr>, Rc<str>),
     Not(Box<Expr>),
     Lit(Value),
-    Name(String),
-    Call(String, Vec<Expr>),
+    Name(Word),
+    Call(Word, Vec<Expr>),
     Array(Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
-    Binary(String, Box<Expr>, Box<Expr>),
+    Binary(Operator, Box<Expr>, Box<Expr>),
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Operator {
+    Calc(Op),
+    Test(Test),
+    And,
+    Or,
+}
+impl Operator {
+    const ALL: [(&str, Self); 13] = [
+        ("+", Self::Calc(Op::Add)),
+        ("-", Self::Calc(Op::Sub)),
+        ("*", Self::Calc(Op::Mul)),
+        ("/", Self::Calc(Op::Div)),
+        ("%", Self::Calc(Op::Rem)),
+        ("==", Self::Test(Test::Equal)),
+        ("!=", Self::Test(Test::NotEqual)),
+        ("<", Self::Test(Test::Less)),
+        ("<=", Self::Test(Test::LessEqual)),
+        (">", Self::Test(Test::Greater)),
+        (">=", Self::Test(Test::GreaterEqual)),
+        ("&&", Self::And),
+        ("||", Self::Or),
+    ];
+    fn parse(text: &str) -> Option<Self> {
+        Self::ALL.iter().find(|x| x.0 == text).map(|x| x.1)
+    }
+    pub fn text(self) -> &'static str {
+        Self::ALL.iter().find(|x| x.1 == self).unwrap().0
+    }
+}
+thread_local! {
+    static NAMES: RefCell<HashSet<Rc<str>>> = RefCell::default();
+}
+/// The text of a name. Equal names get the same one, so that programs that look for a
+/// name all the time can compare addresses.
+pub fn shared(name: &str) -> Rc<str> {
+    NAMES.with_borrow_mut(|all| {
+        if let Some(same) = all.get(name) {
+            return same.clone();
+        }
+        let new: Rc<str> = name.into();
+        all.insert(new.clone());
+        new
+    })
+}
+/// One use of a name in a program, and where it was found the last time.
+#[derive(Clone)]
+pub struct Word {
+    pub name: Rc<str>,
+    pub at: Cell<usize>,
+}
+impl Word {
+    /// Not found yet. Adding a position to it does not overflow, and is no position.
+    pub const UNKNOWN: usize = usize::MAX / 2;
+    /// The statement always makes a new variable.
+    pub const NEW: usize = Self::UNKNOWN + 1;
+}
+impl From<&str> for Word {
+    fn from(name: &str) -> Self {
+        Self {
+            name: shared(name),
+            at: Cell::new(Self::UNKNOWN),
+        }
+    }
+}
+impl std::ops::Deref for Word {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.name
+    }
+}
+impl PartialEq<str> for Word {
+    fn eq(&self, other: &str) -> bool {
+        *self.name == *other
+    }
+}
+impl std::fmt::Debug for Word {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.name)
+    }
+}
+impl std::fmt::Display for Word {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+/// A number that no other loop in the program has.
+#[derive(Clone, Copy, Debug)]
+pub struct Loop(pub usize);
+impl Loop {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
 }
 struct Parser {
     depth: usize,
@@ -297,7 +397,7 @@ impl Parser {
                         return Err("duplicate field".into());
                     }
                     self.need(":")?;
-                    fields.push((key.into(), self.ty()?));
+                    fields.push((shared(&key), self.ty()?));
                     self.take(",");
                 }
                 Stmt::Struct(n, fields)
@@ -309,7 +409,7 @@ impl Parser {
                 self.need("(")?;
                 let mut args = vec![];
                 while !self.take(")") {
-                    let a: Rc<str> = self.name()?.into();
+                    let a = shared(&self.name()?);
                     let ty = if self.take(":") {
                         self.ty()?
                     } else {
@@ -338,15 +438,15 @@ impl Parser {
             } else if self.take("if") {
                 self.conditional()?
             } else if self.take("while") {
-                Stmt::While("while".into(), self.expr(0)?, self.looped()?)
+                Stmt::While(Loop::new(), self.expr(0)?, self.looped()?)
             } else if self.take("for") {
-                let name = self.name()?;
+                let name = shared(&self.name()?);
                 self.need("in")?;
                 let a = self.expr(0)?;
                 if self.take("..") {
-                    Stmt::For(name.into(), a, self.expr(0)?, self.looped()?)
+                    Stmt::For(Loop::new(), name, a, self.expr(0)?, self.looped()?)
                 } else {
-                    Stmt::Each(name.into(), a, self.looped()?)
+                    Stmt::Each(Loop::new(), name, a, self.looped()?)
                 }
             } else if self.take("return") {
                 Stmt::Return(self.expr(0)?)
@@ -357,16 +457,12 @@ impl Parser {
                 )
             {
                 let mutable = self.take("var");
-                let name = self.name()?;
+                let name = Word::from(self.name()?.as_str());
                 if !mutable && matches!(self.peek(), "+=" | "-=" | "*=" | "/=") {
-                    let op = self.pop();
+                    let op = Operator::parse(&self.pop()[..1]).ok_or("invalid operator")?;
                     Stmt::Set(
-                        name.as_str().into(),
-                        Expr::Binary(
-                            op[..1].into(),
-                            Box::new(Expr::Name(name)),
-                            Box::new(self.expr(0)?),
-                        ),
+                        name.clone(),
+                        Expr::Binary(op, Box::new(Expr::Name(name)), Box::new(self.expr(0)?)),
                     )
                 } else {
                     let ty = if self.take(":") {
@@ -375,7 +471,7 @@ impl Parser {
                         String::new()
                     };
                     self.need("=")?;
-                    Stmt::Bind(name.into(), mutable, ty, self.expr(0)?)
+                    Stmt::Bind(name, mutable, ty, self.expr(0)?)
                 }
             } else if matches!(self.peek(), "break" | "continue") {
                 if self.loops == 0 {
@@ -421,7 +517,7 @@ impl Parser {
                     return Err(format!("duplicate training option '{key}'"));
                 }
                 self.need("=")?;
-                options.push((key.into(), self.expr(0)?))
+                options.push((shared(&key), self.expr(0)?))
             } else {
                 if !options.is_empty() {
                     return Err("positional argument after training option".into());
@@ -578,11 +674,11 @@ impl Parser {
             }
             _ => {
                 args.extend(self.arguments(&op, 1)?);
-                return Ok(Expr::Call(op, args));
+                return Ok(Expr::Call(op.as_str().into(), args));
             }
         }
         self.need(")")?;
-        Ok(Expr::Call(op, args))
+        Ok(Expr::Call(op.as_str().into(), args))
     }
     fn inner(&mut self, min: u8) -> R<Expr> {
         let mut a = if self.take("{") {
@@ -593,7 +689,7 @@ impl Parser {
                 }
                 let key = self.pop()[1..].to_owned();
                 self.need(":")?;
-                entries.push((key.into(), self.expr(0)?));
+                entries.push((shared(&key), self.expr(0)?));
                 if !self.take(",") {
                     self.need("}")?;
                     break;
@@ -610,7 +706,7 @@ impl Parser {
             Expr::Not(Box::new(self.expr(7)?))
         } else if self.take("-") {
             Expr::Binary(
-                "-".into(),
+                Operator::Calc(Op::Sub),
                 Box::new(Expr::Lit(Value::Int(0))),
                 Box::new(self.expr(7)?),
             )
@@ -643,9 +739,9 @@ impl Parser {
             let n = self.name()?;
             if self.take("(") {
                 let args = self.arguments(&n, 0)?;
-                Expr::Call(n, args)
+                Expr::Call(n.as_str().into(), args)
             } else {
-                Expr::Name(n)
+                Expr::Name(n.as_str().into())
             }
         };
         let mut links = 0;
@@ -655,7 +751,7 @@ impl Parser {
             }
             links += 1;
             if self.take(".") {
-                a = Expr::Field(Box::new(a), self.name()?);
+                a = Expr::Field(Box::new(a), shared(&self.name()?));
                 continue;
             }
             if self.take("[") {
@@ -684,10 +780,9 @@ impl Parser {
                 return Err("expected a value after '+', found '+'".into());
             }
             let b = self.expr(prec + 1)?;
-            a = if op == "@" {
-                Expr::Call("matmul".into(), vec![a, b])
-            } else {
-                Expr::Binary(op, Box::new(a), Box::new(b))
+            a = match Operator::parse(&op) {
+                Some(op) => Expr::Binary(op, Box::new(a), Box::new(b)),
+                None => Expr::Call("matmul".into(), vec![a, b]),
             }
         }
         Ok(a)
@@ -708,15 +803,15 @@ impl Expr {
     pub fn update_of(&self, target: &str, ty: &str) -> Option<(&str, &[Expr])> {
         match self {
             Self::Call(op, args)
-                if matches!(op.as_str(), "put" | "push" | "set_at")
+                if matches!(&**op, "put" | "push" | "set_at")
                     && matches!(args.first(),Some(Self::Name(n)) if n==target) =>
             {
                 Some((op, &args[1..]))
             }
-            Self::Binary(op, left, right)
-                if ty == "String" && op == "+" && matches!(&**left,Self::Name(n) if n==target) =>
+            Self::Binary(Operator::Calc(Op::Add), left, right)
+                if ty == "String" && matches!(&**left,Self::Name(n) if n==target) =>
             {
-                Some((op, std::slice::from_ref(right)))
+                Some(("+", std::slice::from_ref(right)))
             }
             _ => None,
         }
@@ -762,7 +857,10 @@ fn interpolate(text: &str) -> R<Expr> {
                 if !name.starts_with(name_start) || !name.chars().all(name_part) {
                     return Err("invalid placeholder in formatted string".into());
                 }
-                pieces.push(Expr::Call("str".into(), vec![Expr::Name(name)]));
+                pieces.push(Expr::Call(
+                    "str".into(),
+                    vec![Expr::Name(name.as_str().into())],
+                ));
                 if pieces.len() > 96 {
                     return Err("too many formatted string parts".into());
                 }
@@ -775,7 +873,7 @@ fn interpolate(text: &str) -> R<Expr> {
     }
     Ok(pieces
         .into_iter()
-        .reduce(|a, b| Expr::Binary("+".into(), Box::new(a), Box::new(b)))
+        .reduce(|a, b| Expr::Binary(Operator::Calc(Op::Add), Box::new(a), Box::new(b)))
         .unwrap())
 }
 
