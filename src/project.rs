@@ -73,7 +73,9 @@ fn create(path: &Path, template: Template) -> R<()> {
     }
     write_new(
         &path.join("tai.toml"),
-        &format!("[package]\nname = \"{n}\"\nversion = \"0.1.0\"\n\n[dependencies]\n"),
+        &format!(
+            "[package]\nname = \"{n}\"\nversion = \"0.1.0\"\ntai = \"{LANGUAGE}\"\n\n[dependencies]\n"
+        ),
     )?;
     write_new(&path.join("tai.lock"), HEADER)?;
     if matches!(template, Template::Studio) {
@@ -123,6 +125,20 @@ pub fn root() -> R<PathBuf> {
     root_for(&std::env::current_dir().map_err(|e| e.to_string())?)
         .ok_or_else(|| "no tai.toml found, use tai new NAME or specify a source file".into())
 }
+/// The version of the language a new package is written for.
+const LANGUAGE: &str = concat!(
+    env!("CARGO_PKG_VERSION_MAJOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_MINOR")
+);
+fn release(text: &str) -> Option<(u32, u32)> {
+    let number = |x: &str| {
+        let digits = !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| x.parse().ok()).flatten()
+    };
+    let (major, minor) = text.split_once('.')?;
+    Some((number(major)?, number(minor)?))
+}
 struct Manifest {
     doc: DocumentMut,
     name: String,
@@ -150,6 +166,23 @@ impl Manifest {
                 .all(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
         {
             return Err(err(&path, "version must be major.minor.patch"));
+        }
+        if let Some(item) = doc.get("package").and_then(|p| p.get("tai")) {
+            let needs = item
+                .as_str()
+                .and_then(release)
+                .ok_or_else(|| err(&path, "package.tai must be a Tai version such as \"1.0\""))?;
+            if Some(needs) > release(LANGUAGE) {
+                return Err(err(
+                    &path,
+                    format!(
+                        "{name} needs Tai {}.{} or newer, this is Tai {}",
+                        needs.0,
+                        needs.1,
+                        env!("CARGO_PKG_VERSION")
+                    ),
+                ));
+            }
         }
         Ok(Self { doc, name, version })
     }

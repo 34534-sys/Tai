@@ -332,3 +332,44 @@ fi
         }
     }
 }
+#[test]
+fn packages_name_the_language_they_need() {
+    let d = Dir::new("language");
+    d.run("", &["new", "app"], true);
+    let made = d.get("app/tai.toml");
+    let line = made.lines().find(|x| x.starts_with("tai = ")).unwrap();
+    let with = |version: &str| {
+        d.write("app/tai.toml", &made.replace(line, version));
+    };
+    // Older packages have no such line, and any older language is fine.
+    for version in ["", "tai = \"0.1\"", line] {
+        with(version);
+        assert_eq!(d.run("app", &["run"], true), "Hello Tai 42\n");
+    }
+    with("tai = \"99.0\"");
+    for command in ["run", "check", "test", "build", "lock"] {
+        let out = d.run("app", &[command], false);
+        assert!(
+            out.contains("app needs Tai 99.0 or newer, this is Tai "),
+            "{out}"
+        );
+    }
+    for version in ["1", "1.0.0", "1.x", "", "-1.0"] {
+        with(&format!("tai = \"{version}\""));
+        let out = d.run("app", &["run"], false);
+        assert!(out.contains("package.tai must be a Tai version"), "{out}");
+    }
+    with("tai = 1.0");
+    assert!(
+        d.run("app", &["run"], false)
+            .contains("package.tai must be")
+    );
+    // A dependency can be the one that needs a newer Tai.
+    d.write("app/tai.toml", &made);
+    d.new_lib("tools");
+    d.run("app", &["add", "../tools"], true);
+    let tools = d.get("tools/tai.toml");
+    d.write("tools/tai.toml", &tools.replace(line, "tai = \"99.0\""));
+    let out = d.run("app", &["run"], false);
+    assert!(out.contains("tools needs Tai 99.0 or newer"), "{out}");
+}
