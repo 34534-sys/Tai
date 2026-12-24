@@ -92,6 +92,15 @@ pub fn binary(a: &Value, op: &str, b: &Value) -> R<Value> {
     };
     Ok(if wide { F64(z) } else { F32(z as f32) })
 }
+/// `pow`. What most programs want is a square, which needs no more than a multiplication. The
+/// compiler must not choose another way by itself, so that the last digit is always the same.
+#[inline(always)]
+pub fn power(x: f64, y: f64) -> f64 {
+    if y == 2. {
+        return x * x;
+    }
+    std::hint::black_box(x).powf(std::hint::black_box(y))
+}
 /// SplitMix64, for simulations that can be repeated.
 pub fn random(state: &mut u64) -> f64 {
     *state = state.wrapping_add(0x9e3779b97f4a7c15);
@@ -485,7 +494,7 @@ impl Vm {
                     _ => x.abs(),
                 }))
             }
-            ("pow", [a, b]) => Ok(F64(a.num()?.powf(b.num()?))),
+            ("pow", [a, b]) => Ok(F64(power(a.num()?, b.num()?))),
             ("seed", [Int(x)]) => {
                 self.rng = *x as u64;
                 Ok(Value::Unit)

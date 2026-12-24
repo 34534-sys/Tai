@@ -64,7 +64,7 @@ impl<'a> Place<'a> {
     }
 }
 /// What a place is found with, from left to right.
-fn keys(x: &Node) -> Vec<&Node> {
+pub fn keys(x: &Node) -> Vec<&Node> {
     match &x.kind {
         Kind::Checked(_, x) | Kind::Field(x, _) => keys(x),
         Kind::Element(p) | Kind::Lookup(p, _) => {
@@ -122,7 +122,7 @@ fn same(a: &Node, b: &Node) -> bool {
     let (a, b) = (a.children(), b.children());
     alike && a.len() == b.len() && a.into_iter().zip(b).all(|(a, b)| same(a, b))
 }
-fn mentions(x: &Node, var: usize) -> bool {
+pub fn mentions(x: &Node, var: usize) -> bool {
     matches!(x.kind, Kind::Var(v) if v == var) || x.children().iter().any(|x| mentions(x, var))
 }
 

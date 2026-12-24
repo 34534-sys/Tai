@@ -1138,6 +1138,10 @@ impl Emit<'_, '_, '_> {
                 let x = self.number(x);
                 Got::Number(self.math(*f, x))
             }
+            Kind::Power(p) if matches!(p[1].kind, Kind::Const(Value::F64(2.))) => {
+                let x = self.number(&p[0]);
+                Got::Number(self.b.ins().fmul(x, x))
+            }
             Kind::Power(p) => {
                 let args = [self.number(&p[0]), self.number(&p[1])];
                 let f = power as extern "C" fn(f64, f64) -> f64;
@@ -1261,6 +1265,7 @@ impl Emit<'_, '_, '_> {
                 self.must(ok);
                 self.got(place, &x.ty)
             }
+            Kind::Caller(..) => unreachable!("only in whole programs"),
             Kind::Dead(parts) => {
                 for x in parts {
                     if self.open {

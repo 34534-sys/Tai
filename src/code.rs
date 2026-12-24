@@ -343,6 +343,9 @@ pub enum Kind {
     Outside(Rc<str>, Vec<Node>),
     /// A function of the program that the interpreter runs.
     Interpret(Rc<str>, Vec<Node>),
+    /// `serve` and the like, with a call of the function of the program. What it is called
+    /// with is `Given`.
+    Caller(Rc<str>, Vec<Node>, Box<Node>),
     /// One of the parts never gives a value.
     Dead(Vec<Node>),
 }
@@ -408,6 +411,8 @@ pub enum Root<'a> {
     Function(&'a str, &'a [Ty]),
     /// A loop with its block, and whether it is in a function.
     Loop(Through<'a>, &'a Block, &'a Around<'a>, bool),
+    /// A program, all of whose functions are known.
+    Whole(&'a Block),
 }
 /// How much to find out about what is in arrays and Dicts.
 #[derive(Clone, Copy)]
@@ -452,7 +457,8 @@ pub struct Draft {
     pub bad: bool,
 }
 impl<'a> Program<'a> {
-    // More passes than this mean types inside types without end.
+    // The interpreter runs what needs more than that. A whole program has no limits: types only
+    // grow, and they are not deeper than `Ty::DEEPEST`, so the passes come to an end.
     const PASSES: usize = 32;
     const MOST_UNITS: usize = 64;
     const MOST_NODES: usize = 6000;
@@ -479,22 +485,28 @@ impl<'a> Program<'a> {
             all.units[0].unit.name = shared(name);
             all.units[0].unit.args = args.to_vec()
         }
-        for _ in 0..Self::PASSES {
-            let mut changed = false;
-            let mut i = 0;
-            while i < all.units.len() {
-                changed |= all.go_through(i);
-                i += 1
-            }
-            if all.units[0].bad {
+        let mut changed = false;
+        let mut i = 0;
+        while i < all.units.len() {
+            changed |= all.go_through(i);
+            i += 1
+        }
+        for pass in 1.. {
+            if all.units[0].bad || pass > Self::PASSES && !all.whole() {
                 return None;
             }
             if !changed {
-                moves::find(&mut all.units, !look.lasting);
-                return Some(all);
+                break;
+            }
+            // A function comes after the first one that calls it. From the last one on, what
+            // it gives is known there in the same pass.
+            changed = false;
+            for i in (0..all.units.len()).rev() {
+                changed |= all.go_through(i)
             }
         }
-        None
+        moves::find(&mut all.units, !look.lasting);
+        Some(all)
     }
     /// Whether it found something new.
     fn go_through(&mut self, i: usize) -> bool {
@@ -524,6 +536,10 @@ impl<'a> Program<'a> {
                 maker.answers = answers;
                 maker.around(through, body)
             }
+            Root::Whole(body) if i == 0 => {
+                maker.answers = false;
+                maker.block(body)
+            }
             _ => maker.function(&name, &args),
         };
         let Maker {
@@ -550,6 +566,9 @@ impl<'a> Program<'a> {
     pub fn function(&self, name: &str) -> &Rc<Function> {
         &self.functions[name]
     }
+    fn whole(&self) -> bool {
+        matches!(self.root, Root::Whole(_))
+    }
     /// The type of a variable around the loop.
     fn outer(&mut self, n: &Rc<str>, x: &Value, guard: Option<&str>) -> Ty {
         if let Some(ty) = self.around.get(n) {
@@ -572,13 +591,18 @@ impl<'a> Program<'a> {
             return Some(i);
         }
         let forms = self.units.iter().filter(|u| u.unit.name == *name).count();
-        if self.units.len() >= Self::MOST_UNITS || forms > Self::MOST_FORMS {
+        let full = self.units.len() >= Self::MOST_UNITS || forms > Self::MOST_FORMS;
+        if full && !self.whole() {
             return None;
         }
         if forms < Self::MOST_FORMS {
             return Some(self.add(name, args));
         }
-        let args: Vec<_> = args.into_iter().map(Ty::general).collect();
+        let args: Vec<_> = if forms < 4 * Self::MOST_FORMS {
+            args.into_iter().map(Ty::general).collect()
+        } else {
+            vec![Any; args.len()]
+        };
         let known = self.form(name, &args);
         Some(known.unwrap_or_else(|| self.add(name, args)))
     }
@@ -750,6 +774,10 @@ impl Maker<'_, '_> {
     fn block(&mut self, b: &Block) -> Option<Vec<Step>> {
         let mut steps = vec![];
         for (line, s) in b {
+            // The definitions of a whole program are known already.
+            if self.all.whole() && matches!(s, Stmt::Struct(..) | Stmt::Def(..)) {
+                continue;
+            }
             steps.push((*line, self.step(s)?))
         }
         Some(steps)
@@ -943,7 +971,7 @@ impl Maker<'_, '_> {
     }
     fn expr(&mut self, e: &Expr) -> Option<Node> {
         self.size += 1;
-        if self.size > Program::MOST_NODES {
+        if self.size > Program::MOST_NODES && !self.all.whole() {
             return None;
         }
         let x = self.open(e)?;
@@ -1033,14 +1061,14 @@ impl Maker<'_, '_> {
             &**n,
             "window" | "window_test" | "serve" | "serve_n" | "parallel_map" | "csv_rows"
         ) {
-            return None;
+            return self.caller(&n.name, args);
         }
         if n == "attempt" {
             let [e] = args else { return None };
             let x = self.expr(e)?;
             return Some(node(Any.dict(), Kind::Attempt(Box::new(x))));
         }
-        let user = !compiler::reserved(n);
+        let user = !check::reserved(n);
         if user && let Some(schema) = self.all.structs.get(&**n).cloned() {
             if args.len() != schema.fields.len() {
                 return None;
@@ -1076,6 +1104,43 @@ impl Maker<'_, '_> {
         }
         let args = self.exprs(args)?;
         Some(built_in(&n.name, args))
+    }
+    /// A built-in function that calls one of the program again and again. Only a whole program
+    /// goes on inside of it.
+    fn caller(&mut self, n: &Rc<str>, args: &[Expr]) -> Option<Node> {
+        if !self.all.whole() {
+            return None;
+        }
+        let mut int = |e: &Expr| {
+            let x = self.expr(e)?;
+            Some(self.checked(x, "Int"))
+        };
+        let (inputs, key, given, ty) = match (&**n, args) {
+            ("parallel_map", [a, z, Expr::Name(key)]) => {
+                (vec![int(a)?, int(z)?], &**key, Int, Int.list())
+            }
+            ("serve" | "serve_n", _) => {
+                let (port, count, key) = server_args(n, args).ok()?;
+                let mut inputs = vec![int(port)?];
+                if let Some(e) = count {
+                    inputs.push(int(e)?)
+                }
+                (inputs, key, Any.dict(), Unit)
+            }
+            ("window" | "window_test", _) => {
+                let (config, events, key) = window_args(n, args).ok()?;
+                let mut inputs = vec![self.expr(config)?];
+                if let Some(e) = events {
+                    inputs.push(self.expr(e)?)
+                }
+                (inputs, key, Any.dict(), Any)
+            }
+            _ => return None,
+        };
+        let f = self.all.functions.get(key)?.clone();
+        let call = self.own(&shared(key), &f, vec![node(given, Kind::Given(0))]);
+        let kind = Kind::Caller(n.clone(), inputs, Box::new(call));
+        Some(node(ty, kind))
     }
     /// A call of a function of the program.
     fn own(&mut self, n: &Rc<str>, f: &Function, args: Vec<Node>) -> Node {
@@ -1261,6 +1326,7 @@ macro_rules! inside {
             | Kind::Dead(v) => v.$iter().collect(),
             Kind::Dict(v) => v.$iter().map(|(_, x)| x).collect(),
             Kind::Changed(_, x, v) => std::iter::once($first(x)).chain(v).collect(),
+            Kind::Caller(_, v, x) => v.$iter().chain(std::iter::once($first(x))).collect(),
         }
     };
 }
@@ -1279,6 +1345,7 @@ impl Node {
             Kind::And(p) | Kind::Or(p) => vec![&p[0]],
             // It may fail, and the rest still goes on.
             Kind::Attempt(_) => vec![],
+            Kind::Caller(_, v, _) => v.iter().collect(),
             _ => self.children(),
         }
     }

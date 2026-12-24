@@ -408,8 +408,6 @@ type Holes = Vec<usize>;
 pub enum Over<'a> {
     Range,
     Array(&'a Buffer),
-    /// An array of which only the kind is known, as in a program being compiled.
-    List(Kind),
     While(&'a Expr),
 }
 impl<'a> Over<'a> {
@@ -862,7 +860,6 @@ impl Plan {
         let mut id = p.slot(Kind::Int, Init::Counter, false);
         let elements = match over {
             Over::Array(b) => Some(Kind::stored(b)?),
-            Over::List(kind) => Some(kind),
             Over::Range | Over::While(_) => None,
         };
         if let Some(kind) = elements {
@@ -1475,7 +1472,9 @@ impl Plan {
                 Inst::Load(d, a, i) => reg[d] = arrays[a].get(reg[i])?,
                 Inst::Length(d, a) => reg[d] = Number::I(arrays[a].buffer().len() as i64),
                 Inst::Math(d, f, x) => reg[d] = Number::F(f.eval(reg[x].real())),
-                Inst::Power(d, x, y) => reg[d] = Number::F(reg[x].real().powf(reg[y].real())),
+                Inst::Power(d, x, y) => {
+                    reg[d] = Number::F(crate::math::power(reg[x].real(), reg[y].real()))
+                }
                 Inst::Whole(d, x, nearest) => reg[d] = Number::I(whole(reg[x].real(), nearest)?),
                 Inst::Next(r) => reg[r] = Op::Add.eval(reg[r], Number::I(1))?,
                 Inst::Random(d, r) => {

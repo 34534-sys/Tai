@@ -171,6 +171,15 @@ impl Fields {
         last.set(i as u32);
         Some(i)
     }
+    // Only compiled programs use it.
+    #[allow(dead_code)]
+    fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        let i = self.position(key)?;
+        Some(match self {
+            Self::Few(_, v) => &mut v[i].1,
+            Self::Many(_, t) => &mut t.items[i].1,
+        })
+    }
     fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()
     }

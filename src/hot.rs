@@ -530,4 +530,4 @@ fn failure(ctx: *mut Ctx) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

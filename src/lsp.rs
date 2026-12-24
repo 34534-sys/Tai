@@ -51,7 +51,7 @@ impl Document {
             Some(file) => modules::load_buffer(&file, Some(src)),
             None => parse(src),
         }
-        .and_then(|block| compiler::validate(&block));
+        .and_then(|block| check::program(&block));
         let issue = checked.err().map(|e| editor::issue(src, &e, &items));
         Self {
             src: src.into(),

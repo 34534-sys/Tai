@@ -139,13 +139,21 @@ pub fn fixed(args: &[Value]) -> R<Value> {
         .ok()
         .filter(|d| *d <= 15)
         .ok_or("fixed expects 0 to 15 digits")?;
-    let s = match x {
-        // Large Int values do not fit f64 exactly.
-        Int(x) if digits == 0 => x.to_string(),
-        Int(x) => format!("{x}.{}", "0".repeat(digits)),
-        _ => with_digits(finite(x.num()?)?, digits),
-    };
-    Ok(Text(s.into()))
+    // Large Int values do not fit f64 exactly.
+    if let Int(x) = x {
+        const ZEROS: &str = ".000000000000000";
+        let mut out = Str::with_room(20 + ZEROS.len());
+        out.push_int(*x);
+        if digits > 0 {
+            out.push_str(&ZEROS[..digits + 1])
+        }
+        return Ok(Text(out));
+    }
+    let x = finite(x.num()?)?;
+    Ok(Text(match Decimal::rounded(x, digits) {
+        Some(s) => s.as_str().into(),
+        None => with_digits(x, digits).into(),
+    }))
 }
 pub fn replace(args: &[Value]) -> R<Value> {
     let [Text(s), Text(old), Text(new)] = args else {
@@ -201,15 +209,92 @@ pub fn slice(args: &[Value]) -> R<Value> {
         _ => misused("slice", args),
     }
 }
-/// The same for a value that nobody needs any more afterwards. An array with one owner keeps
-/// its place in memory.
-pub fn cut(x: &mut Value, start: i64, end: i64) -> R<()> {
-    if let Array(items) = x
-        && let Some(items) = Rc::get_mut(items)
-    {
-        items.keep(range(items.len(), start, end)?)
-    } else {
-        *x = slice(&[x.clone(), Int(start), Int(end)])?
+/// The same for an array that nobody needs any more afterwards. With one owner it keeps its
+/// place in memory.
+pub fn cut(items: &mut Rc<Buffer>, start: i64, end: i64) -> R<()> {
+    let places = range(items.len(), start, end)?;
+    match Rc::get_mut(items) {
+        Some(items) => items.keep(places),
+        None => *items = Rc::new(items.part(places)),
     }
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The quick way against the digits of the exact value.
+    #[test]
+    fn rounded_like_the_exact_value() {
+        let mut seed = 9u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed >> 11
+        };
+        let (mut quick, mut ties) = (0, 0);
+        let mut check = |x: f64| {
+            for x in [x, -x] {
+                for digits in 0..=15 {
+                    let exact = with_digits(x, digits);
+                    if let Some(ours) = Decimal::rounded(x, digits) {
+                        assert_eq!(ours.as_str(), exact, "{x:e} {digits}");
+                        quick += 1
+                    } else {
+                        assert!(
+                            x.abs() * 10f64.powi(digits as i32) >= 9e15,
+                            "{x:e} {digits}"
+                        )
+                    }
+                    let Ok(Text(text)) = fixed(&[F64(x), Int(digits as i64)]) else {
+                        panic!("no text for {x:e}")
+                    };
+                    assert_eq!(*text, *exact)
+                }
+            }
+        };
+        for x in [
+            0.,
+            1.,
+            9.5,
+            99.995,
+            0.999_999_999_999_999_9,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            f64::MAX,
+            2f64.powi(-74),
+            2f64.powi(-75),
+            2f64.powi(53) - 1.,
+            2f64.powi(53),
+            18_446.744_073_709_55,
+            18_446.744_073_709_552,
+            184_467_440_737_095_516.,
+        ] {
+            check(x);
+            check(x.next_down());
+            if x < f64::MAX {
+                check(x.next_up())
+            }
+        }
+        for i in 0..6_000 {
+            // A half of the last digit, exactly, then numbers of all sizes.
+            let half = (next() % 1_000_000) as f64 / 2f64.powi(1 + i % 16);
+            ties += usize::from(half.fract() != 0.);
+            check(half);
+            check((next() % 100_000_000) as f64 / 10f64.powi((next() % 9) as i32));
+            check(half.next_up());
+            let size = 1023 + next() % 160 - 100;
+            check(f64::from_bits(size << 52 | next() >> 1))
+        }
+        assert!(quick > 400_000 && ties > 3_000, "{quick} {ties}");
+        for (x, digits, text) in [(7, 0, "7"), (-7, 2, "-7.00"), (i64::MIN, 15, "")] {
+            let Ok(Text(ours)) = fixed(&[Int(x), Int(digits)]) else {
+                panic!("no text for {x}")
+            };
+            match text {
+                "" => assert_eq!(*ours, *format!("{x}.{}", "0".repeat(15))),
+                _ => assert_eq!(*ours, *text),
+            }
+        }
+    }
 }

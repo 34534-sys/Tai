@@ -263,8 +263,9 @@ pub unsafe extern "C" fn put(dict: Place, key: Given, x: Place) {
         let (Value::Dict(d), Value::String(key)) = (&mut *dict, &*key) else {
             unreachable!("not a Dict with text")
         };
-        let fields = Rc::make_mut(d);
-        fields.put(key, x.read(), || key.as_str().into());
+        // The name may be a value of the Dict, whose place in memory may change.
+        let key = key.as_str();
+        Rc::make_mut(d).put(key, x.read(), || key.into());
     }
 }
 /// Adds the printed form of the pieces to the text in a variable.
@@ -342,7 +343,10 @@ pub unsafe extern "C" fn extend(text: Place, pieces: Given, count: usize) {
 pub unsafe extern "C" fn cut(ctx: Context, x: Place, start: i64, end: i64, line: usize) -> usize {
     // SAFETY: see the top.
     unsafe {
-        let r = text::cut(&mut *x, start, end);
+        let Value::Array(items) = &mut *x else {
+            unreachable!("not an array")
+        };
+        let r = text::cut(items, start, end);
         (*ctx).end(line, r, |()| {})
     }
 }

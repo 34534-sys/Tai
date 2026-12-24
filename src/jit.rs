@@ -515,7 +515,7 @@ pub mod engine {
         Math::Log.eval(x)
     }
     pub extern "C" fn power(x: f64, y: f64) -> f64 {
-        x.powf(y)
+        crate::math::power(x, y)
     }
     pub extern "C" fn round(x: f64) -> f64 {
         x.round()

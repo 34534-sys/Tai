@@ -237,7 +237,7 @@ impl Str {
         let layout = Self::layout(size);
         // SAFETY: the size is not zero, and the head is written before anyone can see it.
         unsafe {
-            let at = std::alloc::alloc(layout).cast::<Head>();
+            let at = std::alloc::GlobalAlloc::alloc(&MEMORY, layout).cast::<Head>();
             let Some(at) = std::ptr::NonNull::new(at) else {
                 std::alloc::handle_alloc_error(layout)
             };
@@ -526,7 +526,7 @@ impl Str {
         self.forget();
         let layout = Self::layout(Self::HEAD + self.head().room);
         // SAFETY: this was the last owner, and the size is that of `with_room`.
-        unsafe { std::alloc::dealloc(self.0.as_ptr().cast(), layout) }
+        unsafe { std::alloc::GlobalAlloc::dealloc(&MEMORY, self.0.as_ptr().cast(), layout) }
     }
 }
 /// Pairs of digits, because dividing is the slow part of finding them.
@@ -588,8 +588,8 @@ struct Decimal {
     at: usize,
 }
 impl Decimal {
-    /// For a sign, a zero, the point, 15 digits and `.0`.
-    const ROOM: usize = 20;
+    /// For a sign, the 20 digits of the largest whole number, the point and `0`.
+    const ROOM: usize = 24;
     /// Gives nothing for all other numbers. `point` asks for one also in whole numbers.
     #[inline]
     fn new(x: f64, point: bool) -> Option<Self> {
@@ -617,6 +617,11 @@ impl Decimal {
                 }
             }
         }
+        Some(Self::of(n, after, point, x.is_sign_negative()))
+    }
+    /// `n` with a point before the last `after` digits, of which there are at most 15.
+    #[inline]
+    fn of(mut n: u64, after: usize, point: bool, minus: bool) -> Self {
         let (mut all, mut at) = ([0; Self::ROOM], Self::ROOM);
         let mut left = after;
         while left >= 2 {
@@ -647,11 +652,43 @@ impl Decimal {
             at -= 1;
             all[at] = b'0' + n as u8
         }
-        if x.is_sign_negative() {
+        if minus {
             at -= 1;
             all[at] = b'-'
         }
-        Some(Self { all, at })
+        Self { all, at }
+    }
+    /// `x` rounded to so many digits after the point, at most 15, a half away from zero. The
+    /// digits are those of the exact value. Gives nothing for numbers that are too large.
+    #[inline]
+    fn rounded(x: f64, digits: usize) -> Option<Self> {
+        const TENS: [u64; 16] = {
+            let (mut all, mut i) = ([1; 16], 1);
+            while i < 16 {
+                all[i] = all[i - 1] * 10;
+                i += 1
+            }
+            all
+        };
+        const WHOLE: u32 = f64::MANTISSA_DIGITS - 1;
+        // Numbers below 2^53 have no more bits before the point than there are in the fraction,
+        // and the smallest ones, which have fewer bits, are all rounded to zero.
+        let size = x.abs();
+        if size >= (1u64 << f64::MANTISSA_DIGITS) as f64 {
+            return None;
+        }
+        let bits = size.to_bits();
+        let fraction = bits & ((1 << WHOLE) - 1) | 1 << WHOLE;
+        // The value is `fraction` / 2^`down`, with `down` from 0 on.
+        let down = 1023 + WHOLE - (bits >> WHOLE) as u32;
+        let n = if down > 126 {
+            0
+        } else {
+            // Below 2^103, so that adding a half fits.
+            let all = u128::from(fraction) * u128::from(TENS[digits]);
+            u64::try_from((all + ((1 << down) >> 1)) >> down).ok()?
+        };
+        Some(Self::of(n, digits, false, x < 0. && n > 0))
     }
     fn as_str(&self) -> &str {
         // SAFETY: only ASCII was put there.

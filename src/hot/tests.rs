@@ -156,8 +156,37 @@ fn shorter(src: &str) -> Vec<String> {
     all.sort_by_key(String::len);
     all
 }
+thread_local! {
+    /// The programs of the tests that this thread runs, if somebody wants them.
+    static SEEN: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+/// All programs that the tests write by hand, and random ones.
+pub fn programs(random: std::ops::Range<u64>) -> Vec<String> {
+    SEEN.set(Some(vec![]));
+    for test in [
+        loops_by_hand,
+        rows_by_hand,
+        large_structs,
+        functions_by_hand,
+        moves_by_hand,
+    ] {
+        test()
+    }
+    let mut all = SEEN.take().unwrap();
+    all.extend(random.map(|seed| Writer::new(seed).program()));
+    all
+}
+/// Runs it without machine code and gives the error.
+pub fn plainly(src: &str) -> String {
+    run(src, How::Plain).0.remove(0)
+}
 /// The same on a thread with enough room, which owns the pool as in a program.
 fn agree(src: &str) -> (Vec<String>, [usize; 2]) {
+    SEEN.with_borrow_mut(|all| {
+        if let Some(all) = all {
+            all.push(src.into())
+        }
+    });
     pool::tests::with_pool(|| check(src))
 }
 /// Panics with a short program when there is a difference.
@@ -349,6 +378,11 @@ fn loops_by_hand() {
             "for i in 0..9 { attempt(i) + 1 }",
             "line 1: expected number, got Dict",
         ),
+        // The last digits are the same whoever works them out.
+        (
+            "var s = []\nfor i in 0..40 {\n x = 1.0 / f64(i + 3)\n s = push(s, [pow(x, 2), pow(x, 2.0), pow(x, i % 5), pow(i, 2), pow(x, 0.5), pow(x, -1), pow(x, 3), pow(1.5, i)])\n}",
+            "",
+        ),
     ];
     for (src, error) in cases {
         let (all, made) = agree(src);
@@ -491,6 +525,11 @@ fn moves_by_hand() {
     let cases = [
         (
             "SWAP var xs = [5, 3, 9, 1]\nfor k in 0..20 { xs = swap(xs, k % 4, k * 3 % 4) }",
+            "",
+        ),
+        // The name is a text in the Dict itself, which goes away.
+        (
+            "var d = {\"k\": \"k\"}\nvar s = []\nfor i in 0..20 {\n d = put(d, \"k\", \"k\" + \"\")\n d = put(d, d[\"k\"], str(i))\n s = push(s, d.k)\n}",
             "",
         ),
         // Somebody else has the array as well.
@@ -1618,7 +1657,7 @@ fn random_programs_match_the_interpreter() {
         workers.unwrap_or_else(cpus),
     )
 }
-mod memory {
+pub mod memory {
     // Counts the blocks of each thread, and spoils what is given back, so that a value used
     // after its end does not go unnoticed.
     use crate::pool::{Pool, tests::*};
@@ -1645,9 +1684,7 @@ mod memory {
             let _ = LIVE.try_with(|x| x.set(x.get() + n));
         }
     }
-    struct Counting;
-    #[global_allocator]
-    static MEMORY: Counting = Counting;
+    pub struct Counting;
     // SAFETY: the pool does the work. What it gives and takes is only written to.
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {

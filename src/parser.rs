@@ -731,7 +731,9 @@ impl Parser {
             }
         } else if matches!(self.peek(), "true" | "false") {
             Expr::Lit(Value::Bool(self.pop() == "true"))
-        } else if let ("", Some((close, _))) = (self.peek(), self.unclosed()) {
+        } else if self.peek().is_empty()
+            && let Some((close, _)) = self.unclosed()
+        {
             // The file ended inside a bracket, e.g. after a trailing operator.
             self.need(close)?;
             unreachable!()

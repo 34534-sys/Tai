@@ -1,6 +1,7 @@
 mod autograd;
 mod bytes;
 mod cells;
+mod check;
 mod code;
 mod columns;
 mod compare;
@@ -18,7 +19,6 @@ mod hot;
 mod html;
 mod ir;
 mod jit;
-mod loops;
 mod lsp;
 mod math;
 mod measure;
@@ -28,6 +28,7 @@ mod moves;
 mod nn;
 mod parallel;
 mod pool;
+mod rust;
 mod sqlite;
 mod support;
 mod tensor;
@@ -45,10 +46,13 @@ mod process;
 mod project;
 mod stats;
 mod text;
-// Unit tests count what is in memory, in hot/tests.rs.
 #[cfg(not(test))]
 #[global_allocator]
 static MEMORY: pool::Pool = pool::Pool;
+// Counts what is in memory.
+#[cfg(test)]
+#[global_allocator]
+static MEMORY: hot::tests::memory::Counting = hot::tests::memory::Counting;
 use jit::Fast;
 use parser::*;
 use std::{
@@ -601,10 +605,10 @@ impl Vm {
         match s {
             Import(_) => return Err("import requires a file".into()),
             Struct(n, fields) => {
-                if compiler::reserved(n) {
-                    return Err(compiler::built_in(n));
+                if check::reserved(n) {
+                    return Err(check::built_in(n));
                 }
-                if compiler::built_in_type(n) {
+                if check::built_in_type(n) {
                     return Err(format!("'{n}' is a built-in type, choose another name"));
                 }
                 if self.functions.contains_key(n) || self.structs.contains_key(n) {
@@ -615,8 +619,8 @@ impl Vm {
                 self.forget()
             }
             Def(n, f) => {
-                if compiler::reserved(n) {
-                    return Err(compiler::built_in(n));
+                if check::reserved(n) {
+                    return Err(check::built_in(n));
                 }
                 if self.structs.contains_key(n) || self.functions.contains_key(n) {
                     return Err(format!("duplicate function '{n}'"));

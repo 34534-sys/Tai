@@ -26,13 +26,14 @@ impl Struct {
         let layout = std::alloc::Layout::from_size_align(size, align_of::<StructHead>());
         layout.expect("the program has room for the names")
     }
-    /// The values are in the order of the names. Fields without one are Unit.
-    fn new(shape: &'static Shape, values: impl IntoIterator<Item = Value>) -> Self {
+    /// A block with its head and room for all values, which are not there yet.
+    #[inline(always)]
+    fn room(shape: &'static Shape) -> std::ptr::NonNull<StructHead> {
         let layout = Self::layout(shape.fields.len());
-        // SAFETY: the block has room for the head and one value for each field.
+        // SAFETY: the size is not zero, and the head fits.
         unsafe {
             #[allow(clippy::cast_ptr_alignment, reason = "the layout says so")]
-            let at = std::alloc::alloc(layout).cast::<StructHead>();
+            let at = std::alloc::GlobalAlloc::alloc(&MEMORY, layout).cast::<StructHead>();
             let Some(at) = std::ptr::NonNull::new(at) else {
                 std::alloc::handle_alloc_error(layout)
             };
@@ -40,13 +41,29 @@ impl Struct {
                 owners: std::cell::Cell::new(1),
                 shape,
             });
-            let first = at.add(1).cast::<Value>();
-            let mut values = values.into_iter();
-            for i in 0..shape.fields.len() {
-                first.add(i).write(values.next().unwrap_or(Value::Unit))
-            }
-            Self(at)
+            at
         }
+    }
+    /// The values are in the order of the names. Fields without one are Unit.
+    fn new(shape: &'static Shape, values: impl IntoIterator<Item = Value>) -> Self {
+        let at = Self::room(shape);
+        let mut values = values.into_iter();
+        for i in 0..shape.fields.len() {
+            let x = values.next().unwrap_or(Value::Unit);
+            // SAFETY: the block has room for one value for each field.
+            unsafe { at.add(1).cast::<Value>().add(i).write(x) }
+        }
+        Self(at)
+    }
+    /// The same with all values, for compiled programs.
+    #[allow(dead_code)]
+    #[inline(always)]
+    fn of<const N: usize>(shape: &'static Shape, values: [Value; N]) -> Self {
+        assert!(shape.fields.len() == N);
+        let at = Self::room(shape);
+        // SAFETY: as before.
+        unsafe { at.add(1).cast::<[Value; N]>().write(values) }
+        Self(at)
     }
     fn head(&self) -> &StructHead {
         // SAFETY: the block is there as long as it has an owner.
@@ -62,9 +79,12 @@ impl Struct {
             std::slice::from_raw_parts(first, self.shape().fields.len())
         }
     }
+    fn is_alone(&self) -> bool {
+        self.head().owners.get() == 1
+    }
     /// For a new struct, which nobody else has yet.
     fn values_mut(&mut self) -> &mut [Value] {
-        assert!(self.head().owners.get() == 1, "structs do not change");
+        assert!(self.is_alone(), "structs do not change");
         // SAFETY: as above, and there is no other owner.
         unsafe {
             let first = self.0.add(1).cast().as_ptr();
@@ -82,19 +102,21 @@ impl Struct {
         let layout = Self::layout(self.shape().fields.len());
         // SAFETY: the last owner is gone, and nobody looks at the block after this.
         unsafe {
-            std::ptr::drop_in_place(self.values_mut());
-            std::alloc::dealloc(self.0.as_ptr().cast(), layout)
+            for x in self.values_mut().iter_mut().filter(|x| !x.is_plain()) {
+                std::ptr::drop_in_place(x)
+            }
+            std::alloc::GlobalAlloc::dealloc(&MEMORY, self.0.as_ptr().cast(), layout)
         }
     }
 }
 impl Value {
-    /// A field of a struct. Compiled programs know that it is one, and where the field is.
-    #[allow(dead_code)]
-    fn nth(&self, place: usize) -> &Value {
-        match self {
-            Self::Struct(s) => &s.values()[place],
-            _ => unreachable!("not a struct"),
-        }
+    /// Whether it is no more than a number, so that nothing happens when it ends.
+    #[inline(always)]
+    fn is_plain(&self) -> bool {
+        matches!(
+            self,
+            Self::Int(_) | Self::F64(_) | Self::Bool(_) | Self::F32(_) | Self::Unit | Self::Missing
+        )
     }
 }
 impl Clone for Struct {

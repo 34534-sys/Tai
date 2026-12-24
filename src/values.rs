@@ -257,17 +257,6 @@ impl Buffer {
             Self::Bool(v) => only(v, places),
         }
     }
-    // Only compiled programs use it.
-    #[allow(dead_code)]
-    fn int_at(&self, i: usize) -> R<i64> {
-        if let Self::Int(v) = self {
-            v.get(i)
-                .copied()
-                .ok_or_else(|| "index out of bounds".into())
-        } else {
-            self.get(i).ok_or("index out of bounds")?.int()
-        }
-    }
     fn iter(&self) -> impl ExactSizeIterator<Item = Value> + '_ {
         (0..self.len()).map(|i| self.get(i).unwrap())
     }

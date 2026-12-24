@@ -473,7 +473,7 @@ fn tests() -> R<()> {
             } else {
                 modules::load_in(&graph, f, None)?
             };
-            compiler::validate(&block)?;
+            check::program(&block)?;
             let mut vm = Vm {
                 ends: true,
                 ..Vm::default()
