@@ -131,36 +131,20 @@ fn create(kinds: &[Kind], mut init: impl FnMut(usize, usize, bool) -> R<Vec<f32>
     })))
 }
 
-pub fn activate(op: &str, x: &Tensor) -> R<Value> {
-    let width = x.shape.last().copied().unwrap_or(1);
-    let mut data = x.data.to_vec();
-    match op {
-        "sigmoid" => {
-            for a in &mut data {
-                *a = 1. / (1. + (-*a).exp())
-            }
-        }
-        "tanh" => {
-            for a in &mut data {
-                *a = a.tanh()
-            }
-        }
-        "softmax" => {
-            for row in data.chunks_exact_mut(width) {
-                let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                let mut sum = 0.;
-                for x in &mut *row {
-                    *x = (*x - max).exp();
-                    sum += *x
-                }
-                for x in row {
-                    *x /= sum
-                }
-            }
-        }
-        _ => return Err("unknown activation".into()),
-    }
-    autograd::finite(&data)?;
+pub fn activate(op: &str, x: &Tensor, workers: usize) -> R<Value> {
+    // The values of a softmax belong together in rows.
+    let width = match op {
+        "softmax" => x.shape.last().copied().unwrap_or(1),
+        _ => 1,
+    };
+    let values = x.data.as_slice();
+    // SAFETY: every part has as many values as there is room for.
+    let data = unsafe {
+        tensor::rows(values.len() / width, width, workers, |first, out| {
+            curves::fill(op, width, &values[first * width..][..out.len()], out)
+        })
+    };
+    autograd::all_finite(&data, workers)?;
     Ok(tensor::make(x.shape.clone(), data))
 }
 pub fn activation_grad(op: &str, out: &Tensor, grad: &mut [f32], workers: usize) {

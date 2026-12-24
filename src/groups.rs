@@ -805,13 +805,8 @@ impl Reduction {
         Ok(())
     }
     pub fn append(&mut self, df: &Frame, specs: &Buffer, workers: usize) -> R<()> {
-        // Numbers of so many rows stay in the memory next to a core. Where every call starts
-        // new threads there must be more to do for them.
-        const PART: usize = match (cfg!(test), cfg!(target_os = "macos")) {
-            (true, _) => 50,
-            (_, true) => 1 << 16,
-            _ => 1 << 18,
-        };
+        // Numbers of so many rows stay in the memory next to a core.
+        const PART: usize = if cfg!(test) { 50 } else { 1 << 16 };
         if self.output.is_empty() {
             self.configure(df, specs)?
         }

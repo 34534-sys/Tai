@@ -307,9 +307,7 @@ pub fn call(n: &str, args: &[Value]) -> R<Value> {
 #[repr(i32)]
 pub enum Transpose {
     None = 0,
-    #[cfg(target_os = "macos")]
     Left = 1,
-    #[cfg(target_os = "macos")]
     Right = 2,
 }
 pub fn product(

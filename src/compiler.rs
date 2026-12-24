@@ -1303,6 +1303,7 @@ mod files{{ {} }}
 mod process{{ {} }}
 mod math{{ {} }}
 mod metal{{ {} }}
+mod curves{{ {} }}
 mod nn{{ {} }}
 mod tensor{{ {} }}
 mod autograd{{ {} }}
@@ -1362,6 +1363,7 @@ fn main(){{pool::own();let done=run(&mut Vm{{args:{init},..Vm::default()}},0);if
         },
         if full { include_str!("math.rs") } else { "" },
         if full { include_str!("metal.rs") } else { "" },
+        if full { include_str!("curves.rs") } else { "" },
         if full { include_str!("nn.rs") } else { "" },
         if full { include_str!("tensor.rs") } else { "" },
         if full {

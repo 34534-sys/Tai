@@ -90,7 +90,7 @@ pub(super) fn pattern(x: f32) -> u32 {
 pub(super) fn finite(data: &[f32]) -> R<()> {
     all_finite(data, 1)
 }
-fn all_finite(data: &[f32], workers: usize) -> R<()> {
+pub(super) fn all_finite(data: &[f32], workers: usize) -> R<()> {
     let bad = f32::INFINITY.to_bits();
     let test = |part: &[f32]| {
         let largest = |b: &[f32]| b.iter().fold(0, |top, x| pattern(*x).max(top));
@@ -201,7 +201,7 @@ pub fn call(op: &str, args: &[Value], workers: usize) -> R<Value> {
                 }) as f32,
             ))
         }
-        ("tanh" | "sigmoid" | "softmax", [T(a)]) => nn::activate(op, a)?,
+        ("tanh" | "sigmoid" | "softmax", [T(a)]) => nn::activate(op, a, workers)?,
         ("mse", [T(a), T(b)]) => {
             if a.shape != b.shape {
                 return Err("mse requires equal shapes".into());
@@ -249,35 +249,11 @@ fn view(x: &Rc<Tensor>, shape: Vec<usize>) -> Rc<Tensor> {
 // batch axes back into the original shape after multiplying.
 fn mat_grad(node: &Node, g: &Rc<Tensor>, side: usize, workers: usize) -> R<Vec<f32>> {
     let (a, b) = (&node.inputs[0].value, &node.inputs[1].value);
-    #[cfg(target_os = "macos")]
     if a.shape.len() == 2 && b.shape.len() == 2 {
-        let (x, y, op) = if side == 0 {
-            (g, b, metal::Transpose::Right)
-        } else {
-            (a, g, metal::Transpose::Left)
+        return match side {
+            0 => tensor::gradient_product(g, b, metal::Transpose::Right, workers),
+            _ => tensor::gradient_product(a, g, metal::Transpose::Left, workers),
         };
-        if let Some(grad) = tensor::gradient_product(x, y, op, workers)? {
-            return Ok(grad);
-        }
-    }
-    // A layer with few outputs costs more to turn its input around than to multiply.
-    // Add up sample by sample, in the same order as the product would.
-    if let ([_, k], [_, n @ 1..16]) = (a.shape.as_slice(), b.shape.as_slice())
-        && side == 1
-    {
-        let mut out = vec![0.; k * n];
-        for (row, d) in a.data.chunks_exact(*k).zip(g.data.chunks_exact(*n)) {
-            if let [d] = d {
-                tensor::each(&mut out, row, 1, |o, x| *o += x * d);
-                continue;
-            }
-            for (o, &x) in out.chunks_exact_mut(*n).zip(row) {
-                for (o, &d) in o.iter_mut().zip(d) {
-                    *o += x * d
-                }
-            }
-        }
-        return Ok(out);
     }
     let mut shape = g.shape.clone();
     let left = if a.shape.len() == 1 {

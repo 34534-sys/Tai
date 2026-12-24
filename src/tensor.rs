@@ -89,7 +89,7 @@ pub(super) fn each(dst: &mut [f32], src: &[f32], workers: usize, f: impl Fn(&mut
 /// New rows of `width` values. Several cores share long lists.
 ///
 /// SAFETY: `fill` gets the number of the first row and room for some, and writes every value.
-unsafe fn rows(
+pub(super) unsafe fn rows(
     count: usize,
     width: usize,
     workers: usize,
@@ -156,27 +156,27 @@ pub(super) fn index(mut i: usize, shape: &[usize], out: &[usize]) -> usize {
     }
     p
 }
-// Dense backward products can read original matrices with a transposed stride.
-// Leave vector promotion, batch broadcasting and portable CPU loops to product().
-#[cfg(target_os = "macos")]
+/// The product of two matrices, one of them turned around without a copy of it. The backward
+/// pass needs these.
 pub(super) fn gradient_product(
     a: &Tensor,
     b: &Tensor,
     transpose: metal::Transpose,
     workers: usize,
-) -> R<Option<Vec<f32>>> {
+) -> R<Vec<f32>> {
+    let shape = "invalid gradient product shape";
     let ([ar, ac], [br, bc]) = (a.shape.as_slice(), b.shape.as_slice()) else {
-        return Ok(None);
+        return Err(shape.into());
     };
     let (m, k, q, n) = match transpose {
+        metal::Transpose::None => (*ar, *ac, *br, *bc),
         metal::Transpose::Left => (*ac, *ar, *br, *bc),
         metal::Transpose::Right => (*ar, *ac, *bc, *br),
-        metal::Transpose::None => return Ok(None),
     };
     if k != q || m.checked_mul(k) != Some(a.data.len()) || k.checked_mul(n) != Some(b.data.len()) {
-        return Err("invalid gradient product shape".into());
+        return Err(shape.into());
     }
-    let len = size(&[m, n])?;
+    size(&[m, n])?;
     if let Some(out) = metal::product(
         transpose,
         &a.data,
@@ -185,16 +185,35 @@ pub(super) fn gradient_product(
         [&[], &[], &[]],
         workers,
     )? {
-        return Ok(Some(out.into_vec()));
+        return Ok(out.into_vec());
     }
-    if workers == 0 && k > 1 && len.saturating_mul(k) >= LARGE {
-        return Ok(accelerate(&a.data, &b.data, k, n, transpose));
+    // A layer with few outputs costs more to go around its input than to multiply. Add up
+    // sample by sample, in the same order as the product would.
+    if transpose == metal::Transpose::Left
+        && n < 16
+        && !by_system(a.data.len().saturating_mul(n), workers)
+    {
+        let mut out = vec![0.; m * n];
+        for (row, d) in a.data.chunks_exact(m).zip(b.data.chunks_exact(n)) {
+            if let [d] = d {
+                each(&mut out, row, 1, |o, x| *o += x * d);
+                continue;
+            }
+            for (o, &x) in out.chunks_exact_mut(n).zip(row) {
+                for (o, &d) in o.iter_mut().zip(d) {
+                    *o += x * d
+                }
+            }
+        }
+        return Ok(out);
     }
-    Ok(None)
+    Ok(math::product(&a.data, &b.data, k, n, transpose, workers))
 }
-/// From this many products on, the library of the system is faster than the loops here.
-#[cfg(target_os = "macos")]
-pub(super) const LARGE: usize = 16_384;
+/// Whether the library of the system does a product of so much work. It is faster than the
+/// loops here from some size on.
+pub(super) fn by_system(work: usize, workers: usize) -> bool {
+    cfg!(target_os = "macos") && workers == 0 && work >= 16_384
+}
 pub(super) fn product(a: &Tensor, b: &Tensor, workers: usize) -> R<Value> {
     let (al, bl) = (a.shape.len(), b.shape.len());
     if al == 0 || bl == 0 {
@@ -237,7 +256,10 @@ pub(super) fn product(a: &Tensor, b: &Tensor, workers: usize) -> R<Value> {
     }
     let (x, y) = (a.data.as_slice(), b.data.as_slice());
     if len == m * n {
-        return Ok(make(shape, math::product(x, y, k, n, workers)));
+        return Ok(make(
+            shape,
+            math::product(x, y, k, n, metal::Transpose::None, workers),
+        ));
     }
     let mut out = vec![0.; len];
     let jobs = parallel::limit(workers);
@@ -260,6 +282,7 @@ pub(super) fn product(a: &Tensor, b: &Tensor, workers: usize) -> R<Value> {
                     &y[r..r + k * n],
                     k,
                     n,
+                    metal::Transpose::None,
                     if split { 1 } else { workers },
                 ));
             }
@@ -534,28 +557,23 @@ mod tests {
             panic!()
         };
         assert_eq!(auto.data, reference.data);
-        #[cfg(target_os = "macos")]
-        {
-            let transpose = |x: &Tensor| {
-                let [r, c] = x.shape[..] else { unreachable!() };
-                Tensor {
-                    shape: vec![c, r],
-                    data: Rc::new(
-                        (0..r * c)
-                            .map(|i| x.data[(i % r) * c + i / r])
-                            .collect::<Vec<_>>()
-                            .into(),
-                    ),
-                }
-            };
-            let left = gradient_product(&transpose(&a), &b, metal::Transpose::Left, 0)
-                .unwrap()
-                .unwrap();
-            let right = gradient_product(&a, &transpose(&b), metal::Transpose::Right, 0)
-                .unwrap()
-                .unwrap();
-            assert_eq!(left, reference.data.as_slice());
-            assert_eq!(right, reference.data.as_slice());
+        let transpose = |x: &Tensor| {
+            let [r, c] = x.shape[..] else { unreachable!() };
+            Tensor {
+                shape: vec![c, r],
+                data: Rc::new(
+                    (0..r * c)
+                        .map(|i| x.data[(i % r) * c + i / r])
+                        .collect::<Vec<_>>()
+                        .into(),
+                ),
+            }
+        };
+        for workers in [0, 1, 3] {
+            let left = gradient_product(&transpose(&a), &b, metal::Transpose::Left, workers);
+            let right = gradient_product(&a, &transpose(&b), metal::Transpose::Right, workers);
+            assert_eq!(left.unwrap(), reference.data.as_slice());
+            assert_eq!(right.unwrap(), reference.data.as_slice());
         }
     }
 }

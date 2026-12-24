@@ -1,5 +1,6 @@
 use super::*;
 use Value::{Array, Bool, F32, F64, Int};
+use metal::Transpose;
 // Existing user declarations take precedence over these training helpers.
 pub const TRAINING: &[&str] = &[
     "step",
@@ -134,75 +135,261 @@ impl Matrix {
         Ok(Self {
             rows: self.rows,
             cols: b.cols,
-            data: product(&self.data, &b.data, self.cols, b.cols, requested),
+            data: product(
+                &self.data,
+                &b.data,
+                self.cols,
+                b.cols,
+                Transpose::None,
+                requested,
+            ),
         })
     }
 }
-/// Rows of `k` values times `k` rows of `n` values.
-pub(super) fn product(a: &[f32], b: &[f32], k: usize, n: usize, requested: usize) -> Vec<f32> {
+/// Rows of `k` values times `k` rows of `n` values. The left or the right side may lie in
+/// memory column by column.
+pub(super) fn product(
+    a: &[f32],
+    b: &[f32],
+    k: usize,
+    n: usize,
+    turned: Transpose,
+    requested: usize,
+) -> Vec<f32> {
     // The safe entry point enforces every dimension used by the kernel.
     assert!(k > 0 && n > 0 && a.len().is_multiple_of(k));
     assert_eq!(k.checked_mul(n), Some(b.len()));
-    let len = (a.len() / k).checked_mul(n).expect("size of a product");
     if k == 1 {
         return tensor::outer(a, b, requested);
     }
     let work = a.len().saturating_mul(n);
     #[cfg(target_os = "macos")]
-    if requested == 0
-        && (work >= tensor::LARGE || (n == 1 && work >= tensor::LARGE / 8))
-        && let Some(out) = tensor::accelerate(a, b, k, n, metal::Transpose::None)
+    if tensor::by_system(if n == 1 { work * 8 } else { work }, requested)
+        && let Some(out) = tensor::accelerate(a, b, k, n, turned)
     {
         return out;
     }
-    let workers = if requested != 0 {
-        parallel::limit(requested)
-    } else {
-        match work {
-            0..8_000_000 => 1,
-            8_000_000..32_000_000 => parallel::limit(4),
-            _ => parallel::limit(0),
-        }
+    // Waking other cores takes about as long as a million products on one.
+    let worth = match work {
+        0..2_000_000 => 1,
+        2_000_000..32_000_000 => 4,
+        _ => usize::MAX,
     };
-    // Every value is added up in the same order, however many rows are together.
-    let mut out = vec![0.; len];
-    parallel::chunks(&mut out, kernel::ROWS * n, workers, |offset, dst| {
-        let start = offset / n * k;
-        let rows = &a[start..start + dst.len() / n * k];
-        kernel::multiply(rows, b, dst, k, n)
-    });
-    out
+    let workers = parallel::limit(requested).min(worth);
+    kernel::product(a, b, k, n, turned, workers)
 }
-/// Products on one processor core. The compiler turns the loops with a fixed count into
-/// vector instructions, so there is one source for all kinds of processors.
+/// Products on the cores of the processor. The compiler turns the loops with a fixed count
+/// into vector instructions, so there is one source for all kinds of processors.
 mod kernel {
+    use super::{Transpose, parallel};
+    use std::array::from_fn;
     /// The values that stay in registers on the way along the shared dimension.
-    pub const ROWS: usize = 4;
+    const ROWS: usize = 4;
     const COLS: usize = 16;
-    pub fn multiply(a: &[f32], b: &[f32], out: &mut [f32], k: usize, n: usize) {
-        #[cfg(target_arch = "x86_64")]
-        {
-            #[target_feature(enable = "avx2,fma")]
-            fn wide(a: &[f32], b: &[f32], out: &mut [f32], k: usize, n: usize) {
-                choose::<true>(a, b, out, k, n)
+    struct Sides<'a> {
+        a: &'a [f32],
+        b: &'a [f32],
+        m: usize,
+        k: usize,
+        n: usize,
+        /// `a` lies in memory column by column.
+        left: bool,
+        /// The columns of `b` from this one on are in panels.
+        from: usize,
+        panels: &'a [f32],
+    }
+    /// Every value is added up in the same order, for any number of workers.
+    pub fn product(
+        a: &[f32],
+        b: &[f32],
+        k: usize,
+        n: usize,
+        turned: Transpose,
+        workers: usize,
+    ) -> Vec<f32> {
+        use Transpose::{Left, None, Right};
+        let m = a.len() / k;
+        let mut out = vec![0.; m.checked_mul(n).expect("size of a product")];
+        match turned {
+            // A single row or column comes from the same sums with the sides swapped.
+            Left if n == 1 => return product(b, a, k, m, None, workers),
+            Right if m == 1 => return product(b, a, k, 1, None, workers),
+            Left if k <= 2 || m <= 2 => return product(&turn(a, m), b, k, n, None, workers),
+            Right if k <= 2 || m <= 2 => return product(a, &turn(b, k), k, n, None, workers),
+            _ => {}
+        }
+        // Columns that are far apart in memory are put together once for all rows, and those
+        // that do not fill the registers get others beside them.
+        let from = if n == 1 || k <= 2 || m <= 2 {
+            n
+        } else if turned == Right || (n > 64 && m >= 16) {
+            0
+        } else {
+            n / COLS * COLS
+        };
+        let panels = panels(b, k, n, from, turned == Right, workers);
+        let sides = Sides {
+            a,
+            b,
+            m,
+            k,
+            n,
+            left: turned == Left,
+            from,
+            panels: &panels,
+        };
+        // Cores differ in speed, so each takes a few rows at a time.
+        let size = match workers {
+            ..=1 => m,
+            _ => m.div_ceil(4 * workers).next_multiple_of(2 * ROWS),
+        };
+        let size = size.min(64);
+        split(&mut out, size * n, workers, |i, part| {
+            sides.multiply(i * size, part)
+        });
+        out
+    }
+    fn split(
+        out: &mut [f32],
+        size: usize,
+        workers: usize,
+        task: impl Fn(usize, &mut [f32]) + Sync,
+    ) {
+        let parts = out.chunks_mut(size).enumerate();
+        if workers <= 1 {
+            return parts.for_each(|(i, part)| task(i, part));
+        }
+        parallel::share(parts.collect(), workers, |(i, part)| task(i, part))
+    }
+    /// Turns columns of `width` rows into rows.
+    fn turn(x: &[f32], width: usize) -> Vec<f32> {
+        let column = |i| x[i..].iter().step_by(width).copied();
+        (0..width).flat_map(column).collect()
+    }
+    /// The columns of `b` from one on, `COLS` of them beside each other in memory. What stands
+    /// beside the last ones is not used.
+    fn panels(
+        b: &[f32],
+        k: usize,
+        n: usize,
+        from: usize,
+        turned: bool,
+        workers: usize,
+    ) -> Vec<f32> {
+        let mut out = vec![0.; (n - from).div_ceil(COLS) * COLS * k];
+        if out.is_empty() {
+            return out;
+        }
+        let workers = if out.len() < 1 << 15 { 1 } else { workers };
+        let count = (out.len() / COLS / k).div_ceil(if workers > 1 { 4 * workers } else { 1 });
+        split(&mut out, count * COLS * k, workers, |i, part| {
+            for (j, panel) in part
+                .as_chunks_mut::<COLS>()
+                .0
+                .chunks_exact_mut(k)
+                .enumerate()
+            {
+                let first = from + (i * count + j) * COLS;
+                let width = (n - first).min(COLS);
+                if turned {
+                    for (c, column) in b[first * k..].chunks_exact(k).take(width).enumerate() {
+                        for (to, x) in panel.iter_mut().zip(column) {
+                            to[c] = *x
+                        }
+                    }
+                } else {
+                    for (to, row) in panel.iter_mut().zip(b.chunks_exact(n)) {
+                        match row[first..].first_chunk() {
+                            Some(all) => *to = *all,
+                            None => to[..width].copy_from_slice(&row[first..]),
+                        }
+                    }
+                }
             }
-            if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
-                // SAFETY: the processor has both.
-                return unsafe { wide(a, b, out, k, n) };
+        });
+        out
+    }
+    impl Sides<'_> {
+        /// Some rows of the product, from `first` on.
+        fn multiply(&self, first: usize, out: &mut [f32]) {
+            #[cfg(target_arch = "x86_64")]
+            {
+                #[target_feature(enable = "avx2,fma")]
+                fn wide(sides: &Sides, first: usize, out: &mut [f32]) {
+                    sides.choose::<true>(first, out)
+                }
+                if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+                    // SAFETY: the processor has both.
+                    return unsafe { wide(self, first, out) };
+                }
+            }
+            self.choose::<{ cfg!(target_arch = "aarch64") }>(first, out)
+        }
+        #[inline(always)]
+        fn choose<const FUSED: bool>(&self, first: usize, out: &mut [f32]) {
+            let &Sides { a, b, m, k, n, .. } = self;
+            if n > 1 && k > 2 && m > 2 {
+                return self.tiles::<FUSED>(first, out);
+            }
+            let a = &a[first * k..][..out.len() / n * k];
+            if n == 1 {
+                column::<FUSED>(a, b, out)
+            } else {
+                simple::<FUSED>(a, b, out, k, n)
             }
         }
-        choose::<{ cfg!(target_arch = "aarch64") }>(a, b, out, k, n)
-    }
-    #[inline(always)]
-    fn choose<const FUSED: bool>(a: &[f32], b: &[f32], out: &mut [f32], k: usize, n: usize) {
-        let rows = out.len() / n;
-        assert!(a.len() == rows * k && b.len() == k * n && out.len() == rows * n);
-        if n == 1 {
-            column::<FUSED>(a, b, out)
-        } else if k <= 2 || rows <= 2 {
-            simple::<FUSED>(a, b, out, k, n)
-        } else {
-            tiles::<FUSED>(a, b, out, k, n)
+        #[inline(always)]
+        fn tiles<const FUSED: bool>(&self, first: usize, out: &mut [f32]) {
+            let &Sides { a, b, m, k, n, .. } = self;
+            let count = out.len() / n;
+            assert!(a.len() == m * k && b.len() == k * n && first + count <= m);
+            // Many tiles go along the same columns of `a`, so these are put together as well.
+            let mut near = vec![];
+            if self.left && n > 2 * COLS {
+                near = vec![[0.; ROWS]; count.div_ceil(ROWS) * k];
+                for (i, row) in a.chunks_exact(m).enumerate() {
+                    let (whole, rest) = row[first..][..count].as_chunks();
+                    for (r, x) in whole.iter().enumerate() {
+                        near[r * k + i] = *x
+                    }
+                    if let Some(last) = near.get_mut(whole.len() * k + i) {
+                        last[..rest.len()].copy_from_slice(rest)
+                    }
+                }
+            }
+            let near = near.as_flattened();
+            let a = &a[if self.left { first } else { first * k }..];
+            for start in (0..n).step_by(COLS) {
+                let (panel, stride) = if start < self.from {
+                    (&b[start..], n)
+                } else {
+                    (&self.panels[(start - self.from) * k..][..COLS * k], COLS)
+                };
+                for (r, out) in out.chunks_mut(ROWS * n).enumerate() {
+                    // The last row fills up, and what comes of it is not used.
+                    let last = out.len() / n - 1;
+                    let rows = |x: &[f32], far: usize| from_fn(|i| x[i.min(last) * far..].as_ptr());
+                    let r = r * ROWS;
+                    // SAFETY: there are `k` rows of the panel, or of `b` with `COLS` columns
+                    // left, and `k` values of all rows of `a`, by the lengths looked at above.
+                    let sums = unsafe {
+                        if !near.is_empty() {
+                            let rows = from_fn(|i| near[r * k + i..].as_ptr());
+                            tile::<FUSED>(rows, ROWS, panel.as_ptr(), stride, k)
+                        } else if self.left {
+                            tile::<FUSED>(rows(&a[r..], 1), m, panel.as_ptr(), stride, k)
+                        } else {
+                            tile::<FUSED>(rows(&a[r * k..], k), 1, panel.as_ptr(), stride, k)
+                        }
+                    };
+                    for (sums, out) in sums.iter().zip(out.chunks_exact_mut(n)) {
+                        match out[start..].first_chunk_mut() {
+                            Some(all) => *all = *sums,
+                            None => out[start..].copy_from_slice(&sums[..n - start]),
+                        }
+                    }
+                }
+            }
         }
     }
     /// `z + x * y`, rounded once where the processor can do that.
@@ -228,7 +415,7 @@ mod kernel {
         for (rows, out) in a.chunks(ROWS * k).zip(out.chunks_mut(ROWS)) {
             // The last row fills up, and what comes of it is not used.
             let last = out.len() - 1;
-            let rows: [_; ROWS] = std::array::from_fn(|r| &rows[r.min(last) * k..][..k]);
+            let rows: [_; ROWS] = from_fn(|r| &rows[r.min(last) * k..][..k]);
             let mut sums = [0.; ROWS];
             for (i, &x) in b.iter().enumerate() {
                 for r in 0..ROWS {
@@ -238,58 +425,24 @@ mod kernel {
             out.copy_from_slice(&sums[..=last])
         }
     }
-    #[inline(always)]
-    fn tiles<const FUSED: bool>(a: &[f32], b: &[f32], out: &mut [f32], k: usize, n: usize) {
-        let mut panel: Vec<[f32; COLS]> = vec![];
-        for from in (0..n).step_by(COLS) {
-            let width = (n - from).min(COLS);
-            // Values that are far apart in memory are put together first. Those of a
-            // narrow panel need more beside them, whose products are not used.
-            let pack = width < COLS || (n > 64 && out.len() >= 16 * n);
-            if pack {
-                panel.resize(k, [0.; COLS]);
-                for (to, row) in panel.iter_mut().zip(b.chunks_exact(n)) {
-                    match row[from..].first_chunk() {
-                        Some(all) => *to = *all,
-                        None => to[..width].copy_from_slice(&row[from..]),
-                    }
-                }
-            }
-            let (start, stride) = if pack {
-                (panel.as_ptr().cast(), COLS)
-            } else {
-                (b[from..].as_ptr(), n)
-            };
-            for (rows, out) in a.chunks(ROWS * k).zip(out.chunks_mut(ROWS * n)) {
-                let last = rows.len() / k - 1;
-                let rows = std::array::from_fn(|r| &rows[r.min(last) * k..][..k]);
-                // SAFETY: there are `k` whole rows of the panel, or of `b` where at least
-                // `COLS` columns are left.
-                let sums = unsafe { tile::<FUSED>(rows, start, stride) };
-                for (sums, out) in sums.iter().zip(out.chunks_exact_mut(n)) {
-                    match out[from..].first_chunk_mut() {
-                        Some(all) => *all = *sums,
-                        None => out[from..].copy_from_slice(&sums[..width]),
-                    }
-                }
-            }
-        }
-    }
-    /// SAFETY: every row of `a` has a row of `COLS` values in `b`, `stride` after the last.
+    /// SAFETY: every row of `a` has `k` values, each `step` after the last, and `b` has `k` rows
+    /// of `COLS` values, each `stride` after the last.
     #[inline(always)]
     #[allow(clippy::needless_range_loop)]
     unsafe fn tile<const FUSED: bool>(
-        a: [&[f32]; ROWS],
+        a: [*const f32; ROWS],
+        step: usize,
         b: *const f32,
         stride: usize,
+        k: usize,
     ) -> [[f32; COLS]; ROWS] {
         let mut sums = [[0.; COLS]; ROWS];
-        let a = a.map(|row| &row[..a[0].len()]);
-        for i in 0..a[0].len() {
+        for i in 0..k {
             // SAFETY: as promised.
             let row = unsafe { &*b.add(i * stride).cast::<[f32; COLS]>() };
             for r in 0..ROWS {
-                let x = a[r][i];
+                // SAFETY: as promised.
+                let x = unsafe { *a[r].add(i * step) };
                 for c in 0..COLS {
                     sums[r][c] = add::<FUSED>(sums[r][c], row[c], x)
                 }
@@ -459,6 +612,14 @@ mod partition_tests {
             (128, 128, 128),
             (132, 7, 16),
             (1, 500, 1),
+            (1, 70, 90),
+            (90, 70, 1),
+            (2, 9, 40),
+            (40, 2, 33),
+            (3, 3, 17),
+            (7, 5, 15),
+            (70, 20, 100),
+            (301, 40, 130),
         ] {
             let mut a = Matrix::new(m, k, 0.).unwrap();
             let mut b = Matrix::new(k, n, 0.).unwrap();
@@ -468,15 +629,31 @@ mod partition_tests {
             for (i, v) in b.data.iter_mut().enumerate() {
                 *v = ((i * 23 % 47) as f32 - 22.) / 17.
             }
-            let reference = a.mul(&b, 1).unwrap();
-            for workers in [2, 3, 4, 8, 10] {
-                let c = a.mul(&b, workers).unwrap();
-                assert_eq!(reference.data, c.data);
-            }
-            // The library of the system may add up in another order.
-            let c = a.mul(&b, 0).unwrap();
-            for (x, y) in reference.data.iter().zip(&c.data) {
-                assert!((x - y).abs() < 1e-4, "{x} {y}")
+            let reference = a.mul(&b, 1).unwrap().data;
+            let turn = |x: &Matrix| {
+                let at = |i| x.data[i % x.rows * x.cols + i / x.rows];
+                (0..x.data.len()).map(at).collect::<Vec<f32>>()
+            };
+            let (left, right) = (turn(&a), turn(&b));
+            let (k, n) = (k as usize, n as usize);
+            let sides = [
+                (&a.data, &b.data, Transpose::None),
+                (&left, &b.data, Transpose::Left),
+                (&a.data, &right, Transpose::Right),
+            ];
+            for (a, b, turned) in sides {
+                for workers in [1, 2, 3, 4, 8, 10] {
+                    if k > 1 {
+                        assert!(kernel::product(a, b, k, n, turned, workers) == reference)
+                    }
+                    assert!(product(a, b, k, n, turned, workers) == reference)
+                }
+                // The library of the system may add up in another order.
+                let c = product(a, b, k, n, turned, 0);
+                assert_eq!(c.len(), reference.len());
+                for (x, y) in reference.iter().zip(&c) {
+                    assert!((x - y).abs() < 1e-4, "{x} {y}")
+                }
             }
         }
     }

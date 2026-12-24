@@ -4,6 +4,7 @@ mod cells;
 mod code;
 mod columns;
 mod compare;
+mod curves;
 mod data;
 mod editor;
 mod embed;
