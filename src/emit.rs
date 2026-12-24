@@ -18,9 +18,11 @@ use crate::{
     support::{self, Ctx, Layout, Outside, fault, stored, tag},
 };
 use cranelift_codegen::{
+    inline::{Inline, InlineCommand},
     ir::{
-        AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, SigRef, Signature, StackSlot,
-        StackSlotData, StackSlotKind, TrapCode, Type, Value as V,
+        AbiParam, Block, ExternalName, FuncRef, Function as Body, Inst, InstBuilder,
+        InstructionData, MemFlagsData, Opcode, SigRef, Signature, StackSlot, StackSlotData,
+        StackSlotKind, TrapCode, Type, Value as V,
         condcodes::{FloatCC, IntCC},
         types::{F64, I8, I32, I64},
     },
@@ -29,7 +31,7 @@ use cranelift_codegen::{
 use cranelift_frontend::{FunctionBuilder, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Linkage, Module};
-use std::any::Any;
+use std::{any::Any, borrow::Cow};
 
 /// Things whose address is part of the code.
 #[derive(Default)]
@@ -243,6 +245,7 @@ impl Engine {
             let module = self.module.as_mut()?;
             ids[u] = Some(module.declare_function(&name, Linkage::Local, &sig).ok()?)
         }
+        let mut bodies = vec![None; units.len()];
         for (u, unit) in units.iter().enumerate().filter(|(u, _)| needed[*u]) {
             let is_loop = is_loop && u == 0;
             let sig = if is_loop {
@@ -250,7 +253,22 @@ impl Engine {
             } else {
                 signature(unit)
             };
-            self.unit(program, unit, ids[u]?, sig, &ids, shared, is_loop)?
+            self.unit(program, unit, sig, &ids, shared, is_loop)?;
+            bodies[u] = Some(self.body())
+        }
+        let known = ids.iter().zip(0..);
+        let known: Known = known
+            .filter_map(|(id, u)| Some(((*id)?.as_u32(), u)))
+            .collect();
+        self.put_in(&units, &known, &mut bodies)?;
+        // Many are not called any more.
+        let mut open = vec![0];
+        while let Some(u) = open.pop() {
+            if let Some(body) = bodies[u].take() {
+                open.extend(still_called(&body, &known));
+                self.context.func = body;
+                self.fill(ids[u]?)?
+            }
         }
         let entry = if is_loop {
             ids[0]?
@@ -266,12 +284,10 @@ impl Engine {
         sig.returns = vec![AbiParam::new(I64)];
         Some(sig)
     }
-    #[expect(clippy::too_many_arguments)]
     fn unit(
         &mut self,
         program: &Program,
         unit: &Unit,
-        id: FuncId,
         sig: Signature,
         ids: &[Option<FuncId>],
         shared: &mut Shared,
@@ -334,7 +350,56 @@ impl Engine {
         b.seal_all_blocks();
         let config = module.target_config();
         b.finalize(config);
-        self.fill(id)
+        Some(())
+    }
+    /// What was written last.
+    fn body(&mut self) -> Body {
+        std::mem::replace(&mut self.context.func, Body::new())
+    }
+    /// Puts short functions in place of their calls.
+    fn put_in(
+        &mut self,
+        units: &[&Unit],
+        known: &Known,
+        bodies: &mut [Option<Body>],
+    ) -> Option<()> {
+        // The ones that are called come first, so what is put in has no more to put in itself.
+        let mut order = vec![];
+        let mut seen = vec![false; units.len()];
+        let mut open = vec![(0, false)];
+        while let Some((u, done)) = open.pop() {
+            if done {
+                order.push(u)
+            } else if !std::mem::replace(&mut seen[u], true) {
+                open.push((u, true));
+                let mut next = vec![];
+                called(&units[u].body, &mut next);
+                open.extend(next.into_iter().map(|u| (u, false)))
+            }
+        }
+        for u in order {
+            let body = bodies[u].take()?;
+            // One or two calls to itself are put in once, as in the plans for numbers.
+            if Short::fits(&body)
+                && let own = still_called(&body, known).into_iter().filter(|v| *v == u)
+                && matches!(own.count(), 1 | 2)
+            {
+                bodies[u] = Some(body.clone())
+            }
+            self.context.func = body;
+            let most = self.context.func.dfg.num_insts() + Short::MORE;
+            let short = Short {
+                known,
+                bodies,
+                most,
+            };
+            if self.context.inline(short).is_err() {
+                self.context.clear();
+                return None;
+            }
+            bodies[u] = Some(self.body())
+        }
+        Some(())
     }
     /// Lets the interpreter call a function.
     fn entry(&mut self, unit: &Unit, inner: FuncId) -> Option<FuncId> {
@@ -375,6 +440,65 @@ impl Engine {
             body.b.ins().return_(&[zero]);
         })
     }
+}
+/// The units of functions, by their numbers.
+type Known = HashMap<u32, usize>;
+/// Finds the short functions among those that are called.
+struct Short<'s> {
+    known: &'s Known,
+    bodies: &'s [Option<Body>],
+    /// How many instructions the function around may have before the last one is put in.
+    most: usize,
+}
+impl Short<'_> {
+    /// The instructions of a short function. Longer ones gain little.
+    const LENGTH: usize = 60;
+    /// By how many instructions a function may grow. Each takes about a microsecond.
+    const MORE: usize = 1000;
+    fn fits(body: &Body) -> bool {
+        body.dfg.num_insts() <= Self::LENGTH
+    }
+}
+impl Inline for Short<'_> {
+    fn inline(
+        &mut self,
+        around: &Body,
+        _: Inst,
+        _: Opcode,
+        f: FuncRef,
+        _: &[V],
+    ) -> InlineCommand<'_> {
+        let body = unit_of(around, f, self.known).and_then(|u| self.bodies[u].as_ref());
+        match body.filter(|b| Self::fits(b) && around.dfg.num_insts() < self.most) {
+            Some(body) => InlineCommand::Inline {
+                callee: Cow::Borrowed(body),
+                visit_callee: false,
+            },
+            None => InlineCommand::KeepCall,
+        }
+    }
+}
+/// Which unit a function is.
+fn unit_of(around: &Body, f: FuncRef, known: &Known) -> Option<usize> {
+    match &around.dfg.ext_funcs[f].name {
+        ExternalName::User(name) => {
+            let name = &around.params.user_named_funcs()[*name];
+            known.get(&name.index).copied()
+        }
+        _ => None,
+    }
+}
+/// The units that a function calls.
+fn still_called(body: &Body, known: &Known) -> Vec<usize> {
+    let all = body
+        .layout
+        .blocks()
+        .flat_map(|b| body.layout.block_insts(b));
+    let calls = all.filter_map(|i| match body.dfg.insts[i] {
+        InstructionData::Call { func_ref, .. } => unit_of(body, func_ref, known),
+        _ => None,
+    });
+    calls.collect()
 }
 /// Numbers in registers, addresses of other values, the place for an answer that is no
 /// number, and the depth. Gives whether it worked, and the answer if it is a number.
