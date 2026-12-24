@@ -116,7 +116,15 @@ fn passes(name: &str, build: Option<&[&str]>) {
     let dir = std::env::temp_dir().join(format!("tai-tables-{name}-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     files(&dir);
-    fs::write(dir.join("main.tai"), PROGRAM).unwrap();
+    // Native programs with SQLite need macOS, so elsewhere they stop before the database.
+    let native = build.is_some_and(|flags| flags.contains(&"--native"));
+    let (tables, _) = PROGRAM.split_once("\nvar db = ").unwrap();
+    let program = if native && !cfg!(target_os = "macos") {
+        format!("{tables}\nprint(\"ok\")\n")
+    } else {
+        PROGRAM.into()
+    };
+    fs::write(dir.join("main.tai"), program).unwrap();
     let tai = env!("CARGO_BIN_EXE_tai");
     let mut command = Command::new(tai);
     if let Some(flags) = build {
