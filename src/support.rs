@@ -14,17 +14,21 @@ use std::{mem::offset_of, ptr};
 pub struct Ctx {
     pub vm: *mut Vm,
     pub error: Option<String>,
+    /// The CSV files of loops, innermost last.
+    pub(super) rows: Vec<data::Rows>,
 }
 impl Default for Ctx {
     fn default() -> Self {
         Self {
             vm: ptr::null_mut(),
             error: None,
+            rows: vec![],
         }
     }
 }
 pub const VM: i32 = offset_of!(Ctx, vm) as i32;
 pub const RNG: i32 = offset_of!(Vm, rng) as i32;
+pub const ATTEMPTS: i32 = offset_of!(Vm, attempts) as i32;
 
 /// Kinds of values, as their first byte.
 pub mod tag {
@@ -536,6 +540,49 @@ pub unsafe extern "C" fn outside(
         };
         given(ctx, call, r, out)
     }
+}
+/// What `attempt` gives for a value, which is taken away.
+pub unsafe extern "C" fn worked(x: Place, out: Place) {
+    // SAFETY: see the top.
+    unsafe { out.write(data::result(Ok(x.read()))) }
+}
+/// What `attempt` gives after an error.
+pub unsafe extern "C" fn caught(ctx: Context, out: Place) {
+    // SAFETY: see the top.
+    unsafe {
+        let e = (*ctx).error.take().unwrap_or_default();
+        out.write(data::result(Err(e)))
+    }
+}
+/// Opens a CSV file for a loop.
+pub unsafe extern "C" fn open_rows(ctx: Context, path: Given, line: usize) -> usize {
+    // SAFETY: see the top.
+    unsafe {
+        let r = data::rows((*path).clone());
+        let ctx = &mut *ctx;
+        match r {
+            Ok(rows) => {
+                ctx.rows.push(rows);
+                1
+            }
+            Err(e) => ctx.fail(line, e),
+        }
+    }
+}
+/// The next row of the last file, or 2 after the last one.
+pub unsafe extern "C" fn next_row(ctx: Context, out: Place, line: usize) -> usize {
+    // SAFETY: see the top.
+    unsafe {
+        let ctx = &mut *ctx;
+        match ctx.rows.last_mut().and_then(Iterator::next) {
+            Some(r) => ctx.end(line, r, |x| out.write(x)),
+            None => 2,
+        }
+    }
+}
+pub unsafe extern "C" fn close_rows(ctx: Context) {
+    // SAFETY: see the top.
+    unsafe { (*ctx).rows.pop() };
 }
 /// `sum` or `mean` of a column, when the value is a table.
 pub unsafe extern "C" fn column(

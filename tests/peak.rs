@@ -105,7 +105,8 @@ fn repeated_work_takes_no_more() {
                 format!("{setup}\nvar t = 0\nfor k in 0..{rounds} {{ t = t + {work} }}\nprint(t)");
             program(&format!("{name}{rounds}"), &src).1
         };
-        let (few, many) = (run(100), run(1000));
+        // Both long enough for all the machine code, which takes memory once.
+        let (few, many) = (run(1000), run(5000));
         assert!(many - few < MB, "{name}: {few} then {many}");
     }
 }

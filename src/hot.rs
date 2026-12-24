@@ -196,6 +196,45 @@ impl Vm {
             Err(wait) => Fast::From(wait),
         }
     }
+    /// Runs a block for every row of a CSV file, after a while as machine code.
+    #[inline(never)]
+    pub fn each_row(
+        &mut self,
+        id: Loop,
+        input: &Rc<str>,
+        mut rows: data::Rows,
+        body: &Block,
+    ) -> R<Flow> {
+        // Counts on from earlier runs of the same loop.
+        let mut wait = self.jit.borrow().hot.wait(id);
+        let mut rounds = 0;
+        loop {
+            if rounds == wait {
+                self.jit.borrow().hot.note(id, rounds as u64);
+                match self.loop_code(id, Through::Rows(input), 0, body) {
+                    Ok(form) => {
+                        // SAFETY: nothing else uses the context now.
+                        unsafe { (*self.context()).rows.push(rows) }
+                        return match self.run_loop(&form, None, 0..0) {
+                            Fast::Answer(x) => Ok(Flow::Return(x)),
+                            Fast::Failed(e) => Err(e),
+                            Fast::Done | Fast::From(_) => Ok(Flow::Next),
+                        };
+                    }
+                    Err(more) => (rounds, wait) = (0, more),
+                }
+            }
+            let Some(row) = rows.next() else { break };
+            match self.round(input, row?, body)? {
+                Flow::Next | Flow::Continue => {}
+                Flow::Break => break,
+                done => return Ok(done),
+            }
+            rounds += 1
+        }
+        self.jit.borrow().hot.note(id, rounds as u64);
+        Ok(Flow::Next)
+    }
     fn loop_code(
         &self,
         id: Loop,

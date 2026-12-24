@@ -37,14 +37,19 @@ fn array(v: Vec<Value>) -> Value {
     Array(Rc::new(v.into()))
 }
 pub fn result(r: R<Value>) -> Value {
-    let (ok, value, error) = match r {
-        Ok(v) => (true, v, text("")),
+    thread_local! {
+        /// The names in their order, and the reason when there is none.
+        static KNOWN: ([Rc<str>; 3], Value) = (["error", "ok", "value"].map(Rc::from), text(""));
+    }
+    let ([error, ok, value], none) = KNOWN.with(Clone::clone);
+    let (works, x, reason) = match r {
+        Ok(x) => (true, x, none),
         Err(e) => (false, Unit, text(e)),
     };
-    dict(Fields::from([
-        ("ok".into(), Bool(ok)),
-        ("value".into(), value),
-        ("error".into(), error),
+    dict(Fields::ordered(vec![
+        (error, reason),
+        (ok, Bool(works)),
+        (value, x),
     ]))
 }
 // Pick the per-user data folder for the running OS from the environment values.
@@ -417,12 +422,15 @@ pub(super) fn records(mut input: impl BufRead) -> R<impl Iterator<Item = R<Value
 fn csv(s: &str) -> R<Value> {
     Ok(array(records(s.as_bytes())?.collect::<R<_>>()?))
 }
-pub fn rows(path: Value) -> R<impl Iterator<Item = R<Value>>> {
+/// The rows of a CSV file.
+pub type Rows = Box<dyn Iterator<Item = R<Value>>>;
+pub fn rows(path: Value) -> R<Rows> {
     let Text(path) = path else {
         return Err("csv_rows expects a path".into());
     };
     let file = std::fs::File::open(path.as_str()).map_err(|e| format!("{path}: {e}"))?;
-    records(std::io::BufReader::with_capacity(1 << 16, file))
+    let input = std::io::BufReader::with_capacity(1 << 16, file);
+    Ok(Box::new(records(input)?))
 }
 /// A text as a field of CSV, in quotes if it needs them.
 pub(super) fn csv_field(s: &str) -> Cow<'_, str> {

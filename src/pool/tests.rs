@@ -184,9 +184,11 @@ fn other_threads_use_the_system_and_give_back() {
 #[test]
 fn the_range_gets_longer() {
     with_pool(|| {
+        let before = ALL.at.load(Relaxed);
         let near_the_end = || {
             let end = ALL.start.load(Relaxed) + ALL.size.load(Relaxed);
-            ALL.at.store(end - 2 * PIECE, Relaxed);
+            // Never back to where blocks are, which are there if it got no longer.
+            ALL.at.fetch_max(end - 2 * PIECE, Relaxed);
             end
         };
         let many = || {
@@ -209,6 +211,8 @@ fn the_range_gets_longer() {
         assert!(all.iter().any(|x| !inside(x.at.addr())));
         all.into_iter().for_each(Block::free);
         ALL.full.store(false, Relaxed);
+        // Everything between is still new.
+        ALL.at.store(before, Relaxed)
     })
 }
 #[cfg(unix)]

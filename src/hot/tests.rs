@@ -3,6 +3,10 @@ use super::*;
 use crate::jit::Mode;
 use std::fmt::Write;
 
+/// The address of a file next to the test programs, as a program can write it.
+fn file(name: &str) -> String {
+    format!("{}/tests/cases/{name}", env!("CARGO_MANIFEST_DIR")).replace('\\', "/")
+}
 /// A value with the type of everything in it, bit by bit.
 fn exactly(x: &Value, out: &mut String) {
     match x {
@@ -314,11 +318,88 @@ fn loops_by_hand() {
             "var xs = split(\"a b c d\", \" \")\nvar s = \"\"\nfor i in 0..20 { for x in xs { s = s + x } }",
             "",
         ),
+        (
+            "var good = 0\nvar why = []\nfor i in 0..20 {\n r = attempt(60 / (i % 4))\n if r.ok { good = good + r.value } else { why = push(why, r[\"error\"]) }\n}",
+            "",
+        ),
+        (
+            "var s = \"\"\nxs = [\"a\", \"bc\", \"d\"]\nfor i in 0..20 { s = str(attempt(s + xs[i / 3] + str(i))[\"value\"]) }",
+            "",
+        ),
+        (
+            "var t = 0\nfor i in 0..20 { t = t + attempt(i / 3).value + 100 / (12 - i) }",
+            "line 2: division by zero",
+        ),
+        (
+            "var all = []\nfor i in 0..9 { all = push(all, attempt(attempt([i, 1 / (i % 2)]).value)) }",
+            "",
+        ),
+        (
+            "var all = []\nfor i in 0..9 { all = push(all, attempt(fail(\"no \" + str(i)))) }",
+            "",
+        ),
+        (
+            "for i in 0..9 { attempt(i) + 1 }",
+            "line 1: expected number, got Dict",
+        ),
     ];
     for (src, error) in cases {
         let (all, made) = agree(src);
         assert_eq!(all[0], error, "{src}");
         assert!(made[0] > 0, "no code for\n{src}")
+    }
+}
+#[test]
+fn rows_by_hand() {
+    let cases = [
+        (
+            "var s = []\nfor r in csv_rows(\"rows\") {\n if len(r) < 2 { continue }\n s = push(s, r[0] + r[1])\n}",
+            "",
+        ),
+        (
+            "var n = 0\nfor i in 0..5 { for r in csv_rows(\"rows\") {\n n = n + len(r)\n if n % 7 == i { break }\n} }",
+            "",
+        ),
+        (
+            "fn find(k) {\n for r in csv_rows(\"rows\") { if r[0] == k { return r } }\n return []\n}\nvar s = []\nfor k in [\"a\", \"z\", \"none\", \"b c\"] { s = push(s, find(k)) }",
+            "",
+        ),
+        (
+            "var all = []\nfor r in csv_rows(\"rows\") { for q in csv_rows(\"rows\") { all = push(all, [r[0], q]) } }",
+            "",
+        ),
+        (
+            "var n = 0\nfor r in csv_rows(\"broken\") { n = n + 1 }",
+            "line 2: CSV record 3: unclosed quote",
+        ),
+        (
+            "var n = 0\nfor r in csv_rows(\"rows\") {\n n = n + 1\n parse_int(r[1])\n}",
+            "line 4: invalid Int",
+        ),
+        (
+            "var n = 0\nfor i in 0..5 { for r in csv_rows(\"none\") { n = n + 1 } }",
+            "line 2: none: No such file or directory (os error 2)",
+        ),
+        (
+            "var n = 0\nfor i in 0..5 { for r in csv_rows(i) { n = n + 1 } }",
+            "line 2: csv_rows expects a path",
+        ),
+        (
+            "fn all() {\n var n = 0\n for r in csv_rows(\"broken\") { n = n + 1 }\n return n\n}\nvar s = []\nfor i in 0..5 { s = push(s, attempt(all())) }",
+            "",
+        ),
+    ];
+    for (src, error) in cases {
+        let mut src = src.to_string();
+        for name in ["rows", "broken"] {
+            let path = format!("csv_rows(\"{}\")", file(&format!("{name}.csv")));
+            src = src.replace(&format!("csv_rows(\"{name}\")"), &path)
+        }
+        let (all, made) = agree(&src);
+        if !cfg!(windows) || !error.contains("os error") {
+            assert_eq!(all[0], error, "{src}")
+        }
+        assert!(made != [0, 0], "no code for\n{src}")
     }
 }
 #[test]
@@ -537,6 +618,15 @@ impl Writer {
             }
         }
         let d = deep - 1;
+        if matches!(t, T::Bool | T::Text | T::Any) && self.one_in(8) {
+            let (e, _) = self.risky(d);
+            return match t {
+                T::Bool => format!("attempt({e}).ok"),
+                T::Text => format!("attempt({e})[\"error\"]"),
+                _ if self.one_in(2) => format!("attempt({e}).value"),
+                _ => format!("attempt({e})"),
+            };
+        }
         match t {
             T::Int => match self.next(9) {
                 0..5 => {
@@ -667,6 +757,27 @@ impl Writer {
                 }
             },
         }
+    }
+    /// Something that often fails, and its type.
+    fn risky(&mut self, deep: usize) -> (String, T) {
+        let t = self.plain_type();
+        let e = match self.next(6) {
+            0 | 1 => {
+                let (a, b) = (self.expr(&T::Int, deep), self.expr(&T::Int, deep));
+                return (format!("({a} / ({b} % 3))"), T::Int);
+            }
+            2 => {
+                let digits = self.pick(&["\"12\"", "\"x\"", "str(7)"]);
+                return (format!("parse_int({digits})"), T::Int);
+            }
+            3 => {
+                let xs = self.expr(&T::List(Box::new(t.clone())), deep);
+                format!("{xs}[{}]", self.next(3))
+            }
+            4 => self.call(&t, deep).unwrap_or_else(|| self.leaf(&t)),
+            _ => self.expr(&t, deep),
+        };
+        (e, t)
     }
     /// An array that is not empty.
     fn leaf_list(&mut self, t: &T, of: &T) -> String {
@@ -816,6 +927,17 @@ impl Writer {
                 self.line("}")
             }
             12..15 if deep > 0 && self.loops < 3 && self.rounds < 60 => self.a_loop(deep - 1),
+            14 => {
+                let (e, t) = self.risky(1);
+                let r = self.name();
+                self.line(&format!("{r} = attempt({e})"));
+                let ok = self.pick(&[".ok", "[\"ok\"]"]);
+                let value = self.pick(&[".value", "[\"value\"]"]);
+                match self.var(&t, true) {
+                    Some(n) => self.line(&format!("if {r}{ok} {{ {n} = {r}{value} }}")),
+                    None => self.line(&format!("str({r}{value})")),
+                }
+            }
             15 if self.loops > 0 && self.one_in(2) => {
                 let c = self.expr(&T::Bool, 1);
                 let end = self.pick(&["break", "continue"]);
@@ -876,7 +998,18 @@ impl Writer {
         let count = 2 + self.next(6);
         let (rounds, n) = (self.rounds, self.name());
         self.loops += 1;
-        match self.next(4) {
+        match self.next(if deep > 0 { 9 } else { 4 }) {
+            8 => {
+                let path = file(if self.one_in(9) {
+                    "broken.csv"
+                } else {
+                    "rows.csv"
+                });
+                self.line(&format!("for {n} in csv_rows(\"{path}\") {{"));
+                self.rounds *= 5;
+                let row = T::List(Box::new(T::Text));
+                self.block(deep, |w| w.vars.push((n, row, false)))
+            }
             0 | 1 => {
                 let from = self.next(3);
                 self.line(&format!("for {n} in {from}..{} {{", from + count));

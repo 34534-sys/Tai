@@ -320,6 +320,8 @@ pub enum Kind {
     Call(usize, Vec<Node>, Checks),
     /// The value, which must have this type.
     Checked(Rc<str>, Box<Node>),
+    /// What `attempt` says about the value.
+    Attempt(Box<Node>),
     // The rest works on any values, as the interpreter does.
     AnyCalc(Op, Pair),
     AnyTest(Test, Pair),
@@ -352,6 +354,8 @@ pub enum Act {
     For(usize, Node, Node, Vec<Step>),
     /// Through an array, from the given number on.
     Each(usize, Node, Node, Vec<Step>),
+    /// Through the rows of a CSV file, which is open already when there is no path.
+    Rows(usize, Option<Node>, Vec<Step>),
     Return(Node),
     Break,
     Continue,
@@ -407,6 +411,8 @@ pub enum Through<'a> {
     Range(&'a Rc<str>),
     /// Also with the array.
     List(&'a Rc<str>, &'a Value),
+    /// The rest of a CSV file.
+    Rows(&'a Rc<str>),
     While(&'a Expr),
 }
 /// The name of the variable that holds the array of a loop. No program can write it.
@@ -690,12 +696,18 @@ impl Maker<'_, '_> {
                 let body = self.scope(body, Some(x))?;
                 Act::Each(x, node(ty, Kind::Var(source)), given(0), body)
             }
+            Through::Rows(n) => self.rows(n, None, body)?,
             Through::While(c) => {
                 let c = self.test(c)?;
                 Act::While(c, self.scope(body, None)?)
             }
         };
         Some(vec![(0, act)])
+    }
+    /// A loop through the rows of a CSV file.
+    fn rows(&mut self, n: &Rc<str>, path: Option<Node>, body: &Block) -> Option<Act> {
+        let x = self.fixed(n, Text.list());
+        Some(Act::Rows(x, path, self.scope(body, Some(x))?))
     }
     fn function(&mut self, name: &str, args: &[Ty]) -> Option<Vec<Step>> {
         let f = self.all.functions.get(name)?.clone();
@@ -788,8 +800,9 @@ impl Maker<'_, '_> {
                 Act::For(x, a, z, self.scope(b, Some(x))?)
             }
             Stmt::Each(_, n, source, b) => {
-                if !matches!(source.csv_path(), Ok(None)) {
-                    return None;
+                if let Some(path) = source.csv_path().ok()? {
+                    let path = self.expr(path)?;
+                    return self.rows(n, Some(path), b);
                 }
                 let source = self.expr(source)?;
                 let source = self.checked(source, "Array");
@@ -1002,15 +1015,14 @@ impl Maker<'_, '_> {
         // The same order as in `Vm::meaning`.
         if matches!(
             &**n,
-            "window"
-                | "window_test"
-                | "serve"
-                | "serve_n"
-                | "parallel_map"
-                | "attempt"
-                | "csv_rows"
+            "window" | "window_test" | "serve" | "serve_n" | "parallel_map" | "csv_rows"
         ) {
             return None;
+        }
+        if n == "attempt" {
+            let [e] = args else { return None };
+            let x = self.expr(e)?;
+            return Some(node(Any.dict(), Kind::Attempt(Box::new(x))));
         }
         let user = !compiler::reserved(n);
         if user && let Some(schema) = self.all.structs.get(&**n).cloned() {
@@ -1214,6 +1226,8 @@ impl Node {
             | AnyIndex(p) => p.iter().collect(),
             // The right side may never be needed.
             And(p) | Or(p) => vec![&p[0]],
+            // It may fail, and the rest still goes on.
+            Attempt(_) => vec![],
             Float(x)
             | Not(x)
             | Length(x)

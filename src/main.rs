@@ -692,13 +692,8 @@ impl Vm {
             }
             Each(id, n, source, b) => {
                 if let Some(path) = source.csv_path()? {
-                    for row in data::rows(self.eval(path)?)? {
-                        match self.round(n, row?, b)? {
-                            Flow::Next | Flow::Continue => {}
-                            Flow::Break => break,
-                            done => return Ok(done),
-                        }
-                    }
+                    let rows = data::rows(self.eval(path)?)?;
+                    return self.each_row(*id, n, rows, b);
                 } else {
                     let xs = match self.eval(source)? {
                         Value::Array(xs) => xs,

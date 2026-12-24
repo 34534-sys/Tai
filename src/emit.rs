@@ -86,13 +86,21 @@ enum Home {
     /// The address of a value that something else owns.
     Lent(Variable),
 }
-/// A cell that holds a value, and the one before it.
+/// Something that must end when the code leaves, and what is under it.
 struct Live {
-    cell: usize,
-    ty: Ty,
+    what: What,
     under: Option<usize>,
-    /// Ends this value and those before it, and then fails.
+    /// Ends this and what is under it, and then fails.
     end: Option<Block>,
+}
+#[derive(Clone)]
+enum What {
+    /// The value in a cell.
+    Value(usize, Ty),
+    /// The last file that was opened.
+    Rows,
+    /// Nothing. An `attempt` goes on when something fails above this.
+    Attempt,
 }
 struct Around {
     next: Block,
@@ -359,8 +367,10 @@ fn called(steps: &[Step], found: &mut Vec<usize>) {
         if let Kind::Call(u, ..) = x.kind {
             found.push(u)
         }
-        if let Kind::And(p) | Kind::Or(p) = &x.kind {
-            inside(&p[1], found)
+        match &x.kind {
+            Kind::And(p) | Kind::Or(p) => inside(&p[1], found),
+            Kind::Attempt(x) => inside(x, found),
+            _ => {}
         }
         for x in x.parts() {
             inside(x, found)
@@ -379,6 +389,7 @@ fn called(steps: &[Step], found: &mut Vec<usize>) {
             Act::If(c, a, b) => (vec![c], vec![a, b]),
             Act::While(c, b) => (vec![c], vec![b]),
             Act::For(_, a, z, b) | Act::Each(_, a, z, b) => (vec![a, z], vec![b]),
+            Act::Rows(_, path, b) => (path.iter().collect(), vec![b]),
             Act::Break | Act::Continue => (vec![], vec![]),
         };
         for x in nodes {
@@ -453,26 +464,28 @@ impl Emit<'_, '_, '_> {
     }
     /// The cell now has a value that must end.
     fn own(&mut self, cell: usize, ty: &Ty) {
+        self.keep(What::Value(cell, ty.clone()), None)
+    }
+    fn keep(&mut self, what: What, end: Option<Block>) {
         self.lives.push(Live {
-            cell,
-            ty: ty.clone(),
+            what,
             under: self.live,
-            end: None,
+            end,
         });
         self.live = Some(self.lives.len() - 1)
     }
     /// Somebody else has the value of the cell now.
     fn disown(&mut self, cell: usize) {
-        let mut above = vec![];
+        let mut above: Vec<usize> = vec![];
         let mut at = self.live;
         while let Some(i) = at {
-            let Live { cell: c, under, .. } = self.lives[i];
-            if c == cell {
+            let Live {
+                ref what, under, ..
+            } = self.lives[i];
+            if matches!(what, What::Value(c, _) if *c == cell) {
                 self.live = under;
                 for i in above.into_iter().rev() {
-                    let Live { cell, ref ty, .. } = self.lives[i];
-                    let ty = ty.clone();
-                    self.own(cell, &ty)
+                    self.keep(self.lives[i].what.clone(), None)
                 }
                 return;
             }
@@ -504,12 +517,24 @@ impl Emit<'_, '_, '_> {
         // Ending one value may need the block for the one before it.
         for i in (0..self.lives.len()).rev() {
             let Live {
-                cell, under, end, ..
+                ref what,
+                under,
+                end,
             } = self.lives[i];
             let Some(b) = end else { continue };
-            self.enter(b);
-            let p = self.address(Spot::Cell(cell));
-            self.outside(support::release as *const (), &[p], None);
+            match *what {
+                What::Value(cell, _) => {
+                    self.enter(b);
+                    let p = self.address(Spot::Cell(cell));
+                    self.outside(support::release as *const (), &[p], None);
+                }
+                What::Rows => {
+                    self.enter(b);
+                    self.close_rows()
+                }
+                // This block is there already.
+                What::Attempt => continue,
+            }
             let next = self.end(under);
             self.go(next)
         }
@@ -731,15 +756,13 @@ impl Emit<'_, '_, '_> {
         let mut at = self.live;
         while at != until {
             let Some(i) = at else { break };
-            let Live {
-                cell,
-                ref ty,
-                under,
-                ..
-            } = self.lives[i];
-            let ty = ty.clone();
-            self.drop_value(Spot::Cell(cell), &ty);
-            at = under
+            let Live { what, under, .. } = &self.lives[i];
+            at = *under;
+            match what.clone() {
+                What::Value(cell, ty) => self.drop_value(Spot::Cell(cell), &ty),
+                What::Rows => self.close_rows(),
+                What::Attempt => unreachable!("no statement ends in an attempt"),
+            }
         }
     }
     /// The end of a statement or a block.
@@ -1124,6 +1147,7 @@ impl Emit<'_, '_, '_> {
                     (_, got) => got,
                 }
             }
+            Kind::Attempt(a) => self.attempt(a, to, &x.ty),
             Kind::AnyCalc(op, p) => {
                 let op = support::OPS.iter().position(|o| o == op).unwrap_or(0);
                 self.two(support::calc as *const (), op, p, &x.ty, to)
@@ -1197,6 +1221,41 @@ impl Emit<'_, '_, '_> {
                 Got::Nothing
             }
         }
+    }
+    fn attempt(&mut self, x: &Node, to: Option<Spot>, ty: &Ty) -> Got {
+        let place = self.result(to);
+        let out = self.address(place.0);
+        let value = Spot::Cell(self.cell());
+        let (caught, done) = (self.cold(), self.block());
+        let (outer, open) = (self.live, self.open);
+        self.attempts(1);
+        self.keep(What::Attempt, Some(caught));
+        let start = self.live;
+        self.into(x, value);
+        if self.open {
+            self.drop_to(start);
+            self.attempts(-1);
+            let value = self.address(value);
+            self.outside(support::worked as *const (), &[value, out], None);
+        }
+        self.leave(done);
+        self.live = outer;
+        self.enter(caught);
+        self.attempts(-1);
+        let ctx = self.ctx();
+        self.outside(support::caught as *const (), &[ctx, out], None);
+        self.go(done);
+        self.enter(done);
+        self.open = open;
+        self.got(place, ty)
+    }
+    /// Inside of an `attempt` errors do not say where they come from.
+    fn attempts(&mut self, more: i64) {
+        let ctx = self.ctx();
+        let vm = self.b.ins().load(I64, FLAGS, ctx, support::VM);
+        let n = self.b.ins().load(I64, FLAGS, vm, support::ATTEMPTS);
+        let n = self.b.ins().iadd_imm_s(n, more);
+        self.b.ins().store(FLAGS, n, vm, support::ATTEMPTS);
     }
     /// The block of a new struct.
     fn make(&mut self, id: usize, args: &[Node], checks: &[Option<Rc<str>>]) -> V {
@@ -1863,6 +1922,7 @@ impl Emit<'_, '_, '_> {
                 self.counted_loop(i, to, |e, next, end| e.around(next, end, b))
             }
             Act::Each(v, list, from, b) => self.each(*v, list, from, b),
+            Act::Rows(v, path, b) => self.rows(*v, path.as_ref(), b),
             Act::Return(x) => self.give_answer(x),
             Act::Break | Act::Continue => {
                 let around = self.loops.last().expect("in a loop");
@@ -1968,6 +2028,50 @@ impl Emit<'_, '_, '_> {
             e.clear(mark)
         });
         self.clear(outer)
+    }
+    fn rows(&mut self, v: usize, path: Option<&Node>, b: &[Step]) {
+        let outer = self.mark();
+        let line = self.line as i64;
+        if let Some(path) = path {
+            let path = self.value(path);
+            let args = [self.ctx(), self.address(path), self.int(line)];
+            let ok = self.ask(support::open_rows as *const (), &args);
+            self.must(ok);
+            self.clear(outer);
+            if !self.open {
+                return;
+            }
+        }
+        self.keep(What::Rows, None);
+        let (round, next, end) = (self.block(), self.block(), self.block());
+        let row = self.cell();
+        self.go(next);
+        self.enter(next);
+        let args = [self.ctx(), self.address(Spot::Cell(row)), self.int(line)];
+        let got = self.ask(support::next_row as *const (), &args);
+        self.must(got);
+        let more = self.b.ins().icmp_imm_u(IntCC::Equal, got, 1);
+        self.b.ins().brif(more, round, &[], end, &[]);
+        self.enter(round);
+        self.loops.push(Around {
+            next,
+            end,
+            live: self.live,
+        });
+        let mark = self.mark();
+        self.own(row, &Ty::Text.list());
+        self.homes[v] = Home::Value(Spot::Cell(row));
+        self.scope(b);
+        self.clear(mark);
+        self.loops.pop();
+        self.leave(next);
+        self.enter(end);
+        self.open = true;
+        self.clear(outer)
+    }
+    fn close_rows(&mut self) {
+        let ctx = self.ctx();
+        self.outside(support::close_rows as *const (), &[ctx], None);
     }
     /// The place of a variable that is no number.
     fn variable(&mut self, v: usize) -> Spot {

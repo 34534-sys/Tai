@@ -126,6 +126,11 @@ impl Fields {
     fn with_room(n: usize) -> Self {
         Self::Few(Last::default(), Vec::with_capacity(n.min(Self::FEW)))
     }
+    /// From a few names in their order, all of them different.
+    fn ordered(items: Vec<Named>) -> Self {
+        debug_assert!(items.len() <= Self::FEW && items.is_sorted_by(|a, b| a.0 < b.0));
+        Self::Few(Last::default(), items)
+    }
     fn len(&self) -> usize {
         match self {
             Self::Few(_, v) => v.len(),
