@@ -414,7 +414,7 @@ impl Value {
             return autograd::call(op, &[self, b], 0);
         }
         if matches!(self, Tensor(_)) || matches!(b, Tensor(_)) {
-            return tensor::binary(&self, op, &b);
+            return tensor::binary(&self, op, &b, 1);
         }
         if matches!(self, F32(_) | F64(_)) || matches!(b, F32(_) | F64(_)) {
             return math::binary(&self, op, &b);

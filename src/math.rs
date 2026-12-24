@@ -110,15 +110,18 @@ fn numeric_pairs(n: &str, pairs: impl Iterator<Item = (f64, f64)>) -> R<Value> {
 }
 impl Matrix {
     fn new(rows: i64, cols: i64, x: f32) -> R<Self> {
-        let n = rows
-            .checked_mul(cols)
-            .filter(|&n| rows > 0 && cols > 0 && n <= 67108864)
-            .ok_or("matrix needs 1..67108864 elements and positive dimensions")?;
         Ok(Self {
+            data: vec![x; Self::size(rows, cols)?],
             rows: rows as usize,
             cols: cols as usize,
-            data: vec![x; n as usize],
         })
+    }
+    fn size(rows: i64, cols: i64) -> R<usize> {
+        Ok(rows
+            .checked_mul(cols)
+            .filter(|&n| rows > 0 && cols > 0 && n <= 67108864)
+            .ok_or("matrix needs 1..67108864 elements and positive dimensions")?
+            as usize)
     }
     fn value(self) -> Value {
         Value::Matrix(Rc::new(self))
@@ -127,64 +130,173 @@ impl Matrix {
         if self.cols != b.rows {
             return Err("matmul shape mismatch".into());
         }
-        let mut out = Self::new(self.rows as i64, b.cols as i64, 0.)?;
-        product(
-            &self.data,
-            &b.data,
-            &mut out.data,
-            self.cols,
-            b.cols,
-            requested,
-        );
-        Ok(out)
+        Self::size(self.rows as i64, b.cols as i64)?;
+        Ok(Self {
+            rows: self.rows,
+            cols: b.cols,
+            data: product(&self.data, &b.data, self.cols, b.cols, requested),
+        })
     }
 }
-pub(super) fn product(a: &[f32], b: &[f32], out: &mut [f32], k: usize, n: usize, requested: usize) {
-    // The safe entry point enforces every dimension used by the SIMD kernel.
+/// Rows of `k` values times `k` rows of `n` values.
+pub(super) fn product(a: &[f32], b: &[f32], k: usize, n: usize, requested: usize) -> Vec<f32> {
+    // The safe entry point enforces every dimension used by the kernel.
     assert!(k > 0 && n > 0 && a.len().is_multiple_of(k));
     assert_eq!(k.checked_mul(n), Some(b.len()));
-    assert_eq!((a.len() / k).checked_mul(n), Some(out.len()));
+    let len = (a.len() / k).checked_mul(n).expect("size of a product");
+    if k == 1 {
+        return tensor::outer(a, b, requested);
+    }
     let work = a.len().saturating_mul(n);
+    #[cfg(target_os = "macos")]
+    if requested == 0
+        && (work >= tensor::LARGE || (n == 1 && work >= tensor::LARGE / 8))
+        && let Some(out) = tensor::accelerate(a, b, k, n, metal::Transpose::None)
+    {
+        return out;
+    }
     let workers = if requested != 0 {
         parallel::limit(requested)
     } else {
         match work {
-            0..2_000_000 => 1,
-            2_000_000..8_000_000 => parallel::limit(4),
+            0..8_000_000 => 1,
+            8_000_000..32_000_000 => parallel::limit(4),
             _ => parallel::limit(0),
         }
     };
-    #[cfg(target_arch = "aarch64")]
-    let mut unit = n;
-    #[cfg(not(target_arch = "aarch64"))]
-    let unit = n;
-    #[cfg(target_arch = "aarch64")]
-    let neon = (a.len() / k).is_multiple_of(4)
-        && n.is_multiple_of(16)
-        && std::arch::is_aarch64_feature_detected!("neon");
-    #[cfg(target_arch = "aarch64")]
-    if neon {
-        unit *= 4
-    }
-    parallel::chunks(out, unit, workers, |offset, dst| {
+    // Every value is added up in the same order, however many rows are together.
+    let mut out = vec![0.; len];
+    parallel::chunks(&mut out, kernel::ROWS * n, workers, |offset, dst| {
         let start = offset / n * k;
-        let end = start + dst.len() / n * k;
-        let src = &a[start..end];
-        #[cfg(target_arch = "aarch64")]
-        if neon {
-            // SAFETY: each chunk is a multiple of four whole rows and columns
-            // divide into 16-element tiles. Both inputs are immutable.
-            unsafe { tiled(src, b, dst, k, n) }
-            return;
+        let rows = &a[start..start + dst.len() / n * k];
+        kernel::multiply(rows, b, dst, k, n)
+    });
+    out
+}
+/// Products on one processor core. The compiler turns the loops with a fixed count into
+/// vector instructions, so there is one source for all kinds of processors.
+mod kernel {
+    /// The values that stay in registers on the way along the shared dimension.
+    pub const ROWS: usize = 4;
+    const COLS: usize = 16;
+    pub fn multiply(a: &[f32], b: &[f32], out: &mut [f32], k: usize, n: usize) {
+        #[cfg(target_arch = "x86_64")]
+        {
+            #[target_feature(enable = "avx2,fma")]
+            fn wide(a: &[f32], b: &[f32], out: &mut [f32], k: usize, n: usize) {
+                choose::<true>(a, b, out, k, n)
+            }
+            if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+                // SAFETY: the processor has both.
+                return unsafe { wide(a, b, out, k, n) };
+            }
         }
-        for (a, c) in src.chunks_exact(k).zip(dst.chunks_exact_mut(n)) {
+        choose::<{ cfg!(target_arch = "aarch64") }>(a, b, out, k, n)
+    }
+    #[inline(always)]
+    fn choose<const FUSED: bool>(a: &[f32], b: &[f32], out: &mut [f32], k: usize, n: usize) {
+        let rows = out.len() / n;
+        assert!(a.len() == rows * k && b.len() == k * n && out.len() == rows * n);
+        if n == 1 {
+            column::<FUSED>(a, b, out)
+        } else if k <= 2 || rows <= 2 {
+            simple::<FUSED>(a, b, out, k, n)
+        } else {
+            tiles::<FUSED>(a, b, out, k, n)
+        }
+    }
+    /// `z + x * y`, rounded once where the processor can do that.
+    #[inline(always)]
+    fn add<const FUSED: bool>(z: f32, x: f32, y: f32) -> f32 {
+        if FUSED { x.mul_add(y, z) } else { z + x * y }
+    }
+    #[inline(always)]
+    fn simple<const FUSED: bool>(a: &[f32], b: &[f32], out: &mut [f32], k: usize, n: usize) {
+        for (a, out) in a.chunks_exact(k).zip(out.chunks_exact_mut(n)) {
             for (&x, row) in a.iter().zip(b.chunks_exact(n)) {
-                for (z, y) in c.iter_mut().zip(row) {
-                    *z += x * y
+                for (z, &y) in out.iter_mut().zip(row) {
+                    *z = add::<FUSED>(*z, y, x)
                 }
             }
         }
-    });
+    }
+    /// One column: some rows at a time, because adding in order is slow for one alone.
+    #[inline(always)]
+    fn column<const FUSED: bool>(a: &[f32], b: &[f32], out: &mut [f32]) {
+        const ROWS: usize = 8;
+        let k = b.len();
+        for (rows, out) in a.chunks(ROWS * k).zip(out.chunks_mut(ROWS)) {
+            // The last row fills up, and what comes of it is not used.
+            let last = out.len() - 1;
+            let rows: [_; ROWS] = std::array::from_fn(|r| &rows[r.min(last) * k..][..k]);
+            let mut sums = [0.; ROWS];
+            for (i, &x) in b.iter().enumerate() {
+                for r in 0..ROWS {
+                    sums[r] = add::<FUSED>(sums[r], rows[r][i], x)
+                }
+            }
+            out.copy_from_slice(&sums[..=last])
+        }
+    }
+    #[inline(always)]
+    fn tiles<const FUSED: bool>(a: &[f32], b: &[f32], out: &mut [f32], k: usize, n: usize) {
+        let mut panel: Vec<[f32; COLS]> = vec![];
+        for from in (0..n).step_by(COLS) {
+            let width = (n - from).min(COLS);
+            // Values that are far apart in memory are put together first. Those of a
+            // narrow panel need more beside them, whose products are not used.
+            let pack = width < COLS || (n > 64 && out.len() >= 16 * n);
+            if pack {
+                panel.resize(k, [0.; COLS]);
+                for (to, row) in panel.iter_mut().zip(b.chunks_exact(n)) {
+                    match row[from..].first_chunk() {
+                        Some(all) => *to = *all,
+                        None => to[..width].copy_from_slice(&row[from..]),
+                    }
+                }
+            }
+            let (start, stride) = if pack {
+                (panel.as_ptr().cast(), COLS)
+            } else {
+                (b[from..].as_ptr(), n)
+            };
+            for (rows, out) in a.chunks(ROWS * k).zip(out.chunks_mut(ROWS * n)) {
+                let last = rows.len() / k - 1;
+                let rows = std::array::from_fn(|r| &rows[r.min(last) * k..][..k]);
+                // SAFETY: there are `k` whole rows of the panel, or of `b` where at least
+                // `COLS` columns are left.
+                let sums = unsafe { tile::<FUSED>(rows, start, stride) };
+                for (sums, out) in sums.iter().zip(out.chunks_exact_mut(n)) {
+                    match out[from..].first_chunk_mut() {
+                        Some(all) => *all = *sums,
+                        None => out[from..].copy_from_slice(&sums[..width]),
+                    }
+                }
+            }
+        }
+    }
+    /// SAFETY: every row of `a` has a row of `COLS` values in `b`, `stride` after the last.
+    #[inline(always)]
+    #[allow(clippy::needless_range_loop)]
+    unsafe fn tile<const FUSED: bool>(
+        a: [&[f32]; ROWS],
+        b: *const f32,
+        stride: usize,
+    ) -> [[f32; COLS]; ROWS] {
+        let mut sums = [[0.; COLS]; ROWS];
+        let a = a.map(|row| &row[..a[0].len()]);
+        for i in 0..a[0].len() {
+            // SAFETY: as promised.
+            let row = unsafe { &*b.add(i * stride).cast::<[f32; COLS]>() };
+            for r in 0..ROWS {
+                let x = a[r][i];
+                for c in 0..COLS {
+                    sums[r][c] = add::<FUSED>(sums[r][c], row[c], x)
+                }
+            }
+        }
+        sums
+    }
 }
 impl Vm {
     pub fn builtin(&mut self, n: &str, v: &[Value]) -> R<Value> {
@@ -306,51 +418,6 @@ impl Vm {
     }
 }
 
-// Four output rows by sixteen columns stay in registers over the shared dimension.
-// mul validates inner dimensions and allocates an independent result.
-#[cfg(target_arch = "aarch64")]
-#[target_feature(enable = "neon")]
-unsafe fn tiled(a: &[f32], b: &[f32], c: &mut [f32], inner: usize, n: usize) {
-    use std::arch::aarch64::*;
-    for i in (0..c.len() / n).step_by(4) {
-        for j in (0..n).step_by(16) {
-            let mut acc = [[vdupq_n_f32(0.); 4]; 4];
-            for k in 0..inner {
-                // SAFETY: k < inner and j..j+16 lies in the row. Each A row contains k.
-                unsafe {
-                    let p = b.as_ptr().add(k * n + j);
-                    let v = [
-                        vld1q_f32(p),
-                        vld1q_f32(p.add(4)),
-                        vld1q_f32(p.add(8)),
-                        vld1q_f32(p.add(12)),
-                    ];
-                    // Explicit unrolling also keeps the tile in registers under opt-level s.
-                    macro_rules! row {
-                        ($r:literal) => {{
-                            let x = *a.get_unchecked((i + $r) * inner + k);
-                            let z = &mut acc[$r];
-                            z[0] = vfmaq_n_f32(z[0], v[0], x);
-                            z[1] = vfmaq_n_f32(z[1], v[1], x);
-                            z[2] = vfmaq_n_f32(z[2], v[2], x);
-                            z[3] = vfmaq_n_f32(z[3], v[3], x);
-                        }};
-                    }
-                    row!(0);
-                    row!(1);
-                    row!(2);
-                    row!(3);
-                }
-            }
-            for (r, row) in acc.iter().enumerate() {
-                for (q, &z) in row.iter().enumerate() {
-                    // SAFETY: i+r < c.rows and j+4*q..j+4*q+4 fits c.cols.
-                    unsafe { vst1q_f32(c.as_mut_ptr().add((i + r) * n + j + 4 * q), z) }
-                }
-            }
-        }
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,9 +469,14 @@ mod partition_tests {
                 *v = ((i * 23 % 47) as f32 - 22.) / 17.
             }
             let reference = a.mul(&b, 1).unwrap();
-            for workers in [0, 2, 3, 4, 8, 10] {
+            for workers in [2, 3, 4, 8, 10] {
                 let c = a.mul(&b, workers).unwrap();
                 assert_eq!(reference.data, c.data);
+            }
+            // The library of the system may add up in another order.
+            let c = a.mul(&b, 0).unwrap();
+            for (x, y) in reference.data.iter().zip(&c.data) {
+                assert!((x - y).abs() < 1e-4, "{x} {y}")
             }
         }
     }

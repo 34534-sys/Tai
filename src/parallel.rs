@@ -64,10 +64,31 @@ pub fn chunks<T: Send, F: Fn(usize, &mut [T]) + Sync>(
         return task(0, out);
     }
     let size = out.len().div_ceil(unit).div_ceil(workers) * unit;
-    let parts: Vec<_> = out.chunks_mut(size).map(Mutex::new).collect();
-    apply(parts.len(), |i| {
-        task(i * size, &mut parts[i].lock().unwrap())
+    let parts = out.chunks_mut(size).enumerate().collect();
+    jobs(parts, |(i, part)| task(i * size, part))
+}
+/// Runs a task for every job. None of them may need another one.
+pub fn jobs<T: Send>(all: Vec<T>, task: impl Fn(T) + Sync) {
+    let all: Vec<_> = all.into_iter().map(|x| Mutex::new(Some(x))).collect();
+    apply(all.len(), |i| {
+        if let Some(x) = all[i].lock().unwrap().take() {
+            task(x)
+        }
     })
+}
+/// How many values of many one core should take at a time, for work that only takes a few
+/// instructions each. All of them, when several cores would not save time.
+pub fn piece(len: usize, requested: usize) -> usize {
+    const PIECE: usize = 32_768;
+    // Elsewhere every call starts new threads.
+    let least = PIECE * if cfg!(target_os = "macos") { 4 } else { 64 };
+    let workers = if len < least { 1 } else { limit(requested) };
+    match workers {
+        ..=1 => len.max(1),
+        // The system hands out pieces when a core gets free, and cores differ in speed.
+        _ if cfg!(target_os = "macos") && requested == 0 => PIECE,
+        _ => len.div_ceil(workers),
+    }
 }
 
 // Only plain integers cross workers. Tai objects remain on the calling thread.

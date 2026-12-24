@@ -3,9 +3,25 @@
 use super::*;
 use Value::{Tensor as T, Tracked as G};
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use tensor::Tensor;
 
+/// Addresses are different numbers already.
+#[derive(Default)]
+pub struct Address(u64);
+impl std::hash::Hasher for Address {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("only for addresses")
+    }
+    fn write_usize(&mut self, x: usize) {
+        self.0 = (x as u64 >> 4).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    }
+}
+/// What belongs to a node.
+pub type Nodes<T> = HashMap<*const Node, T, std::hash::BuildHasherDefault<Address>>;
 struct Input {
     value: Rc<Tensor>,
     parent: Option<Rc<Node>>,
@@ -66,8 +82,33 @@ fn as_tensor(v: &Value) -> R<Rc<Tensor>> {
         _ => Ok(scalar(v.num()? as f32)),
     }
 }
+/// Without its sign bit, infinity is the smallest pattern that is not a finite number. So
+/// the largest pattern tells whether all are.
+pub(super) fn pattern(x: f32) -> u32 {
+    x.to_bits() & 0x7fff_ffff
+}
 pub(super) fn finite(data: &[f32]) -> R<()> {
-    if data.iter().all(|v| v.is_finite()) {
+    all_finite(data, 1)
+}
+fn all_finite(data: &[f32], workers: usize) -> R<()> {
+    let bad = f32::INFINITY.to_bits();
+    let test = |part: &[f32]| {
+        let largest = |b: &[f32]| b.iter().fold(0, |top, x| pattern(*x).max(top));
+        part.chunks(1024).all(|b| largest(b) < bad)
+    };
+    let size = parallel::piece(data.len(), workers);
+    let ok = if size >= data.len() {
+        test(data)
+    } else {
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        parallel::jobs(data.chunks(size).collect(), |part| {
+            if !test(part) {
+                failed.store(true, std::sync::atomic::Ordering::Relaxed)
+            }
+        });
+        !failed.into_inner()
+    };
+    if ok {
         Ok(())
     } else {
         Err("non-finite value in training".into())
@@ -88,14 +129,13 @@ fn learning_rate(rate: &Value) -> R<f32> {
     }
     Ok(lr)
 }
-fn next(p: &Node, mut g: Rc<Tensor>, rate: f32) -> R<Rc<Tensor>> {
+/// The value after a step. It is not finite if the gradient was not.
+fn next(p: &Node, mut g: Rc<Tensor>, rate: f32, workers: usize) -> R<Rc<Tensor>> {
     let x = p.value();
     // Reuse the gradient allocation unless a user kept a snapshot.
     let data = Rc::make_mut(&mut Rc::make_mut(&mut g).data);
-    for (b, &a) in data.iter_mut().zip(x.data.iter()) {
-        *b = a - rate * *b
-    }
-    finite(data)?;
+    tensor::each(data, &x.data, workers, |b, a| *b = a - rate * *b);
+    all_finite(data, workers)?;
     Ok(g)
 }
 pub(super) fn install(p: &Node, new: Rc<Tensor>) {
@@ -143,14 +183,14 @@ pub fn call(op: &str, args: &[Value], workers: usize) -> R<Value> {
                 .borrow()
                 .clone()
                 .ok_or("no gradient, run backward first")?;
-            install(p, next(p, g, lr)?);
+            install(p, next(p, g, lr, workers)?);
             return Ok(Value::Unit);
         }
         _ => (),
     }
     let raw: Vec<_> = args.iter().map(plain).collect();
     let out = match (op, raw.as_slice()) {
-        ("+" | "-" | "*" | "/" | "==" | "!=", [a, b]) => tensor::binary(a, op, b)?,
+        ("+" | "-" | "*" | "/" | "==" | "!=", [a, b]) => tensor::binary(a, op, b, workers)?,
         ("tensor_mean" | "tensor_sum", [T(a)]) => {
             let s: f64 = a.data.iter().map(|&x| x as f64).sum();
             T(scalar(
@@ -219,6 +259,25 @@ fn mat_grad(node: &Node, g: &Rc<Tensor>, side: usize, workers: usize) -> R<Vec<f
         if let Some(grad) = tensor::gradient_product(x, y, op, workers)? {
             return Ok(grad);
         }
+    }
+    // A layer with few outputs costs more to turn its input around than to multiply.
+    // Add up sample by sample, in the same order as the product would.
+    if let ([_, k], [_, n @ 1..16]) = (a.shape.as_slice(), b.shape.as_slice())
+        && side == 1
+    {
+        let mut out = vec![0.; k * n];
+        for (row, d) in a.data.chunks_exact(*k).zip(g.data.chunks_exact(*n)) {
+            if let [d] = d {
+                tensor::each(&mut out, row, 1, |o, x| *o += x * d);
+                continue;
+            }
+            for (o, &x) in out.chunks_exact_mut(*n).zip(row) {
+                for (o, &d) in o.iter_mut().zip(d) {
+                    *o += x * d
+                }
+            }
+        }
+        return Ok(out);
     }
     let mut shape = g.shape.clone();
     let left = if a.shape.len() == 1 {
@@ -295,24 +354,25 @@ fn derivative(node: &Node, g: &Rc<Tensor>, side: usize, workers: usize) -> R<Vec
 }
 
 // Pending buffers belong to this reverse pass, never to a parameter or saved tensor.
-type Pending = HashMap<*const Node, Vec<f32>>;
-fn accumulate(pending: &mut Pending, parent: &Rc<Node>, dx: Vec<f32>) {
+// Each comes with whether it is known to be finite.
+type Pending = Nodes<(Vec<f32>, bool)>;
+fn accumulate(pending: &mut Pending, parent: &Rc<Node>, dx: Vec<f32>, known: bool, workers: usize) {
     use std::collections::hash_map::Entry;
     match pending.entry(Rc::as_ptr(parent)) {
         Entry::Vacant(slot) => {
-            slot.insert(dx);
+            slot.insert((dx, known));
         }
         Entry::Occupied(mut slot) => {
-            debug_assert_eq!(slot.get().len(), dx.len());
-            for (x, y) in slot.get_mut().iter_mut().zip(dx) {
-                *x += y;
-            }
+            let (sum, known) = slot.get_mut();
+            debug_assert_eq!(sum.len(), dx.len());
+            tensor::each(sum, &dx, workers, |x, y| *x += y);
+            *known = false
         }
     }
 }
 // Reduce a broadcast bias in source order, then pass the original buffer
 // to the other input. Arbitrary singleton axes still use derivative().
-fn add_grad(node: &Node, mut data: Vec<f32>, pending: &mut Pending) {
+fn add_grad(node: &Node, mut data: Vec<f32>, pending: &mut Pending, workers: usize) {
     // Defer the last matching edge so x-x still accumulates left to right.
     let movable = node
         .inputs
@@ -331,11 +391,11 @@ fn add_grad(node: &Node, mut data: Vec<f32>, pending: &mut Pending) {
         }
         let mut reduced = vec![0.; width];
         for row in data.chunks_exact(width) {
-            for (dst, &d) in reduced.iter_mut().zip(row) {
-                *dst += if neg { -d } else { d };
-            }
+            tensor::each(&mut reduced, row, 1, |dst, d| {
+                *dst += if neg { -d } else { d }
+            });
         }
-        accumulate(pending, parent, reduced);
+        accumulate(pending, parent, reduced, false, workers);
     }
     if let Some((parent, neg)) = transfer {
         if neg {
@@ -343,41 +403,65 @@ fn add_grad(node: &Node, mut data: Vec<f32>, pending: &mut Pending) {
                 *d = 0.0 - *d;
             }
         }
-        accumulate(pending, parent, data);
+        accumulate(pending, parent, data, true, workers);
     }
 }
 
 type Changes = Vec<(Rc<Node>, Rc<Tensor>)>;
-pub(super) fn gradients(root: &Rc<Node>, workers: usize, rate: Option<f32>) -> R<Changes> {
+/// What to do with the gradient of a parameter.
+#[derive(Clone, Copy)]
+pub(super) enum Use {
+    /// It must be finite.
+    Keep,
+    /// Gives the value after a step of this size instead.
+    Step(f32),
+    /// Whoever gets it looks whether it is finite.
+    Raw,
+}
+pub(super) fn gradients(root: &Rc<Node>, workers: usize, what: Use) -> R<Changes> {
     if root.value().data.len() != 1 {
         return Err("backward requires a scalar loss".into());
     }
     let mut order = Vec::new();
-    let mut seen = HashSet::new();
-    let mut stack = vec![root.clone()];
-    while let Some(node) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(&node)) {
+    let mut seen = Nodes::with_capacity_and_hasher(32, Default::default());
+    let mut stack = vec![(root.clone(), false)];
+    while let Some((node, known)) = stack.pop() {
+        if seen.insert(Rc::as_ptr(&node), ()).is_some() {
             continue;
         }
-        finite(&node.value().data)?;
+        let op = node.op.as_str();
+        // Parameters were looked at when they got their value. The others here are finite
+        // if what they are made of is.
+        let safe = matches!(
+            op,
+            "parameter" | "relu" | "reshape" | "transpose" | "sigmoid" | "tanh" | "softmax"
+        );
+        if !safe && !known {
+            all_finite(&node.value().data, workers)?;
+        }
+        // Whatever is not finite in a part of a sum also shows in the sum.
+        let known = matches!(op, "+" | "-");
         for input in &node.inputs {
             if let Some(parent) = &input.parent {
                 if parent.version.get() != input.version {
                     return Err("stale graph, recompute loss after update".into());
                 }
-                stack.push(parent.clone());
+                stack.push((parent.clone(), known));
             }
         }
         order.push(node)
     }
     order.sort_unstable_by_key(|p| std::cmp::Reverse(p.depth));
-    let mut pending = HashMap::from([(Rc::as_ptr(root), vec![1f32])]);
+    let mut pending = Pending::with_capacity_and_hasher(32, Default::default());
+    pending.insert(Rc::as_ptr(root), (vec![1f32], true));
     let mut commit = vec![];
     for node in order {
-        let mut data = pending
+        let (mut data, known) = pending
             .remove(&Rc::as_ptr(&node))
             .ok_or("missing gradient")?;
-        finite(&data)?;
+        if !known && (!node.inputs.is_empty() || matches!(what, Use::Keep)) {
+            all_finite(&data, workers)?;
+        }
         match node.op.as_str() {
             "reshape" | "sigmoid" | "tanh" | "softmax" | "relu" => {
                 let input = &node.inputs[0];
@@ -385,15 +469,14 @@ pub(super) fn gradients(root: &Rc<Node>, workers: usize, rate: Option<f32>) -> R
                 match node.op.as_str() {
                     "reshape" => (),
                     "relu" => {
-                        for (d, &x) in data.iter_mut().zip(input.value.data.iter()) {
-                            if x <= 0. {
-                                *d = 0.;
-                            }
-                        }
+                        tensor::each(&mut data, &input.value.data, workers, |d, x| {
+                            *d = if x <= 0. { 0. } else { *d }
+                        });
                     }
-                    op => nn::activation_grad(op, &node.value(), &mut data),
+                    op => nn::activation_grad(op, &node.value(), &mut data, workers),
                 }
-                accumulate(&mut pending, parent, data);
+                let known = node.op != "softmax";
+                accumulate(&mut pending, parent, data, known, workers);
                 continue;
             }
             "+" | "-"
@@ -402,7 +485,7 @@ pub(super) fn gradients(root: &Rc<Node>, workers: usize, rate: Option<f32>) -> R
                     .iter()
                     .all(|input| node.value().shape.ends_with(&input.value.shape)) =>
             {
-                add_grad(&node, data, &mut pending);
+                add_grad(&node, data, &mut pending, workers);
                 continue;
             }
             _ => (),
@@ -412,10 +495,9 @@ pub(super) fn gradients(root: &Rc<Node>, workers: usize, rate: Option<f32>) -> R
             data: Rc::new(data.into()),
         });
         if node.inputs.is_empty() {
-            let data = if let Some(lr) = rate {
-                next(&node, grad, lr)?
-            } else {
-                grad
+            let data = match what {
+                Use::Step(rate) => next(&node, grad, rate, workers)?,
+                Use::Keep | Use::Raw => grad,
             };
             commit.push((node, data));
             continue;
@@ -425,13 +507,13 @@ pub(super) fn gradients(root: &Rc<Node>, workers: usize, rate: Option<f32>) -> R
                 continue;
             };
             let dx = derivative(&node, &grad, side, workers)?;
-            accumulate(&mut pending, parent, dx);
+            accumulate(&mut pending, parent, dx, false, workers);
         }
     }
     Ok(commit)
 }
 fn backward(root: &Rc<Node>, workers: usize, rate: Option<f32>) -> R<()> {
-    let commit = gradients(root, workers, rate)?;
+    let commit = gradients(root, workers, rate.map_or(Use::Keep, Use::Step))?;
     // A failed reverse pass never leaves partially updated parameters.
     for (p, grad) in commit {
         if rate.is_some() {
