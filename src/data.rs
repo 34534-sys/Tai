@@ -1,6 +1,6 @@
 use super::*;
 use Value::{Array, Bool, Dict, F64, Int, String as Text, Struct, Unit};
-use std::io::Write as _;
+use std::{borrow::Cow, io::Write as _};
 
 pub fn signature(n: &str) -> Option<(&'static [&'static str], &'static str)> {
     Some(match n {
@@ -363,13 +363,13 @@ pub fn rows(path: Value) -> R<impl Iterator<Item = R<Value>>> {
     let file = std::fs::File::open(path.as_str()).map_err(|e| format!("{path}: {e}"))?;
     records(std::io::BufReader::new(file))
 }
-pub(super) fn csv_field(out: &mut String, s: &str) {
-    if s.contains([',', '"', '\n', '\r']) || s.starts_with('\u{feff}') {
-        out.push('"');
-        out.push_str(&s.replace('"', "\"\""));
-        out.push('"')
+/// A text as a field of CSV, in quotes if it needs them.
+pub(super) fn csv_field(s: &str) -> Cow<'_, str> {
+    let special = |b: &u8| matches!(b, b',' | b'"' | b'\n' | b'\r');
+    if s.as_bytes().iter().any(special) || s.starts_with('\u{feff}') {
+        format!("\"{}\"", s.replace('"', "\"\"")).into()
     } else {
-        out.push_str(s)
+        s.into()
     }
 }
 fn encode_csv(rows: &Buffer) -> R<Value> {
@@ -388,8 +388,7 @@ fn encode_csv(rows: &Buffer) -> R<Value> {
             if !matches!(v, Text(_) | Int(_) | Bool(_) | F64(_) | Value::F32(_)) {
                 return Err("CSV expects scalar fields".into());
             }
-            let s = v.show();
-            csv_field(&mut out, &s);
+            out.push_str(&csv_field(&v.show()));
         }
         out.push_str("\r\n")
     }
@@ -415,8 +414,12 @@ fn encode(v: &Value, out: &mut String, d: usize) -> R<()> {
     match v {
         Text(s) => quote(s, out),
         Unit | Value::Missing => out.push_str("null"),
-        Bool(_) | Int(_) => out.push_str(&v.show()),
-        F64(x) if x.is_finite() => out.push_str(&format!("{x:?}")),
+        Bool(x) => out.push_str(if *x { "true" } else { "false" }),
+        Int(x) => out.push_str(Digits::new(*x).as_str()),
+        F64(x) if x.is_finite() => match Decimal::new(*x, true) {
+            Some(x) => out.push_str(x.as_str()),
+            None => out.push_str(&format!("{x:?}")),
+        },
         Value::F32(x) if x.is_finite() => out.push_str(&format!("{x:?}")),
         Array(xs) => {
             out.push('[');

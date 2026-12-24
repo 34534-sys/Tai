@@ -428,6 +428,16 @@ impl Str {
         unsafe { std::alloc::dealloc(self.0.as_ptr().cast(), layout) }
     }
 }
+/// Pairs of digits, because dividing is the slow part of finding them.
+const PAIRS: [[u8; 2]; 100] = {
+    let mut all = [[0; 2]; 100];
+    let mut i = 0;
+    while i < 100 {
+        all[i] = [b'0' + i as u8 / 10, b'0' + i as u8 % 10];
+        i += 1
+    }
+    all
+};
 /// The digits of a number, at the end of the first 20 bytes.
 struct Digits {
     all: [u8; 40],
@@ -438,16 +448,6 @@ impl Digits {
     const MOST: usize = 20;
     #[inline(always)]
     fn new(x: i64) -> Self {
-        // Pairs of digits, because dividing is the slow part.
-        const PAIRS: [[u8; 2]; 100] = {
-            let mut all = [[0; 2]; 100];
-            let mut i = 0;
-            while i < 100 {
-                all[i] = [b'0' + i as u8 / 10, b'0' + i as u8 % 10];
-                i += 1
-            }
-            all
-        };
         let (mut all, mut at) = ([0; 40], Self::MOST);
         let mut rest = x.unsigned_abs();
         while rest >= 10 {
@@ -478,6 +478,83 @@ impl Digits {
         const { assert!(N <= Self::MOST) };
         // SAFETY: there are twice as many.
         unsafe { self.all.as_ptr().add(self.at).cast::<[u8; N]>().read() }
+    }
+}
+/// A decimal number of a usual size with no more than 15 digits, as Rust prints it. Different
+/// texts of this kind are different numbers, so a number has only one, and none is shorter.
+struct Decimal {
+    all: [u8; Self::ROOM],
+    at: usize,
+}
+impl Decimal {
+    /// For a sign, a zero, the point, 15 digits and `.0`.
+    const ROOM: usize = 20;
+    /// Gives nothing for all other numbers. `point` asks for one also in whole numbers.
+    #[inline]
+    fn new(x: f64, point: bool) -> Option<Self> {
+        const DIGITS: usize = 15;
+        const TENS: [f64; DIGITS + 1] = [
+            1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+        ];
+        let size = x.abs();
+        let (mut n, mut after) = (0, 0);
+        if size != 0. {
+            if !(1e-4..1e15).contains(&size) {
+                return None;
+            }
+            let whole = size as u64;
+            after = DIGITS - whole.checked_ilog10().map_or(0, |x| x as usize + 1);
+            // Dividing exact numbers rounds once, as reading the text does.
+            n = (size * TENS[after] + 0.5) as u64;
+            if n as f64 / TENS[after] != size {
+                return None;
+            }
+            for (zeros, ten) in [(8, 100_000_000), (4, 10_000), (2, 100), (1, 10)] {
+                if after >= zeros && n % ten == 0 {
+                    n /= ten;
+                    after -= zeros
+                }
+            }
+        }
+        let (mut all, mut at) = ([0; Self::ROOM], Self::ROOM);
+        let mut left = after;
+        while left >= 2 {
+            at -= 2;
+            all[at..at + 2].copy_from_slice(&PAIRS[(n % 100) as usize]);
+            n /= 100;
+            left -= 2
+        }
+        if left > 0 {
+            at -= 1;
+            all[at] = b'0' + (n % 10) as u8;
+            n /= 10
+        }
+        if after == 0 && point {
+            at -= 1;
+            all[at] = b'0'
+        }
+        if after > 0 || point {
+            at -= 1;
+            all[at] = b'.'
+        }
+        while n >= 10 {
+            at -= 2;
+            all[at..at + 2].copy_from_slice(&PAIRS[(n % 100) as usize]);
+            n /= 100
+        }
+        if n > 0 || matches!(all.get(at), None | Some(b'.')) {
+            at -= 1;
+            all[at] = b'0' + n as u8
+        }
+        if x.is_sign_negative() {
+            at -= 1;
+            all[at] = b'-'
+        }
+        Some(Self { all, at })
+    }
+    fn as_str(&self) -> &str {
+        // SAFETY: only ASCII was put there.
+        unsafe { std::str::from_utf8_unchecked(&self.all[self.at..]) }
     }
 }
 /// One character of ASCII. All uses share the same one.
@@ -709,6 +786,61 @@ mod letters_tests {
         for y in [0, 9, 10, 99, 100, 101, 1000, i64::MAX, i64::MIN, -9, -10] {
             assert_eq!(*Str::number(y), *y.to_string());
         }
+    }
+    // As Rust prints them, which finds the shortest text in another way.
+    #[test]
+    fn decimals_as_text() {
+        let mut seed = 4u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed >> 20
+        };
+        let mut quick = 0;
+        let mut check = |x: f64| {
+            for x in [x, -x] {
+                if let Some(ours) = Decimal::new(x, false) {
+                    assert_eq!(ours.as_str(), format!("{x}"));
+                    assert_eq!(Decimal::new(x, true).unwrap().as_str(), format!("{x:?}"));
+                    quick += 1
+                }
+            }
+        };
+        for x in [
+            0.,
+            1.,
+            10.,
+            0.1,
+            0.5,
+            1e-4,
+            1e15,
+            999_999_999_999_999.,
+            0.000_123_4,
+        ] {
+            check(x);
+            check(f64::from_bits(x.to_bits() + 1));
+            check(f64::from_bits(x.to_bits().saturating_sub(1)))
+        }
+        for x in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            1e300,
+            1e-5,
+        ] {
+            assert!(Decimal::new(x, false).is_none(), "{x}")
+        }
+        for i in 0..300_000 {
+            // Up to 17 digits and any number of them after the point.
+            let digits = next() % 10u64.pow(1 + i % 17);
+            let x: f64 = format!("{digits}e-{}", next() % 20).parse().unwrap();
+            check(x);
+            check(f64::from_bits(x.to_bits() + next() % 3));
+            check(f64::from_bits(next() << 20 | next()))
+        }
+        assert!(quick > 400_000, "{quick}")
     }
     #[test]
     fn owners_are_counted() {

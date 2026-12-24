@@ -287,6 +287,11 @@ fn write_piece(text: &mut Str, x: &Value) {
         Value::String(s) => text.push_str(s),
         Value::Int(x) => text.push_int(*x),
         x => {
+            if let Value::F64(x) = x
+                && let Some(x) = Decimal::new(*x, false)
+            {
+                return text.push_str(x.as_str());
+            }
             let done = std::fmt::Write::write_fmt(text, format_args!("{x}"));
             done.expect("writing to text cannot fail")
         }

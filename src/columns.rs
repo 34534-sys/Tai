@@ -6,11 +6,12 @@ use super::*;
 use groups::Rows;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-/// What a value is, if it can be compared.
+/// What a value is, if tables can work with it.
 #[derive(Clone, Copy)]
-enum Item<'a> {
+pub enum Item<'a> {
     Int(i64),
     Real(f64),
+    Single(f32),
     Text(&'a Str),
     Bool(bool),
     Missing,
@@ -18,21 +19,21 @@ enum Item<'a> {
 }
 /// A value that other threads may look at.
 #[repr(transparent)]
-struct Shared(Value);
+pub struct Shared(Value);
 // SAFETY: `get` reads what a value is and never touches the number of owners that some have.
 // Nobody changes the values while they are borrowed.
 unsafe impl Sync for Shared {}
 impl Shared {
-    fn all(values: &[Value]) -> &[Self] {
+    pub fn all(values: &[Value]) -> &[Self] {
         // SAFETY: both types have the same layout.
         unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), values.len()) }
     }
     #[inline(always)]
-    fn get(&self) -> Item<'_> {
+    pub fn get(&self) -> Item<'_> {
         match &self.0 {
             Value::Int(x) => Item::Int(*x),
             Value::F64(x) => Item::Real(*x),
-            Value::F32(x) => Item::Real(f64::from(*x)),
+            Value::F32(x) => Item::Single(*x),
             Value::String(x) => Item::Text(x),
             Value::Bool(x) => Item::Bool(*x),
             Value::Missing => Item::Missing,
@@ -159,6 +160,7 @@ pub fn filter(
                             None => order(x as f64, k),
                         },
                         Item::Real(x) => order(x, k),
+                        Item::Single(x) => order(f64::from(x), k),
                         Item::Missing => MISSING,
                         _ => ODD,
                     })

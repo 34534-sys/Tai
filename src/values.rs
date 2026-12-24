@@ -730,7 +730,10 @@ impl std::fmt::Display for Value {
                 f.write_str("}")
             }
             Self::F32(x) => x.fmt(f),
-            Self::F64(x) => x.fmt(f),
+            Self::F64(x) => match Decimal::new(*x, false) {
+                Some(x) => f.write_str(x.as_str()),
+                None => x.fmt(f),
+            },
             Self::Int(x) => x.fmt(f),
             Self::Bool(x) => x.fmt(f),
             Self::String(x) => f.write_str(x),

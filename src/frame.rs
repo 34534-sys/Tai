@@ -147,24 +147,25 @@ impl Builder {
             }
         }
     }
-    /// Adds cells that were read together.
-    fn extend(&mut self, cells: Cells) {
+    /// Adds some of the cells that were read together.
+    fn extend(&mut self, cells: &Cells, rows: std::ops::Range<usize>) {
         match (&mut *self, cells) {
-            (Self::Ints(v) | Self::FixedInts(v), Cells::Ints(x)) => v.extend(x),
+            (Self::Ints(v) | Self::FixedInts(v), Cells::Ints(x))
+            | (Self::MaybeInts(v), Cells::MaybeInts(x)) => v.extend_from_slice(&x[rows]),
             (Self::Ints(v), Cells::Reals(x)) => {
-                let mut all = Vec::with_capacity(v.capacity().max(v.len() + x.len()));
+                let mut all = Vec::with_capacity(v.capacity().max(v.len() + rows.len()));
                 all.extend(v.iter().map(|x| *x as f64));
-                all.extend(x);
+                all.extend_from_slice(&x[rows]);
                 *self = Self::Reals(all)
             }
-            (Self::Reals(v), Cells::Ints(x)) => v.extend(x.into_iter().map(|x| x as f64)),
-            (Self::Reals(v), Cells::Reals(x)) => v.extend(x),
-            (Self::MaybeInts(v), Cells::MaybeInts(x)) => v.extend(x),
-            (Self::AnyInts(v), Cells::MaybeInts(x)) => v.extend(x.into_iter().map(|x| match x {
+            (Self::Reals(v), Cells::Ints(x)) => v.extend(x[rows].iter().map(|x| *x as f64)),
+            (Self::Reals(v), Cells::Reals(x)) | (Self::MaybeReals(v), Cells::MaybeReals(x)) => {
+                v.extend_from_slice(&x[rows])
+            }
+            (Self::AnyInts(v), Cells::MaybeInts(x)) => v.extend(x[rows].iter().map(|x| match *x {
                 NO_INT => Value::Missing,
                 x => Int(x),
             })),
-            (Self::MaybeReals(v), Cells::MaybeReals(x)) => v.extend(x),
             (Self::Categories(ids, words, _), Cells::Texts(x)) => {
                 let numbers: Option<Vec<_>> = x
                     .different
@@ -176,18 +177,25 @@ impl Builder {
                 {
                     // Not one of them: it is missing.
                     let number = |i: &u16| numbers.get(*i as usize).copied().unwrap_or(NO_TEXT);
-                    ids.extend(x.ids.iter().map(number))
+                    ids.extend(x.ids[rows].iter().map(number))
                 } else {
                     self.spell();
-                    self.extend(Cells::Texts(x))
+                    self.extend(cells, rows)
                 }
             }
-            (Self::Strings(v, words, _), Cells::Texts(x)) => {
+            (Self::Strings(v, words, _), Cells::Texts(x)) if x.all.is_empty() => {
                 let different: Vec<_> = x.different.iter().map(|s| words.text(s)).collect();
                 let text = |i: &u16| different.get(*i as usize).cloned();
-                v.extend(x.ids.iter().map(|i| text(i).unwrap_or(Value::Missing)));
-                for s in &x.all {
-                    v.push(s.as_deref().map_or(Value::Missing, |s| words.text(s)))
+                v.extend(
+                    x.ids[rows]
+                        .iter()
+                        .map(|i| text(i).unwrap_or(Value::Missing)),
+                )
+            }
+            (Self::Strings(v, words, _), Cells::Texts(x)) => {
+                let mut text = |s: &str| words.text(s);
+                for s in &x.all[rows] {
+                    v.push(s.as_deref().map_or(Value::Missing, &mut text))
                 }
             }
             _ => (),
@@ -414,12 +422,14 @@ fn batches(
 ) -> R<()> {
     let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
     let length = file.metadata().map_or(0, |x| x.len() as usize);
-    // Several cores need large blocks. Batches are small, and there a block is one of the
-    // few things in memory.
-    let block = match plan {
-        None => (length + 1).clamp(1 << 16, 1 << 22),
+    // Several cores need large blocks. For batches a block is one of the few things in
+    // memory.
+    let most = match plan {
+        None => 1 << 22,
+        Some(_) if parallel::limit(workers) > 1 => 1 << 20,
         Some(_) => 1 << 17,
     };
+    let block = (length + 1).clamp(1 << 16, most);
     let reader = std::io::BufReader::with_capacity(block, file);
     records(reader, length, 0, plan, schema, workers, consume)
 }
@@ -457,10 +467,14 @@ fn records(
             if let Some(kinds) = kinds
                 && !bytes.is_empty()
             {
-                // Batches have a certain number of records.
-                let left = BATCH - (rec - 1) % BATCH;
-                let pieces = if plan.is_some() {
-                    cells::parse(bytes, &kinds, left).into_iter().collect()
+                // Batches have a certain number of records. The first one may still find
+                // decimals in a column of numbers, those after it may not.
+                let left = |rec: usize| match plan {
+                    Some(_) => BATCH - (rec - 1) % BATCH,
+                    None => usize::MAX,
+                };
+                let pieces = if plan.is_some() && kinds.contains(&Kind::Number) {
+                    cells::parse(bytes, &kinds, left(rec)).into_iter().collect()
                 } else {
                     cells::pieces(bytes, &kinds, workers)
                 };
@@ -473,13 +487,22 @@ fn records(
                     if piece.minus && cols.iter().zip(&kinds).any(changed) {
                         break;
                     }
-                    for ((_, col), cells) in cols.iter_mut().zip(piece.columns) {
-                        col.extend(cells)
+                    let mut from = 0;
+                    while from < piece.rows {
+                        let to = piece.rows.min(from.saturating_add(left(rec)));
+                        for ((_, col), cells) in cols.iter_mut().zip(&piece.columns) {
+                            col.extend(cells, from..to)
+                        }
+                        rec += to - from;
+                        from = to;
+                        if plan.is_some() && (rec - 1).is_multiple_of(BATCH) {
+                            consume(take_batch(&mut cols)?)?
+                        }
                     }
-                    size += piece.size;
-                    rec += piece.rows
+                    size += piece.size
                 }
-                if plan.is_none() || size == 0 {
+                // The first batch ends in the middle of the text.
+                if !(plan.is_some() && size > 0 && rec == BATCH + 1) {
                     careful = bytes.len() - size
                 }
                 if plan.is_none() && done == 0 && size > 0 && length > size {
@@ -490,9 +513,6 @@ fn records(
                 }
                 done += size;
                 reader.consume(size);
-                if plan.is_some() && size > 0 && (rec - 1).is_multiple_of(BATCH) {
-                    consume(take_batch(&mut cols)?)?
-                }
                 if size > 0 {
                     continue;
                 }
@@ -827,7 +847,7 @@ fn execute(plan: &Scan, specs: &Buffer, workers: usize) -> R<Value> {
             }
         })
         .collect::<R<Vec<_>>>()?;
-    batches(&plan.path, Some(plan), None, 1, |mut batch| {
+    batches(&plan.path, Some(plan), None, workers, |mut batch| {
         for ((op, args), index) in plan.steps.iter().zip(&indexes) {
             if let Some(index) = index {
                 let Value::Frame(df) = batch else {
@@ -893,7 +913,7 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
                     .collect::<R<_>>()?,
             );
         }
-        ("write_csv", [Table(df), Text(path)]) => return export(df, path),
+        ("write_csv", [Table(df), Text(path)]) => return export(df, path, workers),
         ("mutate", [Table(df), Text(alias), Text(col), Text(op), rhs]) => {
             return mutate(df, alias, col, op, rhs, workers);
         }
@@ -1158,43 +1178,10 @@ fn compute(
     Ok(result)
 }
 
-fn export(df: &Frame, path: &str) -> R<Value> {
-    use std::io::Write;
-    let file = std::fs::File::create_new(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut out = std::io::BufWriter::new(file);
-    let mut save = || -> std::io::Result<()> {
-        let mut line = String::new();
-        for (i, (k, _)) in df.columns.iter().enumerate() {
-            if i != 0 {
-                line.push(',')
-            }
-            data::csv_field(&mut line, k);
-        }
-        writeln!(out, "{line}\r")?;
-        for index in df.indices() {
-            line.clear();
-            for (i, (_, c)) in df.columns.iter().enumerate() {
-                use std::fmt::Write as _;
-                if i != 0 {
-                    line.push(',')
-                }
-                match c.get(index).unwrap() {
-                    Value::Missing => {}
-                    Text(s) => data::csv_field(&mut line, &s),
-                    Int(x) => write!(line, "{x}").unwrap(),
-                    Value::Bool(b) => write!(line, "{b}").unwrap(),
-                    F64(x) if x.is_finite() => write!(line, "{x:?}").unwrap(),
-                    Value::F32(x) if x.is_finite() => write!(line, "{x:?}").unwrap(),
-                    _ => return Err(std::io::Error::other("CSV requires finite scalar values")),
-                }
-            }
-            writeln!(out, "{line}\r")?;
-        }
-        out.flush()
-    };
-
-    if let Err(e) = save() {
-        drop(out);
+fn export(df: &Frame, path: &str, workers: usize) -> R<Value> {
+    let mut file = std::fs::File::create_new(path).map_err(|e| format!("{path}: {e}"))?;
+    if let Err(e) = cells::write(df, &mut file, workers) {
+        drop(file);
         let _ = std::fs::remove_file(path);
         return Err(format!("{path}: {e}"));
     }
