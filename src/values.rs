@@ -13,7 +13,8 @@ enum Value {
     Missing,
     String(Str),
     Array(Rc<Buffer>),
-    Object(Rc<(Rc<str>, Fields)>),
+    Dict(Rc<Fields>),
+    Struct(Struct),
     Model(Rc<nn::Network>),
     // Shared, because it is larger than any other and would make them all larger.
     Layer(Rc<nn::Kind>),
@@ -41,7 +42,8 @@ impl PartialEq for Value {
             (Frame(a), Frame(b)) => a == b,
             (Database(a),Database(b))=>Rc::ptr_eq(a,b),
             (Task(a), Task(b)) => a == b,
-            (Object(a), Object(b)) => a == b,
+            (Dict(a), Dict(b)) => a == b,
+            (Struct(a), Struct(b)) => a == b,
             (F32(a), F32(b)) => a == b,
             (F64(a), F64(b)) => a == b,
             (Matrix(a), Matrix(b)) => a == b,
@@ -320,7 +322,8 @@ impl Value {
         match self {
             Self::Database(_)=>"Database",
             Self::Task(_) => "ReadTask",
-            Self::Object(x) => &x.0,
+            Self::Dict(_) => "Dict",
+            Self::Struct(x) => x.shape().name,
             Self::F32(_) => "Float32",
             Self::F64(_) => "Float64",
             Self::Matrix(_) => "Matrix",
@@ -355,10 +358,10 @@ impl Value {
                         x.check(elem)?
                     }
                 }
-                Self::Object(o) => {
+                Self::Dict(d) => {
                     // The first one in the order of the names is reported.
-                    if o.1.unordered().iter().any(|(_, x)| x.check(elem).is_err()) {
-                        for (_, x) in o.1.iter() {
+                    if d.unordered().iter().any(|(_, x)| x.check(elem).is_err()) {
+                        for (_, x) in d.iter() {
                             x.check(elem)?
                         }
                     }
@@ -455,11 +458,10 @@ fn integers(a: i64, op: &str, b: i64) -> R<Value> {
 fn field(a: &Value, key: &str) -> R<Value> {
     match a {
         Value::Frame(df) => df.extract(key),
-        Value::Object(o) => o
-            .1
-            .get(key)
-            .cloned()
-            .ok_or_else(|| format!("missing field {key}")),
+        Value::Dict(_) | Value::Struct(_) => {
+            let x = a.part(key).cloned();
+            x.ok_or_else(|| format!("missing field {key}"))
+        }
         _ => Err("expected struct or Dict".into()),
     }
 }
@@ -470,15 +472,12 @@ fn index(a: &Value, key: &Value) -> R<Value> {
         };
         return df.extract(key);
     }
-    if let Value::Object(o) = a {
+    if let Value::Dict(_) | Value::Struct(_) = a {
         let Value::String(k) = key else {
             return Err("expected string key".into());
         };
-        return o
-            .1
-            .get(k.as_ref())
-            .cloned()
-            .ok_or_else(|| format!("missing key {k}"));
+        let x = a.part(k).cloned();
+        return x.ok_or_else(|| format!("missing key {k}"));
     }
     let i = key.int()? as usize;
     match a {
@@ -488,11 +487,29 @@ fn index(a: &Value, key: &Value) -> R<Value> {
     }
     .ok_or_else(|| "index out of bounds".into())
 }
-thread_local! {
-    static DICT: Rc<str> = "Dict".into();
-}
 fn dict(fields: Fields) -> Value {
-    Value::Object(Rc::new((DICT.with(Rc::clone), fields)))
+    Value::Dict(Rc::new(fields))
+}
+impl Value {
+    /// The value of a name in a Dict or struct.
+    fn part(&self, name: &str) -> Option<&Value> {
+        match self {
+            Self::Dict(d) => d.get(name),
+            Self::Struct(s) => s.get(name),
+            _ => None,
+        }
+    }
+    /// The names and values of a Dict or struct, in the order of the names.
+    fn parts(&self) -> Option<impl Iterator<Item = (&str, &Value)>> {
+        let (dict, own) = match self {
+            Self::Dict(d) => (Some(d), None),
+            Self::Struct(s) => (None, Some(s)),
+            _ => return None,
+        };
+        let dict = dict.into_iter().flat_map(|d| d.iter());
+        let own = own.into_iter().flat_map(Struct::iter);
+        Some(dict.map(|(k, x)| (&**k, x)).chain(own))
+    }
 }
 impl Vm {
     fn standard(&mut self, n: &str, v: &[Value]) -> R<Value> {
@@ -511,14 +528,15 @@ fn basic(n: &str, v: &[Value]) -> R<Value> {
             print_values(v).map_err(|e| e.to_string())?;
             Ok(Value::Unit)
         }
-        ("len", [Value::Object(o)]) => Ok(Value::Int(o.1.len() as i64)),
+        ("len", [Value::Dict(d)]) => Ok(Value::Int(d.len() as i64)),
+        ("len", [Value::Struct(s)]) => Ok(Value::Int(s.values().len() as i64)),
         ("put" | "push" | "set_at", [first, rest @ ..]) => {
             let mut result = first.clone();
             result.update(n, rest)?;
             Ok(result)
         }
-        ("has", [Value::Object(o), Value::String(k)]) => {
-            Ok(Value::Bool(o.1.contains_key(k.as_ref())))
+        ("has", [x @ (Value::Dict(_) | Value::Struct(_)), Value::String(k)]) => {
+            Ok(Value::Bool(x.part(k).is_some()))
         }
         ("put" | "has", _) => Err("invalid dictionary arguments".into()),
         ("len", [Value::Frame(df)]) => Ok(Value::Int(df.len() as i64)),
@@ -535,8 +553,8 @@ fn basic(n: &str, v: &[Value]) -> R<Value> {
 impl Value {
     fn update(&mut self, op: &str, args: &[Value]) -> R<()> {
         match (op, self, args) {
-            ("put", Self::Object(obj), [Self::String(key), value]) if obj.0.as_ref() == "Dict" => {
-                let fields = &mut Rc::make_mut(obj).1;
+            ("put", Self::Dict(fields), [Self::String(key), value]) => {
+                let fields = Rc::make_mut(fields);
                 fields.put(key, value.clone(), || key.as_str().into());
             }
             ("push", Self::Array(items), [v]) => Buffer::write(items, None, v),
@@ -565,9 +583,9 @@ impl std::fmt::Display for Value {
         match self {
             Self::Database(_)=>f.write_str("<Database>"),
             Self::Task(_) => f.write_str("<ReadTask>"),
-            Self::Object(obj) => {
-                write!(f, "{}{{", obj.0)?;
-                for (i, (key, val)) in obj.1.iter().enumerate() {
+            Self::Dict(_) | Self::Struct(_) => {
+                write!(f, "{}{{", self.ty())?;
+                for (i, (key, val)) in self.parts().into_iter().flatten().enumerate() {
                     if i > 0 {
                         f.write_str(", ")?;
                     }

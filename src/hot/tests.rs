@@ -16,9 +16,9 @@ fn exactly(x: &Value, out: &mut String) {
             }
             out.push(']')
         }
-        Value::Object(o) => {
-            write!(out, "{}{{", o.0).unwrap();
-            for (k, x) in o.1.iter() {
+        Value::Dict(_) | Value::Struct(_) => {
+            write!(out, "{}{{", x.ty()).unwrap();
+            for (k, x) in x.parts().unwrap() {
                 write!(out, "{k}:").unwrap();
                 exactly(x, out);
                 out.push(' ')
@@ -215,6 +215,26 @@ fn loops_by_hand() {
             "line 3: expected Int, got Float64",
         ),
         (
+            "struct In { z: Int, name: String }\nstruct Out { b: In, a: Array<Int>, c: In }\nvar all = []\nfor i in 0..30 {\n one = In(i, str(i) + \"x\")\n all = push(all, Out(one, [i, i + 1], In(0 - i, \"y\")))\n}\nvar s = \"\"\nvar t = 0\nfor o in all {\n s = s + o.b.name + o.c.name\n t = t + o.a[1] * o.b.z + o.c.z\n}",
+            "",
+        ),
+        (
+            "struct P { b: String, a: Int }\nvar p = P(\"0\", 0)\nfor i in 0..40 {\n p = P(p.b + str(i), 10 / (20 - i))\n}",
+            "line 4: division by zero",
+        ),
+        (
+            "struct P { b: String, a: Int }\nvar xs = [1, \"2\"]\nvar p = P(\"\", 0)\nfor i in 0..40 {\n p = P(str(i), xs[i % 2])\n}",
+            "line 5: expected Int, got String",
+        ),
+        (
+            "struct Empty {}\nstruct Has { e: Empty, x: Bool }\nvar h = Has(Empty(), false)\nfor i in 0..30 { h = Has(Empty(), h.x == false) }",
+            "",
+        ),
+        (
+            "struct P { b: Float64, a: Int }\nvar d = {}\nvar n = 0\nfor i in 0..60 {\n p = P(f64(i), i)\n d = put(d, str(i % 9), p)\n q = d[str(i % 5 % (i + 1))]\n n = n + q.a\n if p == q { n = n + len(json_encode(p)) }\n}",
+            "",
+        ),
+        (
             "var a = 1\nfor i in 0..20 { a = a * 1000 }",
             "line 2: integer overflow",
         ),
@@ -274,6 +294,19 @@ fn loops_by_hand() {
         let (all, made) = agree(src);
         assert_eq!(all[0], error, "{src}");
         assert!(made[0] > 0, "no code for\n{src}")
+    }
+}
+#[test]
+fn large_structs() {
+    for count in [16, 17, 31, 32, 40] {
+        let names: Vec<_> = (0..count).rev().map(|i| format!("f{i}: Int")).collect();
+        let args: Vec<_> = (0..count).map(|k| format!("i * {k}")).collect();
+        let (names, args) = (names.join(", "), args.join(", "));
+        let src = format!(
+            "struct P {{ {names} }}\nvar t = 0\nfor i in 0..40 {{\n p = P({args})\n t = t + p.f0 + p.f3 - p.f15\n}}"
+        );
+        let (all, made) = agree(&src);
+        assert_eq!((all[0].as_str(), made[0]), ("", 1), "{count}")
     }
 }
 #[test]

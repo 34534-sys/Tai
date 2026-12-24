@@ -1,7 +1,6 @@
-// The named values of a Dict or struct. Most hold a few names, which a short list in the
+// The named values of a Dict. Most hold a few names, which a short list in the
 // order of the names holds best. More are found by their hash. Whoever goes through them
 // sees the order of the names either way.
-// Names are shared: every struct of a type uses the same ones.
 type Named = (Rc<str>, Value);
 #[derive(Clone)]
 #[repr(C, u8)]
@@ -109,13 +108,6 @@ impl Fields {
     }
     fn with_room(n: usize) -> Self {
         Self::Few(Vec::with_capacity(n.min(Self::FEW)))
-    }
-    /// From names that are all different and in order.
-    fn sorted(v: Vec<Named>) -> Self {
-        if v.len() > Self::FEW {
-            return Self::Many(Box::new(Table::new(v)));
-        }
-        Self::Few(v)
     }
     fn len(&self) -> usize {
         match self {
@@ -243,7 +235,7 @@ mod fields_tests {
             // The order in which names came does not matter.
             let all = map.iter().map(|(k, x)| (Rc::from(k.as_str()), x.clone()));
             let same = Fields::from_iter(all.clone().rev());
-            assert!(same == ours && Fields::sorted(all.collect()) == ours);
+            assert!(same == ours && Fields::from_iter(all) == ours);
             let other = map.keys().map(|k| (Rc::from(k.as_str()), Value::Unit));
             assert!(Fields::from_iter(other) != ours);
         }

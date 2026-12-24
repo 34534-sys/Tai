@@ -67,14 +67,11 @@ fn capture(mut command: Command) -> Result<Value, String> {
     }
     let status = child.wait().map_err(reason)?;
     let [output, error] = texts.map(|s| Text(s.into()));
-    Ok(Value::Object(Rc::new((
-        "Dict".into(),
-        Fields::from([
-            ("code".into(), Int(code(status))),
-            ("output".into(), output),
-            ("error".into(), error),
-        ]),
-    ))))
+    Ok(Value::Dict(Rc::new(Fields::from([
+        ("code".into(), Int(code(status))),
+        ("output".into(), output),
+        ("error".into(), error),
+    ]))))
 }
 pub fn call(name: &str, args: &[Value]) -> R<Value> {
     let [program, list] = args else {

@@ -11,7 +11,7 @@ fn txt(s: impl Into<Str>) -> Value {
     Value::String(s.into())
 }
 fn dict(d: Fields) -> Value {
-    Value::Object(Rc::new(("Dict".into(), d)))
+    Value::Dict(Rc::new(d))
 }
 /// `limit` caps the body size (413 past it); `bad_host` is the status for a Host header
 /// that does not name this server (the browser window answers 403, `serve` 400).
@@ -142,10 +142,9 @@ pub fn request(s: &mut TcpStream, port: u16, limit: usize, bad_host: u16) -> Htt
     Ok(dict(fields))
 }
 fn response(v: Value) -> Http<(u16, &'static str, Str)> {
-    let Value::Object(o) = v else { return Err(500) };
-    match (o.1.get("status"), o.1.get("json"), o.1.get("body")) {
+    match (v.part("status"), v.part("json"), v.part("body")) {
         (Some(Value::Int(code @ 200..=599)), Some(Value::Bool(json)), Some(Value::String(s))) => {
-            let mime = match o.1.get("format") {
+            let mime = match v.part("format") {
                 Some(Value::String(v)) if **v == *"html" => "text/html",
                 Some(Value::String(v)) if **v == *"css" => "text/css",
                 _ if *json => "application/json",
@@ -164,7 +163,7 @@ fn handle(
     s.set_write_timeout(Some(Duration::from_secs(3)))?;
     let mut head = false;
     let result = request(s, port, BODY, 400).and_then(|req| {
-        head = matches!(&req, Value::Object(o) if matches!(o.1.get("method"), Some(Value::String(m)) if **m == *"HEAD"));
+        head = matches!(req.part("method"), Some(Value::String(m)) if **m == *"HEAD");
         response(f(req).map_err(|_| 500u16)?)
     });
     let (code, mime, body) =

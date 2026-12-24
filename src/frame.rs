@@ -1176,10 +1176,10 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
                 steps: vec![],
             })));
         }
-        ("scan_csv_as", [Text(path), Value::Object(schema)]) if schema.0.as_ref() == "Dict" => {
+        ("scan_csv_as", [Text(path), Value::Dict(schema)]) => {
             return Ok(Value::Scan(Rc::new(Scan {
                 path: path.clone(),
-                schema: schema.1.clone(),
+                schema: schema.as_ref().clone(),
                 steps: vec![],
             })));
         }
@@ -1194,13 +1194,11 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
         (_, [Table(df), params @ ..]) if is_join(name) => {
             return JoinIndex::new(params)?.apply(name, df);
         }
-        ("read_csv_as", [Text(path), Value::Object(schema)]) if schema.0.as_ref() == "Dict" => {
-            return read(path, Some(&schema.1));
-        }
+        ("read_csv_as", [Text(path), Value::Dict(schema)]) => return read(path, Some(schema)),
         ("read_csv", [Text(path)]) => return read(path, None),
-        ("dataframe", [Value::Object(d)]) if d.0.as_ref() == "Dict" => {
+        ("dataframe", [Value::Dict(d)]) => {
             return frame(
-                d.1.iter()
+                d.iter()
                     .map(|(k, v)| {
                         let Array(a) = v else {
                             return Err(format!("expected array for '{k}'"));

@@ -1,6 +1,6 @@
 // R-inspired statistics over Tai's existing numeric vectors.
 use super::*;
-use Value::{Array, F64, Int, Object};
+use Value::{Array, Dict, F64, Int};
 pub fn signature(name: &str) -> Option<(&'static [&'static str], &'static str)> {
     Some(match name {
         "mean" | "median" | "sd" | "variance" => (&["Array"], "Float64"),
@@ -25,10 +25,8 @@ fn vector(v: Vec<f64>) -> Value {
     Array(Rc::new(Buffer::Real(v)))
 }
 fn dict<const N: usize>(fields: [(&str, Value); N]) -> Value {
-    Object(Rc::new((
-        "Dict".into(),
-        fields.into_iter().map(|(k, v)| (k.into(), v)).collect(),
-    )))
+    let fields = fields.into_iter().map(|(k, v)| (k.into(), v));
+    Dict(Rc::new(fields.collect()))
 }
 fn number(a: &Buffer, i: usize) -> R<f64> {
     number_at(a, i, i)
@@ -186,10 +184,9 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
     match (name, args) {
         ("column", [Array(rows), Value::String(key)]) => column(rows, key),
         ("lm" | "cor", [Array(x), Array(y)]) => pair(name, x, y),
-        ("predict", [Object(model), x]) if model.0.as_ref() == "Dict" => {
+        ("predict", [Dict(model), x]) => {
             let field = |key: &str| {
                 model
-                    .1
                     .get(key)
                     .ok_or_else(|| format!("missing model field '{key}'"))?
                     .num()

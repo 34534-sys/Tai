@@ -30,6 +30,7 @@ mod web;
 include!("letters.rs");
 include!("values.rs");
 include!("fields.rs");
+include!("structs.rs");
 include!("output.rs");
 mod compiler;
 mod files;
@@ -51,29 +52,42 @@ use std::{
 };
 /// The value of a variable, whether it can change, and the type its elements must have.
 type Binding = (Value, bool, Option<Rc<str>>);
-/// A struct type. Its values keep their fields in the order of the names.
+/// A struct type as the program declares it.
 struct Schema {
-    name: Rc<str>,
+    shape: &'static Shape,
     fields: Vec<(Rc<str>, String)>,
-    /// What to swap, in turn, to get from the order of the declaration to that order.
-    swaps: Vec<(usize, usize)>,
+    /// Where the value of each field is in a struct.
+    places: Vec<usize>,
 }
 impl Schema {
     fn new(name: &str, fields: &[(Rc<str>, String)]) -> Self {
-        let mut names: Vec<_> = fields.iter().map(|f| f.0.clone()).collect();
-        let mut swaps = vec![];
-        for i in 0..names.len() {
-            let least = (i..names.len()).min_by_key(|&j| &names[j]).unwrap_or(i);
-            if least != i {
-                names.swap(i, least);
-                swaps.push((i, least))
-            }
-        }
+        let mut names: Vec<_> = fields.iter().map(|f| &*f.0).collect();
+        names.sort_unstable();
+        let shape = Shape::find(name, &names);
+        let place = |f: &(Rc<str>, String)| shape.place(&f.0).expect("the name is there");
         Self {
-            name: shared(name),
+            shape,
+            places: fields.iter().map(place).collect(),
             fields: fields.to_vec(),
-            swaps,
         }
+    }
+}
+impl Shape {
+    /// The one with these names. Programs have few, so none of them is ever given up.
+    fn find(name: &str, fields: &[&str]) -> &'static Self {
+        static ALL: std::sync::Mutex<Vec<&Shape>> = std::sync::Mutex::new(vec![]);
+        let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(known) = all.iter().find(|s| s.name == name && s.fields == fields) {
+            return known;
+        }
+        let kept = |s: &str| &*Box::leak(Box::<str>::from(s));
+        let fields: Vec<_> = fields.iter().map(|f| kept(f)).collect();
+        let new = Box::leak(Box::new(Self {
+            name: kept(name),
+            fields: Vec::leak(fields),
+        }));
+        all.push(new);
+        new
     }
 }
 #[derive(Default)]
@@ -390,28 +404,20 @@ impl Vm {
     }
     #[inline(never)]
     fn create(&mut self, schema: &Schema, args: &[Expr]) -> R<Value> {
-        let mut fields = Vec::with_capacity(schema.fields.len());
         if args.len() != schema.fields.len() {
             self.values(args)?;
-            return Err(format!(
-                "{} expects {} fields",
-                schema.name,
-                schema.fields.len()
-            ));
+            let name = schema.shape.name;
+            return Err(format!("{name} expects {} fields", schema.fields.len()));
         }
-        for ((k, _), e) in schema.fields.iter().zip(args) {
-            fields.push((k.clone(), self.eval(e)?))
+        let mut new = Struct::new(schema.shape, []);
+        for (&place, e) in schema.places.iter().zip(args) {
+            let x = self.eval(e)?;
+            new.values_mut()[place] = x
         }
-        for ((_, t), (_, x)) in schema.fields.iter().zip(&fields) {
-            x.check(t)?
+        for (&place, (_, t)) in schema.places.iter().zip(&schema.fields) {
+            new.values()[place].check(t)?
         }
-        for &(i, j) in &schema.swaps {
-            fields.swap(i, j)
-        }
-        Ok(Value::Object(Rc::new((
-            schema.name.clone(),
-            Fields::sorted(fields),
-        ))))
+        Ok(Value::Struct(new))
     }
     fn enter(&mut self, f: &Function, args: impl IntoIterator<Item = Value>) -> R<Value> {
         if self.depth >= 128 {
@@ -733,7 +739,7 @@ impl Vm {
     }
     /// Makes a variable in the innermost block.
     fn bind(&mut self, n: &Word, mutable: bool, t: &str, e: &Expr, v: Value) -> R<()> {
-        let guard = if t.is_empty() && matches!(v, Value::Array(_) | Value::Object(_)) {
+        let guard = if t.is_empty() && matches!(v, Value::Array(_) | Value::Dict(_)) {
             match e {
                 Expr::Name(key) => self.read(key).and_then(|binding| binding.2.clone()),
                 Expr::Call(key, _) if key == "parallel_map" => Some(Rc::from("Array<Int>")),

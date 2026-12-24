@@ -1,5 +1,5 @@
 use super::*;
-use Value::{Array, Bool, F64, Int, Object, String as Text, Unit};
+use Value::{Array, Bool, Dict, F64, Int, String as Text, Struct, Unit};
 use std::io::Write as _;
 
 pub fn signature(n: &str) -> Option<(&'static [&'static str], &'static str)> {
@@ -326,9 +326,9 @@ fn encode(v: &Value, out: &mut String, d: usize) -> R<()> {
             }
             out.push(']')
         }
-        Object(o) => {
+        Dict(_) | Struct(_) => {
             out.push('{');
-            for (i, (k, x)) in o.1.iter().enumerate() {
+            for (i, (k, x)) in v.parts().into_iter().flatten().enumerate() {
                 if i != 0 {
                     out.push(',')
                 }

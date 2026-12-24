@@ -89,6 +89,7 @@ enum Home {
 /// A cell that holds a value, and the one before it.
 struct Live {
     cell: usize,
+    ty: Ty,
     under: Option<usize>,
     /// Ends this value and those before it, and then fails.
     end: Option<Block>,
@@ -152,7 +153,8 @@ fn kind(ty: &Ty) -> Option<i64> {
         Ty::Unit => tag::UNIT,
         Ty::Text => tag::TEXT,
         Ty::List(_) => tag::LIST,
-        Ty::Dict(_) | Ty::Struct(_) => tag::OBJECT,
+        Ty::Dict(_) => tag::DICT,
+        Ty::Struct(_) => tag::STRUCT,
         Ty::Any | Ty::Never => return None,
     })
 }
@@ -163,6 +165,14 @@ fn storage(elem: &Ty) -> i64 {
         Ty::Real => stored::REAL,
         _ => stored::MIXED,
     }
+}
+/// Where the first free block for structs of this shape is, if this thread has such blocks.
+fn free_blocks(shape: &Shape) -> Option<i64> {
+    let steps = Struct::layout(shape.fields.len())
+        .size()
+        .div_ceil(pool::STEP);
+    let lists = pool::lists().filter(|_| steps <= pool::MOST)?;
+    Some((lists + steps * size_of::<usize>()) as i64)
 }
 const FLAGS: MemFlagsData = MemFlagsData::trusted();
 const CELL: usize = size_of::<Value>();
@@ -441,9 +451,10 @@ impl Emit<'_, '_, '_> {
         self.cells(1)
     }
     /// The cell now has a value that must end.
-    fn own(&mut self, cell: usize) {
+    fn own(&mut self, cell: usize, ty: &Ty) {
         self.lives.push(Live {
             cell,
+            ty: ty.clone(),
             under: self.live,
             end: None,
         });
@@ -457,12 +468,14 @@ impl Emit<'_, '_, '_> {
             let Live { cell: c, under, .. } = self.lives[i];
             if c == cell {
                 self.live = under;
-                for c in above.into_iter().rev() {
-                    self.own(c)
+                for i in above.into_iter().rev() {
+                    let Live { cell, ref ty, .. } = self.lives[i];
+                    let ty = ty.clone();
+                    self.own(cell, &ty)
                 }
                 return;
             }
-            above.push(c);
+            above.push(i);
             at = under
         }
         unreachable!("the cell has no value")
@@ -489,7 +502,9 @@ impl Emit<'_, '_, '_> {
         }
         // Ending one value may need the block for the one before it.
         for i in (0..self.lives.len()).rev() {
-            let Live { cell, under, end } = self.lives[i];
+            let Live {
+                cell, under, end, ..
+            } = self.lives[i];
             let Some(b) = end else { continue };
             self.enter(b);
             let p = self.address(Spot::Cell(cell));
@@ -658,10 +673,56 @@ impl Emit<'_, '_, '_> {
         self.b.ins().store(FLAGS, n, p, 0);
         self.go(done);
         self.enter(free);
-        let p = self.address(s);
-        self.outside(support::release as *const (), &[p], None);
+        match self.plain_block(ty) {
+            Some(list) => {
+                let next = self.b.ins().load(I64, FLAGS, list, 0);
+                self.b.ins().store(FLAGS, next, p, 0);
+                self.b.ins().store(FLAGS, p, list, 0);
+            }
+            None => {
+                let p = self.address(s);
+                self.outside(support::release as *const (), &[p], None);
+            }
+        }
         self.go(done);
         self.enter(done)
+    }
+    /// The list for the free block of a struct in which nothing has an owner. None: somebody
+    /// else must free it.
+    fn plain_block(&mut self, ty: &Ty) -> Option<V> {
+        let Ty::Struct(id) = ty else { return None };
+        let record = &self.program.types.records[*id];
+        if record.fields.iter().any(counted) {
+            return None;
+        }
+        let list = free_blocks(record.schema.shape)?;
+        Some(self.int(list))
+    }
+    /// The block of a new struct, without its values.
+    fn new_block(&mut self, shape: &'static Shape) -> V {
+        let at = std::ptr::from_ref(shape).expose_provenance();
+        let shape_at = self.int(at as i64);
+        let Some(list) = free_blocks(shape) else {
+            return self.ask(support::block as *const (), &[shape_at]);
+        };
+        let list = self.int(list);
+        let first = self.b.ins().load(I64, FLAGS, list, 0);
+        let (fast, slow, done) = (self.block(), self.cold(), self.block());
+        let new = self.b.append_block_param(done, I64);
+        self.b.ins().brif(first, fast, &[], slow, &[]);
+        self.enter(fast);
+        let next = self.b.ins().load(I64, FLAGS, first, 0);
+        self.b.ins().store(FLAGS, next, list, 0);
+        let one = self.int(1);
+        self.b.ins().store(FLAGS, one, first, 0);
+        let at = support::SHAPE as i32;
+        self.b.ins().store(FLAGS, shape_at, first, at);
+        self.b.ins().jump(done, &[first.into()]);
+        self.enter(slow);
+        let other = self.ask(support::block as *const (), &[shape_at]);
+        self.b.ins().jump(done, &[other.into()]);
+        self.enter(done);
+        new
     }
     /// Ends the values above `until`. They stay on the list, because this may be one of
     /// several ways out.
@@ -669,9 +730,14 @@ impl Emit<'_, '_, '_> {
         let mut at = self.live;
         while at != until {
             let Some(i) = at else { break };
-            let Live { cell, under, .. } = self.lives[i];
-            // Its type was needed only to make it.
-            self.drop_value(Spot::Cell(cell), &Ty::Any);
+            let Live {
+                cell,
+                ref ty,
+                under,
+                ..
+            } = self.lives[i];
+            let ty = ty.clone();
+            self.drop_value(Spot::Cell(cell), &ty);
             at = under
         }
     }
@@ -714,7 +780,7 @@ impl Emit<'_, '_, '_> {
         }
         match cell {
             Some(c) => {
-                self.own(c);
+                self.own(c, ty);
                 Got::Own(c)
             }
             None => Got::Placed,
@@ -808,7 +874,7 @@ impl Emit<'_, '_, '_> {
         for (i, x) in all.enumerate() {
             self.into(x, Spot::Cell(first + i));
             if counted(&x.ty) {
-                self.own(first + i)
+                self.own(first + i, &x.ty)
             }
         }
         first
@@ -993,23 +1059,10 @@ impl Emit<'_, '_, '_> {
                 self.lent(at, &x.ty)
             }
             Kind::Make(id, args, checks) => {
-                let first = self.row(args.iter());
-                for (i, t) in checks.iter().enumerate() {
-                    if let Some(t) = t {
-                        self.check(Spot::Cell(first + i), t)
-                    }
-                }
-                self.give(first, args.iter());
-                let schema = self.program.types.records[*id].schema.clone();
-                let schema_at = std::ptr::from_ref(&*schema).expose_provenance();
-                self.shared.kept.keep(schema);
+                let p = self.make(*id, args, checks);
                 let place = self.result(to);
-                let args = [
-                    self.int(schema_at as i64),
-                    self.address(Spot::Cell(first)),
-                    self.address(place.0),
-                ];
-                self.outside(support::make as *const (), &args, None);
+                let kind = self.int(tag::STRUCT);
+                self.write([kind, p], place.0);
                 self.got(place, &x.ty)
             }
             Kind::List(items) => {
@@ -1144,6 +1197,53 @@ impl Emit<'_, '_, '_> {
             }
         }
     }
+    /// The block of a new struct.
+    fn make(&mut self, id: usize, args: &[Node], checks: &[Option<Rc<str>>]) -> V {
+        // Numbers stay in registers. All others wait in cells, because the next one may fail.
+        let mut parts = vec![];
+        for x in args {
+            parts.push(if counted(&x.ty) {
+                let c = self.cell();
+                self.into(x, Spot::Cell(c));
+                self.own(c, &x.ty);
+                Err(c)
+            } else {
+                match self.eval(x, None) {
+                    Got::Number(v) => Ok(Some(v)),
+                    _ => Ok(None),
+                }
+            })
+        }
+        for ((part, x), t) in parts.iter().zip(args).zip(checks) {
+            if let Some(t) = t {
+                let s = match part {
+                    Err(c) => Spot::Cell(*c),
+                    Ok(v) => {
+                        let s = Spot::Cell(self.cell());
+                        self.write_number(*v, &x.ty, s);
+                        s
+                    }
+                };
+                self.check(s, t)
+            }
+        }
+        let schema = self.program.types.records[id].schema.clone();
+        let p = self.new_block(schema.shape);
+        for ((part, x), place) in parts.iter().zip(args).zip(&schema.places) {
+            let to = Spot::At(p, (support::FIELDS + place * CELL) as i32);
+            match part {
+                Err(c) => {
+                    let words = self.words(Spot::Cell(*c), &x.ty);
+                    self.write(words, to)
+                }
+                Ok(v) => self.write_number(*v, &x.ty, to),
+            }
+        }
+        for c in parts.iter().rev().filter_map(|p| p.as_ref().err()) {
+            self.disown(*c)
+        }
+        p
+    }
     /// The address of what a call outside needs to know.
     fn named(&mut self, name: &Rc<str>, gives: Option<i64>) -> V {
         let at = self.shared.kept.keep(Outside {
@@ -1197,12 +1297,9 @@ impl Emit<'_, '_, '_> {
     }
     /// Where a field of a struct is.
     fn field_of(&mut self, s: Spot, record: usize, field: usize) -> Spot {
-        let place = self.program.types.records[record].places[field];
+        let place = self.program.types.records[record].schema.places[field];
         let p = self.word(s);
-        let at = self.shared.layout.fields;
-        let fields = self.b.ins().load(I64, FLAGS, p, at);
-        let at = place * support::FIELD + support::IN_FIELD;
-        Spot::At(fields, at as i32)
+        Spot::At(p, (support::FIELDS + place * CELL) as i32)
     }
     /// How many bytes an element takes, and where its number or value is in them.
     fn stride(elem: &Ty) -> (i64, i32) {
@@ -1889,7 +1986,7 @@ impl Emit<'_, '_, '_> {
         let mark = self.mark();
         self.into(x, Spot::Cell(c));
         self.clear(mark);
-        self.own(c);
+        self.own(c, &ty);
         self.homes[v] = Home::Value(Spot::Cell(c))
     }
     fn push(&mut self, v: usize, x: &Node) {
@@ -1973,7 +2070,7 @@ impl Emit<'_, '_, '_> {
         self.write(words, Spot::Cell(c));
         let has_owner = counted(&x.ty);
         if has_owner {
-            self.own(c)
+            self.own(c, &x.ty)
         }
         let line = self.int(self.line as i64);
         let args = [

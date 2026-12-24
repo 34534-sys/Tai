@@ -575,9 +575,7 @@ pub fn call(name: &str, args: &[Value], vm: &mut Vm) -> R<Value> {
             })
         }
         ("train", [Model(m), x, y]) => train(m, x, y, &Fields::new(), vm),
-        ("train", [Model(m), x, y, Value::Object(opts)]) if opts.0.as_ref() == "Dict" => {
-            train(m, x, y, &opts.1, vm)
-        }
+        ("train", [Model(m), x, y, Value::Dict(opts)]) => train(m, x, y, opts, vm),
         ("predict", [Model(m), x]) => m.forward(T(matrix(x)?), false, vm.workers),
         ("accuracy", [a, b]) => accuracy(matrix(a)?.as_ref(), matrix(b)?.as_ref()),
         ("save", [Model(m), Text(path)]) => save(m, path),

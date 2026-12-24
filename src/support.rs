@@ -35,7 +35,8 @@ pub mod tag {
     /// From here on a value is the address of a block with its number of owners in front.
     pub const TEXT: i64 = 6;
     pub const LIST: i64 = 7;
-    pub const OBJECT: i64 = 8;
+    pub const DICT: i64 = 8;
+    pub const STRUCT: i64 = 9;
 }
 /// How an array stores its elements, as the first byte.
 pub mod stored {
@@ -52,14 +53,12 @@ pub struct Layout {
     pub data: i32,
     pub len: i32,
     pub room: i32,
-    /// In the block of a struct with few fields: their address.
-    pub fields: i32,
 }
 /// Bytes in front of what an `Rc` holds.
 const COUNTS: usize = 16;
-/// The value in a field.
-pub const FIELD: usize = size_of::<Named>();
-pub const IN_FIELD: usize = offset_of!(Named, 1);
+/// In the block of a struct: its shape, and the value of its first field.
+pub const SHAPE: usize = offset_of!(StructHead, shape);
+pub const FIELDS: usize = size_of::<StructHead>();
 impl Layout {
     /// Looks at real values, because Rust promises little about some of it. None: something
     /// is not where machine code expects it.
@@ -83,20 +82,22 @@ impl Layout {
             // SAFETY: an Rc starts with the address of its block.
             unsafe { ptr::from_ref(x).cast::<usize>().read() }
         }
-        let named = || (shared("x"), Value::Int(7));
         let order = words(&few(1i64, 2))?;
-        let same = words(&few(1f64, 2.))? == order
-            && words(&few(Value::Unit, Value::Int(3)))? == order
-            && words(&few(named(), named()))? == order;
+        let same =
+            words(&few(1f64, 2.))? == order && words(&few(Value::Unit, Value::Int(3)))? == order;
         // The owners come first, and what they own after 16 bytes.
         let list = Rc::new(Buffer::Int(few(3, 4)));
         let other = list.clone();
         let start = block(&list);
         // SAFETY: the block starts with a word.
         let owners = unsafe { ptr::with_exposed_provenance::<usize>(start).read() };
-        let object = Rc::new((shared("Dict"), Fields::Few(few(named(), named()))));
+        let dict = Rc::new(Fields::new());
         let counts = Rc::as_ptr(&other).expose_provenance() == start + COUNTS
-            && Rc::as_ptr(&object).addr() == block(&object) + COUNTS;
+            && Rc::as_ptr(&dict).addr() == block(&dict) + COUNTS;
+        static SHAPE: Shape = Shape {
+            name: "",
+            fields: &[],
+        };
         let first = |x: &Value| {
             // SAFETY: a value starts with a byte for its kind.
             unsafe { ptr::from_ref(x).cast::<u8>().read() }
@@ -108,20 +109,18 @@ impl Layout {
             (Value::Unit, tag::UNIT),
             (Value::String("".into()), tag::TEXT),
             (Value::Array(other.clone()), tag::LIST),
-            (Value::Object(object.clone()), tag::OBJECT),
+            (Value::Dict(dict.clone()), tag::DICT),
+            (Value::Struct(Struct::new(&SHAPE, [])), tag::STRUCT),
         ];
         let kinds = kinds.iter().all(|(x, tag)| i64::from(first(x)) == *tag);
         let sizes = size_of::<Value>() == 16 && size_of::<Buffer>() == 40;
         let after = |word: usize| (COUNTS + 8 + 8 * word) as i32;
-        let object = COUNTS + offset_of!((Rc<str>, Fields), 1);
-        let inside = |word: usize| (object + 8 + 8 * word) as i32;
         let [data, len, room] = order;
         (same && owners == 2 && counts && kinds && sizes).then(|| Self {
             stored: COUNTS as i32,
             data: after(data),
             len: after(len),
             room: after(room),
-            fields: inside(data),
         })
     }
 }
@@ -242,10 +241,10 @@ pub unsafe extern "C" fn set(ctx: Context, list: Place, i: usize, x: Place, line
 pub unsafe extern "C" fn put(dict: Place, key: Given, x: Place) {
     // SAFETY: see the top.
     unsafe {
-        let (Value::Object(o), Value::String(key)) = (&mut *dict, &*key) else {
+        let (Value::Dict(d), Value::String(key)) = (&mut *dict, &*key) else {
             unreachable!("not a Dict with text")
         };
-        let fields = &mut Rc::make_mut(o).1;
+        let fields = Rc::make_mut(d);
         fields.put(key, x.read(), || key.as_str().into());
     }
 }
@@ -434,10 +433,10 @@ pub unsafe extern "C" fn letter(
 pub unsafe extern "C" fn lookup(ctx: Context, dict: Given, key: Given, place: usize) -> Given {
     // SAFETY: see the top.
     unsafe {
-        let (Value::Object(o), Value::String(key)) = (&*dict, &*key) else {
+        let (Value::Dict(d), Value::String(key)) = (&*dict, &*key) else {
             unreachable!("not a Dict with text")
         };
-        match o.1.get(key) {
+        match d.get(key) {
             Some(x) => x,
             None => {
                 let what = if place % 2 == 1 { "field" } else { "key" };
@@ -450,7 +449,7 @@ pub unsafe extern "C" fn lookup(ctx: Context, dict: Given, key: Given, place: us
 pub unsafe extern "C" fn has(dict: Given, key: Given) -> usize {
     // SAFETY: see the top.
     match unsafe { (&*dict, &*key) } {
-        (Value::Object(o), Value::String(key)) => usize::from(o.1.contains_key(key)),
+        (Value::Dict(d), Value::String(key)) => usize::from(d.contains_key(key)),
         _ => unreachable!("not a Dict with text"),
     }
 }
@@ -459,7 +458,7 @@ pub unsafe extern "C" fn length(x: Given) -> usize {
     match unsafe { &*x } {
         Value::String(s) => s.count(),
         Value::Array(v) => v.len(),
-        Value::Object(o) => o.1.len(),
+        Value::Dict(d) => d.len(),
         _ => unreachable!("has no length"),
     }
 }
@@ -471,20 +470,11 @@ pub unsafe extern "C" fn check(ctx: Context, x: Given, ty: *const Rc<str>, line:
         (*ctx).end(line, r, |()| {})
     }
 }
-/// A struct from its fields in the order of the declaration, which are taken away.
-pub unsafe extern "C" fn make(schema: *const Schema, fields: Place, out: Place) {
-    // SAFETY: see the top. The code keeps the schema.
-    unsafe {
-        let names = (*schema).fields.iter().enumerate();
-        let mut all: Vec<_> = names
-            .map(|(i, (name, _))| (name.clone(), fields.add(i).read()))
-            .collect();
-        for &(i, j) in &(*schema).swaps {
-            all.swap(i, j)
-        }
-        let name = (*schema).name.clone();
-        out.write(Value::Object(Rc::new((name, Fields::sorted(all)))))
-    }
+/// The block of a new struct, all of whose fields are Unit.
+pub unsafe extern "C" fn block(shape: *const Shape) -> *mut StructHead {
+    // SAFETY: shapes stay until the end of the program.
+    let new = Struct::new(unsafe { &*shape }, []);
+    std::mem::ManuallyDrop::new(new).0.as_ptr()
 }
 /// An array of values, which are taken away.
 pub unsafe extern "C" fn list(items: Place, count: usize, out: Place) {
@@ -611,9 +601,9 @@ mod tests {
     #[test]
     fn values_are_where_machine_code_looks() {
         let at = Layout::find().expect("the layout is known");
-        let words = [at.data, at.len, at.room, at.fields];
+        let words = [at.data, at.len, at.room];
         assert!(words.iter().all(|x| x % 8 == 0 && *x > 16), "{at:?}");
         assert_eq!(size_of::<Option<Value>>(), 16);
-        assert_eq!((FIELD, IN_FIELD), (32, 16));
+        assert_eq!((SHAPE, FIELDS), (8, 16));
     }
 }

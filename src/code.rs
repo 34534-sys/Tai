@@ -28,6 +28,8 @@ pub enum Ty {
     Struct(usize),
     Any,
 }
+// The struct of values has the same name.
+use Ty::Struct;
 use Ty::*;
 impl Ty {
     // Types inside each other, so that `xs = push(xs, xs)` comes to an end.
@@ -87,8 +89,6 @@ pub struct Record {
     pub schema: Rc<Schema>,
     /// In the order of the declaration.
     pub fields: Vec<Ty>,
-    /// Where each field is in a value, which keeps them in the order of the names.
-    pub places: Vec<usize>,
 }
 #[derive(Default)]
 pub struct Types {
@@ -100,18 +100,11 @@ impl Types {
         if let Some(i) = self.records.iter().position(known) {
             return i;
         }
-        let mut order: Vec<_> = (0..schema.fields.len()).collect();
-        order.sort_by_key(|&i| &schema.fields[i].0);
-        let mut places = vec![0; order.len()];
-        for (place, i) in order.into_iter().enumerate() {
-            places[i] = place
-        }
         let id = self.records.len();
         // Known before its fields are, because they may hold the same type.
         self.records.push(Record {
             schema: schema.clone(),
             fields: vec![],
-            places,
         });
         let fields = schema.fields.iter().map(|(_, t)| self.named(t, structs));
         self.records[id].fields = fields.collect();
@@ -149,13 +142,15 @@ impl Types {
                 Buffer::Mixed(v) => self.all(v.iter(), structs, left).list(),
                 Buffer::Categories(..) => Text.list(),
             },
-            Value::Object(o) if &*o.0 == "Dict" => {
-                let values = o.1.unordered().iter().map(|(_, x)| x);
+            Value::Dict(d) => {
+                let values = d.unordered().iter().map(|(_, x)| x);
                 self.all(values, structs, left).dict()
             }
-            Value::Object(o) => match structs.get(&*o.0) {
-                Some(schema) => Struct(self.record(schema, structs)),
-                None => Any,
+            Value::Struct(s) => match structs.get(s.shape().name) {
+                Some(schema) if std::ptr::eq(schema.shape, s.shape()) => {
+                    Struct(self.record(schema, structs))
+                }
+                _ => Any,
             },
             _ => Any,
         }
@@ -196,10 +191,10 @@ impl Types {
                 (Buffer::Mixed(v), t) => self.all_fit(v.iter(), t, left),
                 _ => false,
             },
-            (Value::Object(o), Dict(t)) if &*o.0 == "Dict" => {
-                **t == Any || self.all_fit(o.1.unordered().iter().map(|(_, x)| x), t, left)
+            (Value::Dict(d), Dict(t)) => {
+                **t == Any || self.all_fit(d.unordered().iter().map(|(_, x)| x), t, left)
             }
-            (Value::Object(o), Struct(i)) => *o.0 == *self.records[*i].schema.name,
+            (Value::Struct(s), Struct(i)) => std::ptr::eq(s.shape(), self.records[*i].schema.shape),
             _ => false,
         }
     }
@@ -226,7 +221,7 @@ impl Types {
             Text => "String",
             List(_) => "Array",
             Dict(_) => "Dict",
-            Struct(i) => &self.records[*i].schema.name,
+            Struct(i) => self.records[*i].schema.shape.name,
         })
     }
     /// Whether values of the type pass `Value::check`. None: it depends on the value.
@@ -955,10 +950,8 @@ impl Maker<'_, '_> {
                         let record = &self.all.types.records[*id];
                         let field = record.schema.fields.iter().position(|f| f.0 == *k);
                         match field {
-                            Some(i) if record.fields.len() <= Fields::FEW => {
-                                node(record.fields[i].clone(), Kind::Field(Box::new(a), i))
-                            }
-                            _ => node(Any, Kind::AnyField(Box::new(a), k.clone())),
+                            Some(i) => node(record.fields[i].clone(), Kind::Field(Box::new(a), i)),
+                            None => node(Any, Kind::AnyField(Box::new(a), k.clone())),
                         }
                     }
                     Dict(t) => {

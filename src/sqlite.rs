@@ -377,7 +377,7 @@ impl Statement<'_> {
                 for (i, key) in keys.iter().enumerate() {
                     fields.insert(key.clone(), self.column(i as c_int)?);
                 }
-                rows.push(Value::Object(Rc::new(("Dict".into(), fields))));
+                rows.push(Value::Dict(Rc::new(fields)));
                 step = sqlite3_step(self.raw);
             }
             if step != DONE {

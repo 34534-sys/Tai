@@ -338,7 +338,7 @@ impl Lower {
                 }
                 pair(
                     format!(
-                        "Value::Object(Rc::new((\"Dict\".into(),Fields::from([{}]))))",
+                        "Value::Dict(Rc::new(Fields::from([{}])))",
                         parts.join(",")
                     ),
                     "Dict",
@@ -346,17 +346,17 @@ impl Lower {
             }
             Field(a, k) => {
                 let (x, t) = self.expression(a)?;
-                let ty = if t.is_empty() || t == "DataFrame" || collection(&t).0 == "Dict" {
-                    collection(&t).1
-                } else {
-                    &self
-                        .schemas
-                        .get(&t)
-                        .and_then(|s| s.iter().find(|(n, _)| **n == **k))
-                        .ok_or_else(|| format!("{t} has no field {k}"))?
-                        .1
-                };
-                pair(format!("field({},{k:?})?", borrowed(a, &x)), ty)
+                if t.is_empty() || t == "DataFrame" || collection(&t).0 == "Dict" {
+                    let ty = collection(&t).1;
+                    return pair(format!("field({},{k:?})?", borrowed(a, &x)), ty);
+                }
+                let schema = self.schemas.get(&t);
+                let (_, ty) = schema
+                    .and_then(|s| s.iter().find(|(n, _)| **n == **k))
+                    .ok_or_else(|| format!("{t} has no field {k}"))?;
+                let before = |x: &&(Rc<str>, String)| *x.0 < **k;
+                let place = schema.into_iter().flatten().filter(before).count();
+                pair(format!("{}.nth({place}).clone()", part_of(a, &x)), ty)
             }
             Index(a, i) => {
                 let (x, t) = self.expression(a)?;
@@ -587,24 +587,30 @@ impl Lower {
                     if parts.len() != sig.len() {
                         return Err(format!("{n} expects {} arguments", sig.len()));
                     }
+                    let mut unsure = vec![];
                     for (((x, t), u), a) in parts.iter_mut().zip(&types).zip(sig).zip(args) {
                         self.validate_literal(a, u)?;
                         fits(t, u)?;
-                        if t.is_empty() || u.contains('<') {
+                        unsure.push(t.is_empty() || u.contains('<'));
+                        if unsure.last() == Some(&true) && !self.schemas.contains_key(n) {
                             *x = checked(x, u)
                         }
                     }
                     if let Some(schema) = self.schemas.get(n) {
-                        let kv = schema
-                            .iter()
-                            .zip(parts)
-                            .map(|((k, _), v)| format!("({k:?}.into(),{v})"))
-                            .collect::<Vec<_>>()
-                            .join(",");
-                        return pair(
-                            format!("Value::Object(Rc::new(({n:?}.into(),Fields::from([{kv}]))))"),
-                            n,
-                        );
+                        // All parts are there before the first one is checked.
+                        let mut code = String::new();
+                        for (i, x) in parts.iter().enumerate() {
+                            code += &format!("let a{i}={x};")
+                        }
+                        for (i, u) in sig.iter().enumerate().filter(|(i, _)| unsure[*i]) {
+                            code += &format!("let a{i}={};", checked(&format!("a{i}"), u))
+                        }
+                        let mut order: Vec<_> = (0..parts.len()).collect();
+                        order.sort_by_key(|&i| &schema[i].0);
+                        let all: Vec<_> = order.iter().map(|i| format!("a{i}")).collect();
+                        let all = all.join(",");
+                        let new = format!("{{{code}Value::Struct(Struct::new(&S{id},[{all}]))}}");
+                        return pair(new, n);
                     }
                     let inferred = if let Some(f) = self.formulas.get(n) {
                         result_type(f, &types).map_err(|e| format!("in {n}: {e}"))?
@@ -793,6 +799,11 @@ impl Lower {
                 Stmt::Struct(_, fields) => {
                     self.schemas.insert(n.clone(), fields.clone());
                     self.full_runtime.set(true);
+                    let mut names: Vec<_> = fields.iter().map(|f| &f.0).collect();
+                    names.sort_unstable();
+                    let id = i * 2 + 1;
+                    self.functions +=
+                        &format!("static S{id}:Shape=Shape{{name:{n:?},fields:&{names:?}}};\n");
                     fields.iter().map(|p| p.1.clone()).collect()
                 }
                 Stmt::Def(_, f) => {
@@ -1287,7 +1298,8 @@ fn main(){{pool::own();let done=run(&mut Vm{{args:{init},..Vm::default()}},0);if
             concat!(
                 include_str!("letters.rs"),
                 include_str!("values.rs"),
-                include_str!("fields.rs")
+                include_str!("fields.rs"),
+                include_str!("structs.rs")
             )
         } else {
             concat!(include_str!("letters.rs"), include_str!("scalar_runtime.rs"))
@@ -1475,6 +1487,12 @@ fn borrowed(e: &Expr, x: &str) -> String {
         Some(v) => format!("&{v}"),
         None => format!("&{x}"),
     }
+}
+/// The same in front of a call.
+fn part_of(e: &Expr, x: &str) -> String {
+    let variable = x.strip_suffix(".clone()");
+    let variable = variable.filter(|_| matches!(e, Expr::Name(_) | Expr::Field(..)));
+    variable.unwrap_or(x).to_string()
 }
 /// Whether the program calls one of these built-in names.
 pub fn calls(block: &Block, names: &[&str]) -> bool {
