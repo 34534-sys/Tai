@@ -2,7 +2,7 @@
 //! reads it must not notice, apart from the time it takes.
 use std::{
     fs,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -102,6 +102,7 @@ fn other_programs_write_in_between() {
 #[test]
 #[cfg(unix)]
 fn a_program_ends_when_nobody_reads() {
+    use std::io::Read;
     let dir = folder("closed");
     let src = "var i = 0\nwhile true {\n i = i + 1\n print(i)\n}";
     for mut program in modes(&dir, src) {

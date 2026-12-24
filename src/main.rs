@@ -21,6 +21,7 @@ mod metal;
 mod modules;
 mod nn;
 mod parallel;
+mod pool;
 mod sqlite;
 mod support;
 mod tensor;
@@ -37,6 +38,10 @@ mod process;
 mod project;
 mod stats;
 mod text;
+// Unit tests count what is in memory, in hot/tests.rs.
+#[cfg(not(test))]
+#[global_allocator]
+static MEMORY: pool::Pool = pool::Pool;
 use jit::Fast;
 use parser::*;
 use std::{
@@ -915,6 +920,7 @@ fn main() {
     start()
 }
 fn start() {
+    pool::own();
     // A built program carries its sources; it never reads argv as `tai` commands.
     let result = jit::check().and_then(|()| match embed::load_self() {
         Some(Ok(files)) => embed::run(&files, std::env::args().skip(1).collect()),

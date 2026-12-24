@@ -86,7 +86,11 @@ fn in_all_ways(src: &str) -> Result<(Vec<String>, [usize; 2]), String> {
         // Names and the like stay in memory after the first time.
         while left.len() < 2 || left.len() < 4 && left.last() != Some(&0) {
             let before = memory::live();
-            let (got, count) = run(src, how);
+            // A thread of `parallel_map` has no pool.
+            let (got, count) = match how {
+                How::Functions => pool::tests::without_pool(|| run(src, how)),
+                _ => run(src, how),
+            };
             for i in 0..wanted.len().max(got.len()) {
                 let [a, b] = [&wanted, &got].map(|v| v.get(i).map_or("", |s| s));
                 if a != b {
@@ -141,27 +145,24 @@ fn shorter(src: &str) -> Vec<String> {
     all.sort_by_key(String::len);
     all
 }
-/// The same on a thread with enough room. Panics with a short program when they differ.
+/// The same on a thread with enough room, which owns the pool as in a program.
 fn agree(src: &str) -> (Vec<String>, [usize; 2]) {
-    // Test threads have less stack than the program.
-    let deep = std::thread::Builder::new().stack_size(256 << 20);
-    std::thread::scope(|s| {
-        let work = || {
-            let mut what = match compare(src) {
-                Ok(same) => return same,
-                Err(what) => what,
-            };
-            let mut src = src.to_string();
-            while let Some((less, still)) = shorter(&src)
-                .into_iter()
-                .find_map(|less| Some((less.clone(), compare(&less).err()?)))
-            {
-                (src, what) = (less, still)
-            }
-            panic!("{what}\n{src}")
-        };
-        deep.spawn_scoped(s, work).unwrap().join().unwrap()
-    })
+    pool::tests::with_pool(|| check(src))
+}
+/// Panics with a short program when there is a difference.
+fn check(src: &str) -> (Vec<String>, [usize; 2]) {
+    let mut what = match compare(src) {
+        Ok(same) => return same,
+        Err(what) => what,
+    };
+    let mut src = src.to_string();
+    while let Some((less, still)) = shorter(&src)
+        .into_iter()
+        .find_map(|less| Some((less.clone(), compare(&less).err()?)))
+    {
+        (src, what) = (less, still)
+    }
+    panic!("{what}\n{src}")
 }
 #[test]
 fn loops_by_hand() {
@@ -925,20 +926,24 @@ impl Writer {
     }
 }
 /// Many programs, on all CPUs.
-fn random_programs(from: u64, count: u64) {
+fn random_programs(from: u64, count: u64, workers: usize) {
     let next = std::sync::atomic::AtomicU64::new(from);
     let done = std::sync::Mutex::new([0usize; 4]);
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let (next, done) = (&next, &done);
     std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| {
+        for worker in 0..workers {
+            s.spawn(move || {
                 loop {
                     let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if seed >= from + count {
                         break;
                     }
                     let src = Writer::new(seed).program();
-                    let (all, made) = agree(&src);
+                    // Only one at a time can have the pool.
+                    let (all, made) = match worker {
+                        0 => agree(&src),
+                        _ => pool::tests::deep(|| check(&src)),
+                    };
                     let mut done = done.lock().unwrap();
                     done[0] += usize::from(all[0].is_empty());
                     done[1] += usize::from(made[0] > 0);
@@ -948,7 +953,7 @@ fn random_programs(from: u64, count: u64) {
             });
         }
     });
-    let done = done.into_inner().unwrap();
+    let done = done.lock().unwrap();
     println!("ran to the end, loops, functions, all: {done:?}");
     // Otherwise the programs test little.
     assert!(done[0] * 3 > done[3] && done[1] * 2 > done[3], "{done:?}");
@@ -956,48 +961,58 @@ fn random_programs(from: u64, count: u64) {
 #[test]
 fn random_programs_match_the_interpreter() {
     let number = |name| std::env::var(name).ok().and_then(|x| x.parse().ok());
-    let from = number("TAI_SEED").unwrap_or(0);
-    random_programs(from, number("TAI_COUNT").unwrap_or(1500))
+    let workers = number("TAI_WORKERS").map(|n| n as usize);
+    let cpus = || std::thread::available_parallelism().map_or(2, |n| n.get());
+    random_programs(
+        number("TAI_SEED").unwrap_or(0),
+        number("TAI_COUNT").unwrap_or(1500),
+        workers.unwrap_or_else(cpus),
+    )
 }
 mod memory {
     // Counts the blocks of each thread, and spoils what is given back, so that a value used
     // after its end does not go unnoticed.
+    use crate::pool::{Pool, tests::*};
     use std::{
-        alloc::{GlobalAlloc, Layout, System},
+        alloc::{GlobalAlloc, Layout},
         cell::Cell,
     };
     thread_local! {
         static LIVE: Cell<isize> = const { Cell::new(0) };
     }
+    /// Blocks in use. Those of the pool are counted there, because machine code takes them
+    /// itself.
     pub fn live() -> isize {
-        LIVE.get()
+        LIVE.get() + used()
     }
-    fn count(n: isize) {
-        // A thread that ends has no counter any more.
-        let _ = LIVE.try_with(|x| x.set(x.get() + n));
+    fn count(at: *mut u8, n: isize) {
+        if !inside(at.addr()) {
+            // A thread that ends has no counter any more.
+            let _ = LIVE.try_with(|x| x.set(x.get() + n));
+        }
     }
     struct Counting;
     #[global_allocator]
     static MEMORY: Counting = Counting;
-    // SAFETY: the system does the work. What it gives and takes is only written to.
+    // SAFETY: the pool does the work. What it gives and takes is only written to.
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            count(1);
             // SAFETY: as above.
             unsafe {
-                let new = System.alloc(layout);
+                let new = Pool.alloc(layout);
                 if !new.is_null() {
+                    count(new, 1);
                     new.write_bytes(0xc5, layout.size())
                 }
                 new
             }
         }
         unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
-            count(-1);
+            count(at, -1);
             // SAFETY: as above.
             unsafe {
                 at.write_bytes(0xd7, layout.size());
-                System.dealloc(at, layout)
+                Pool.dealloc(at, layout)
             }
         }
     }

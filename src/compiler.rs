@@ -1255,6 +1255,8 @@ impl From<ScalarError> for String {{
 }}
 #[derive(Default)]
 struct Vm{{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant>}}
+mod pool{{ {} }}
+#[global_allocator] static MEMORY:pool::Pool=pool::Pool;
 {}
 {}
 mod frame{{ {} }}
@@ -1277,8 +1279,9 @@ fn boolean(x:Value)->R<bool>{{if let Value::Bool(b)=&x{{Ok(*b)}}else{{Err(format
 fn typed(x:Value,t:&str)->R<Value>{{x.check(t)?;Ok(x)}}
 {}
 fn run(vm:&mut Vm,depth:usize)->R<()>{{ {} Ok(())}}
-fn main(){{let done=run(&mut Vm{{args:{init},..Vm::default()}},0);if let Err(e)=done.and(printed().map_err(|e|e.to_string())){{eprintln!("error: {{e}}");std::process::exit(1)}}}}
+fn main(){{pool::own();let done=run(&mut Vm{{args:{init},..Vm::default()}},0);if let Err(e)=done.and(printed().map_err(|e|e.to_string())){{eprintln!("error: {{e}}");std::process::exit(1)}}}}
 "#,
+        include_str!("pool.rs"),
         include_str!("output.rs"),
         if full {
             concat!(
