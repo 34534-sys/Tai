@@ -17,7 +17,7 @@ enum Value {
     Tracked(Rc<autograd::Node>),
     Int(i64),
     Bool(bool),
-    String(Rc<String>),
+    String(Str),
     Array(Rc<Buffer>),
     Unit,
 }
@@ -56,7 +56,7 @@ enum Buffer {
     Int(Vec<i64>),
     Real(Vec<f64>),
     Mixed(Vec<Value>),
-    Categories(Vec<u16>, Rc<Vec<Rc<String>>>),
+    Categories(Vec<u16>, Rc<Vec<Str>>),
 }
 impl PartialEq for Buffer {
     fn eq(&self, other: &Self) -> bool {
@@ -189,7 +189,7 @@ impl Buffer {
 
 #[derive(Clone)]
 struct Scan {
-    path: Rc<String>,
+    path: Str,
     schema: Fields,
     steps: Vec<(String, Vec<Value>)>,
 }
@@ -420,10 +420,7 @@ impl Value {
                     if a.is_empty() {
                         return Ok(Value::String(b.clone()));
                     }
-                    let mut result = std::string::String::with_capacity(a.len() + b.len());
-                    result.push_str(a);
-                    result.push_str(b);
-                    return Ok(String(Rc::new(result)));
+                    return Ok(String(Str::of(&[a, b])));
                 }
             }
             _ => (),
@@ -481,10 +478,7 @@ fn index(a: &Value, key: &Value) -> R<Value> {
     let i = key.int()? as usize;
     match a {
         Value::Array(v) => v.get(i),
-        Value::String(s) => s
-            .chars()
-            .nth(i)
-            .map(|x| Value::String(Rc::new(x.to_string()))),
+        Value::String(s) => s.letter(i).map(Value::String),
         _ => return Err("expected Array or String".into()),
     }
     .ok_or_else(|| "index out of bounds".into())
@@ -524,7 +518,7 @@ fn basic(n: &str, v: &[Value]) -> R<Value> {
         ("put" | "has", _) => Err("invalid dictionary arguments".into()),
         ("len", [Value::Frame(df)]) => Ok(Value::Int(df.len() as i64)),
         ("len", [Value::Array(a)]) => Ok(Value::Int(a.len() as i64)),
-        ("len", [Value::String(s)]) => Ok(Value::Int(s.chars().count() as i64)),
+        ("len", [Value::String(s)]) => Ok(Value::Int(s.count() as i64)),
         ("len", [x]) => Err(format!("len cannot accept {}", x.ty())),
         ("len", _) => Err("len expects one Array or String".into()),
         _ => Err(format!("unknown function '{n}'")),
@@ -548,7 +542,7 @@ impl Value {
                 }
                 Buffer::write(items, Some(i), v)
             }
-            ("+", Self::String(s), [Self::String(t)]) => Rc::make_mut(s).push_str(t),
+            ("+", Self::String(s), [Self::String(t)]) => s.push_str(t),
             ("+", old @ Self::String(_), [x]) => return Err(Self::wrong_operand(op, old, x)),
             _ => return Err(format!("invalid arguments to {op}")),
         }

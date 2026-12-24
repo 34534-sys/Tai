@@ -66,7 +66,7 @@ fn capture(mut command: Command) -> Result<Value, String> {
         return Err(failure);
     }
     let status = child.wait().map_err(reason)?;
-    let [output, error] = texts.map(|s| Text(Rc::new(s)));
+    let [output, error] = texts.map(|s| Text(s.into()));
     Ok(Value::Object(Rc::new((
         "Dict".into(),
         Fields::from([

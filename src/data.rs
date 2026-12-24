@@ -27,8 +27,8 @@ pub fn signature(n: &str) -> Option<(&'static [&'static str], &'static str)> {
         _ => return None,
     })
 }
-fn text(s: impl Into<String>) -> Value {
-    Text(Rc::new(s.into()))
+fn text(s: impl Into<Str>) -> Value {
+    Text(s.into())
 }
 fn array(v: Vec<Value>) -> Value {
     Array(Rc::new(v.into()))
@@ -147,7 +147,9 @@ pub fn call(n: &str, v: &[Value], args: &[String]) -> R<Value> {
             Ok(Unit)
         }
         ("fail", [Text(msg)]) => Err(msg.to_string()),
-        ("str", [x]) => Ok(text(x.show())),
+        ("str", [Text(s)]) => Ok(Text(s.clone())),
+        ("str", [Int(x)]) => Ok(Text(Str::number(*x))),
+        ("str", [x]) => Ok(Text(Str::show(x))),
         ("parse_int", [Text(s)]) => s.trim().parse().map(Int).map_err(|_| "invalid Int".into()),
         ("parse_float", [Text(s)]) => finite(s.trim()),
         ("trim", [Text(s)]) => Ok(text(s.trim())),

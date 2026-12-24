@@ -1,6 +1,6 @@
 // All handles are VM-local. A statement borrows its connection, is finalized
 // before that borrow ends, and retains any SQLite STATIC text until unbound.
-use super::{Buffer, Fields, R, Rc, Value};
+use super::{Buffer, Fields, R, Rc, Str, Value};
 #[cfg(not(target_os = "macos"))]
 use libsqlite3_sys as _;
 use std::{
@@ -66,7 +66,7 @@ struct Connection(Handle);
 struct Statement<'a> {
     db: &'a Connection,
     raw: Handle,
-    strings: Vec<Rc<String>>,
+    strings: Vec<Str>,
 }
 impl Drop for Connection {
     fn drop(&mut self) {
@@ -304,7 +304,7 @@ impl Statement<'_> {
                     let len = sqlite3_column_bytes(self.raw, i) as usize;
                     let text = std::str::from_utf8(std::slice::from_raw_parts(p, len))
                         .map_err(|_| "SQLite text is not UTF-8")?;
-                    Value::String(Rc::new(text.to_owned()))
+                    Value::String(text.into())
                 }
                 5 => Value::Missing,
                 _ => return Err("SQLite BLOB is unsupported, select hex(column)".into()),

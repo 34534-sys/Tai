@@ -269,15 +269,15 @@ pub fn call(n: &str, args: &[Value]) -> R<Value> {
     use Value::{String as Text, Tensor as T};
     match (n, args) {
         ("metal_available", []) => Ok(Value::Bool(available())),
-        ("device", []) => Ok(Text(Rc::new(
+        ("device", []) => Ok(Text(
             match MODE.get() {
                 Mode::Auto => "auto",
                 Mode::Cpu => "cpu",
                 Mode::Metal => "metal",
             }
             .into(),
-        ))),
-        ("last_backend", []) => Ok(Text(Rc::new(LAST.get().into()))),
+        )),
+        ("last_backend", []) => Ok(Text(LAST.get().into())),
         ("set_device", [Text(name)]) => {
             MODE.set(parse_mode(name)?);
             Ok(Value::Unit)

@@ -67,14 +67,14 @@ fn text(v: &Value) -> R<&str> {
 }
 const BATCH: usize = 4096;
 enum Builder {
-    Categories(Vec<u16>, Vec<Rc<String>>, HashMap<String, u16>),
+    Categories(Vec<u16>, Vec<Str>, HashMap<String, u16>),
     Nullable(String, Vec<Value>),
     Skip,
     FixedInts(Vec<i64>),
     Empty,
     Ints(Vec<i64>),
     Reals(Vec<f64>),
-    Strings(Vec<Value>, HashMap<String, Rc<String>>),
+    Strings(Vec<Value>, HashMap<String, Str>),
 }
 // Short unsigned fields are common. Preserve signs, whitespace, full i64
 // boundaries and the existing float promotion rules via the standard parser.
@@ -112,7 +112,7 @@ impl Builder {
                     match ty.as_str() {
                         "Int?" => Int(csv_int(s).map_err(|_| "expected Int or NA")?),
                         "Float64?" => F64(numeric().ok_or("expected finite number or NA")?),
-                        _ => Text(Rc::new(s.to_owned())),
+                        _ => Text(s.into()),
                     }
                 });
             }
@@ -153,7 +153,7 @@ impl Builder {
                 } else if dict.len() < 4096 && s.len() <= 128 {
                     let id = dict.len() as u16;
                     cache.insert(s.to_owned(), id);
-                    dict.push(Rc::new(s.to_owned()));
+                    dict.push(s.into());
                     ids.push(id)
                 } else {
                     // A long or high-cardinality column returns to plain values.
@@ -171,7 +171,7 @@ impl Builder {
                 let item = if let Some(x) = cache.get(s) {
                     x.clone()
                 } else {
-                    let x = Rc::new(s.to_owned());
+                    let x = Str::from(s);
                     if cache.len() < 4096 && s.len() <= 128 {
                         cache.insert(s.into(), x.clone());
                     }
@@ -442,7 +442,7 @@ fn batches(
             configure(
                 &mut cols,
                 &Scan {
-                    path: Rc::new(path.into()),
+                    path: path.into(),
                     schema: types.clone(),
                     steps: vec![],
                 },
@@ -765,7 +765,7 @@ fn filter(df: &Frame, key: &str, op: &str, rhs: &Value, workers: usize) -> R<Row
 #[derive(Hash, PartialEq, Eq)]
 enum Key {
     Int(i64),
-    Text(Rc<String>),
+    Text(Str),
     Bool(bool),
     Float(u64),
 }
@@ -1220,7 +1220,7 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
             return Ok(Array(Rc::new(Buffer::Mixed(
                 df.columns
                     .iter()
-                    .map(|(n, _)| Text(Rc::new(n.clone())))
+                    .map(|(n, _)| Text(n.as_str().into()))
                     .collect(),
             ))));
         }

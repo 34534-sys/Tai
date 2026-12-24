@@ -295,7 +295,7 @@ impl Lower {
                     Value::Int(i) => format!("Value::Int({i}i64)"),
                     Value::Bool(b) => format!("Value::Bool({b})"),
                     Value::F64(x) => format!("Value::F64(f64::from_bits({}))", x.to_bits()),
-                    Value::String(s) => format!("Value::String(Rc::new({s:?}.into()))"),
+                    Value::String(s) => format!("Value::String({s:?}.into())"),
                     _ => unreachable!(),
                 },
                 v.ty(),
@@ -1281,9 +1281,13 @@ fn main(){{if let Err(e)=run(&mut Vm{{args:{init},..Vm::default()}},0){{eprintln
 "#,
         include_str!("output.rs"),
         if full {
-            concat!(include_str!("values.rs"), include_str!("fields.rs"))
+            concat!(
+                include_str!("letters.rs"),
+                include_str!("values.rs"),
+                include_str!("fields.rs")
+            )
         } else {
-            include_str!("scalar_runtime.rs")
+            concat!(include_str!("letters.rs"), include_str!("scalar_runtime.rs"))
         },
         if lower.uses_frame.get() {
             include_str!("frame.rs")

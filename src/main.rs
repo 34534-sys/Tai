@@ -21,6 +21,7 @@ mod sqlite;
 mod tensor;
 mod ui;
 mod web;
+include!("letters.rs");
 include!("values.rs");
 include!("fields.rs");
 include!("output.rs");

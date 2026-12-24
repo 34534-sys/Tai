@@ -5,7 +5,7 @@ enum Value {
     Int(i64),
     F64(f64),
     Bool(bool),
-    String(Rc<String>),
+    String(Str),
     Unit,
 }
 impl Value {

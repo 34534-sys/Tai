@@ -83,7 +83,7 @@ fn range(len: usize, start: i64, end: i64) -> R<std::ops::Range<usize>> {
     }
 }
 pub fn call(name: &str, args: &[Value]) -> R<Value> {
-    let text = |s: String| Ok(Text(Rc::new(s)));
+    let text = |s: String| Ok(Text(s.into()));
     match (name, args) {
         ("int" | "round", [Int(x)]) => Ok(Int(*x)),
         ("int", [x @ (F32(_) | F64(_))]) => whole(x.num()?.trunc()),
@@ -107,8 +107,8 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
         ("starts_with", [Text(s), Text(part)]) => Ok(Bool(s.starts_with(part.as_str()))),
         ("ends_with", [Text(s), Text(part)]) => Ok(Bool(s.ends_with(part.as_str()))),
         ("slice", [Text(s), Int(a), Int(b)]) => {
-            let r = range(s.chars().count(), *a, *b)?;
-            text(s.chars().skip(r.start).take(r.len()).collect())
+            let r = range(s.count(), *a, *b)?;
+            Ok(Text(s.part(r.start, r.end)))
         }
         ("slice", [Array(v), Int(a), Int(b)]) => {
             let r = range(v.len(), *a, *b)?;

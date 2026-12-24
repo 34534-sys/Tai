@@ -1,6 +1,6 @@
 // Nodes are ordinary Tai dictionaries. Validate the tree at render time,
 // including values that were modified after construction with put().
-use super::{Fields, R, Rc, Value};
+use super::{Fields, R, Rc, Str, Value};
 use Value::{Bool, Int, Object, String as Text};
 pub fn known(n: &str) -> bool {
     signature(n, 0).is_some()
@@ -17,8 +17,8 @@ pub fn signature(n: &str, argc: usize) -> Option<(&'static [&'static str], &'sta
         _ => return None,
     })
 }
-fn txt(s: impl Into<String>) -> Value {
-    Text(Rc::new(s.into()))
+fn txt(s: impl Into<Str>) -> Value {
+    Text(s.into())
 }
 fn dict(d: Fields) -> Value {
     Object(Rc::new(("Dict".into(), d)))

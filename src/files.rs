@@ -239,7 +239,7 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
     for x in args {
         x.check("String")?
     }
-    let text = |s: &str| Text(Rc::new(s.to_owned()));
+    let text = |s: &str| Text(s.into());
     let (Text(first), second) = (&args[0], args.get(1)) else {
         unreachable!()
     };

@@ -31,10 +31,10 @@ pub fn run(
     }
 }
 mod common {
-    use super::super::{Fields, R, Rc, Value};
+    use super::super::{Fields, R, Rc, Str, Value};
     use Value::{Array, Int, Object, String as Text};
-    pub fn text(v: impl Into<String>) -> Value {
-        Text(Rc::new(v.into()))
+    pub fn text(v: impl Into<Str>) -> Value {
+        Text(v.into())
     }
     pub fn dict(d: Fields) -> Value {
         Object(Rc::new(("Dict".into(), d)))
