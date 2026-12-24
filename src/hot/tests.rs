@@ -213,6 +213,10 @@ fn loops_by_hand() {
         ),
         ("var xs = [1, 2]\nfor i in 0..9 { xs = push(xs, 0.5) }", ""),
         (
+            "var t = []\nfor x in [2.5, -2.5, -0.5, 0.49999999999999994, -0.2, 4503599627370497.5] { t = push(t, [round(x), int(x)]) }",
+            "",
+        ),
+        (
             "var xs: Array<Int> = [1, 2]\nfor i in 0..9 { xs = push(xs, 0.5) }",
             "line 2: expected Int, got Float64",
         ),
@@ -507,6 +511,23 @@ fn functions_by_hand() {
             "fn f(a) { for x in a { if x > 3 { return x } }\n return 0 }\nvar t = 0\nfor i in 0..5 { t = t + f([i, i + 1, i + 2]) }",
             "",
         ),
+        // The first of two errors ends the program. Fields are checked when all are there.
+        (
+            "fn f(i) { return 6 / (3 - i) }\nfn g(i) { return 9223372036854775805 + i }\nvar xs = [1, 2, 3, 4, 5, 6, 7]\nfor i in 0..9 { xs = set_at(xs, f(i), g(i)) }",
+            "line 1: division by zero",
+        ),
+        (
+            "fn g(i) { return 9223372036854775805 + i }\nvar xs = [1, 2, 3, 4, 5, 6, 7, 8]\nfor i in 0..9 { xs = set_at(xs, i * 3, g(i)) }",
+            "line 1: integer overflow",
+        ),
+        (
+            "struct T { a: Int, b: Int }\nvar t = []\nfor x in [1, 2, \"x\", 3, 0] {\n t = push(t, attempt(T(x, 6 / len(t))))\n t = push(t, attempt(T(x, 6 / (len(t) - 5))))\n}",
+            "",
+        ),
+        (
+            "fn f(n) {\n if n == 0 { return 0 }\n return f(n - 1) + 1\n}\nvar t = []\nfor i in 120..135 { t = push(t, attempt(f(i))) }",
+            "",
+        ),
     ];
     for (src, error) in cases {
         let (all, made) = agree(src);
@@ -690,6 +711,10 @@ fn moves_by_hand() {
         ),
         (
             "var xs = []\nvar ys = [0]\nfor i in 0..40 {\n if i % 3 == 0 {\n  xs = ys\n  continue\n }\n ys = push(xs, i)\n if i == 35 { break }\n xs = []\n}",
+            "",
+        ),
+        (
+            "BAG var d = {\"xs\": [\"a\"]}\nvar s = S([1], \"\", 0)\nvar all = []\nfor i in 0..12 {\n if i % 3 == 0 { all = push(push(all, d), s) }\n d = put(d, \"xs\", push(d.xs, str(i)))\n s = S(push(s.items, i), s.name, i)\n}",
             "",
         ),
         // Any type.
