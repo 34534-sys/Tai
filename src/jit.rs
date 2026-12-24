@@ -534,6 +534,8 @@ pub mod engine {
             // An address, because a pointer is not Send. Zero after release.
             start: usize,
             used: usize,
+            /// Where code begins that cannot run yet.
+            new: usize,
         }
         impl Memory {
             pub fn reserve() -> Option<Box<dyn JITMemoryProvider + Send>> {
@@ -545,6 +547,7 @@ pub mod engine {
                     Box::new(Self {
                         start: at as usize,
                         used: 0,
+                        new: 0,
                     }) as _
                 })
             }
@@ -575,8 +578,11 @@ pub mod engine {
                 unsafe extern "C" {
                     fn sys_icache_invalidate(start: *mut std::ffi::c_void, size: usize);
                 }
+                // Nobody writes to older code any more.
+                let from = (self.start + self.new) as *mut _;
                 // SAFETY: the range is mapped.
-                unsafe { sys_icache_invalidate(self.start as *mut _, self.used) };
+                unsafe { sys_icache_invalidate(from, self.used - self.new) };
+                self.new = self.used;
                 Ok(())
             }
         }
@@ -685,6 +691,9 @@ pub mod engine {
             }
             let mut flags = settings::builder();
             flags.set("opt_level", "speed").ok()?;
+            // Looks for mistakes in the code that this program writes, which tests do.
+            let check = cfg!(debug_assertions).to_string();
+            flags.set("enable_verifier", &check).ok()?;
             let isa = cranelift_native::builder()
                 .ok()?
                 .finish(settings::Flags::new(flags))
