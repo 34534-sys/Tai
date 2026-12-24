@@ -548,6 +548,7 @@ impl Value {
     }
 }
 // Bytes instead of text, so that comparing takes no call.
+#[inline(always)]
 fn integers(a: i64, op: &str, b: i64) -> R<Value> {
     use Value::{Bool, Int};
     Ok(Int(match op.as_bytes() {
@@ -653,16 +654,21 @@ fn print(v: &[Value]) -> R<Value> {
     Ok(Value::Unit)
 }
 fn length(v: &[Value]) -> R<Value> {
-    let count = match v {
-        [Value::String(s)] => s.count(),
-        [Value::Array(a)] => a.len(),
-        [Value::Dict(d)] => d.len(),
-        [Value::Struct(s)] => s.values().len(),
-        [Value::Frame(df)] => df.len(),
-        [x] => return Err(format!("len cannot accept {}", x.ty())),
-        _ => return Err("len expects one Array or String".into()),
+    match v {
+        [x] => Ok(Value::Int(count(x)?)),
+        _ => Err("len expects one Array or String".into()),
+    }
+}
+fn count(x: &Value) -> R<i64> {
+    let count = match x {
+        Value::String(s) => s.count(),
+        Value::Array(a) => a.len(),
+        Value::Dict(d) => d.len(),
+        Value::Struct(s) => s.values().len(),
+        Value::Frame(df) => df.len(),
+        x => return Err(format!("len cannot accept {}", x.ty())),
     };
-    Ok(Value::Int(count as i64))
+    Ok(count as i64)
 }
 fn has(v: &[Value]) -> R<Value> {
     match v {

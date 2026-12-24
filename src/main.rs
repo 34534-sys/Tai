@@ -1,4 +1,5 @@
 mod autograd;
+mod bytes;
 mod cells;
 mod code;
 mod columns;

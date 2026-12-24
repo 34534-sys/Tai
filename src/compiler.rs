@@ -295,7 +295,7 @@ impl Lower {
                     Value::Int(i) => format!("Value::Int({i}i64)"),
                     Value::Bool(b) => format!("Value::Bool({b})"),
                     Value::F64(x) => format!("Value::F64(f64::from_bits({}))", x.to_bits()),
-                    Value::String(s) => format!("Value::String({s:?}.into())"),
+                    Value::String(s) => format!("constant!({s:?})"),
                     _ => unreachable!(),
                 },
                 v.ty(),
@@ -470,7 +470,7 @@ impl Lower {
                         "Float32"
                     }
                 };
-                pair(format!("({x}).binary({op:?},{y})?"), ty)
+                pair(format!("combined({x},{op:?},{y})?"), ty)
             }
             Call(n, args) => {
                 let n = &*n.name;
@@ -759,13 +759,26 @@ impl Lower {
                         };
                         return pair(code, &ty);
                     }
-                    if n == "print" {
-                        return pair(format!("print(&[{}])?", parts.join(",")), &ty);
+                    let all = parts.join(",");
+                    let direct = match n {
+                        "print" => Some(format!("print(&[{all}])?")),
+                        "put" | "push" | "set_at" => Some(format!("changed({n:?},&[{all}])?")),
+                        "len" => {
+                            let x = borrowed(&args[0], &parts[0]);
+                            Some(format!("Value::Int(count({x})?)"))
+                        }
+                        "has" => {
+                            let [x, key] = [0, 1].map(|i| borrowed(&args[i], &parts[i]));
+                            Some(format!("Value::Bool(holds({x},{key})?)"))
+                        }
+                        _ => None,
+                    };
+                    if let Some(code) = direct {
+                        return pair(code, &ty);
                     }
                     pair(
                         format!(
-                            "{{let args:Vec<Value>=vec![{}];vm.standard({n:?},&args)?}}",
-                            parts.join(",")
+                            "{{let args:Vec<Value>=vec![{all}];vm.standard({n:?},&args)?}}"
                         ),
                         &ty,
                     )
@@ -1143,13 +1156,22 @@ impl Lower {
             if !elem.is_empty() {
                 fits(&self.expression(args.last().unwrap())?.1, elem)?
             }
-            let inputs = args
-                .iter()
-                .map(|a| self.expression(a).map(|v| v.0))
-                .collect::<R<Vec<_>>>()?
-                .join(",");
+            let (value, before) = args.split_last().unwrap();
+            let mut code = format!("let x={};", self.expression(value)?.0);
+            let mut key = "";
+            if let [e] = before {
+                let x = self.expression(e)?.0;
+                // The variable itself cannot be borrowed while it changes.
+                let x = match e {
+                    Expr::Name(k) if **k == *n => format!("&{x}"),
+                    _ => borrowed(e, &x),
+                };
+                code = format!("let key={x};{code}");
+                key = "key,"
+            }
+            let how = if op == "+" { "append" } else { op };
             return Ok(format!(
-                "{{let inputs=[{inputs}];inputs.last().unwrap().check({elem:?})?;v{i}.update({op:?},&inputs)?;}}"
+                "{{{code}x.check({elem:?})?;v{i}.{how}({key}x)?;}}"
             ));
         }
         if ty == "Int" {
@@ -1264,6 +1286,7 @@ fn source(block: &Block) -> R<(String, Runtime)> {
         r#"#![allow(dead_code,unused,unreachable_code)]
 use std::rc::Rc;
 enum ScalarError {{ Depth, Overflow, Zero }}
+macro_rules! constant {{ ($s:literal)=>{{{{ thread_local!{{static TEXT:Value=Value::String($s.into())}} TEXT.with(|x|x.clone()) }}}} }}
 impl From<ScalarError> for String {{
     #[cold] fn from(e:ScalarError)->Self {{ match e {{ ScalarError::Depth=>"call depth exceeded", ScalarError::Zero=>"division by zero", ScalarError::Overflow=>"integer overflow" }}.into() }}
 }}
@@ -1289,6 +1312,7 @@ mod html{{ {} }}
 mod ui{{ {} }}
 mod web{{ {} }}
 mod data{{ {} }}
+mod bytes{{ {} }}
 mod cells{{ {} }}
 mod groups{{ {} }}
 mod columns{{ {} }}
@@ -1305,7 +1329,8 @@ fn main(){{pool::own();let done=run(&mut Vm{{args:{init},..Vm::default()}},0);if
                 include_str!("letters.rs"),
                 include_str!("values.rs"),
                 include_str!("fields.rs"),
-                include_str!("structs.rs")
+                include_str!("structs.rs"),
+                include_str!("native_runtime.rs")
             )
         } else {
             concat!(include_str!("letters.rs"), include_str!("scalar_runtime.rs"))
@@ -1374,6 +1399,7 @@ fn main(){{pool::own();let done=run(&mut Vm{{args:{init},..Vm::default()}},0);if
         } else {
             ""
         },
+        if full { include_str!("bytes.rs") } else { "" },
         if lower.uses_frame.get() {
             include_str!("cells.rs")
         } else {

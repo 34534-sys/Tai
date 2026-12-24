@@ -306,7 +306,7 @@ fn usual(all: &str, width: usize) -> Option<(Vec<Value>, usize)> {
     let bytes = all.as_bytes();
     let (mut fields, mut at) = (Vec::with_capacity(width), 0);
     loop {
-        let (s, end) = cells::field(all, at)?;
+        let (s, end) = bytes::field(all, at)?;
         fields.push(text(&*s));
         at = end + 1;
         match bytes[end] {
@@ -669,9 +669,9 @@ impl<'a> Json<'a> {
         if !self.closed || bytes[start] == b'0' && bytes[start + 1].is_ascii_digit() {
             return None;
         }
-        let (x, end) = match cells::whole(bytes, 0)? {
+        let (x, end) = match bytes::whole(bytes, 0)? {
             (_, point) if bytes[point] == b'.' => {
-                let (x, end) = cells::decimal(bytes, 0)?;
+                let (x, end) = bytes::decimal(bytes, 0)?;
                 (F64(x), end)
             }
             (x, end) => (Int(x), end),
