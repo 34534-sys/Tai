@@ -867,6 +867,7 @@ impl Maker<'_, '_> {
                 let v = self.find(&n.name)?;
                 self.vars[v].guard.clone()
             }
+            Expr::Call(n, _) if &**n == "parallel_map" => Some(Rc::from("Array<Int>")),
             Expr::Call(n, _) => data::signature(n)
                 .map(|s| s.1)
                 .or_else(|| self.all.functions.get(&**n).map(|f| f.1.as_str()))
