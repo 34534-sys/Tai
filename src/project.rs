@@ -475,8 +475,7 @@ fn tests() -> R<()> {
             };
             compiler::validate(&block)?;
             let mut vm = Vm::default();
-            vm.program(&block, false)?;
-            Ok(())
+            vm.program(&block, false).and(all_printed())
         };
         match run() {
             Ok(()) => println!("ok {}", f.display()),

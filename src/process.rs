@@ -92,6 +92,8 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
         };
         command.arg(s.as_str());
     }
+    // Both may write to the same place.
+    printed().map_err(|e| e.to_string())?;
     let done = if name == "run" {
         capture(command)
     } else {

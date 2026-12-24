@@ -635,6 +635,7 @@ impl Vm {
             Eval(e) => {
                 let x = self.eval(e)?;
                 if echo && x != Value::Unit {
+                    all_printed()?;
                     println!("{}", x.show())
                 }
             }
@@ -814,7 +815,11 @@ fn run_block(block: &Block, args: Vec<String>, name: &str) -> R<()> {
         args,
         ..Vm::default()
     };
-    vm.program(block, false).map_err(|e| format!("{name}: {e}"))
+    let done = vm.program(block, false);
+    done.and(all_printed()).map_err(|e| format!("{name}: {e}"))
+}
+fn all_printed() -> R<()> {
+    printed().map_err(|e| e.to_string())
 }
 fn cli() -> R<()> {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -880,7 +885,7 @@ fn cli() -> R<()> {
                 {
                     break;
                 }
-                if let Err(e) = vm.execute(&s, true) {
+                if let Err(e) = vm.execute(&s, true).and(all_printed()) {
                     eprintln!("error: {}", editor::render(&s, e))
                 }
             }
@@ -916,7 +921,7 @@ fn start() {
         Some(Err(_)) => Err("embedded program is corrupt".into()),
         None => cli(),
     });
-    if let Err(e) = result {
+    if let Err(e) = result.and(all_printed()) {
         eprintln!("error: {e}");
         std::process::exit(1)
     }
