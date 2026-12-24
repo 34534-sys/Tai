@@ -76,7 +76,7 @@ demo_dir=$(mktemp -d)
 | Interpreter และค่าขณะรัน | src/main.rs, src/values.rs | การเช็กชนิด ตัวแปร และข้อผิดพลาด |
 | ตรวจชื่อ ชนิด และจำนวนอาร์กิวเมนต์ก่อนรัน | src/check.rs | tests/cases/bad ต้องได้ข้อความเดิม |
 | โค้ดเครื่องของลูปตัวเลข | src/jit.rs และ `Plan` ใน src/ir.rs, `Pure` ใน src/fast.rs | tests/jit.rs และรันเทสต์ทั้งหมดซ้ำด้วย `TAI_JIT=always` |
-| โค้ดเครื่องของค่าทุกชนิด | src/code.rs หาชนิดของทุกค่า, src/moves.rs หาค่าที่ไม่มีใครอ่านอีก, src/emit.rs สร้างโค้ด, src/support.rs ฟังก์ชันที่โค้ดเรียก, src/hot.rs เลือกว่าจะสร้างเมื่อไร | src/hot/tests.rs เทียบกับ Interpreter ด้วยโปรแกรมที่เขียนเองและโปรแกรมสุ่ม |
+| โค้ดเครื่องของค่าทุกชนิด | src/code.rs หาชนิดของทุกค่า, src/moves.rs หาค่าที่ไม่มีใครอ่านอีก, src/emit.rs สร้างโค้ด (src/emit/loose.rs สำหรับค่าที่รู้ชนิดตอนรัน), src/support.rs ฟังก์ชันที่โค้ดเรียก, src/hot.rs เลือกว่าจะสร้างเมื่อไร | src/hot/tests.rs เทียบกับ Interpreter ด้วยโปรแกรมที่เขียนเองและโปรแกรมสุ่ม |
 | สร้าง Native | src/rust.rs เขียนโค้ด Rust จากชนิดที่ src/code.rs หาได้, src/typed_runtime.rs และ src/typed_values.rs เป็นฟังก์ชันที่โค้ดนั้นเรียก, src/compiler.rs ประกอบไฟล์ เรียก rustc และเก็บ cache | src/rust/tests.rs, tests/modes.rs |
 | ฟังก์ชันจัดการไฟล์ JSON CSV | src/data.rs | tests/data.rs |
 | ไฟล์ โฟลเดอร์ และการเรียกโปรแกรมอื่น | src/files.rs, src/process.rs | tests/files.rs, tests/cases.rs |

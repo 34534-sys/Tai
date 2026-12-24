@@ -145,6 +145,39 @@ fn direct(n: &str) -> Option<Direct> {
     let data = data::direct(n).or_else(|| text::direct(n));
     data.or_else(|| basic(n))
 }
+/// How code that calls a built-in function again and again gets there. Looking for the name
+/// each time would often take longer than the work.
+#[derive(Clone, Copy)]
+enum Way {
+    Direct(Direct),
+    /// The same for numbers and arrays. `Vm::builtin` takes everything else.
+    Plain(math::Plain),
+    /// In a module that needs nothing but the arguments.
+    Module(fn(&str, &[Value]) -> R<Value>),
+    Table,
+    /// `Vm::apply` finds it.
+    Unknown,
+}
+impl Way {
+    /// For a name that the program gives no meaning of its own.
+    fn to(n: &str) -> Self {
+        if let Some(f) = direct(n) {
+            Self::Direct(f)
+        } else if let Some(f) = math::plain(n) {
+            Self::Plain(f)
+        } else if sqlite::signature(n).is_some() {
+            Self::Module(sqlite::call)
+        } else if html::known(n) {
+            Self::Module(html::call)
+        } else if frame::signature(n).is_some() {
+            Self::Table
+        } else if stats::signature(n).is_some() && n != "predict" {
+            Self::Module(stats::call)
+        } else {
+            Self::Unknown
+        }
+    }
+}
 // Only fuse simple variable reads. Expressions with side effects use ordinary evaluation.
 fn column_read(args: &[Expr]) -> Option<(&str, &str)> {
     use Expr::*;
@@ -410,6 +443,15 @@ impl Vm {
         match self.callee(n) {
             Callee::Other => self.other(n, v),
             callee => self.call_simple(&callee, n, v),
+        }
+    }
+    fn go(&mut self, way: Way, n: &Word, v: &[Value]) -> R<Value> {
+        match way {
+            Way::Direct(f) => f(v),
+            Way::Plain(f) => f(v).unwrap_or_else(|| self.builtin(n, v)),
+            Way::Module(f) => f(n, v),
+            Way::Table => frame::call(n, v, self.workers),
+            Way::Unknown => self.apply(n, v),
         }
     }
     fn call_simple(&mut self, callee: &Callee, n: &str, v: &[Value]) -> R<Value> {

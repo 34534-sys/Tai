@@ -9,7 +9,7 @@ use crate::code::{
     Act, Checks, Draft, Kind, Look, Node, Program, Root, Step, Structs, Ty, Types, Var, counted,
 };
 use crate::compiler::Needs;
-use crate::ir::{self, Math, Op};
+use crate::ir::{self, Math, Op, Test};
 use crate::parser::{Block, Operator};
 use crate::{Str, Value, moves};
 use std::{collections::HashMap, fmt::Write as _, rc::Rc};
@@ -122,12 +122,35 @@ fn word(ty: &Ty) -> &'static str {
         Ty::Any => "any",
     }
 }
+/// A function of one number in Rust.
+fn written(f: Math) -> &'static str {
+    match f {
+        Math::Real => "|x|x",
+        Math::Abs => "f64::abs",
+        Math::Sqrt => "f64::sqrt",
+        Math::Sin => "f64::sin",
+        Math::Cos => "f64::cos",
+        Math::Exp => "f64::exp",
+        Math::Log => "f64::ln",
+    }
+}
+/// A place that asks for a name, for the code that does this.
+const SITE: &str = "{static A:t::Site=t::Site::new();&A}";
+/// The text of a constant.
+fn text(x: &Node) -> Option<&str> {
+    match &x.kind {
+        Kind::Const(Value::String(s)) => Some(s),
+        _ => None,
+    }
+}
 /// The variable of a place.
 fn root(place: &Node) -> usize {
     match &place.kind {
         Kind::Var(v) => *v,
         Kind::Field(x, _) => root(x),
-        Kind::Element(p) | Kind::Lookup(p, _) => root(&p[0]),
+        Kind::Element(p) | Kind::Lookup(p, _) | Kind::AnyIndex(p) | Kind::AnyField(p) => {
+            root(&p[0])
+        }
         _ => unreachable!("{place:?} is no place"),
     }
 }
@@ -391,12 +414,24 @@ impl Writer<'_> {
         others: impl IntoIterator<Item = &'n Node>,
         changes: Option<usize>,
     ) -> String {
-        if let Kind::Const(Value::String(s)) = &x.kind {
-            return format!("{:?}", s.as_str());
+        if let Some(s) = text(x) {
+            return format!("{s:?}");
         }
         let got = self.eval(x);
         let got = self.stay(got, others, changes);
         self.lend(&got, &x.ty, &Ty::Text)
+    }
+    /// A `&Value` that belongs to somebody else.
+    fn any(&mut self, x: &Node, changes: Option<usize>) -> String {
+        let got = self.eval(x);
+        let got = self.stay(got, [], changes);
+        self.lend(&got, &x.ty, &Ty::Any)
+    }
+    /// Two values as `&Value`.
+    fn both(&mut self, p: &[Node; 2]) -> [String; 2] {
+        self.needs.full.set(true);
+        let all = self.look(p, None);
+        [0, 1].map(|i| self.lend(&all[i], &p[i].ty, &Ty::Any))
     }
     /// A block that gives a value of its own.
     fn block(&mut self, x: &Node, to: &Ty) {
@@ -481,8 +516,12 @@ impl Writer<'_> {
             Kind::Join(parts) => self.join(parts),
             Kind::Length(a) => {
                 let got = self.eval(a);
-                let f = if a.ty == Ty::Text { "count" } else { "len" };
-                Got::Number(self.named(format!("{}.{f}() as i64", got.code())))
+                let code = got.code();
+                Got::Number(self.named(match a.ty {
+                    Ty::Text => format!("{code}.count() as i64"),
+                    Ty::Any => format!("count(&{code})?"),
+                    _ => format!("{code}.len() as i64"),
+                }))
             }
             Kind::Letter(p) => {
                 let got = self.eval(&p[0]);
@@ -490,13 +529,25 @@ impl Writer<'_> {
                 let i = self.number(&p[1]);
                 Got::Own(self.named(format!("t::letter(&{},{i})?", got.code())))
             }
+            Kind::Has(p) if p.iter().any(|x| x.ty == Ty::Any) => {
+                let [a, key] = self.both(p);
+                Got::Number(self.named(format!("holds({a},{key})?")))
+            }
             Kind::Has(p) => {
                 let got = self.eval(&p[0]);
                 let got = self.stay(got, [&p[1]], None);
                 let key = self.letters(&p[1], [], None);
-                Got::Number(self.named(format!("{}.contains_key({key})", got.code())))
+                let dict = got.code();
+                Got::Number(self.named(match text(&p[1]) {
+                    Some(_) => format!("t::known(&{dict},{key},{SITE}).is_some()"),
+                    None => format!("{dict}.contains_key({key})"),
+                }))
             }
-            Kind::Field(..) | Kind::Element(_) | Kind::Lookup(..) => self.find(x, &mut None),
+            Kind::Field(..)
+            | Kind::Element(_)
+            | Kind::Lookup(..)
+            | Kind::AnyIndex(_)
+            | Kind::AnyField(_) => self.find(x, &mut None),
             Kind::Make(id, args, checks) => self.make(*id, args, checks),
             Kind::List(items) => {
                 let Ty::List(elem) = &x.ty else {
@@ -536,16 +587,10 @@ impl Writer<'_> {
             }
             Kind::Math(f, x) => {
                 let x = self.number(x);
-                let f = match f {
-                    Math::Real => return Got::Number(x),
-                    Math::Abs => "abs",
-                    Math::Sqrt => "sqrt",
-                    Math::Sin => "sin",
-                    Math::Cos => "cos",
-                    Math::Exp => "exp",
-                    Math::Log => "ln",
-                };
-                Got::Number(self.named(format!("f64::{f}({x})")))
+                Got::Number(match f {
+                    Math::Real => x,
+                    f => self.named(format!("{}({x})", written(*f))),
+                })
             }
             Kind::Power(p) => {
                 let (a, b) = (self.number(&p[0]), self.number(&p[1]));
@@ -610,30 +655,37 @@ impl Writer<'_> {
                 self.code += &code(&format!("&mut {new}"));
                 Got::Own(new)
             }
-            Kind::AnyCalc(..) | Kind::AnyTest(..) => {
-                let (op, p) = match &x.kind {
-                    Kind::AnyCalc(op, p) => (Operator::Calc(*op), p),
-                    Kind::AnyTest(test, p) => (Operator::Test(*test), p),
-                    _ => return self.unknown(),
+            Kind::AnyCalc(op, p) => {
+                let [a, b] = self.both(p);
+                let f = match op {
+                    Op::Add => "add",
+                    Op::Sub => "sub",
+                    Op::Mul => "mul",
+                    Op::Div => "div",
+                    Op::Rem => "rem",
                 };
-                let all = self.look(&**p, None).into_iter().zip(&**p);
-                let all: Vec<_> = all.map(|(got, x)| self.own(got, &x.ty, &Ty::Any)).collect();
-                self.needs.full.set(true);
-                let (a, b, op) = (&all[0], &all[1], op.text());
-                Got::Own(self.named(format!("combined({a},{op:?},{b})?")))
+                Got::Own(self.named(format!("t::any_{f}({a},{b})?")))
             }
-            Kind::AnyIndex(p) => {
-                let all = self.look(&**p, None);
-                let a = self.lend(&all[0], &p[0].ty, &Ty::Any);
-                let b = self.lend(&all[1], &p[1].ty, &Ty::Any);
-                self.needs.full.set(true);
-                Got::Own(self.named(format!("index({a},{b})?")))
-            }
-            Kind::AnyField(a, key) => {
-                let got = self.eval(a);
-                let a = self.lend(&got, &a.ty, &Ty::Any);
-                self.needs.full.set(true);
-                Got::Own(self.named(format!("field({a},{key:?})?")))
+            Kind::AnyTest(test, p) => {
+                let known = p.iter().find_map(text);
+                if let (Test::Equal | Test::NotEqual, Some(s)) = (test, known) {
+                    let x = usize::from(text(&p[0]).is_some());
+                    self.needs.full.set(true);
+                    let x = self.any(&p[x], None);
+                    let not = if *test == Test::Equal { "" } else { "!" };
+                    return Got::Number(self.named(format!("{not}t::is_text({x},{s:?})")));
+                }
+                let [a, b] = self.both(p);
+                let f = match test {
+                    Test::Less => "any_less",
+                    Test::LessEqual => "any_less_or_same",
+                    Test::Greater => "any_more",
+                    Test::GreaterEqual => "any_more_or_same",
+                    Test::Equal => "any_same",
+                    Test::NotEqual => "any_same",
+                };
+                let not = if *test == Test::NotEqual { "!" } else { "" };
+                Got::Number(self.named(format!("{not}t::{f}({a},{b})?")))
             }
             Kind::Column(f, a, key) => {
                 let got = self.eval(a);
@@ -644,11 +696,36 @@ impl Writer<'_> {
                     self.needs.stats.set(true);
                     format!("stats::mean_column(df,{key:?})")
                 };
-                let other = self.needs.outside(f, 1, None, "&[x]");
+                let other = if &**f == "sum" {
+                    "t::total(vm,&x)".to_owned()
+                } else {
+                    self.needs.outside(f, 1, None, "&[x]")
+                };
                 Got::Own(self.named(format!(
                     "match {a}{{Value::Frame(df)=>{of_table}?,\
                      x=>{{let x=field(x,{key:?})?;{other}?}}}}"
                 )))
+            }
+            Kind::Outside(f, args)
+                if matches!(args.as_slice(), [x] if x.ty == Ty::Any)
+                    && (Math::parse(f).is_some() || &**f == "sum") =>
+            {
+                self.needs.full.set(true);
+                let x = self.any(&args[0], None);
+                match Math::parse(f) {
+                    Some(how) => {
+                        let how = written(how);
+                        Got::Number(self.named(format!("t::of_number(vm,{f:?},{x},{how})?")))
+                    }
+                    None => Got::Own(self.named(format!("t::total(vm,{x})?"))),
+                }
+            }
+            Kind::Outside(f, args)
+                if &**f == "sum"
+                    && matches!(args.as_slice(), [x] if matches!(x.ty, Ty::List(_))) =>
+            {
+                let got = self.eval(&args[0]);
+                Got::Number(self.named(format!("{}.sum()?", got.code())))
             }
             Kind::Outside(f, args) => {
                 let all = self.look(args, None);
@@ -873,10 +950,73 @@ impl Writer<'_> {
                 if let Some(keys) = keys {
                     keys.push(key.clone())
                 }
-                let code = format!("t::name_at(&{},{key},{as_field})?", got.code());
+                let dict = got.code();
+                let code = match text(&p[1]) {
+                    Some(_) => format!("t::known_at(&{dict},{key},{as_field},{SITE})?"),
+                    None => format!("t::name_at(&{dict},{key},{as_field})?"),
+                };
                 self.inside(code, &x.ty, got.root())
             }
+            Kind::AnyIndex(p) | Kind::AnyField(p) => {
+                self.needs.full.set(true);
+                let as_field = matches!(x.kind, Kind::AnyField(_));
+                let got = self.find(&p[0], keys);
+                let got = self.stay(got, [&p[1]], None);
+                let changes = keys.is_some().then_some(got.root()).flatten();
+                let mut key = self.key(&p[1], changes);
+                if let Some(keys) = keys {
+                    key = self.again(key);
+                    keys.push(key.clone())
+                }
+                let (root, from) = (got.root(), &p[0].ty);
+                if let (Ty::Dict(_), Ty::Any) = (from, &p[1].ty) {
+                    let code = format!("t::name_at(&{},t::key({key})?,false)?", got.code());
+                    return Got::Lent(self.named(code), root);
+                }
+                let a = self.lend(&got, from, &Ty::Any);
+                if *from != Ty::Any {
+                    // It fails, unless it gives a new value.
+                    let code = self.new_part(&a, &p[1], &key, as_field);
+                    return Got::Own(self.named(code));
+                }
+                let place = self.new_name();
+                put!(self, "let mut {place}=Value::Unit;");
+                let code = match (text(&p[1]), &p[1].ty) {
+                    (Some(_), _) => {
+                        format!("t::any_name({a},{key},{as_field},{SITE},&mut {place})?")
+                    }
+                    (_, ty) => {
+                        let key = self.key_value(&key, ty);
+                        format!("t::any_index({a},{key},&mut {place})?")
+                    }
+                };
+                Got::Lent(self.named(code), root)
+            }
             _ => self.eval(x),
+        }
+    }
+    /// What a part of any value is found with: a `&str`, a number or a `&Value`.
+    fn key(&mut self, key: &Node, changes: Option<usize>) -> String {
+        match key.ty {
+            Ty::Text => self.letters(key, [], changes),
+            Ty::Int | Ty::Real | Ty::Bool => self.number(key),
+            _ => self.any(key, changes),
+        }
+    }
+    /// The same as a `&Value`.
+    fn key_value(&self, key: &str, ty: &Ty) -> String {
+        match ty {
+            Ty::Text => format!("&Value::String({key}.into())"),
+            Ty::Int | Ty::Real | Ty::Bool => format!("&t::lend_{}({key})", word(ty)),
+            _ => key.to_owned(),
+        }
+    }
+    /// Code for a part of a value of its own.
+    fn new_part(&self, a: &str, key: &Node, code: &str, as_field: bool) -> String {
+        if as_field {
+            format!("field({a},{code})?")
+        } else {
+            format!("index({a},{})?", self.key_value(code, &key.ty))
         }
     }
     /// What code for a `&Value` gives, when its type is known.
@@ -903,11 +1043,7 @@ impl Writer<'_> {
         let var = root(place);
         let mut all = vec![];
         for key in moves::keys(place) {
-            all.push(if key.ty == Ty::Text {
-                self.letters(key, [], Some(var))
-            } else {
-                self.number(key)
-            })
+            all.push(self.key(key, Some(var)))
         }
         all
     }
@@ -925,7 +1061,7 @@ impl Writer<'_> {
         self.own(Got::Own(code), &Ty::Any, &place.ty)
     }
     fn spot(&self, place: &Node, keys: &mut Vec<String>) -> String {
-        let mut from = |x: &Node, first: &str, next: &str| match x.kind {
+        let from = |keys: &mut Vec<String>, x: &Node, first: &str, next: &str| match x.kind {
             Kind::Var(v) => format!("t::Spot::{first}(&mut v{v},"),
             _ => format!("{}.{next}(", self.spot(x, keys)),
         };
@@ -935,16 +1071,38 @@ impl Writer<'_> {
                     unreachable!("only structs have fields")
                 };
                 let place = self.types.records[id].schema.places[*i];
-                format!("{}{place})", from(a, "in_record", "field"))
+                format!("{}{place})", from(keys, a, "in_record", "field"))
             }
             Kind::Element(p) => {
-                let from = from(&p[0], "in_list", "at");
+                let from = from(keys, &p[0], "in_list", "at");
                 format!("{from}{})?", keys.pop().unwrap_or_default())
             }
             Kind::Lookup(p, as_field) => {
-                let from = from(&p[0], "in_dict", "name");
+                let from = from(keys, &p[0], "in_dict", "name");
                 let key = keys.pop().unwrap_or_default();
                 format!("{from}{key},{as_field})?")
+            }
+            Kind::AnyIndex(p) | Kind::AnyField(p) => {
+                let as_field = matches!(place.kind, Kind::AnyField(_));
+                let from = match (&p[0].kind, &p[0].ty) {
+                    (Kind::Var(v), Ty::Any) => format!("t::Spot::Alone(&mut v{v})"),
+                    (Kind::Var(v), Ty::Dict(_)) if p[1].ty == Ty::Any => {
+                        let key = keys.pop().unwrap_or_default();
+                        return format!("t::Spot::in_dict(&mut v{v},t::key({key})?,false)?");
+                    }
+                    (Kind::Var(v), ty) => {
+                        let a = self.lend(&Got::Lent(format!("v{v}"), None), ty, &Ty::Any);
+                        let key = keys.pop().unwrap_or_default();
+                        let new = self.new_part(&a, &p[1], &key, as_field);
+                        return format!("t::Spot::New({new})");
+                    }
+                    _ => self.spot(&p[0], keys),
+                };
+                let key = keys.pop().unwrap_or_default();
+                match &p[1].ty {
+                    Ty::Text => format!("{from}.part({key},{as_field})?"),
+                    ty => format!("{from}.index({})?", self.key_value(&key, ty)),
+                }
             }
             _ => unreachable!("{place:?} is no place"),
         }
@@ -973,21 +1131,60 @@ impl Writer<'_> {
                 let x = self.kept(x, elem);
                 Box::new(move |to| format!("t::push{how}({to},{x});"))
             }
-            ("set_at", Ty::List(_), [i, x]) if i.ty == Ty::Int => {
-                let i = self.number(i);
+            ("push", Ty::Any, [x]) => {
                 let x = self.kept(x, elem);
-                Box::new(move |to| format!("t::set{how}({to},{i},{x})?;"))
+                Box::new(move |to| format!("t::push(t::list_for({to},\"push\")?,{x});"))
             }
-            ("put", Ty::Dict(_), [k, x]) if k.ty == Ty::Text => {
-                let key = self.letters(k, [x], var);
-                let name = match &k.kind {
-                    Kind::Const(Value::String(s)) => {
-                        format!("{}.clone()", self.name(&crate::parser::shared(s)))
-                    }
-                    _ => format!("t::name({key})"),
+            ("set_at", Ty::List(_) | Ty::Any, [i, x]) if matches!(i.ty, Ty::Int | Ty::Any) => {
+                let mut at = if i.ty == Ty::Int {
+                    self.number(i)
+                } else {
+                    let got = self.eval(i);
+                    let got = self.stay(got, [x], var);
+                    format!("&{}", got.code())
+                };
+                let x = self.kept(x, elem);
+                if i.ty == Ty::Any {
+                    at = format!("t::int_for({at},\"set_at\")?")
+                }
+                let any = *old == Ty::Any;
+                Box::new(move |to| {
+                    let list = if any {
+                        format!("t::list_for({to},\"set_at\")?")
+                    } else {
+                        to.to_owned()
+                    };
+                    format!("t::set{how}({list},{at},{x})?;")
+                })
+            }
+            ("put", Ty::Dict(_) | Ty::Any, [k, x]) if matches!(k.ty, Ty::Text | Ty::Any) => {
+                let name =
+                    text(k).map(|s| format!("{}.clone()", self.name(&crate::parser::shared(s))));
+                let mut key = if k.ty == Ty::Text {
+                    self.letters(k, [x], var)
+                } else {
+                    let got = self.eval(k);
+                    let got = self.stay(got, [x], var);
+                    format!("&{}", got.code())
                 };
                 let x = self.kept(x, &Ty::Any);
-                Box::new(move |to| format!("t::put({to},{key},{x},||{name});"))
+                if k.ty == Ty::Any {
+                    key = format!("t::text_for({key},\"put\")?")
+                }
+                let any = *old == Ty::Any;
+                Box::new(move |to| {
+                    let dict = if any {
+                        format!("t::dict_for({to},\"put\")?")
+                    } else {
+                        to.to_owned()
+                    };
+                    match &name {
+                        Some(name) => {
+                            format!("t::put_known({dict},{key},{SITE},{x},||{name});")
+                        }
+                        None => format!("{{let k:&str={key};t::put({dict},k,{x},||t::name(k));}}"),
+                    }
+                })
             }
             ("slice", Ty::List(_), [a, b]) => {
                 let (a, b) = (self.number(a), self.number(b));
@@ -1168,7 +1365,12 @@ impl<'a> Writer<'a> {
                 let all = self.look(args, Some(*v));
                 let inputs = self.values(&all, args);
                 let ty = self.ty(*v);
-                if counted(ty) {
+                if *ty == Ty::Any
+                    && let ("+", [x], [got]) = (&**op, args.as_slice(), all.as_slice())
+                {
+                    let x = self.lend(got, &x.ty, &Ty::Any);
+                    put!(self, "t::add_any(&mut v{v},{x})?;}}\n")
+                } else if counted(ty) {
                     let word = word(ty);
                     put!(self, "t::update_{word}(&mut v{v},{op:?},{inputs})?;}}\n")
                 } else {

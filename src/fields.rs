@@ -2,6 +2,8 @@
 // order of the names holds best. More are found by their hash. Whoever goes through them
 // sees the order of the names either way.
 type Named = (Rc<str>, Value);
+// Machine code finds names in the first kind by itself.
+#[repr(u8)]
 enum Fields {
     Few(Last, Vec<Named>),
     Many(Last, Box<Table>),
@@ -179,6 +181,15 @@ impl Fields {
             Self::Few(_, v) => &mut v[i].1,
             Self::Many(_, t) => &mut t.items[i].1,
         })
+    }
+    /// Changes a value by its position.
+    // Only machine code uses it.
+    #[allow(dead_code)]
+    fn set(&mut self, i: usize, x: Value) {
+        match self {
+            Self::Few(_, v) => v[i].1 = x,
+            Self::Many(_, t) => t.items[i].1 = x,
+        }
     }
     fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()

@@ -8,7 +8,7 @@
 // and leave the reason in the context.
 use super::*;
 use crate::ir::{Op, Test};
-use std::{mem::offset_of, ptr};
+use std::{cell::Cell, mem::offset_of, ptr};
 
 /// What machine code and the functions here share. Its address is part of the code.
 pub struct Ctx {
@@ -60,9 +60,18 @@ pub struct Layout {
     pub data: i32,
     pub len: i32,
     pub room: i32,
+    /// In the block of a Dict: a byte that is zero when it has few names, the address of these,
+    /// and how many there are.
+    pub many: i32,
+    pub names: i32,
+    pub count: i32,
 }
+/// Beside each other in a Dict with few names: the address and the length of a name, and its
+/// value.
+pub const NAME: usize = offset_of!(Named, 0);
+pub const NAMED: usize = offset_of!(Named, 1);
 /// Bytes in front of what an `Rc` holds.
-const COUNTS: usize = 16;
+pub const COUNTS: usize = 16;
 /// In the block of a struct: its shape, and the value of its first field.
 pub const SHAPE: usize = offset_of!(StructHead, shape);
 pub const FIELDS: usize = size_of::<StructHead>();
@@ -133,11 +142,37 @@ impl Layout {
         let sizes = size_of::<Value>() == 16 && size_of::<Buffer>() == 40;
         let after = |word: usize| (COUNTS + 8 + 8 * word) as i32;
         let [data, len, room] = order;
-        (same && owners == 2 && counts && kinds && sizes).then(|| Self {
+        // A Dict with few names has them in a Vec, after its kind and the last place.
+        let names = ["a", "b", "c"].map(|s| (Rc::from(s), Value::Unit));
+        let dict = Rc::new(Fields::from(names));
+        let names = dict.unordered();
+        let start = block(&dict);
+        // SAFETY: all of these are inside of the block and have a value.
+        let there = unsafe {
+            let word = |at: i32| {
+                let at = start + at as usize;
+                ptr::with_exposed_provenance::<usize>(at).read()
+            };
+            let first = ptr::from_ref(names).cast::<u8>();
+            let [name, count] = first.add(NAME).cast::<[usize; 2]>().read();
+            word(COUNTS as i32) & 0xff == 0
+                && word(after(data)) == names.as_ptr().addr()
+                && word(after(len)) == names.len()
+                && Rc::as_ptr(&names[0].0).addr() == name + COUNTS
+                && count == 1
+        };
+        let many = Rc::new(Fields::from_iter(
+            (0..2 * Fields::FEW).map(|i| (Rc::from(i.to_string()), Value::Unit)),
+        ));
+        let kinds = kinds && size_of::<Named>() == 32 && first(&*many) == 1;
+        (same && owners == 2 && counts && kinds && sizes && there).then(|| Self {
             stored: COUNTS as i32,
             data: after(data),
             len: after(len),
             room: after(room),
+            many: COUNTS as i32,
+            names: after(data),
+            count: after(len),
         })
     }
 }
@@ -149,22 +184,66 @@ pub mod fault {
     pub const BOUNDS: i64 = 2;
     pub const DEEP: i64 = 3;
     pub const FINITE: i64 = 4;
-    pub const ALL: [&str; 5] = [
+    pub const PUSH: i64 = 5;
+    pub const SET_AT: i64 = 6;
+    pub const PUT: i64 = 7;
+    pub const ALL: [&str; 8] = [
         "integer overflow",
         "division by zero",
         "index out of bounds",
         "call depth exceeded",
         "expected a finite number",
+        "invalid arguments to push",
+        "invalid arguments to set_at",
+        "invalid arguments to put",
     ];
 }
 /// A call that the code cannot make itself. Its address is part of the code.
 pub struct Outside {
     pub name: Word,
-    /// The function, when it needs nothing but its arguments.
-    pub(super) direct: Option<Direct>,
+    pub(super) way: Way,
     pub line: usize,
     /// The kind of value it gives, when the code relies on it.
     pub gives: Option<i64>,
+}
+/// A place of the program that asks for a name, which it mostly finds where it was the last
+/// time. Its address is part of the code.
+#[repr(C)]
+pub struct Site {
+    /// The place among the names of a Dict.
+    pub at: Cell<usize>,
+    name: Rc<str>,
+    line: usize,
+    /// Whether the program wrote the name as a field.
+    as_field: bool,
+}
+impl Site {
+    pub fn new(name: &str, line: usize, as_field: bool) -> Self {
+        Self {
+            at: Cell::default(),
+            name: name.into(),
+            line,
+            as_field,
+        }
+    }
+    /// Where the name is.
+    fn position(&self, d: &Fields) -> Option<usize> {
+        let right = |x: &Named| short::same(x.0.as_bytes(), self.name.as_bytes());
+        let last = self.at.get();
+        if d.unordered().get(last).is_some_and(right) {
+            return Some(last);
+        }
+        let at = d.position(&self.name)?;
+        self.at.set(at);
+        Some(at)
+    }
+    fn find<'d>(&self, d: &'d Fields) -> Option<&'d Value> {
+        self.position(d).map(|i| &d.unordered()[i].1)
+    }
+    fn missing(&self) -> String {
+        let what = if self.as_field { "field" } else { "key" };
+        format!("missing {what} {}", self.name)
+    }
 }
 impl Ctx {
     /// Remembers what went wrong in a line of the program, which is 0 when whoever runs the
@@ -257,6 +336,20 @@ pub unsafe extern "C" fn set(ctx: Context, list: Place, i: usize, x: Place, line
     }
 }
 /// Gives a name in the Dict of a variable a value, which is taken away.
+pub unsafe extern "C" fn put_known(dict: Place, site: *const Site, x: Place) {
+    // SAFETY: see the top. The code keeps the site.
+    unsafe {
+        let Value::Dict(d) = &mut *dict else {
+            unreachable!("not a Dict")
+        };
+        let (d, site, x) = (Rc::make_mut(d), &*site, x.read());
+        match site.position(d) {
+            Some(i) => d.set(i, x),
+            None => _ = d.put(&site.name, x, || site.name.clone()),
+        }
+    }
+}
+/// The same for a name that is only known now.
 pub unsafe extern "C" fn put(dict: Place, key: Given, x: Place) {
     // SAFETY: see the top.
     unsafe {
@@ -404,46 +497,93 @@ pub unsafe extern "C" fn calc(
         (*ctx).end(line, r, |x| out.write(x))
     }
 }
-/// A comparison of any two values, by its place in `TESTS`.
-pub unsafe extern "C" fn test(
-    ctx: Context,
-    test: usize,
-    a: Given,
-    b: Given,
-    out: Place,
-    line: usize,
-) -> usize {
+/// A comparison of any two values, by its place in `TESTS`. Gives 1 for false and 2 for true.
+pub unsafe extern "C" fn test(ctx: Context, test: usize, a: Given, b: Given, line: usize) -> usize {
     // SAFETY: see the top.
     unsafe {
-        let r = TESTS[test].on((*a).clone(), (*b).clone());
-        (*ctx).end(line, r, |x| out.write(x))
+        match TESTS[test].on((*a).clone(), (*b).clone()) {
+            Ok(Value::Bool(x)) => 1 + usize::from(x),
+            Ok(x) => unreachable!("a comparison gave {x:?}"),
+            Err(e) => (*ctx).fail(line, e),
+        }
     }
 }
-/// Part of any value.
+/// Where a part of any value is. A new value goes to `out`, which holds Unit.
 pub unsafe extern "C" fn index(
     ctx: Context,
     a: Given,
     key: Given,
     out: Place,
     line: usize,
-) -> usize {
+) -> Given {
     // SAFETY: see the top.
     unsafe {
+        let there = match (&*a, &*key) {
+            (Value::Array(items), Value::Int(i)) => match items.as_ref() {
+                Buffer::Mixed(v) => v.get(*i as usize),
+                _ => None,
+            },
+            (a, Value::String(name)) => a.part(name),
+            _ => None,
+        };
+        if let Some(x) = there {
+            return x;
+        }
         let r = super::index(&*a, &*key);
-        (*ctx).end(line, r, |x| out.write(x))
+        match (*ctx).end(line, r, |x| out.write(x)) {
+            0 => ptr::null(),
+            _ => out,
+        }
     }
 }
-pub unsafe extern "C" fn field(
-    ctx: Context,
-    a: Given,
-    key: *const Rc<str>,
-    out: Place,
-    line: usize,
-) -> usize {
-    // SAFETY: see the top. The code keeps the name.
+/// The same for a name that is part of the program.
+pub unsafe extern "C" fn field(ctx: Context, a: Given, site: *const Site, out: Place) -> Given {
+    // SAFETY: see the top. The code keeps the site.
     unsafe {
-        let r = super::field(&*a, &*key);
-        (*ctx).end(line, r, |x| out.write(x))
+        let site = &*site;
+        let there = match &*a {
+            Value::Dict(d) => site.find(d),
+            a => a.part(&site.name),
+        };
+        if let Some(x) = there {
+            return x;
+        }
+        let r = if site.as_field {
+            super::field(&*a, &site.name)
+        } else {
+            super::index(&*a, &Value::String((&*site.name).into()))
+        };
+        match (*ctx).end(site.line, r, |x| out.write(x)) {
+            0 => ptr::null(),
+            _ => out,
+        }
+    }
+}
+/// The value of the name in a Dict, or null when it is not there.
+pub unsafe extern "C" fn find(ctx: Context, dict: Given, site: *const Site) -> Given {
+    // SAFETY: see the top. The code keeps the site.
+    unsafe {
+        let Value::Dict(d) = &*dict else {
+            unreachable!("not a Dict")
+        };
+        let site = &*site;
+        match site.find(d) {
+            Some(x) => x,
+            None => {
+                (*ctx).fail(site.line, site.missing());
+                ptr::null()
+            }
+        }
+    }
+}
+/// Whether the name is in a Dict.
+pub unsafe extern "C" fn known(dict: Given, site: *const Site) -> usize {
+    // SAFETY: see the top. The code keeps the site.
+    unsafe {
+        let Value::Dict(d) = &*dict else {
+            unreachable!("not a Dict")
+        };
+        usize::from((*site).find(d).is_some())
     }
 }
 /// An element of an array, however it is stored. What comes out has no owner of its own: it
@@ -517,6 +657,16 @@ pub unsafe extern "C" fn has(dict: Given, key: Given) -> usize {
         _ => unreachable!("not a Dict with text"),
     }
 }
+/// The same for any two values. Gives 1 for false and 2 for true.
+pub unsafe extern "C" fn any_has(ctx: Context, a: Given, key: Given, line: usize) -> usize {
+    // SAFETY: see the top.
+    unsafe {
+        match holds(&*a, &*key) {
+            Ok(x) => 1 + usize::from(x),
+            Err(e) => (*ctx).fail(line, e),
+        }
+    }
+}
 pub unsafe extern "C" fn length(x: Given) -> usize {
     // SAFETY: see the top.
     match unsafe { &*x } {
@@ -524,6 +674,16 @@ pub unsafe extern "C" fn length(x: Given) -> usize {
         Value::Array(v) => v.len(),
         Value::Dict(d) => d.len(),
         _ => unreachable!("has no length"),
+    }
+}
+/// One more than the length of any value.
+pub unsafe extern "C" fn any_length(ctx: Context, x: Given, line: usize) -> usize {
+    // SAFETY: see the top.
+    unsafe {
+        match count(&*x) {
+            Ok(n) => n as usize + 1,
+            Err(e) => (*ctx).fail(line, e),
+        }
     }
 }
 /// Whether a value has the type that the program gives.
@@ -548,15 +708,19 @@ pub unsafe extern "C" fn list(items: Place, count: usize, out: Place) {
         out.write(Value::Array(Rc::new(all.into())))
     }
 }
+/// Names that are all different, in their order, and the places of their values.
+pub type Names = Vec<(Rc<str>, usize)>;
 /// A Dict of values, which are taken away.
-pub unsafe extern "C" fn dict(names: *const Vec<Rc<str>>, items: Place, out: Place) {
-    // SAFETY: see the top. The code keeps the names, all of which are different.
+pub unsafe extern "C" fn dict(names: *const Names, items: Place, out: Place) {
+    // SAFETY: see the top. The code keeps the names.
     unsafe {
-        let mut fields = Fields::with_room((*names).len());
-        for (i, name) in (*names).iter().enumerate() {
-            fields.insert(name.clone(), items.add(i).read());
-        }
-        out.write(super::dict(fields))
+        let all = (*names).iter();
+        let all = all.map(|(name, i)| (name.clone(), items.add(*i).read()));
+        out.write(super::dict(if (*names).len() <= Fields::FEW {
+            Fields::ordered(all.collect())
+        } else {
+            all.collect()
+        }))
     }
 }
 /// A built-in function.
@@ -571,10 +735,7 @@ pub unsafe extern "C" fn outside(
     unsafe {
         let call = &*call;
         let args = std::slice::from_raw_parts(args, count);
-        let r = match call.direct {
-            Some(f) => f(args),
-            None => (*(*ctx).vm).apply(&call.name, args),
-        };
+        let r = (*(*ctx).vm).go(call.way, &call.name, args);
         given(ctx, call, r, out)
     }
 }
@@ -634,7 +795,7 @@ pub unsafe extern "C" fn column(
         let (call, key) = (&*call, &*key);
         let r = match &*table {
             Value::Frame(df) => column_of(&call.name, df, key),
-            x => super::field(x, key).and_then(|x| (*(*ctx).vm).apply(&call.name, &[x])),
+            x => super::field(x, key).and_then(|x| (*(*ctx).vm).go(call.way, &call.name, &[x])),
         };
         given(ctx, call, r, out)
     }
@@ -697,12 +858,12 @@ pub unsafe extern "C" fn update(
         (*ctx).end(call.line, r, |()| {})
     }
 }
-/// Gives the variable a value, which is taken away if it has the type of the old one.
-pub unsafe extern "C" fn assign(ctx: Context, var: Place, x: Place, line: usize) -> usize {
+/// Whether a variable can have a new value, which must have the type of the old one.
+pub unsafe extern "C" fn must_fit(ctx: Context, var: Given, x: Given, line: usize) -> usize {
     // SAFETY: see the top.
     unsafe {
         let r = (*x).check((*var).ty());
-        (*ctx).end(line, r, |()| *var = x.read())
+        (*ctx).end(line, r, |()| {})
     }
 }
 #[cfg(test)]

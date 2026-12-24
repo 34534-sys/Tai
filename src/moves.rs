@@ -50,7 +50,9 @@ impl<'a> Place<'a> {
             }
             Kind::Checked(_, x) => return Self::of(x),
             Kind::Field(x, i) => (&**x, Part::Field(*i)),
-            Kind::Element(p) | Kind::Lookup(p, _) => (&p[0], Part::At(&p[1])),
+            Kind::Element(p) | Kind::Lookup(p, _) | Kind::AnyIndex(p) | Kind::AnyField(p) => {
+                (&p[0], Part::At(&p[1]))
+            }
             _ => return None,
         };
         let mut place = Self::of(base)?;
@@ -67,7 +69,7 @@ impl<'a> Place<'a> {
 pub fn keys(x: &Node) -> Vec<&Node> {
     match &x.kind {
         Kind::Checked(_, x) | Kind::Field(x, _) => keys(x),
-        Kind::Element(p) | Kind::Lookup(p, _) => {
+        Kind::Element(p) | Kind::Lookup(p, _) | Kind::AnyIndex(p) | Kind::AnyField(p) => {
             let mut all = keys(&p[0]);
             all.push(&p[1]);
             all
@@ -80,7 +82,9 @@ fn has_checks(x: &Node) -> bool {
     match &x.kind {
         Kind::Checked(..) => true,
         Kind::Field(x, _) => has_checks(x),
-        Kind::Element(p) | Kind::Lookup(p, _) => has_checks(&p[0]),
+        Kind::Element(p) | Kind::Lookup(p, _) | Kind::AnyIndex(p) | Kind::AnyField(p) => {
+            has_checks(&p[0])
+        }
         _ => false,
     }
 }
@@ -88,9 +92,13 @@ fn has_checks(x: &Node) -> bool {
 fn is_new(x: &Node) -> bool {
     match &x.kind {
         Kind::Checked(_, x) => is_new(x),
-        Kind::Const(_) | Kind::Var(_) | Kind::Field(..) | Kind::Element(_) | Kind::Lookup(..) => {
-            false
-        }
+        Kind::Const(_)
+        | Kind::Var(_)
+        | Kind::Field(..)
+        | Kind::Element(_)
+        | Kind::Lookup(..)
+        | Kind::AnyIndex(_)
+        | Kind::AnyField(_) => false,
         _ => counted(&x.ty),
     }
 }
@@ -115,7 +123,9 @@ fn same(a: &Node, b: &Node) -> bool {
         | (Kind::Join(_), Kind::Join(_))
         | (Kind::Letter(_), Kind::Letter(_))
         | (Kind::Element(_), Kind::Element(_))
-        | (Kind::Lookup(..), Kind::Lookup(..)) => true,
+        | (Kind::Lookup(..), Kind::Lookup(..))
+        | (Kind::AnyIndex(_), Kind::AnyIndex(_))
+        | (Kind::AnyField(_), Kind::AnyField(_)) => true,
         (Kind::Outside(a, _), Kind::Outside(b, _)) => a == b && text::signature(a).is_some(),
         _ => false,
     };
@@ -358,16 +368,14 @@ enum Change {
     /// The value replaces what was there.
     Set,
     Cut,
-    /// Any of them for values of any type, which are all there before.
-    Any,
 }
 fn change(n: &str, args: &[Node]) -> Option<Change> {
     let types: Vec<_> = args.iter().map(|x| &x.ty).collect();
     Some(match (n, types.as_slice()) {
-        ("push", [Ty::List(_), _]) => Change::Push,
-        ("set_at", [Ty::List(_), Ty::Int, _]) | ("put", [Ty::Dict(_), Ty::Text, _]) => Change::Set,
+        ("push", [Ty::List(_) | Ty::Any, _]) => Change::Push,
+        ("set_at", [Ty::List(_) | Ty::Any, Ty::Int | Ty::Any, _])
+        | ("put", [Ty::Dict(_) | Ty::Any, Ty::Text | Ty::Any, _]) => Change::Set,
         ("slice", [Ty::List(_), Ty::Int, Ty::Int]) => Change::Cut,
-        ("push", [Ty::Any, _]) | ("set_at" | "put", [Ty::Any, _, _]) => Change::Any,
         _ => return None,
     })
 }
@@ -400,6 +408,7 @@ impl<'a> Walk<'a, '_> {
             }
             Act::SetAt(v, i, x) => {
                 self.changes(*v, Some(i));
+                self.lent(i);
                 self.own(x);
                 self.inside(i)
             }
@@ -651,7 +660,7 @@ impl<'a> Walk<'a, '_> {
             self.later.add(Read { place, but })
         }
         for (i, x) in rest.iter().enumerate().rev() {
-            if *change == Change::Any || i == last && *change != Change::Cut {
+            if i == last && *change != Change::Cut {
                 self.own(x)
             } else {
                 self.inside(x)

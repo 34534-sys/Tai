@@ -47,6 +47,44 @@ pub const BUILTINS: &[&str] = &[
     "fill",
     "sum",
 ];
+/// A function for plain numbers and arrays. None: `builtin` has to decide.
+pub type Plain = fn(&[Value]) -> Option<R<Value>>;
+/// The function itself, for a place that calls it often.
+pub(super) fn plain(n: &str) -> Option<Plain> {
+    fn number(x: &Value) -> Option<f64> {
+        match x {
+            F64(x) => Some(*x),
+            Int(x) => Some(*x as f64),
+            _ => None,
+        }
+    }
+    macro_rules! of_number {
+        ($f:expr) => {
+            |v| match v {
+                [x] => number(x).map($f).map(|x| Ok(F64(x))),
+                _ => None,
+            }
+        };
+    }
+    Some(match n {
+        "f64" => of_number!(|x| x),
+        "abs" => of_number!(f64::abs),
+        "sqrt" => of_number!(f64::sqrt),
+        "sin" => of_number!(f64::sin),
+        "cos" => of_number!(f64::cos),
+        "exp" => of_number!(f64::exp),
+        "log" => of_number!(f64::ln),
+        "pow" => |v| match v {
+            [x, y] => Some(Ok(F64(power(number(x)?, number(y)?)))),
+            _ => None,
+        },
+        "sum" => |v| match v {
+            [Array(a)] => Some(a.sum().map(F64)),
+            _ => None,
+        },
+        _ => return None,
+    })
+}
 #[derive(PartialEq)]
 pub struct Matrix {
     pub rows: usize,

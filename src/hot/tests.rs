@@ -169,6 +169,7 @@ pub fn programs(random: std::ops::Range<u64>) -> Vec<String> {
         large_structs,
         functions_by_hand,
         moves_by_hand,
+        any_values_by_hand,
     ] {
         test()
     }
@@ -781,6 +782,246 @@ fn changes_need_no_copies() {
 }
 
 /// The type of a value in a random program.
+/// Values whose types only the running program knows, as files and databases give them.
+#[test]
+fn any_values_by_hand() {
+    let to_the_end = |src: &str| {
+        let (all, made) = agree(src);
+        assert!(all[0].is_empty() && made[0] > 0, "{} {made:?}", all[0])
+    };
+    // Every operator with every kind of value on each side, in this order.
+    to_the_end(
+        r#"struct P { a: Int, s: String }
+struct Q { a: Int, s: String }
+fn get(x, k) { return x[k] }
+fn name(x) { return x.name }
+fn plus(x, y) { return x + y }
+fn minus(x, y) { return x - y }
+fn times(x, y) { return x * y }
+fn over(x, y) { return x / y }
+fn rest(x, y) { return x % y }
+fn less(x, y) { return [x < y, x <= y, x > y, x >= y] }
+fn same(x, y) { return [x == y, x != y] }
+fn there(x, y) { return has(x, y) }
+fn more(x, y) { return push(x, y) }
+fn into(x, i, y) { return set_at(x, i, y) }
+fn named(x, k, y) { return put(x, k, y) }
+fn size(x) { return len(x) }
+fn turn(x, y) {
+ var v = x
+ v = y
+ return v
+}
+fn fold(x, y) {
+ var v = x
+ for i in 0..2 { v = v + y }
+ return v
+}
+fn known(x) { return [x == "text", x != "", "7" == x, x == "next", x != "8"] }
+var out = []
+all = [1, 0.5, true, "text", "next", "7", na(), [1, 2, 3], [0.5, 1.5], ["a", 1], [], {"name": "n", "7": 2}, P(1, "x"), Q(1, "x"), 0, 9223372036854775807, 2.0]
+for x in all {
+ for y in all {
+  s = str(attempt(get(x, y))) + str(attempt(plus(x, y))) + str(attempt(minus(x, y)))
+  t = str(attempt(times(x, y))) + str(attempt(over(x, y))) + str(attempt(rest(x, y)))
+  u = str(attempt(less(x, y))) + str(attempt(same(x, y))) + str(attempt(there(x, y)))
+  v = str(attempt(more(x, y))) + str(attempt(into(x, y, y))) + str(attempt(into(x, 1, y)))
+  w = str(attempt(named(x, y, y))) + str(attempt(named(x, "name", y)))
+  z = str(attempt(turn(x, y))) + str(attempt(fold(x, y)))
+  out = push(out, s + t + u + v + w + z)
+ }
+ out = push(out, str(attempt(name(x))) + str(attempt(size(x))) + str(known(x)))
+}"#,
+    );
+    // The program knows the type of one side.
+    to_the_end(
+        r#"fn ints(xs: Array<Int>, k, y) {
+ s = str(attempt(xs[k])) + str(attempt(set_at(xs, k, y))) + str(attempt(push(xs, y)))
+ return s + str(attempt(set_at(xs, k, 7))) + str(attempt(set_at(xs, 0, y)))
+}
+fn texts(xs: Array<String>, k, y) {
+ return str(attempt(xs[k])) + str(attempt(set_at(xs, k, y))) + str(attempt(push(xs, y)))
+}
+fn counts(d: Dict<Int>, k, y) {
+ s = str(attempt(d[k])) + str(attempt(put(d, k, y))) + str(attempt(has(d, k)))
+ return s + str(attempt(put(d, "a", y))) + str(attempt(put(d, k, 3)))
+}
+fn text(s: String, k) {
+ t = str(attempt(s[k])) + str(attempt(s + k)) + str(attempt(s == k)) + str(attempt(s < k))
+ return t + str(attempt(k + s)) + str(attempt(k != s)) + str(attempt(contains(s, k)))
+}
+fn number(n: Int, x: Float64, b: Bool, k) {
+ s = str(attempt(n + k)) + str(attempt(k - n)) + str(attempt(x * k)) + str(attempt(k / x))
+ t = str(attempt(k % n)) + str(attempt(n < k)) + str(attempt(k >= x)) + str(attempt(b == k))
+ return s + t + str(attempt(n == k)) + str(attempt(b && k)) + str(attempt(k || b)) + str(attempt(!k))
+}
+fn wrong(x: Float64) { return x.s }
+var out = []
+for k in [0, 1, 3, 0 - 1, 0.5, 0.0, true, "a", "b", "", na(), [1], {"a": 1}] {
+ for y in [5, 0.5, "t", na(), true, [2]] {
+  out = push(out, ints([1, 2, 3], k, y) + ints([], k, y))
+  out = push(out, texts(["x", "y"], k, y) + counts({"a": 1, "c": 2}, k, y))
+ }
+ out = push(out, text("héllo", k) + number(3, 0.5, true, k) + number(0, 0.0, false, k))
+ out = push(out, str(attempt(wrong(0.5))))
+}"#,
+    );
+    // Dicts with few and many names, which are short and long, and stand at other places.
+    to_the_end(
+        r#"fn build(n, start) {
+ var d = {"x": 0.5}
+ for i in 0..n { d = put(d, start + str(i), i) }
+ return d
+}
+fn total(r) {
+ var t = r.x
+ if has(r, "k3") { t = t + r.k3 }
+ if has(r, "k15") { t = t + r["k15"] }
+ if has(r, "k16") { t = t + r.k16 }
+ if has(r, "a_name_with_more_than_thirty_two_letters") { t = t + r.a_name_with_more_than_thirty_two_letters }
+ if has(r, "a_name_with_more_than_thirty_two_letterz") { t = t + 2 * r.a_name_with_more_than_thirty_two_letterz }
+ if has(r, "name_with_16_let") { t = t + 3 * r.name_with_16_let }
+ if has(r, "name_with_17_lett") { t = t + 5 * r.name_with_17_lett }
+ if has(r, "ชื่อ") { t = t + 7 * r["ชื่อ"] }
+ if has(r, "") { t = t + 11 * r[""] }
+ return t
+}
+var all = []
+for n in [0, 3, 4, 14, 15, 16, 17, 40] {
+ all = push(all, build(n, "k"))
+ all = push(all, put(build(n, "k"), "a_name_with_more_than_thirty_two_letters", n))
+ all = push(all, put(build(n, "j"), "a_name_with_more_than_thirty_two_letterz", n * 0.5))
+ all = push(all, put(put(build(n, "name_with_16_le"), "name_with_16_let", 1), "name_with_17_lett", 2))
+ all = push(all, put(put({"x": 1.5}, "ชื่อ", n), "", 1))
+}
+var t = 0.0
+for i in 0..3 { for r in all { t = t + total(r) } }
+for r in all { all = push(all, put(put(r, "x", r.x + 1), "k15", 0.5)) }
+for r in all { t = t + total(r) }
+last = attempt(all[0].nothing)"#,
+    );
+    // Parts of parts change, while somebody else may have them too.
+    to_the_end(
+        r#"fn step(state, i) {
+ var s = state
+ s = put(s, "n", s.n + 1)
+ s = put(s, "log", push(s.log, i))
+ s = put(s, "deep", put(s.deep, "k", put(s.deep.k, "v", s.deep.k.v * 2 % 1000 + i)))
+ return put(s, "rows", set_at(s.rows, i % 3, put(s.rows[i % 3], "c", s.rows[i % 3].c + 0.5)))
+}
+var s = json_decode("{\"n\": 0, \"log\": [], \"deep\": {\"k\": {\"v\": 1}}, \"rows\": [{\"c\": 1}, {\"c\": 2.5}, {\"c\": 0}]}")
+var kept = []
+for i in 0..40 {
+ s = step(s, i)
+ if i % 9 == 0 { kept = push(kept, s) }
+ if len(s.log) > 20 { s = put(s, "log", slice(s.log, 0, 5)) }
+}
+var a = json_decode("[[1, 2], [3, \"x\"], [0.5], [], {\"a\": [1]}]")
+b = a
+for i in 0..5 {
+ a = set_at(a, 0, push(a[0], i))
+ a = set_at(a, 1, set_at(a[1], 1, a[1]))
+ a = set_at(a, 3, push(a[3], str(i)))
+ a = set_at(a, 4, put(a[4], "a", push(a[4].a, a[2][0])))
+}
+var all = json_decode("{\"xs\": [5, 3, 9, 1, 7, 2, 8]}")
+for r in 0..6 {
+ for i in 0..len(all.xs) - 1 {
+  if all.xs[i] > all.xs[i + 1] {
+   t = all.xs[i]
+   all = put(all, "xs", set_at(all.xs, i, all.xs[i + 1]))
+   all = put(all, "xs", set_at(all.xs, i + 1, t))
+  }
+ }
+}"#,
+    );
+    // Arrays store their values in many ways. New values may need another one.
+    to_the_end(
+        r#"fn look(x) {
+ var s = ""
+ for i in 0..len(x) { s = s + str(x[i]) + ";" }
+ for v in x { s = s + str(v == na()) }
+ return s
+}
+all = {"i": [1, 2, 3], "mi": [1, na(), 3], "x": [0.5, 1.5], "mx": [na(), 2.5], "b": [true, false], "t": ["a", "b"], "m": [1, "a", 0.5, true, na()], "e": [], "c": split("a-b-a-b", "-"), "n": [[1], [2, 3]]}
+var out = []
+for k in ["i", "mi", "x", "mx", "b", "t", "m", "e", "c", "n"] {
+ out = push(out, look(all[k]))
+ for v in [1, 0.5, "z", true, na(), [1]] {
+  var w = all[k]
+  w = push(w, v)
+  w = push(w, v)
+  w = set_at(w, len(w) - 1, 3)
+  w = push(w, "end")
+  out = push(out, look(w) + str(attempt(set_at(all[k], 9, v))))
+ }
+}"#,
+    );
+    // The same for arrays that store their values in many ways, which may have no such part.
+    let table = r#"struct S { more: Array<Int>, n: Int }
+table = read_csv("DATA")
+fn more(a, i) {
+ var b = a
+ b = put(b, "list", push(b.list[i].more, 1))
+ return b
+}
+fn named(a, i) {
+ var b = a
+ b = put(b, "list", push(b.list[i]["more"], 1))
+ return b
+}
+fn deep(a, i) {
+ var b = a
+ b = put(b, "list", push(b.list[i].more.more, 1))
+ return b
+}
+fn second(a, i) {
+ var b = a
+ b = put(b, "list", push(b.list[i][1], 1))
+ return b
+}
+fn longer(a, i) {
+ var b = a
+ b = put(b, "list", set_at(b.list, i, b.list[i] + "!"))
+ return b
+}
+var out = []
+for list in [table["ชื่อ"], table.ราคา, [1, 2], [0.5, 1.5], [true, false], [1, na()], ["a", "b"], [{"more": [1]}, {"more": {"more": [2]}}], [S([1], 2), S([3], 4)], [[1, [2]], [[3], 4]], "ab", 5, {"more": [1], "0": {"more": [2]}}, []] {
+ for i in [0, 1, 2, "0", "more", 0.5] {
+  var t = str(attempt(more({"list": list}, i))) + str(attempt(named({"list": list}, i)))
+  t = t + str(attempt(deep({"list": list}, i))) + str(attempt(second({"list": list}, i)))
+  out = push(out, t + str(attempt(longer({"list": list}, i))))
+ }
+}
+var kept = []
+var d = {"list": table["ชื่อ"], "n": 0}
+for i in 0..9 {
+ d = put(d, "list", set_at(d.list, i % 3, d.list[i % 3] + "!"))
+ d = put(d, "list", push(d.list, d.list[i]))
+ if i % 4 == 0 { kept = push(kept, d) }
+}"#;
+    to_the_end(&table.replace("DATA", &file("data.csv")));
+    // Conditions, and variables that stay as they are after an error.
+    let (all, _) = agree(
+        r#"rows = json_decode("[{\"kind\": \"a\", \"on\": true, \"n\": 1}, {\"kind\": \"a kind with a long name, more than 32 bytes\", \"on\": false, \"n\": 4.5}, {\"n\": 7, \"kind\": \"\", \"on\": false}]")
+var t = 0.0
+var n = 0
+var s = ""
+for i in 0..40 {
+ r = rows[i % 3]
+ if r.kind == "a" { n = n + 1 }
+ if r.kind != "b" { n = n + 10 }
+ if r.kind == rows[(i + 1) % 3].kind || r.kind == "c" { n = n + 10000 }
+ if r.kind == "a kind with a long name, more than 32 bytes" { n = n + 100 }
+ if r.on || r.n > 5 { n = n + 1000 }
+ if !r.on && r.n >= 4.5 { t = t + r.n * 0.5 }
+ s = r.kind + slice(s + "123456789", 0, 5)
+ if i == 35 { t = t + r.kind }
+}"#,
+    );
+    assert!(all[0].contains("line 14: "), "{}", all[0]);
+}
+
 #[derive(Clone, PartialEq, Debug)]
 enum T {
     Int,
@@ -792,7 +1033,24 @@ enum T {
     Bag,
     List(Box<T>),
     Dict(Box<T>),
+    /// A Dict with values of many types, as files and databases give them. Only the running
+    /// program knows what its parts are.
+    Record,
+    /// An array of the same kind.
+    Mixed,
     Any,
+}
+/// The parts of a record.
+fn parts() -> [(&'static str, T); 7] {
+    [
+        ("n", T::Int),
+        ("x", T::Real),
+        ("s", T::Text),
+        ("ok", T::Bool),
+        ("xs", T::List(Box::new(T::Int))),
+        ("d", T::Dict(Box::new(T::Int))),
+        ("p", T::Point),
+    ]
 }
 struct Call {
     name: String,
@@ -852,11 +1110,14 @@ impl Writer {
         [T::Int, T::Int, T::Real, T::Bool, T::Text, T::Text, T::Point][self.next(7)].clone()
     }
     fn some_type(&mut self) -> T {
-        match self.next(14) {
+        match self.next(18) {
             0..5 => self.plain_type(),
             5..8 => T::List(Box::new(self.plain_type())),
             8 | 9 => T::Dict(Box::new(self.plain_type())),
             10..13 => self.nested_type(),
+            13 | 14 => T::Record,
+            15 => T::List(Box::new(T::Record)),
+            16 => T::Mixed,
             _ => T::Any,
         }
     }
@@ -891,6 +1152,8 @@ impl Writer {
                 T::Text => "Dict<String>",
                 _ => "Dict",
             },
+            T::Record => "Dict",
+            T::Mixed => "Array",
             T::Any => "",
         }
     }
@@ -940,6 +1203,11 @@ impl Writer {
             && let Some(b) = self.var(&T::Bag, false)
         {
             return format!("{b}.{field}");
+        }
+        if self.one_in(5)
+            && let Some(part) = self.part(t)
+        {
+            return part;
         }
         let d = deep - 1;
         if matches!(t, T::Bool | T::Text | T::Any) && self.one_in(8) {
@@ -1073,6 +1341,18 @@ impl Writer {
                     self.expr(of, d)
                 ),
             },
+            T::Record => match self.next(4) {
+                0 => {
+                    let (name, x) = self.new_part(d);
+                    format!("put({}, \"{name}\", {x})", self.leaf(t))
+                }
+                1 => "json_decode(\"{\\\"n\\\": 3, \\\"x\\\": 0.5, \\\"s\\\": \\\"a\\\", \\\"ok\\\": true, \\\"xs\\\": [1, 2], \\\"d\\\": {\\\"a\\\": 1}, \\\"p\\\": {\\\"a\\\": 1, \\\"x\\\": 2.5, \\\"s\\\": \\\"\\\"}}\")".into(),
+                _ => self.record(d),
+            },
+            T::Mixed => {
+                let all: Vec<_> = parts().iter().map(|(_, t)| self.expr(t, d)).collect();
+                format!("[{}]", all.join(", "))
+            }
             T::Any => match self.next(5) {
                 0 => {
                     let (a, b) = (self.expr(t, d), self.expr(t, d));
@@ -1091,6 +1371,50 @@ impl Writer {
                 }
             },
         }
+    }
+    fn record(&mut self, deep: usize) -> String {
+        let mut all: Vec<_> = parts()
+            .iter()
+            .map(|(name, t)| format!("\"{name}\": {}", self.expr(t, deep)))
+            .collect();
+        // Names may be in any order.
+        let first = self.next(all.len());
+        all.swap(0, first);
+        format!("{{{}}}", all.join(", "))
+    }
+    /// A name of a record with a new value, which now and then has another type.
+    fn new_part(&mut self, deep: usize) -> (&'static str, String) {
+        let (name, t) = parts()[self.next(7)].clone();
+        let t = if self.one_in(60) {
+            self.plain_type()
+        } else {
+            t
+        };
+        (name, self.expr(&t, deep))
+    }
+    /// A part with this type, from a value that says nothing about it.
+    fn part(&mut self, t: &T) -> Option<String> {
+        let i = parts().iter().position(|(_, x)| x == t)?;
+        let name = parts()[i].0;
+        let many = T::List(Box::new(T::Record));
+        let from = match self.next(4) {
+            0 => {
+                let all = self.var(&T::Mixed, false)?;
+                return Some(match self.next(3) {
+                    0 => format!("{all}[abs_int({i})]"),
+                    _ => format!("{all}[{i}]"),
+                });
+            }
+            1 => {
+                let all = self.var(&many, false)?;
+                format!("{all}[{}]", self.place(&all, 0))
+            }
+            _ => self.var(&T::Record, false)?,
+        };
+        Some(match self.next(3) {
+            0 => format!("{from}[\"{name}\"]"),
+            _ => format!("{from}.{name}"),
+        })
     }
     /// The field of a bag that has this type.
     fn field(t: &T) -> Option<&'static str> {
@@ -1179,6 +1503,11 @@ impl Writer {
                 }
                 format!("{{\"a\": {}, \"b\": {}}}", self.leaf(of), self.leaf(of))
             }
+            T::Record => self.record(0),
+            T::Mixed => {
+                let all: Vec<_> = parts().iter().map(|(_, t)| self.leaf(t)).collect();
+                format!("[{}]", all.join(", "))
+            }
             T::Any => {
                 let t = self.plain_type();
                 self.leaf(&t)
@@ -1213,6 +1542,19 @@ impl Writer {
                 self.line(&format!(
                     "if {long} {{ {n} = B([7], {n}.d, \"z\", {n}.n) }}"
                 ))
+            }
+            T::Record => {
+                let long = format!("len({n}.s) > 60 || len({n}.xs) > 9");
+                self.line(&format!(
+                    "if {long} {{ {n} = put(put({n}, \"s\", \"z\"), \"xs\", [7]) }}"
+                ))
+            }
+            T::Mixed => {
+                let long = format!("len({n}[2]) > 60 || len({n}[4]) > 9");
+                self.line(&format!(
+                    "if {long} {{ {n} = set_at(set_at({n}, 2, \"z\"), 4, [7]) }}"
+                ));
+                self.line(&format!("if len({n}) > 9 {{ {n} = slice({n}, 0, 7) }}"))
             }
             _ => {}
         }
@@ -1315,6 +1657,9 @@ impl Writer {
     }
     /// Changes a part of a value, or has a function change it.
     fn change(&mut self) {
+        if self.one_in(3) {
+            return self.change_part();
+        }
         let of = self.plain_type();
         let list = T::List(Box::new(of.clone()));
         let what = self.next(9);
@@ -1439,6 +1784,83 @@ impl Writer {
         }
         self.shorten(&n, &t)
     }
+    /// The same for a value of many types.
+    fn change_part(&mut self) {
+        let many = T::List(Box::new(T::Record));
+        let t = [T::Record, T::Record, T::Mixed, many.clone()][self.next(4)].clone();
+        let Some(n) = self.var(&t, true) else {
+            return self.declare_as(t, 1);
+        };
+        let i = self.next(7);
+        let (name, of) = parts()[i].clone();
+        // Where the part is, and what changes it to `#`.
+        let (part, change) = match t {
+            T::Mixed => (format!("{n}[{i}]"), format!("set_at({n}, {i}, #)")),
+            T::Record => (format!("{n}.{name}"), format!("put({n}, \"{name}\", #)")),
+            _ => {
+                let i = self.place(&n, 1);
+                (
+                    format!("{n}[{i}].{name}"),
+                    format!("set_at({n}, {i}, put({n}[{i}], \"{name}\", #))"),
+                )
+            }
+        };
+        self.line(&format!("if len({n}) > 0 {{"));
+        let mut from = part.clone();
+        let out = self.one_in(3);
+        if out {
+            from = self.name();
+            self.line(&format!("var {from} = {part}"));
+            if self.one_in(4) {
+                self.line(&format!("str({n})"))
+            }
+        }
+        let x = match of {
+            T::Int => match self.next(3) {
+                0 => format!("({from} * 3 + {}) % 1000", self.leaf(&of)),
+                1 => format!("{from} % 1000 - 1"),
+                _ => format!("{} - {from} % 1000", self.leaf(&of)),
+            },
+            T::Real => match self.next(3) {
+                0 => format!("{from} * 0.5 + {}", self.leaf(&T::Int)),
+                1 => format!("{} / (abs({from}) + 1)", self.leaf(&T::Int)),
+                _ => format!("{} - {from}", self.leaf(&of)),
+            },
+            T::Text => match self.next(3) {
+                0 => format!("{} + {from}", self.leaf(&of)),
+                1 => format!("str({from} == {})", self.leaf(&of)),
+                _ => format!("{from} + {}", self.leaf(&of)),
+            },
+            T::Bool => {
+                let t = [T::Int, T::Real, T::Text, T::Bool][self.next(4)].clone();
+                let test = match t {
+                    T::Int | T::Real => self.pick(&["<", "<=", ">", ">=", "==", "!="]),
+                    _ => self.pick(&["==", "!="]),
+                };
+                let (a, b) = (self.expr(&t, 1), self.expr(&t, 1));
+                format!("{from} == ({a} {test} {b})")
+            }
+            T::List(_) => {
+                let x = self.expr(&T::Int, 1);
+                match self.next(4) {
+                    0 => format!("set_at(push({from}, {x}), 0, {x})"),
+                    1 => format!("slice({from}, len({from}) / 2, len({from}))"),
+                    _ => format!("push({from}, {x})"),
+                }
+            }
+            T::Dict(_) => format!("put({from}, {}, {})", self.key(), self.expr(&T::Int, 1)),
+            _ => format!("P({from}.a % 100 + 1, {from}.x, {from}.s)"),
+        };
+        if out {
+            self.line(&format!("{from} = {x}"));
+            if self.one_in(4) {
+                self.line(&format!("str({n} == {n})"))
+            }
+        }
+        let x = if out { from } else { x };
+        self.line(&format!("{n} = {}\n}}", change.replace('#', &x)));
+        self.shorten(&n, &t)
+    }
     fn declare(&mut self, deep: usize) {
         let t = self.some_type();
         self.declare_as(t, deep)
@@ -1504,7 +1926,10 @@ impl Writer {
                 self.block(deep, |w| w.vars.push((n, T::Int, false)))
             }
             2 => {
-                let t = self.plain_type();
+                let t = match self.next(5) {
+                    0 => T::Record,
+                    _ => self.plain_type(),
+                };
                 let list = T::List(Box::new(t.clone()));
                 let xs = self.expr(&list, 1);
                 self.line(&format!("for {n} in {xs} {{"));

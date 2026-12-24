@@ -302,10 +302,12 @@ pub enum Kind {
     Not(Box<Node>),
     /// Texts one after another, and what is printed for other values.
     Join(Vec<Node>),
+    /// Of a text, an array, a Dict or any value.
     Length(Box<Node>),
     /// The array, or text, and the number.
     Element(Pair),
     Letter(Pair),
+    /// Whether a name is in a Dict. Both may be any value.
     Has(Pair),
     /// A name in a Dict, and whether the program wrote it as a field.
     Lookup(Pair, bool),
@@ -336,7 +338,8 @@ pub enum Kind {
     AnyCalc(Op, Pair),
     AnyTest(Test, Pair),
     AnyIndex(Pair),
-    AnyField(Box<Node>, Rc<str>),
+    /// With a constant name.
+    AnyField(Pair),
     /// `sum` or `mean` of a column.
     Column(Rc<str>, Box<Node>, Rc<str>),
     /// A built-in function.
@@ -355,12 +358,13 @@ pub enum Act {
     Assign(usize, Node),
     /// The type is only known when it runs.
     AssignAny(usize, Node),
+    // In these the variable, the number and the name may be any value. It fails with others.
     Push(usize, Node),
     SetAt(usize, Node, Node),
     Put(usize, Node, Node),
     /// The pieces are those of `Join`.
     Append(usize, Vec<Node>),
-    /// `push`, `set_at`, `put` or `+` on any value.
+    /// `+` on any value, or one of the others where it always fails.
     Update(usize, Rc<str>, Vec<Node>),
     If(Node, Vec<Step>, Vec<Step>),
     While(Node, Vec<Step>),
@@ -925,16 +929,16 @@ impl Maker<'_, '_> {
         Some(match (op, &ty, args.as_slice()) {
             // In an earlier pass, before the type of the variable is known.
             (_, Never, _) => Act::Eval(node(Never, Kind::Dead(args))),
-            ("push", List(_), [x]) => {
+            ("push", List(_) | Any, [x]) => {
                 self.grow(v, &x.ty.clone().list());
                 Act::Push(v, args.pop()?)
             }
-            ("set_at", List(_), [i, x]) if i.ty == Int => {
+            ("set_at", List(_) | Any, [i, x]) if matches!(i.ty, Int | Any) => {
                 self.grow(v, &x.ty.clone().list());
                 let x = args.pop()?;
                 Act::SetAt(v, args.pop()?, x)
             }
-            ("put", Dict(_), [k, x]) if k.ty == Text => {
+            ("put", Dict(_) | Any, [k, x]) if matches!(k.ty, Text | Any) => {
                 self.grow(v, &x.ty.clone().dict());
                 let x = args.pop()?;
                 Act::Put(v, args.pop()?, x)
@@ -1020,21 +1024,21 @@ impl Maker<'_, '_> {
             }
             Expr::Field(a, k) => {
                 let a = self.expr(a)?;
+                let name = constant(Value::String((&**k).into()));
                 match &a.ty {
                     Struct(id) => {
                         let record = &self.all.types.records[*id];
                         let field = record.schema.fields.iter().position(|f| f.0 == *k);
                         match field {
                             Some(i) => node(record.fields[i].clone(), Kind::Field(Box::new(a), i)),
-                            None => node(Any, Kind::AnyField(Box::new(a), k.clone())),
+                            None => node(Any, Kind::AnyField(pair(a, name))),
                         }
                     }
                     Dict(t) => {
                         let ty = (**t).clone();
-                        let k = constant(Value::String((&**k).into()));
-                        node(ty, Kind::Lookup(pair(a, k), true))
+                        node(ty, Kind::Lookup(pair(a, name), true))
                     }
-                    _ => node(Any, Kind::AnyField(Box::new(a), k.clone())),
+                    _ => node(Any, Kind::AnyField(pair(a, name))),
                 }
             }
             Expr::Index(a, i) => {
@@ -1218,21 +1222,21 @@ fn compare(test: Test, a: Node, b: Node) -> Node {
         (Bool, Bool) if equal => node(Bool, Kind::Compare(test, pair(a, b))),
         (Int | Real, Int | Real) => node(Bool, Kind::Compare(test, pair(float(a), float(b)))),
         (Text, Text) if equal => node(Bool, Kind::Same(test == Test::Equal, pair(a, b))),
-        _ => node(Any, Kind::AnyTest(test, pair(a, b))),
+        _ => node(Bool, Kind::AnyTest(test, pair(a, b))),
     }
 }
 /// A call of a built-in function.
 fn built_in(n: &Rc<str>, mut args: Vec<Node>) -> Node {
     let types: Vec<_> = args.iter().map(|x| x.ty.clone()).collect();
     match (&**n, types.as_slice()) {
-        ("len", [Text | List(_) | Dict(_)]) => {
+        ("len", [Text | List(_) | Dict(_) | Any]) => {
             let x = args.remove(0);
             return node(Int, Kind::Length(Box::new(x)));
         }
         ("str", [Text]) => return args.remove(0),
         ("str", [_]) => return node(Text, Kind::Join(args)),
         ("random", []) => return node(Real, Kind::Random),
-        ("has", [Dict(_), Text]) => {
+        ("has", [Dict(_) | Any, Text | Any]) => {
             let k = args.remove(1);
             return node(Bool, Kind::Has(pair(args.remove(0), k)));
         }
@@ -1306,7 +1310,8 @@ macro_rules! inside {
             | Kind::Power(p)
             | Kind::AnyCalc(_, p)
             | Kind::AnyTest(_, p)
-            | Kind::AnyIndex(p) => p.$iter().collect(),
+            | Kind::AnyIndex(p)
+            | Kind::AnyField(p) => p.$iter().collect(),
             Kind::Float(x)
             | Kind::Not(x)
             | Kind::Length(x)
@@ -1316,7 +1321,6 @@ macro_rules! inside {
             | Kind::Checked(_, x)
             | Kind::Attempt(x)
             | Kind::Take(x)
-            | Kind::AnyField(x, _)
             | Kind::Column(_, x, _) => vec![x],
             Kind::Join(v)
             | Kind::Make(_, v, _)

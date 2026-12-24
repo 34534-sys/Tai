@@ -88,6 +88,9 @@ impl Needs {
             "put" | "push" | "set_at" => format!("changed({n:?},{args})"),
             "len" => format!("length({args})"),
             "has" => format!("has({args})"),
+            n if math::BUILTINS.contains(&n) || math::TRAINING.contains(&n) => {
+                format!("vm.builtin({n:?},{args})")
+            }
             _ => format!("vm.standard({n:?},{args})"),
         }
     }
@@ -165,7 +168,6 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
         code += include_str!("values.rs");
         code += include_str!("fields.rs");
         code += include_str!("structs.rs");
-        code += include_str!("native_runtime.rs");
         types += include_str!("typed_values.rs")
     } else {
         code += include_str!("scalar_runtime.rs")

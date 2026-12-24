@@ -707,9 +707,14 @@ fn count(x: &Value) -> R<i64> {
 }
 fn has(v: &[Value]) -> R<Value> {
     match v {
-        [x @ (Value::Dict(_) | Value::Struct(_)), Value::String(k)] => {
-            Ok(Value::Bool(x.part(k).is_some()))
-        }
+        [x, key] => Ok(Value::Bool(holds(x, key)?)),
+        _ => Err("invalid dictionary arguments".into()),
+    }
+}
+/// Whether a Dict or struct has a name.
+fn holds(x: &Value, key: &Value) -> R<bool> {
+    match (x, key) {
+        (Value::Dict(_) | Value::Struct(_), Value::String(key)) => Ok(x.part(key).is_some()),
         _ => Err("invalid dictionary arguments".into()),
     }
 }

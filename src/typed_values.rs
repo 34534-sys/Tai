@@ -100,19 +100,22 @@ pub fn text_at(l: &Buffer, i: i64) -> Q<&Str> {
 /// An element of any type. It goes to `place` when the array has no such value itself.
 #[inline(always)]
 pub fn any_at<'a>(l: &'a Buffer, i: i64, place: &'a mut Value) -> Q<&'a Value> {
-    if let Buffer::Mixed(v) = l {
-        return v.get(i as usize).ok_or_else(bounds);
+    let i = i as usize;
+    *place = match l {
+        Buffer::Mixed(v) => return v.get(i).ok_or_else(bounds),
+        Buffer::Int(v) => v.get(i).map(|x| Value::Int(*x)),
+        Buffer::Real(v) => v.get(i).map(|x| Value::F64(*x)),
+        l => l.get(i),
     }
-    *place = l.get(i as usize).ok_or_else(bounds)?;
+    .ok_or_else(bounds)?;
     Ok(place)
 }
 pub fn push(l: &mut Rc<Buffer>, x: Value) {
-    if let Some(Buffer::Mixed(v)) = Rc::get_mut(l)
-        && !v.is_empty()
-    {
-        v.push(x)
-    } else {
-        write(l, None, x)
+    match (Rc::get_mut(l), &x) {
+        (Some(Buffer::Mixed(v)), _) if !v.is_empty() => v.push(x),
+        (Some(Buffer::Int(v)), Value::Int(x)) => v.push(*x),
+        (Some(Buffer::Real(v)), Value::F64(x)) => v.push(*x),
+        _ => write(l, None, x),
     }
 }
 pub fn set(l: &mut Rc<Buffer>, i: i64, x: Value) -> Q<()> {
@@ -120,28 +123,89 @@ pub fn set(l: &mut Rc<Buffer>, i: i64, x: Value) -> Q<()> {
     if i >= l.len() {
         return Err(bounds());
     }
-    if let Some(Buffer::Mixed(v)) = Rc::get_mut(l) {
-        v[i] = x
-    } else {
-        write(l, Some(i), x)
+    match (Rc::get_mut(l), &x) {
+        (Some(Buffer::Mixed(v)), _) => v[i] = x,
+        (Some(Buffer::Int(v)), Value::Int(x)) => v[i] = *x,
+        (Some(Buffer::Real(v)), Value::F64(x)) => v[i] = *x,
+        _ => write(l, Some(i), x),
     }
     Ok(())
 }
 
 // Dicts and structs.
-/// The value of a name, which the program may have written as a field.
+/// A place of the program that asks for a name, and where that was the last time. Records
+/// mostly have the same names, so it is there again.
+pub struct Site(std::sync::atomic::AtomicUsize);
+impl Site {
+    #[allow(clippy::new_without_default)]
+    pub const fn new() -> Self {
+        Self(std::sync::atomic::AtomicUsize::new(0))
+    }
+    #[inline(always)]
+    fn last(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn position(&self, d: &Fields, name: &str) -> Option<usize> {
+        let at = d.position(name)?;
+        self.0.store(at, std::sync::atomic::Ordering::Relaxed);
+        Some(at)
+    }
+}
+/// The value of a name that is part of the program.
+#[inline(always)]
+pub fn known<'a>(d: &'a Fields, name: &str, site: &Site) -> Option<&'a Value> {
+    #[inline(never)]
+    fn other<'a>(d: &'a Fields, name: &str, site: &Site) -> Option<&'a Value> {
+        site.position(d, name).map(|i| &d.unordered()[i].1)
+    }
+    if let Fields::Few(_, all) = d
+        && let Some((k, x)) = all.get(site.last())
+        && short::same(k.as_bytes(), name.as_bytes())
+    {
+        return Some(x);
+    }
+    other(d, name, site)
+}
+#[cold]
+#[inline(never)]
+fn missing(name: &str, as_field: bool) -> Fault {
+    let what = if as_field { "field" } else { "key" };
+    format!("missing {what} {name}").into()
+}
+/// The same when it must be there. The program may have written it as a field.
+#[inline(always)]
+pub fn known_at<'a>(d: &'a Fields, name: &str, as_field: bool, site: &Site) -> Q<&'a Value> {
+    known(d, name, site).ok_or_else(|| missing(name, as_field))
+}
+/// The value of any name.
 #[inline(always)]
 pub fn name_at<'a>(d: &'a Fields, name: &str, as_field: bool) -> Q<&'a Value> {
-    #[cold]
-    #[inline(never)]
-    fn missing(name: &str, as_field: bool) -> Fault {
-        let what = if as_field { "field" } else { "key" };
-        format!("missing {what} {name}").into()
-    }
     d.get(name).ok_or_else(|| missing(name, as_field))
 }
 pub fn put(d: &mut Rc<Fields>, name: &str, x: Value, new: impl FnOnce() -> Rc<str>) {
     Rc::make_mut(d).put(name, x, new);
+}
+/// The same for a name that is part of the program.
+#[inline(always)]
+pub fn put_known(
+    d: &mut Rc<Fields>,
+    name: &str,
+    site: &Site,
+    x: Value,
+    new: impl FnOnce() -> Rc<str>,
+) {
+    if let Some(Fields::Few(_, all)) = Rc::get_mut(d)
+        && let Some((k, old)) = all.get_mut(site.last())
+        && short::same(k.as_bytes(), name.as_bytes())
+    {
+        *old = x;
+        return;
+    }
+    let d = Rc::make_mut(d);
+    match site.position(d, name) {
+        Some(i) => d.set(i, x),
+        None => _ = d.put(name, x, new),
+    }
 }
 /// From names that are all different, in their order.
 pub fn fields<const N: usize>(all: [(Rc<str>, Value); N]) -> Rc<Fields> {
@@ -165,10 +229,214 @@ pub fn record<const N: usize>(shape: &'static Shape, all: [Value; N]) -> Struct 
     Struct::of(shape, all)
 }
 
-/// `push`, `set_at`, `put` or `+` for a value of any type.
+// Values whose types are only known when the program runs.
+/// Both as Floats, if they are numbers and one of them is a Float.
+#[inline(always)]
+fn as_floats(a: &Value, b: &Value) -> Option<[f64; 2]> {
+    Some(match (a, b) {
+        (Value::F64(a), Value::F64(b)) => [*a, *b],
+        (Value::F64(a), Value::Int(b)) => [*a, *b as f64],
+        (Value::Int(a), Value::F64(b)) => [*a as f64, *b],
+        _ => return None,
+    })
+}
+#[inline(never)]
+fn combine(a: &Value, op: &str, b: &Value) -> Q<Value> {
+    Ok(a.clone().binary(op, b.clone())?)
+}
+macro_rules! operators {
+    ($($name:ident $op:literal $ints:ident $reals:expr;)*) => {$(
+        #[inline(always)]
+        pub fn $name(a: &Value, b: &Value) -> Q<Value> {
+            if let (Value::Int(a), Value::Int(b)) = (a, b) {
+                return Ok(Value::Int($ints(*a, *b)?));
+            }
+            let with: fn(f64, f64) -> Q<f64> = $reals;
+            match as_floats(a, b) {
+                Some([a, b]) => Ok(Value::F64(with(a, b)?)),
+                None => combine(a, $op, b),
+            }
+        }
+    )*};
+}
+operators! {
+    any_add "+" add |a, b| Ok(a + b);
+    any_sub "-" sub |a, b| Ok(a - b);
+    any_mul "*" mul |a, b| Ok(a * b);
+    any_div "/" div div_real;
+    any_rem "%" rem rem_real;
+}
+#[inline(never)]
+fn compared(a: &Value, op: &str, b: &Value) -> Q<bool> {
+    combine(a, op, b).map(|x| bool(&x))
+}
+macro_rules! tests {
+    ($($name:ident $op:tt;)*) => {$(
+        #[inline(always)]
+        pub fn $name(a: &Value, b: &Value) -> Q<bool> {
+            if let (Value::Int(a), Value::Int(b)) = (a, b) {
+                return Ok(a $op b);
+            }
+            match as_floats(a, b) {
+                Some([a, b]) => Ok(a $op b),
+                None => compared(a, stringify!($op), b),
+            }
+        }
+    )*};
+}
+tests! {
+    any_less <;
+    any_less_or_same <=;
+    any_more >;
+    any_more_or_same >=;
+}
+#[inline(always)]
+pub fn any_same(a: &Value, b: &Value) -> Q<bool> {
+    Ok(match (a, b) {
+        (Value::Int(a), Value::Int(b)) => a == b,
+        (Value::Bool(a), Value::Bool(b)) => a == b,
+        (Value::String(a), Value::String(b)) => same(a, b),
+        _ => match as_floats(a, b) {
+            Some([a, b]) => a == b,
+            None => return compared(a, "==", b),
+        },
+    })
+}
+/// The same for a text that is part of the program. Other values are never a text.
+#[inline(always)]
+pub fn is_text(x: &Value, text: &str) -> bool {
+    matches!(x, Value::String(s) if same(s, text))
+}
+/// `+` for a variable, whose type stays the same.
+#[inline(always)]
+pub fn add_any(x: &mut Value, more: &Value) -> Q<()> {
+    match (&mut *x, more) {
+        (Value::Int(x), Value::Int(y)) => *x = add(*x, *y)?,
+        (Value::F64(x), Value::F64(y)) => *x += y,
+        (Value::F64(x), Value::Int(y)) => *x += *y as f64,
+        _ => return update_any(x, "+", all(&[lend_any(more)])),
+    }
+    Ok(())
+}
+/// A part of any value. It goes to `place` when it is not there as a value of its own.
+#[inline(always)]
+pub fn any_index<'a>(a: &'a Value, key: &Value, place: &'a mut Value) -> Q<&'a Value> {
+    #[inline(never)]
+    fn other<'a>(a: &'a Value, key: &Value, place: &'a mut Value) -> Q<&'a Value> {
+        if let Value::String(name) = key
+            && let Some(x) = a.part(name)
+        {
+            return Ok(x);
+        }
+        *place = index(a, key)?;
+        Ok(place)
+    }
+    if let (Value::Array(l), Value::Int(i)) = (a, key) {
+        return any_at(l, *i, place);
+    }
+    other(a, key, place)
+}
+#[inline(never)]
+fn new_part(a: &Value, name: &str, as_field: bool) -> Q<Value> {
+    Ok(if as_field {
+        field(a, name)
+    } else {
+        index(a, &Value::String(name.into()))
+    }?)
+}
+/// The same for a name that is part of the program.
+#[inline(always)]
+pub fn any_name<'a>(
+    a: &'a Value,
+    name: &str,
+    as_field: bool,
+    site: &Site,
+    place: &'a mut Value,
+) -> Q<&'a Value> {
+    #[inline(never)]
+    fn other<'a>(
+        a: &'a Value,
+        name: &str,
+        as_field: bool,
+        place: &'a mut Value,
+    ) -> Q<&'a Value> {
+        if let Some(x) = a.part(name) {
+            return Ok(x);
+        }
+        *place = new_part(a, name, as_field)?;
+        Ok(place)
+    }
+    if let Value::Dict(d) = a
+        && let Some(x) = known(d, name, site)
+    {
+        return Ok(x);
+    }
+    other(a, name, as_field, place)
+}
+/// The name for a Dict.
+pub fn key(x: &Value) -> Q<&str> {
+    match x {
+        Value::String(s) => Ok(s),
+        _ => Err("expected string key".into()),
+    }
+}
+// What `push`, `set_at` and `put` need. They look at it when all of it is there.
+#[cold]
+#[inline(never)]
+fn invalid(f: &str) -> Fault {
+    format!("invalid arguments to {f}").into()
+}
+#[inline(always)]
+pub fn list_for<'a>(x: &'a mut Value, f: &str) -> Q<&'a mut Rc<Buffer>> {
+    match x {
+        Value::Array(l) => Ok(l),
+        _ => Err(invalid(f)),
+    }
+}
+#[inline(always)]
+pub fn dict_for<'a>(x: &'a mut Value, f: &str) -> Q<&'a mut Rc<Fields>> {
+    match x {
+        Value::Dict(d) => Ok(d),
+        _ => Err(invalid(f)),
+    }
+}
+#[inline(always)]
+pub fn int_for(x: &Value, f: &str) -> Q<i64> {
+    match x {
+        Value::Int(i) => Ok(*i),
+        _ => Err(invalid(f)),
+    }
+}
+#[inline(always)]
+pub fn text_for<'a>(x: &'a Value, f: &str) -> Q<&'a str> {
+    match x {
+        Value::String(s) => Ok(s),
+        _ => Err(invalid(f)),
+    }
+}
+
+/// A function of one number, for any value.
+#[inline(always)]
+pub fn of_number(vm: &mut Vm, n: &str, x: &Value, f: impl Fn(f64) -> f64) -> Q<f64> {
+    Ok(match x {
+        Value::F64(x) => f(*x),
+        Value::Int(x) => f(*x as f64),
+        x => real(&vm.builtin(n, std::slice::from_ref(x))?),
+    })
+}
+/// `sum` of any value.
+#[inline(always)]
+pub fn total(vm: &mut Vm, x: &Value) -> Q<Value> {
+    Ok(match x {
+        Value::Array(l) => Value::F64(l.sum()?),
+        x => vm.builtin("sum", std::slice::from_ref(x))?,
+    })
+}
+
+/// `+` for a value of any type, or something that always fails.
 pub fn update_any(x: &mut Value, f: &str, args: &[Value]) -> Q<()> {
     if f == "+" && !matches!(x, Value::String(_)) {
-        let sum = combined(x.clone(), "+", args[0].clone())?;
+        let sum = combine(x, "+", &args[0])?;
         return assign(x, sum);
     }
     Ok(x.update(f, args)?)
@@ -193,8 +461,13 @@ updates! {
     Struct update_record to_record Struct;
 }
 /// A new value for a variable, which must have the type of the old one.
+#[inline(always)]
 pub fn assign(old: &mut Value, new: Value) -> Q<()> {
-    new.check(old.ty())?;
+    // Values of one kind have one type, unless they are structs.
+    let same = std::mem::discriminant(old) == std::mem::discriminant(&new);
+    if !same || matches!(new, Value::Struct(_)) {
+        new.check(old.ty())?
+    }
     *old = new;
     Ok(())
 }
@@ -258,6 +531,32 @@ impl<'a> Spot<'a> {
             Self::Shared(x) => name_at(as_dict(x), name, as_field).map(Self::Shared),
             Self::Alone(x) => wrong(x),
             Self::New(x) => wrong(&x),
+        }
+    }
+    /// A part of any value.
+    #[inline(always)]
+    pub fn index(self, key: &Value) -> Q<Self> {
+        match (self, key) {
+            (Self::Alone(Value::Array(l)), Value::Int(i)) => Self::in_list(l, *i),
+            (Self::Shared(Value::Array(l)), Value::Int(i)) => Self::shared_in(l, *i as usize),
+            (from, Value::String(name)) => from.part(name, false),
+            (Self::Alone(x), key) => Ok(Self::New(index(x, key)?)),
+            (Self::Shared(x), key) => Ok(Self::New(index(x, key)?)),
+            (Self::New(x), key) => Ok(Self::New(index(&x, key)?)),
+        }
+    }
+    /// The same for a name.
+    #[inline(always)]
+    pub fn part(self, name: &str, as_field: bool) -> Q<Self> {
+        let x: &'a Value = match self {
+            Self::Alone(Value::Dict(d)) => return Self::in_dict(d, name, as_field),
+            Self::Alone(x) => x,
+            Self::Shared(x) => x,
+            Self::New(x) => return Ok(Self::New(new_part(&x, name, as_field)?)),
+        };
+        match x.part(name) {
+            Some(x) => Ok(Self::Shared(x)),
+            None => Ok(Self::New(new_part(x, name, as_field)?)),
         }
     }
     #[inline(always)]
