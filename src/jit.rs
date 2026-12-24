@@ -17,8 +17,9 @@ const STOPPED: i32 = 2;
 /// The loop ran `return`, and the answer is in the first register.
 pub const ANSWER: i32 = 3;
 
-// Interpreting this many operations takes about as long as the first compilation.
-const HOT_OPERATIONS: u64 = 400_000;
+// Interpreting this many operations takes about half as long as the first compilation, and
+// longer than those after it.
+const HOT_OPERATIONS: u64 = 50_000;
 const MOST_LOOPS: usize = 256;
 
 /// One loop of the program: the plan from its last run, and how hot it is.
@@ -1631,7 +1632,7 @@ mod tests {
         let src = "var t = 0\nfor k in 0..3000 {\n for i in 0..40 { t = (t + i * k) % 1009 }\n}";
         assert_eq!(agree(src, &["t"]).1, 1);
         // The default waits until the work is worth it.
-        let short = src.replace("3000", "300");
+        let short = src.replace("3000", "30");
         assert_eq!(observe(&short, Mode::Auto, &["t"]).1, [0, 0]);
         let long = src.replace("3000", "30000");
         assert_eq!(observe(&long, Mode::Auto, &["t"]).1, [1, 0]);

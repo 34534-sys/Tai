@@ -19,9 +19,9 @@ type LoopEntry = unsafe extern "C" fn(*mut Value, i64, i64, i64) -> i64;
 /// away, and then leaves empty values there.
 type CallEntry = unsafe extern "C" fn(*mut Value, *mut Value, i64) -> i64;
 
-/// Nodes of the program after which code is worth making. The interpreter takes about as
-/// long for them.
-pub const HOT: u64 = 50_000;
+/// Nodes of the program after which code is worth making. The interpreter takes about half as
+/// long for them, because most programs that come this far go on for longer.
+pub const HOT: u64 = 20_000;
 /// Rounds taken for a loop inside, whose number is not known.
 const ROUNDS: u64 = 32;
 /// Of one loop or function, for values of other types. One more takes any elements.
