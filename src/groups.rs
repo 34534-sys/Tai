@@ -93,10 +93,81 @@ fn key(c: &Buffer, i: usize) -> R<Key<'_>> {
 /// The number of no key.
 pub const NONE: u32 = u32::MAX;
 
+/// Keys in some order, in the smallest form that can hold them.
+enum List {
+    Ints(Vec<i64>),
+    All(Vec<Value>),
+}
+impl Default for List {
+    fn default() -> Self {
+        Self::Ints(vec![])
+    }
+}
+impl List {
+    fn len(&self) -> usize {
+        match self {
+            Self::Ints(v) => v.len(),
+            Self::All(v) => v.len(),
+        }
+    }
+    #[inline(always)]
+    fn push(&mut self, key: Key) {
+        match (self, key) {
+            (Self::Ints(v), Key::Int(x)) => v.push(x),
+            (list, key) => list.push_other(key),
+        }
+    }
+    fn push_other(&mut self, key: Key) {
+        if let Self::Ints(v) = self {
+            *self = Self::All(v.iter().map(|x| Int(*x)).collect())
+        }
+        if let Self::All(v) = self {
+            v.push(match key {
+                Key::Int(x) => Int(x),
+                Key::Real(x) => F64(x),
+                Key::Text(s) => Text(s.clone()),
+                Key::Bool(x) => Value::Bool(x),
+            })
+        }
+    }
+    fn int(&self, n: usize) -> Option<i64> {
+        match self {
+            Self::Ints(v) => Some(v[n]),
+            Self::All(v) => match v[n] {
+                Int(x) => Some(x),
+                _ => None,
+            },
+        }
+    }
+    fn is(&self, n: usize, key: Key) -> bool {
+        let value = match self {
+            Self::Ints(v) => return matches!(key, Key::Int(x) if x == v[n]),
+            Self::All(v) => &v[n],
+        };
+        match (value, key) {
+            (Int(a), Key::Int(b)) => *a == b,
+            (F64(a), Key::Real(b)) => *a == b,
+            (Text(a), Key::Text(b)) => short::same(a.as_bytes(), b.as_bytes()),
+            (Value::Bool(a), Key::Bool(b)) => *a == b,
+            _ => false,
+        }
+    }
+}
+impl From<List> for Buffer {
+    fn from(list: List) -> Self {
+        match list {
+            // An empty column has no type yet.
+            List::Ints(v) if v.is_empty() => Self::Mixed(vec![]),
+            List::Ints(v) => Self::Int(v),
+            List::All(v) => v.into(),
+        }
+    }
+}
+
 /// Different keys. Their numbers are their places in the list.
 #[derive(Default)]
 struct Keys {
-    all: Vec<Value>,
+    all: List,
     places: Places,
     seed: u64,
     /// The numbers of the whole numbers from `base` on, which `places` need not know.
@@ -120,15 +191,6 @@ impl Keys {
             Key::Bool(x) => number(u64::from(x)),
         }
     }
-    fn is(&self, n: usize, key: Key) -> bool {
-        match (&self.all[n], key) {
-            (Int(a), Key::Int(b)) => *a == b,
-            (F64(a), Key::Real(b)) => *a == b,
-            (Text(a), Key::Text(b)) => short::same(a.as_bytes(), b.as_bytes()),
-            (Value::Bool(a), Key::Bool(b)) => *a == b,
-            _ => false,
-        }
-    }
     #[inline(always)]
     fn place(&self, x: i64) -> Option<usize> {
         let at = x.wrapping_sub(self.base) as u64;
@@ -143,7 +205,7 @@ impl Keys {
             return self.table[at];
         }
         self.places
-            .find(self.hash(key), |n| self.is(n, key))
+            .find(self.hash(key), |n| self.all.is(n, key))
             .map_or(NONE, |n| n as u32)
     }
     /// The number of a key, which is the next one if it is new.
@@ -151,33 +213,22 @@ impl Keys {
     fn add(&mut self, key: Key) -> u32 {
         if let Key::Int(x) = key
             && let Some(at) = self.place(x)
-            && self.table[at] != NONE
         {
+            if self.table[at] == NONE {
+                self.table[at] = self.all.len() as u32;
+                self.all.push(key)
+            }
             return self.table[at];
         }
         self.add_other(key)
     }
     fn add_other(&mut self, key: Key) -> u32 {
         let new = self.all.len();
-        let value = match key {
-            Key::Int(x) => Int(x),
-            Key::Real(x) => F64(x),
-            Key::Text(s) => Text(s.clone()),
-            Key::Bool(x) => Value::Bool(x),
-        };
-        if let Key::Int(x) = key
-            && let Some(at) = self.place(x)
-        {
-            self.table[at] = new as u32;
-            self.all.push(value);
-            return new as u32;
-        }
         let hash = self.hash(key);
-        match self.places.find(hash, |n| self.is(n, key)) {
+        match self.places.find(hash, |n| self.all.is(n, key)) {
             Ok(n) => n as u32,
             Err(at) => {
-                assert!(new < LATER as usize, "too many different keys");
-                self.all.push(value);
+                self.all.push(key);
                 if let Key::Int(x) = key
                     && self.widen(x)
                 {
@@ -208,9 +259,9 @@ impl Keys {
         self.base = low as i64;
         self.table.clear();
         self.table.resize(len, NONE);
-        for (n, value) in self.all.iter().enumerate() {
-            if let Int(x) = value
-                && let Some(at) = self.place(*x)
+        for n in 0..self.all.len() {
+            if let Some(x) = self.all.int(n)
+                && let Some(at) = self.place(x)
             {
                 self.table[at] = n as u32
             }
@@ -344,11 +395,10 @@ impl Index {
             let (width, pairs) = &mut self.pairs[i - 1];
             if keys.all.len() as u64 > *width {
                 let old = std::mem::replace(width, (keys.all.len() as u64).next_power_of_two());
-                for pair in std::mem::replace(pairs, Keys::new()).all {
-                    if let Int(x) = pair {
-                        let (a, b) = (x as u64 / old, x as u64 % old);
-                        pairs.add(Self::pair(*width, a as u32, b as u32));
-                    }
+                let known = std::mem::replace(pairs, Keys::new()).all;
+                for x in (0..known.len()).filter_map(|n| known.int(n)) {
+                    let (a, b) = (x as u64 / old, x as u64 % old);
+                    pairs.add(Self::pair(*width, a as u32, b as u32));
                 }
             }
             for (a, b) in out.iter_mut().zip(&self.spare) {
@@ -358,6 +408,9 @@ impl Index {
                 }
             }
         }
+        let few = |keys: &Keys| keys.all.len() < LATER as usize;
+        let fine = self.columns.iter().all(few) && self.pairs.iter().all(|x| few(&x.1));
+        assert!(fine, "too many different keys");
         proper
     }
     /// Finds the number of every row, or `NONE` if it has another key than those here. Gives
@@ -387,8 +440,9 @@ impl Index {
 /// The rows of a table by their keys, for joins.
 pub struct Matches {
     index: Index,
-    /// Where the rows of each key start, and where the last ones end.
-    starts: Vec<usize>,
+    /// Where the rows of each key start, and where the last ones end. Not needed if every key
+    /// has one row.
+    starts: Option<Vec<usize>>,
     rows: Vec<usize>,
 }
 // A row with a missing value in one of its keys never matches, even if the other table has
@@ -412,6 +466,13 @@ impl Matches {
         if !index.add(cols, rows, &mut seen, &mut ids) {
             check(cols, rows)?
         }
+        if ids.len() == index.len() {
+            return Ok(Self {
+                index,
+                starts: None,
+                rows: rows.map(|i| i),
+            });
+        }
         // Counts the rows of each key, and then puts them next to each other in their order.
         let mut starts = vec![0; index.len() + 1];
         for id in ids.iter().filter(|id| **id != NONE) {
@@ -429,7 +490,7 @@ impl Matches {
         }
         Ok(Self {
             index,
-            starts,
+            starts: Some(starts),
             rows: sorted,
         })
     }
@@ -446,7 +507,15 @@ impl Matches {
         if id == NONE {
             return &[];
         }
-        &self.rows[self.starts[id as usize]..self.starts[id as usize + 1]]
+        let id = id as usize;
+        match &self.starts {
+            Some(starts) => &self.rows[starts[id]..starts[id + 1]],
+            None => &self.rows[id..=id],
+        }
+    }
+    /// The row of every key, if each of them has one.
+    pub fn single(&self) -> Option<&[usize]> {
+        self.starts.is_none().then_some(&self.rows)
     }
 }
 
@@ -646,6 +715,37 @@ impl Totals {
             Self::Both(v) => v.len(),
         }
     }
+    /// The results of all groups at once. Gives nothing if they need a closer look.
+    fn column(&self, op: Op, counts: &[i64]) -> Option<Buffer> {
+        if counts.is_empty() || self.len() != counts.len() || counts.contains(&0) {
+            return None;
+        }
+        let mut fine = true;
+        let column = match self {
+            Self::Ints(all) if op == Op::Mean => {
+                let all = all.iter().zip(counts);
+                Buffer::Real(all.map(|(x, n)| *x as f64 / *n as f64).collect())
+            }
+            Self::Ints(all) => {
+                let ints = all.iter().map(|x| {
+                    fine &= i64::try_from(*x).is_ok();
+                    *x as i64
+                });
+                Buffer::Int(ints.collect())
+            }
+            Self::Reals(all) => {
+                let reals = all.iter().zip(counts).map(|([sum, lost], n)| {
+                    let all = sum + lost;
+                    let x = if op == Op::Mean { all / *n as f64 } else { all };
+                    fine &= x.is_finite();
+                    x
+                });
+                Buffer::Real(reals.collect())
+            }
+            Self::Both(_) => return None,
+        };
+        fine.then_some(column)
+    }
     /// Adds the values of some rows, whose groups are `ids`. Without them there is one.
     fn add(&mut self, op: Op, ids: Option<&[u32]>, x: &Numbers, groups: usize) {
         fn each<T: Copy, X: Copy>(
@@ -738,7 +838,7 @@ pub struct Reduction {
     group: Vec<String>,
     index: Index,
     /// The keys of the groups when they have several.
-    labels: Vec<Vec<Value>>,
+    labels: Vec<List>,
     counts: Vec<i64>,
     output: Vec<Output>,
     /// Each with its input. A sum and a mean of the same column share one.
@@ -800,7 +900,7 @@ impl Reduction {
             self.index = Index::new(self.group.len())
         }
         if self.group.len() > 1 {
-            self.labels = vec![vec![]; self.group.len()]
+            self.labels = self.group.iter().map(|_| List::default()).collect()
         }
         Ok(())
     }
@@ -854,7 +954,7 @@ impl Reduction {
                 for (at, id) in self.ids.iter().enumerate() {
                     if *id as usize == known {
                         for (all, c) in self.labels.iter_mut().zip(group) {
-                            all.push(c.get(rows.at(at)).unwrap())
+                            all.push(key(c, rows.at(at))?)
                         }
                         known += 1
                     }
@@ -913,14 +1013,21 @@ impl Reduction {
             integer,
         } in self.output
         {
-            let values = self.counts.iter().enumerate().map(|(group, &count)| {
-                if op == Op::Count {
-                    return Ok(Int(count));
+            let known = match op {
+                Op::Count if self.counts.is_empty() => None,
+                Op::Count => Some(Buffer::Int(self.counts.clone())),
+                _ => self.totals[total].2.column(op, &self.counts),
+            };
+            let column = match known {
+                Some(column) => column,
+                None => {
+                    let values = self.counts.iter().enumerate().map(|(group, &count)| {
+                        self.totals[total].2.get(group).finish(op, count, integer)
+                    });
+                    values.collect::<R<Vec<_>>>()?.into()
                 }
-                self.totals[total].2.get(group).finish(op, count, integer)
-            });
-            let values = values.collect::<R<Vec<_>>>()?;
-            out.push((name, Rc::new(values.into())))
+            };
+            out.push((name, Rc::new(column)))
         }
         Ok(out)
     }

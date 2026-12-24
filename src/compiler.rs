@@ -337,10 +337,7 @@ impl Lower {
                     parts.push(format!("({k:?}.into(),{})", self.expression(v)?.0))
                 }
                 pair(
-                    format!(
-                        "Value::Dict(Rc::new(Fields::from([{}])))",
-                        parts.join(",")
-                    ),
+                    format!("Value::Dict(Rc::new(Fields::from([{}])))", parts.join(",")),
                     "Dict",
                 )
             }
@@ -777,9 +774,7 @@ impl Lower {
                         return pair(code, &ty);
                     }
                     pair(
-                        format!(
-                            "{{let args:Vec<Value>=vec![{all}];vm.standard({n:?},&args)?}}"
-                        ),
+                        format!("{{let args:Vec<Value>=vec![{all}];vm.standard({n:?},&args)?}}"),
                         &ty,
                     )
                 }
@@ -1170,9 +1165,7 @@ impl Lower {
                 key = "key,"
             }
             let how = if op == "+" { "append" } else { op };
-            return Ok(format!(
-                "{{{code}x.check({elem:?})?;v{i}.{how}({key}x)?;}}"
-            ));
+            return Ok(format!("{{{code}x.check({elem:?})?;v{i}.{how}({key}x)?;}}"));
         }
         if ty == "Int" {
             return Ok(format!("v{i}={};", integer(&x)));
@@ -1334,7 +1327,10 @@ fn main(){{pool::own();let done=run(&mut Vm{{args:{init},..Vm::default()}},0);if
                 include_str!("native_runtime.rs")
             )
         } else {
-            concat!(include_str!("letters.rs"), include_str!("scalar_runtime.rs"))
+            concat!(
+                include_str!("letters.rs"),
+                include_str!("scalar_runtime.rs")
+            )
         },
         if lower.uses_frame.get() {
             include_str!("frame.rs")

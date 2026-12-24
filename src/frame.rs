@@ -1,7 +1,7 @@
 use super::*;
 use Value::{Array, F64, Int, String as Text};
 use cells::{Cells, Kind, Texts, csv_int};
-use groups::{Matches, Reduction, Rows};
+use groups::{Matches, NONE, Reduction, Rows};
 use std::collections::HashSet;
 use std::io::BufRead;
 
@@ -1270,27 +1270,58 @@ impl<'a> JoinIndex<'a> {
         // How many rows each row of the left table becomes.
         let all = op == "left_join";
         let becomes = |id: u32| self.matches.rows(id).len().max(usize::from(all));
+        let single = self.matches.single();
         let mut count = 0usize;
         let mut same = left.rows.is_none();
-        for id in &ids {
-            let n = becomes(*id);
-            same &= n == 1;
-            count = count.checked_add(n).ok_or("join result too large")?
+        if single.is_some() {
+            count = ids.iter().filter(|id| all || **id != NONE).count();
+            same &= count == ids.len()
+        } else {
+            for id in &ids {
+                let n = becomes(*id);
+                same &= n == 1;
+                count = count.checked_add(n).ok_or("join result too large")?
+            }
         }
         let (mut lhs, mut rhs) = (vec![], vec![]);
         rhs.try_reserve_exact(count)
             .map_err(|_| "join result too large")?;
-        for id in &ids {
-            match self.matches.rows(*id) {
-                [] if all => rhs.push(NOWHERE),
-                hits => rhs.extend_from_slice(hits),
-            }
-        }
         if !same {
             lhs.try_reserve_exact(count)
-                .map_err(|_| "join result too large")?;
-            for (i, id) in rows.iter().zip(&ids) {
-                lhs.extend(std::iter::repeat_n(i, becomes(*id)))
+                .map_err(|_| "join result too large")?
+        }
+        if let Some(places) = single {
+            // One row or none for each, which is found without a jump that is hard to guess.
+            let place = |id: u32| places.get(id as usize).copied().unwrap_or(NOWHERE);
+            if count == ids.len() {
+                rhs.extend(ids.iter().map(|id| place(*id)));
+                if !same {
+                    lhs.extend(rows.iter())
+                }
+            } else {
+                rhs.resize(count, 0);
+                lhs.resize(count, 0);
+                let mut next = 0;
+                for (i, id) in rows.iter().zip(&ids) {
+                    if next == count {
+                        break;
+                    }
+                    lhs[next] = i;
+                    rhs[next] = place(*id);
+                    next += usize::from(*id != NONE)
+                }
+            }
+        } else {
+            for id in &ids {
+                match self.matches.rows(*id) {
+                    [] if all => rhs.push(NOWHERE),
+                    hits => rhs.extend_from_slice(hits),
+                }
+            }
+            if !same {
+                for (i, id) in rows.iter().zip(&ids) {
+                    lhs.extend(std::iter::repeat_n(i, becomes(*id)))
+                }
             }
         }
         let mut columns: Vec<_> = left
