@@ -1,0 +1,3 @@
+line 1: 'split' is a built-in function, choose another name [T100]
+  1 | fn split(text) = text
+    | ^

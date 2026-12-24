@@ -255,27 +255,7 @@ impl Lower {
         if t.contains('<') {
             return self.valid(collection(t).1);
         }
-        if matches!(
-            t,
-            "" | "String"
-                | "Int"
-                | "Unit"
-                | "ReadTask"
-                | "Database"
-                | "Array"
-                | "Dict"
-                | "Bool"
-                | "Float32"
-                | "Float64"
-                | "Matrix"
-                | "Tensor"
-                | "Model"
-                | "Layer"
-                | "DataFrame"
-                | "CsvScan"
-                | "Missing"
-        ) || self.schemas.contains_key(t)
-        {
+        if t.is_empty() || built_in_type(t) || self.schemas.contains_key(t) {
             Ok(())
         } else {
             Err(format!("unknown type {t}"))
@@ -794,9 +774,19 @@ impl Lower {
             let (Stmt::Struct(n, _) | Stmt::Def(n, _)) = s else {
                 continue;
             };
-            let named_type = matches!(s, Stmt::Struct(..)) && self.valid(n).is_ok();
-            if named_type || self.defs.contains_key(n) || reserved(n) {
-                failed.insert(i, format!("duplicate or reserved name {n}"));
+            let is_struct = matches!(s, Stmt::Struct(..));
+            let taken = if reserved(n) {
+                Some(built_in(n))
+            } else if self.defs.contains_key(n) {
+                let kind = if is_struct { "struct" } else { "function" };
+                Some(format!("duplicate {kind} '{n}'"))
+            } else if is_struct && self.valid(n).is_ok() {
+                Some(format!("'{n}' is a built-in type, choose another name"))
+            } else {
+                None
+            };
+            if let Some(reason) = taken {
+                failed.insert(i, reason);
                 continue;
             }
             let params = match s {
@@ -1161,7 +1151,35 @@ impl Lower {
         })
     }
 }
-fn reserved(n: &str) -> bool {
+pub fn built_in_type(t: &str) -> bool {
+    matches!(
+        t,
+        "String"
+            | "Int"
+            | "Unit"
+            | "ReadTask"
+            | "Database"
+            | "Array"
+            | "Dict"
+            | "Bool"
+            | "Float32"
+            | "Float64"
+            | "Matrix"
+            | "Tensor"
+            | "Model"
+            | "Layer"
+            | "DataFrame"
+            | "CsvScan"
+            | "Missing"
+    )
+}
+pub fn built_in(n: &str) -> String {
+    format!("'{n}' is a built-in function, choose another name")
+}
+/// Built-in names a program may not give to its own functions and structs. For every other
+/// built-in the program's own function wins, so new built-ins never break old programs.
+/// The list is part of the promise of Tai 1 and may only shrink: tests/contract/reserved.txt.
+pub fn reserved(n: &str) -> bool {
     matches!(
         n,
         "csv_rows" | "parallel_map" | "serve" | "serve_n" | "window" | "window_test"
@@ -1854,8 +1872,24 @@ fn bundle(binary: &std::path::Path, tmp: &std::path::Path, dst: &std::path::Path
 
 #[cfg(test)]
 mod tests {
-    use super::{executable_name, native_support, ui_source};
-    use std::path::PathBuf;
+    use super::{executable_name, native_support, reserved, ui_source};
+    use std::{collections::BTreeSet, fs, path::PathBuf};
+    // Tai 1 promises that a name programs may use today stays theirs, so the list may only
+    // shrink. A new built-in goes into the group where the program's own function wins.
+    #[test]
+    fn reserved_names_never_grow() {
+        let mut found = BTreeSet::new();
+        for file in fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+            let path = file.unwrap().path();
+            if path.extension().is_some_and(|x| x == "rs") {
+                let source = fs::read_to_string(path).unwrap();
+                let names = source.split('"').filter(|n| reserved(n));
+                found.extend(names.map(str::to_owned));
+            }
+        }
+        let listed = include_str!("../tests/contract/reserved.txt").lines();
+        assert_eq!(found, listed.map(str::to_owned).collect::<BTreeSet<_>>());
+    }
     #[test]
     fn windows_outputs_get_exe() {
         let name = |p: &str, windows| executable_name(PathBuf::from(p), windows);

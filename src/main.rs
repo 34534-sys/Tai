@@ -552,67 +552,24 @@ impl Vm {
         match s {
             Import(_) => return Err("import requires a file".into()),
             Struct(n, fields) => {
-                if self.functions.contains_key(n)
-                    || matches!(n.as_str(), "DataFrame" | "CsvScan" | "Missing")
-                    || self.structs.contains_key(n)
-                    || matches!(
-                        n.as_str(),
-                        "parallel_map"
-                            | "csv_rows"
-                            | "serve"
-                            | "serve_n"
-                            | "window"
-                            | "window_test"
-                    )
-                    || sqlite::signature(n).is_some()
-                    || html::known(n)
-                    || data::signature(n).is_some()
-                    || math::BUILTINS.contains(&n.as_str())
-                    || matches!(
-                        n.as_str(),
-                        "len"
-                            | "print"
-                            | "has"
-                            | "put"
-                            | "push"
-                            | "set_at"
-                            | "Dict"
-                            | "Int"
-                            | "String"
-                            | "Bool"
-                            | "Array"
-                            | "Matrix"
-                            | "Tensor"
-                            | "Model"
-                            | "Layer"
-                            | "Float32"
-                            | "Float64"
-                            | "Unit"
-                            | "ReadTask"
-                            | "Database"
-                    )
-                {
-                    return Err(format!("duplicate or reserved name {n}"));
+                if compiler::reserved(n) {
+                    return Err(compiler::built_in(n));
+                }
+                if compiler::built_in_type(n) {
+                    return Err(format!("'{n}' is a built-in type, choose another name"));
+                }
+                if self.functions.contains_key(n) || self.structs.contains_key(n) {
+                    return Err(format!("duplicate struct '{n}'"));
                 }
                 self.structs
                     .insert(n.clone(), Rc::new(Schema::new(n, fields)));
                 self.callees.clear();
             }
             Def(n, f) => {
-                if matches!(
-                    n.as_str(),
-                    "parallel_map" | "csv_rows" | "serve" | "serve_n" | "window" | "window_test"
-                ) || sqlite::signature(n).is_some()
-                    || html::known(n)
-                    || data::signature(n).is_some()
-                    || math::BUILTINS.contains(&n.as_str())
-                    || matches!(
-                        n.as_str(),
-                        "len" | "print" | "put" | "push" | "set_at" | "has"
-                    )
-                    || self.structs.contains_key(n)
-                    || self.functions.contains_key(n)
-                {
+                if compiler::reserved(n) {
+                    return Err(compiler::built_in(n));
+                }
+                if self.structs.contains_key(n) || self.functions.contains_key(n) {
                     return Err(format!("duplicate function '{n}'"));
                 }
                 if let Some(pure) = fast::Pure::new(n, f) {
