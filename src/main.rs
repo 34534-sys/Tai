@@ -1,6 +1,7 @@
 mod autograd;
 mod cells;
 mod code;
+mod columns;
 mod compare;
 mod data;
 mod editor;
@@ -10,6 +11,7 @@ mod emit;
 mod fast;
 mod fmt;
 mod frame;
+mod groups;
 mod hot;
 mod html;
 mod ir;

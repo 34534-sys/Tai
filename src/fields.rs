@@ -49,9 +49,13 @@ impl Places {
     }
     /// Adds the next item, whose hash leads to this free place.
     pub fn add(&mut self, at: usize, hash: u64) {
+        self.put(at, hash, self.items)
+    }
+    /// Adds an item by its position, for lists that are not only for these places.
+    pub fn put(&mut self, at: usize, hash: u64, item: usize) {
         self.items += 1;
-        assert!(self.items < u32::MAX as usize, "too many different names");
-        let new = hash << 32 | self.items as u64;
+        assert!(item < u32::MAX as usize, "too many different names");
+        let new = hash << 32 | (item as u64 + 1);
         if 4 * self.items <= 3 * self.all.len() {
             self.all[at] = new;
             return;

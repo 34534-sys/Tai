@@ -108,14 +108,16 @@ mod short {
             at += 8
         }
     }
+    /// All bits of the result depend on all bits of both.
+    #[inline(always)]
+    pub fn mix(a: u64, b: u64) -> u64 {
+        let x = u128::from(a) * u128::from(b);
+        x as u64 ^ (x >> 64) as u64
+    }
     /// A number for a text, for tables that start at a random `seed`. The upper half of the
     /// bits is zero.
     #[inline(always)]
     pub fn hash(s: &str, seed: u64) -> u64 {
-        fn mix(a: u64, b: u64) -> u64 {
-            let x = u128::from(a) * u128::from(b);
-            x as u64 ^ (x >> 64) as u64
-        }
         let (p, count) = (s.as_ptr(), s.len());
         let mut h = seed ^ (count as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         // SAFETY: all words are inside of the text. The last ones overlap.
