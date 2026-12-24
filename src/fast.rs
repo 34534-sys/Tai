@@ -86,7 +86,7 @@ impl Vm {
         };
         if let jit::Code::Cold(work) = pure.code.get() {
             let rounds = if plan.looped { ROUNDS } else { 1 };
-            let work = work + plan.ops.len() as u64 * SLOWER * rounds;
+            let work = work + plan.steps as u64 * SLOWER * rounds;
             pure.code.set(self.jit.borrow_mut().call_code(&plan, work))
         }
         let jit::Code::Ready(code) = pure.code.get() else {

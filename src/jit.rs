@@ -1295,6 +1295,16 @@ pub mod engine {
                         open = false;
                         continue;
                     }
+                    Inst::Deep(more) => {
+                        let Around::Function(_, depth) = p.around else {
+                            unreachable!("only functions call themselves")
+                        };
+                        let deepest = (fast::DEEPEST - more) as i64;
+                        let test = IntCC::SignedGreaterThan;
+                        let deep = self.b.ins().icmp_imm_s(test, depth, deepest);
+                        self.fail_if(deep);
+                        continue;
+                    }
                     Inst::Stop => {
                         let to = *p.stopped.get_or_insert_with(|| self.block());
                         self.b.ins().jump(to, &[]);
@@ -1556,23 +1566,56 @@ mod tests {
     }
     #[test]
     fn depth_stops_at_the_same_call() {
-        let f = "fn f(n: Int) -> Int {\n if n <= 0 { return 0 }\n return f(n - 1) + 1\n}\n";
-        let mut limit = None;
-        for n in 120..135 {
-            let src = format!("{f}z = f({n})");
-            let (seen, _) = agree(&src, &["z"]);
-            assert_eq!(observe(&src, Mode::Always, &[]).1, [0, 1]);
-            if limit.is_none() && !seen[0].is_empty() {
-                assert!(seen[0].contains("call depth exceeded"));
-                limit = Some(n)
+        for (f, each) in [
+            (
+                "fn f(n: Int) -> Int {\n if n <= 0 { return 0 }\n return f(n - 1) + 1\n}\n",
+                1,
+            ),
+            // Only one of its calls to itself goes deep.
+            (
+                "fn f(n: Int) -> Int {\n if n <= 0 { return 0 }\n return f(n - 1) + f(0) + 1\n}\n",
+                1,
+            ),
+            // Another function is called on the way, or at the end.
+            (
+                "fn f(n: Int) -> Int {\n if n <= 0 { return 0 }\n return h(n - 1) + 1\n}\nfn h(n) { return f(n) }\n",
+                2,
+            ),
+            (
+                "fn f(n: Int) -> Int {\n if n <= 0 { return h(n) }\n return f(n - 1) + 1\n}\nfn h(n) { return n }\n",
+                1,
+            ),
+        ] {
+            let mut limit = None;
+            for n in (120 / each..135 / each).chain([0, 1, 2]) {
+                let src = format!("{f}z = f({n})");
+                let (seen, _) = agree(&src, &["z"]);
+                assert!(observe(&src, Mode::Always, &[]).1[1] > 0);
+                if !seen[0].is_empty() {
+                    assert!(seen[0].contains("call depth exceeded"));
+                    limit = limit.or(Some(n))
+                }
+                // Starting from inside another function leaves less room.
+                let outer = format!(
+                    "{f}fn g(n: Int) -> Int {{\n var r = 0\n r = f(n)\n return r\n}}\nz = g({n})"
+                );
+                agree(&outer, &["z"]);
             }
-            // Starting from inside another function leaves less room.
-            let outer = format!(
-                "{f}fn g(n: Int) -> Int {{\n var r = 0\n r = f(n)\n return r\n}}\nz = g({n})"
-            );
-            agree(&outer, &["z"]);
+            // The code gets as far as the interpreter, unless it counts a call that did not run.
+            let limit = limit.expect("too deep");
+            let mut vm = vm(Mode::Always);
+            vm.execute(f, false).unwrap();
+            let own = vm.functions["f"].clone();
+            let plan = ir::Plan::function("f", &own, &[ir::Kind::Int], &vm.functions).unwrap();
+            let mut jit = vm.jit.borrow_mut();
+            let code = jit.engine.get().and_then(|e| e.function(&plan)).unwrap();
+            let most = (0..limit).take_while(|&n| {
+                let mut answer = 0;
+                // SAFETY: the function has one number, and the engine is still there.
+                unsafe { code(&n, 1, &mut answer) == 0 }
+            });
+            assert_eq!(most.count() as i64, limit, "{f}")
         }
-        assert!(limit.is_some());
     }
     #[test]
     fn a_nested_loop_is_compiled_once() {
