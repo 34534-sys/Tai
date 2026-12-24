@@ -1,4 +1,5 @@
 mod autograd;
+mod cells;
 mod code;
 mod compare;
 mod data;

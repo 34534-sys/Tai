@@ -1,5 +1,6 @@
 use super::*;
 use Value::{Array, F64, Int, String as Text};
+use cells::{Cells, Kind, Texts, csv_int};
 use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 
@@ -67,32 +68,135 @@ fn text(v: &Value) -> R<&str> {
 }
 const BATCH: usize = 4096;
 enum Builder {
-    Categories(Vec<u16>, Vec<Str>, HashMap<String, u16>),
-    Nullable(String, Vec<Value>),
+    Categories(Vec<u16>, Words),
+    Nullable(Kind, Vec<Value>),
     Skip,
     FixedInts(Vec<i64>),
     Empty,
     Ints(Vec<i64>),
     Reals(Vec<f64>),
-    Strings(Vec<Value>, HashMap<String, Str>),
+    Strings(Vec<Value>, Words),
 }
-// Short unsigned fields are common. Preserve signs, whitespace, full i64
-// boundaries and the existing float promotion rules via the standard parser.
-fn csv_int(s: &str) -> Result<i64, std::num::ParseIntError> {
-    if !s.is_empty() && s.len() <= 18 {
-        let mut n = 0;
-        for b in s.bytes() {
-            let digit = b.wrapping_sub(b'0');
-            if digit > 9 {
-                return s.trim().parse();
-            }
-            n = n * 10 + i64::from(digit);
+/// Different texts in the order they came, up to a number of them.
+struct Words {
+    all: Vec<Str>,
+    places: Places,
+    seed: u64,
+}
+impl Words {
+    fn new() -> Self {
+        Self {
+            all: vec![],
+            places: Places::default(),
+            seed: seed(),
         }
-        return Ok(n);
     }
-    s.trim().parse()
+    /// The number of a text, unless there is no room for another one.
+    fn id(&mut self, s: &str) -> Option<usize> {
+        let hash = short::hash(s, self.seed);
+        let known = |i: usize| short::same(self.all[i].as_bytes(), s.as_bytes());
+        match self.places.find(hash, known) {
+            Ok(i) => Some(i),
+            Err(at) if self.all.len() < Texts::MOST && s.len() <= Texts::LONGEST => {
+                self.places.add(at, hash);
+                self.all.push(s.into());
+                Some(self.all.len() - 1)
+            }
+            Err(_) => None,
+        }
+    }
+    /// The text as a value, which shares its memory with the others like it.
+    fn text(&mut self, s: &str) -> Value {
+        Text(self.id(s).map_or_else(|| s.into(), |i| self.all[i].clone()))
+    }
 }
 impl Builder {
+    fn texts() -> Self {
+        Self::Categories(vec![], Words::new())
+    }
+    /// What the next cells have to be, once that is known.
+    fn kind(&self) -> Option<Kind> {
+        Some(match self {
+            Self::Empty => return None,
+            Self::Skip => Kind::Skip,
+            Self::Nullable(kind, _) => *kind,
+            Self::Ints(_) => Kind::Number,
+            Self::FixedInts(_) => Kind::Int,
+            Self::Reals(_) => Kind::Real,
+            Self::Categories(..) | Self::Strings(..) => Kind::Text,
+        })
+    }
+    /// Makes room for this many values in all.
+    fn reserve(&mut self, rows: usize) {
+        match self {
+            Self::Skip | Self::Empty => (),
+            Self::Categories(v, _) => v.reserve_exact(rows.saturating_sub(v.len())),
+            Self::Ints(v) | Self::FixedInts(v) => v.reserve_exact(rows.saturating_sub(v.len())),
+            Self::Reals(v) => v.reserve_exact(rows.saturating_sub(v.len())),
+            Self::Nullable(_, v) | Self::Strings(v, _) => {
+                v.reserve_exact(rows.saturating_sub(v.len()))
+            }
+        }
+    }
+    /// Adds cells that were read together.
+    fn extend(&mut self, cells: Cells) {
+        match (&mut *self, cells) {
+            (Self::Ints(v) | Self::FixedInts(v), Cells::Ints(x)) => v.extend(x),
+            (Self::Ints(v), Cells::Reals(x)) => {
+                let mut all = Vec::with_capacity(v.capacity().max(v.len() + x.len()));
+                all.extend(v.iter().map(|x| *x as f64));
+                all.extend(x);
+                *self = Self::Reals(all)
+            }
+            (Self::Reals(v), Cells::Ints(x)) => v.extend(x.into_iter().map(|x| x as f64)),
+            (Self::Reals(v), Cells::Reals(x)) => v.extend(x),
+            (Self::Nullable(_, v), Cells::MaybeInts(x)) => {
+                v.extend(x.into_iter().map(|x| x.map_or(Value::Missing, Int)))
+            }
+            (Self::Nullable(_, v), Cells::MaybeReals(x)) => {
+                v.extend(x.into_iter().map(|x| x.map_or(Value::Missing, F64)))
+            }
+            (Self::Nullable(_, v), Cells::Texts(x)) => {
+                let different: Vec<Str> = x.different.iter().map(|s| (&**s).into()).collect();
+                let text = |s: Option<&Str>| s.map_or(Value::Missing, |s| Text(s.clone()));
+                v.extend(x.ids.iter().map(|i| text(different.get(*i as usize))));
+                v.extend(x.all.iter().map(|s| {
+                    let s = s.as_deref();
+                    s.map_or(Value::Missing, |s| Text(s.into()))
+                }))
+            }
+            (Self::Categories(ids, words), Cells::Texts(x)) => {
+                let numbers: Option<Vec<_>> = x
+                    .different
+                    .iter()
+                    .map(|s| words.id(s).map(|i| i as u16))
+                    .collect();
+                if let Some(numbers) = numbers
+                    && x.all.is_empty()
+                {
+                    ids.extend(x.ids.iter().map(|i| numbers[*i as usize]))
+                } else {
+                    self.spell();
+                    self.extend(Cells::Texts(x))
+                }
+            }
+            (Self::Strings(v, words), Cells::Texts(x)) => {
+                let different: Vec<_> = x.different.iter().map(|s| words.text(s)).collect();
+                v.extend(x.ids.iter().map(|i| different[*i as usize].clone()));
+                v.extend(x.all.iter().flatten().map(|s| words.text(s)))
+            }
+            _ => (),
+        }
+    }
+    /// A column with long or many different texts returns to plain values.
+    fn spell(&mut self) {
+        if let Self::Categories(ids, words) = self {
+            let words = std::mem::replace(words, Words::new());
+            let mut values = Vec::with_capacity(ids.capacity());
+            values.extend(ids.iter().map(|&id| Text(words.all[id as usize].clone())));
+            *self = Self::Strings(values, words)
+        }
+    }
     fn push(&mut self, s: &str) -> R<()> {
         let numeric = || s.trim().parse::<f64>().ok().filter(|x| x.is_finite());
         // An empty cell in a column of numbers is common, so say what to do about it.
@@ -105,26 +209,27 @@ impl Builder {
             }
         };
         match self {
-            Self::Nullable(ty, v) => {
-                v.push(if s.is_empty() || s == "NA" {
+            Self::Nullable(kind, v) => {
+                v.push(if cells::missing(s) {
                     Value::Missing
                 } else {
-                    match ty.as_str() {
-                        "Int?" => Int(csv_int(s).map_err(|_| "expected Int or NA")?),
-                        "Float64?" => F64(numeric().ok_or("expected finite number or NA")?),
+                    match kind {
+                        Kind::MaybeInt => Int(csv_int(s).ok_or("expected Int or NA")?),
+                        Kind::MaybeReal => F64(numeric().ok_or("expected finite number or NA")?),
                         _ => Text(s.into()),
                     }
                 });
             }
             Self::Skip => {}
-            Self::FixedInts(v) => v.push(
-                csv_int(s)
-                    .map_err(|_| bad("expected Int, use scan_csv_as with Float64 for decimals"))?,
-            ),
+            Self::FixedInts(v) => {
+                v.push(csv_int(s).ok_or_else(|| {
+                    bad("expected Int, use scan_csv_as with Float64 for decimals")
+                })?)
+            }
             Self::Empty => {
                 let t = s.trim();
                 if t.len() > 1 && t.starts_with('0') && t.bytes().all(|b| b.is_ascii_digit()) {
-                    *self = Self::Categories(vec![], vec![], HashMap::new());
+                    *self = Self::texts();
                 } else if let Ok(i) = t.parse::<i64>() {
                     *self = Self::Ints(vec![i]);
                     return Ok(());
@@ -132,12 +237,12 @@ impl Builder {
                     *self = Self::Reals(vec![f]);
                     return Ok(());
                 } else {
-                    *self = Self::Categories(vec![], vec![], HashMap::new())
+                    *self = Self::texts()
                 }
                 self.push(s)?
             }
             Self::Ints(v) => {
-                if let Ok(i) = csv_int(s) {
+                if let Some(i) = csv_int(s) {
                     v.push(i)
                 } else {
                     let f = numeric().ok_or_else(|| bad("expected finite number"))?;
@@ -147,38 +252,15 @@ impl Builder {
                 }
             }
             Self::Reals(v) => v.push(numeric().ok_or_else(|| bad("expected finite number"))?),
-            Self::Categories(ids, dict, cache) => {
-                if let Some(&id) = cache.get(s) {
-                    ids.push(id)
-                } else if dict.len() < 4096 && s.len() <= 128 {
-                    let id = dict.len() as u16;
-                    cache.insert(s.to_owned(), id);
-                    dict.push(s.into());
-                    ids.push(id)
+            Self::Categories(ids, words) => {
+                if let Some(id) = words.id(s) {
+                    ids.push(id as u16)
                 } else {
-                    // A long or high-cardinality column returns to plain values.
-                    let mut values = Vec::with_capacity(ids.len() + 1);
-                    values.extend(ids.iter().map(|&id| Text(dict[id as usize].clone())));
-                    let saved = std::mem::take(cache)
-                        .into_iter()
-                        .map(|(k, id)| (k, dict[id as usize].clone()))
-                        .collect();
-                    *self = Self::Strings(values, saved);
+                    self.spell();
                     self.push(s)?
                 }
             }
-            Self::Strings(v, cache) => {
-                let item = if let Some(x) = cache.get(s) {
-                    x.clone()
-                } else {
-                    let x = Str::from(s);
-                    if cache.len() < 4096 && s.len() <= 128 {
-                        cache.insert(s.into(), x.clone());
-                    }
-                    x
-                };
-                v.push(Text(item));
-            }
+            Self::Strings(v, words) => v.push(words.text(s)),
         }
         Ok(())
     }
@@ -190,7 +272,7 @@ impl Builder {
             Self::Ints(v) | Self::FixedInts(v) => Buffer::Int(v),
             Self::Reals(v) => Buffer::Real(v),
             Self::Strings(v, _) => Buffer::Mixed(v),
-            Self::Categories(ids, dict, _) => Buffer::Categories(ids, Rc::new(dict)),
+            Self::Categories(ids, words) => Buffer::Categories(ids, Rc::new(words.all)),
         })
     }
 }
@@ -245,14 +327,12 @@ fn take_batch(cols: &mut [(String, Builder)]) -> R<Value> {
     let mut output = Vec::new();
     for (name, col) in cols {
         let next = match col {
-            Builder::Nullable(t, _) => Builder::Nullable(t.clone(), vec![]),
+            Builder::Nullable(kind, _) => Builder::Nullable(*kind, vec![]),
             Builder::Skip => continue,
             Builder::Empty => Builder::Empty,
             Builder::Ints(_) | Builder::FixedInts(_) => Builder::FixedInts(Vec::new()),
             Builder::Reals(_) => Builder::Reals(Vec::new()),
-            Builder::Strings(_, _) | Builder::Categories(..) => {
-                Builder::Categories(vec![], vec![], HashMap::new())
-            }
+            Builder::Strings(..) | Builder::Categories(..) => Builder::texts(),
         };
         output.push((name.clone(), std::mem::replace(col, next).finish()));
     }
@@ -264,10 +344,12 @@ fn configure(cols: &mut [(String, Builder)], plan: &Scan) -> R<()> {
             return Err(format!("missing column '{name}'"));
         };
         *col = match text(ty)? {
-            t @ ("Int?" | "Float64?" | "String?") => Builder::Nullable(t.into(), vec![]),
+            "Int?" => Builder::Nullable(Kind::MaybeInt, vec![]),
+            "Float64?" => Builder::Nullable(Kind::MaybeReal, vec![]),
+            "String?" => Builder::Nullable(Kind::MaybeText, vec![]),
             "Int" => Builder::FixedInts(vec![]),
             "Float64" => Builder::Reals(vec![]),
-            "String" => Builder::Categories(vec![], vec![], HashMap::new()),
+            "String" => Builder::texts(),
             _ => {
                 return Err(format!(
                     "unknown CSV type for '{name}', expected Int, Float64 or String"
@@ -296,9 +378,9 @@ fn configure(cols: &mut [(String, Builder)], plan: &Scan) -> R<()> {
     }
     Ok(())
 }
-fn read(path: &str, schema: Option<&Fields>) -> R<Value> {
+fn read(path: &str, schema: Option<&Fields>, workers: usize) -> R<Value> {
     let mut result = None;
-    batches(path, None, schema, |v| {
+    batches(path, None, schema, workers, |v| {
         result = Some(v);
         Ok(())
     })?;
@@ -308,10 +390,31 @@ fn batches(
     path: &str,
     plan: Option<&Scan>,
     schema: Option<&Fields>,
-    mut consume: impl FnMut(Value) -> R<()>,
+    workers: usize,
+    consume: impl FnMut(Value) -> R<()>,
 ) -> R<()> {
     let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut reader = std::io::BufReader::with_capacity(65536, file);
+    let length = file.metadata().map_or(0, |x| x.len() as usize);
+    // Several cores need large blocks. Batches are small, and there a block is one of the
+    // few things in memory.
+    let block = match plan {
+        None => (length + 1).clamp(1 << 16, 1 << 22),
+        Some(_) => 1 << 17,
+    };
+    let reader = std::io::BufReader::with_capacity(block, file);
+    records(reader, length, 0, plan, schema, workers, consume)
+}
+/// `careful` says how many bytes to read record by record before trying many at once.
+fn records(
+    mut reader: std::io::BufReader<impl std::io::Read>,
+    length: usize,
+    mut careful: usize,
+    plan: Option<&Scan>,
+    schema: Option<&Fields>,
+    workers: usize,
+    mut consume: impl FnMut(Value) -> R<()>,
+) -> R<()> {
+    let mut done = 0;
     let mut line = String::new();
     let mut parts = vec![];
     // Spreadsheets often save Thai text in another encoding.
@@ -324,6 +427,58 @@ fn batches(
     let mut rec = 0usize;
     let mut cols: Vec<(String, Builder)> = vec![];
     loop {
+        // The first record says what the columns hold.
+        if rec > 1 && careful == 0 {
+            let kinds = cols
+                .iter()
+                .map(|(_, col)| col.kind())
+                .collect::<Option<Vec<_>>>();
+            let bytes = reader.fill_buf().map_err(|e| e.to_string())?;
+            let bytes = &bytes[..cells::complete(bytes)];
+            if let Some(kinds) = kinds
+                && !bytes.is_empty()
+            {
+                // Batches have a certain number of records.
+                let left = BATCH - (rec - 1) % BATCH;
+                let pieces = if plan.is_some() {
+                    cells::parse(bytes, &kinds, left).into_iter().collect()
+                } else {
+                    cells::pieces(bytes, &kinds, workers)
+                };
+                let mut size = 0;
+                for piece in pieces {
+                    // The column got decimals in an earlier piece. They have such a zero.
+                    let changed = |((_, col), kind): (&(String, Builder), &Kind)| {
+                        *kind == Kind::Number && matches!(col, Builder::Reals(_))
+                    };
+                    if piece.minus && cols.iter().zip(&kinds).any(changed) {
+                        break;
+                    }
+                    for ((_, col), cells) in cols.iter_mut().zip(piece.columns) {
+                        col.extend(cells)
+                    }
+                    size += piece.size;
+                    rec += piece.rows
+                }
+                if plan.is_none() || size == 0 {
+                    careful = bytes.len() - size
+                }
+                if plan.is_none() && done == 0 && size > 0 && length > size {
+                    // Growing step by step would copy the columns and take twice the room.
+                    let rows = rec as f64 * (length as f64 / size as f64) * 1.01;
+                    cols.iter_mut()
+                        .for_each(|(_, col)| col.reserve(rows as usize))
+                }
+                done += size;
+                reader.consume(size);
+                if plan.is_some() && size > 0 && (rec - 1).is_multiple_of(BATCH) {
+                    consume(take_batch(&mut cols)?)?
+                }
+                if size > 0 {
+                    continue;
+                }
+            }
+        }
         // Borrow a complete, unquoted prefix. Leave partial records,
         // quotes and invalid UTF-8 to the line reader for identical errors.
         if rec > 0 {
@@ -356,6 +511,7 @@ fn batches(
                         consume(take_batch(&mut cols)?)?
                     }
                 }
+                careful = careful.saturating_sub(end);
                 reader.consume(end);
                 continue;
             }
@@ -436,13 +592,14 @@ fn batches(
         if count != cols.len() {
             return Err(format!("missing field at record {rec}"));
         }
+        careful = careful.saturating_sub(line.len());
         if rec == 1
             && let Some(types) = schema
         {
             configure(
                 &mut cols,
                 &Scan {
-                    path: path.into(),
+                    path: "".into(),
                     schema: types.clone(),
                     steps: vec![],
                 },
@@ -1144,7 +1301,7 @@ fn execute(plan: &Scan, specs: &Buffer, workers: usize) -> R<Value> {
             }
         })
         .collect::<R<Vec<_>>>()?;
-    batches(&plan.path, Some(plan), None, |mut batch| {
+    batches(&plan.path, Some(plan), None, 1, |mut batch| {
         for ((op, args), index) in plan.steps.iter().zip(&indexes) {
             if let Some(index) = index {
                 let Value::Frame(df) = batch else {
@@ -1194,8 +1351,10 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
         (_, [Table(df), params @ ..]) if is_join(name) => {
             return JoinIndex::new(params)?.apply(name, df);
         }
-        ("read_csv_as", [Text(path), Value::Dict(schema)]) => return read(path, Some(schema)),
-        ("read_csv", [Text(path)]) => return read(path, None),
+        ("read_csv_as", [Text(path), Value::Dict(schema)]) => {
+            return read(path, Some(schema), workers);
+        }
+        ("read_csv", [Text(path)]) => return read(path, None, workers),
         ("dataframe", [Value::Dict(d)]) => {
             return frame(
                 d.iter()
@@ -1712,5 +1871,134 @@ mod tests {
             taken += 1
         }
         assert!(taken > 10_000, "{taken}")
+    }
+    // Reading many records at once gives the same values, kinds of columns and errors as
+    // reading one after the other.
+    #[test]
+    fn many_records_match_single_ones() {
+        let mut seed = 11u64;
+        let mut next = |n: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        fn show(x: &Value) -> String {
+            match x {
+                F64(x) => format!("{:x}", x.to_bits()),
+                Text(s) => format!("{:?}", s.as_str()),
+                x => format!("{x}"),
+            }
+        }
+        const TYPES: [&str; 7] = [
+            "", "Int", "Float64", "String", "Int?", "Float64?", "String?",
+        ];
+        const ODD: [&str; 24] = [
+            "-0",
+            "+7",
+            " 12 ",
+            "007",
+            "NA",
+            "",
+            "-0.0",
+            "1e3",
+            ".5",
+            "5.",
+            "\"\"",
+            "\"3\"",
+            "\"-0\"",
+            "9223372036854775807",
+            "9223372036854775808",
+            "123456789012345678901.5",
+            "\"a,b\"",
+            "\"a\"\"b\"",
+            "\"two\nlines\"",
+            "\"cr\r\nlf\"",
+            "nan",
+            "ก",
+            "\" x\"",
+            "0.30000000000000004",
+        ];
+        const BAD: [&str; 5] = ["a\"b", "\"open", "\"a\"b", "\r", "1,1"];
+        let (mut fine, mut wrong) = (0, 0);
+        for round in 0..6000 {
+            // Types that mostly suit the values: numbers, decimals and two sorts of texts.
+            let kinds: Vec<_> = (0..1 + next(4))
+                .map(|_| match (next(4), next(12)) {
+                    (values, 0) => (next(7), values),
+                    (0, kind) => ([0, 1, 4, 2, 5][kind % 5], 0),
+                    (1, kind) => ([0, 2, 5][kind % 3], 1),
+                    (values, kind) => ([0, 3, 6][kind % 3], values),
+                })
+                .collect();
+            let names: Vec<_> = (0..kinds.len()).map(|i| format!("c{i}")).collect();
+            let mut file = names.join(",") + "\n";
+            let (odd, end) = ([0, 40, 400][next(3)], ["\n", "\r\n"][next(2)]);
+            let different = [3, 90][next(2)];
+            for _ in 0..next(120) {
+                for (i, (_, values)) in kinds.iter().enumerate() {
+                    let n = next(100_000) as i64 - 50_000;
+                    file += if i > 0 { "," } else { "" };
+                    file += &match (odd > 0 && next(odd) == 0, values) {
+                        (true, _) if next(40) == 0 => BAD[next(BAD.len())].into(),
+                        (true, _) if next(9) == 0 => "ย".repeat(next(90)),
+                        (true, _) => ODD[next(ODD.len())].into(),
+                        (_, 0) => n.to_string(),
+                        (_, 1) => format!("{:.*}", next(5), n as f64 / 1000.),
+                        (_, 2) => format!("\"ชื่อ {}\"", next(different)),
+                        _ => format!("t{}{}", next(different), "x".repeat(next(9))),
+                    }
+                }
+                file += end;
+            }
+            if next(4) == 0 {
+                file.pop();
+            }
+            let typed = kinds.iter().zip(&names).filter(|((t, _), _)| *t > 0);
+            let schema: Fields = typed
+                .map(|((t, _), name)| (name.as_str().into(), Text(TYPES[*t].into())))
+                .collect();
+            let plan = Scan {
+                path: "".into(),
+                schema: schema.clone(),
+                steps: vec![],
+            };
+            let batches = round % 3 == 0;
+            let mut read = |careful: usize| {
+                let mut out = String::new();
+                let reader = std::io::BufReader::with_capacity(1 + next(900), file.as_bytes());
+                let done = records(
+                    reader,
+                    file.len(),
+                    careful,
+                    batches.then_some(&plan),
+                    (!batches).then_some(&schema),
+                    1 + next(4),
+                    |x| {
+                        let Value::Frame(df) = x else { panic!() };
+                        for (name, c) in &df.columns {
+                            out += &format!("{name} {}:", c.len());
+                            out += match **c {
+                                Buffer::Int(_) => "whole",
+                                Buffer::Real(_) => "real",
+                                Buffer::Mixed(_) => "mixed",
+                                Buffer::Categories(..) => "texts",
+                            };
+                            c.iter().for_each(|x| out += &format!(" {}", show(&x)));
+                        }
+                        Ok(())
+                    },
+                );
+                (done, out)
+            };
+            let (many, single) = (read(0), read(usize::MAX));
+            assert_eq!(many, single, "{file:?}");
+            *(if many.0.is_ok() {
+                &mut fine
+            } else {
+                &mut wrong
+            }) += 1
+        }
+        assert!(fine > 2000 && wrong > 500, "{fine} {wrong}")
     }
 }

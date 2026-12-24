@@ -1289,6 +1289,7 @@ mod html{{ {} }}
 mod ui{{ {} }}
 mod web{{ {} }}
 mod data{{ {} }}
+mod cells{{ {} }}
 fn boolean(x:Value)->R<bool>{{if let Value::Bool(b)=&x{{Ok(*b)}}else{{Err(format!("expected Bool, got {{}}",x.ty()))}}}}
 fn typed(x:Value,t:&str)->R<Value>{{x.check(t)?;Ok(x)}}
 {}
@@ -1368,6 +1369,11 @@ fn main(){{pool::own();let done=run(&mut Vm{{args:{init},..Vm::default()}},0);if
         },
         if lower.uses_data.get() {
             include_str!("data.rs")
+        } else {
+            ""
+        },
+        if lower.uses_frame.get() {
+            include_str!("cells.rs")
         } else {
             ""
         },

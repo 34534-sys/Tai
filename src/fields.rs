@@ -9,81 +9,104 @@ enum Fields {
 }
 /// Where the last name was. Programs often ask for a name and then change its value.
 type Last = std::cell::Cell<u32>;
-/// Names in the order they came, with the places where their hashes lead.
-#[derive(Clone)]
-struct Table {
-    items: Vec<Named>,
+/// A number for hashes that differs in every run, so that nobody can prepare names that all
+/// lead to one place.
+pub fn seed() -> u64 {
+    use std::hash::{BuildHasher, Hasher, RandomState};
+    thread_local! {
+        static SEED: u64 = RandomState::new().build_hasher().finish() | 1;
+    }
+    SEED.with(|x| *x)
+}
+/// Where the hashes of items lead, whose upper half is zero. The items are in a list
+/// elsewhere, in the order in which they were added here.
+#[derive(Clone, Default)]
+pub struct Places {
     /// The hash above the position of the item, which counts from 1. Zero is a free place.
     /// Their number is a power of two, and at least a quarter of them is free.
-    places: Vec<u64>,
-    /// Differs in every run, so that nobody can prepare names that all lead to one place.
-    seed: u64,
+    all: Vec<u64>,
+    items: usize,
 }
-impl Table {
-    /// From names that are all different.
-    fn new(items: Vec<Named>) -> Self {
-        use std::hash::{BuildHasher, Hasher, RandomState};
-        thread_local! {
-            static SEED: u64 = RandomState::new().build_hasher().finish() | 1;
-        }
-        let mut new = Self {
-            places: vec![],
-            seed: SEED.with(|x| *x),
-            items,
+impl Places {
+    /// The item with this hash that is the right one, or the free place where it belongs.
+    #[inline(always)]
+    pub fn find(&self, hash: u64, right: impl Fn(usize) -> bool) -> Result<usize, usize> {
+        let Some(last) = self.all.len().checked_sub(1) else {
+            return Err(0);
         };
-        new.spread((2 * new.items.len()).next_power_of_two());
-        new
-    }
-    fn hash(&self, name: &str) -> u64 {
-        short::hash(name, self.seed)
-    }
-    /// The item of a name, or the free place where it belongs.
-    fn find(&self, name: &str, hash: u64) -> Result<usize, usize> {
-        let last = self.places.len() - 1;
         let mut at = hash as usize & last;
         loop {
-            let place = self.places[at];
+            let place = self.all[at];
             if place == 0 {
                 return Err(at);
             }
             let item = (place as u32 - 1) as usize;
-            if place >> 32 == hash && short::same(self.items[item].0.as_bytes(), name.as_bytes()) {
+            if place >> 32 == hash && right(item) {
                 return Ok(item);
             }
             at = (at + 1) & last
         }
     }
-    fn position(&self, name: &str) -> Option<usize> {
-        self.find(name, self.hash(name)).ok()
-    }
-    /// Makes this many places.
-    fn spread(&mut self, count: usize) {
-        self.places = vec![0; count];
-        for (i, (name, _)) in self.items.iter().enumerate() {
-            let hash = self.hash(name);
-            let mut at = hash as usize & (count - 1);
-            while self.places[at] != 0 {
-                at = (at + 1) & (count - 1)
-            }
-            self.places[at] = hash << 32 | (i as u64 + 1)
+    /// Adds the next item, whose hash leads to this free place.
+    pub fn add(&mut self, at: usize, hash: u64) {
+        self.items += 1;
+        assert!(self.items < u32::MAX as usize, "too many different names");
+        let new = hash << 32 | self.items as u64;
+        if 4 * self.items <= 3 * self.all.len() {
+            self.all[at] = new;
+            return;
         }
+        let count = (2 * self.all.len()).max(16);
+        for place in std::mem::replace(&mut self.all, vec![0; count])
+            .into_iter()
+            .chain([new])
+            .filter(|place| *place != 0)
+        {
+            let (Ok(at) | Err(at)) = self.find(place >> 32, |_| false);
+            self.all[at] = place
+        }
+    }
+}
+/// Names in the order they came, with the places where their hashes lead.
+#[derive(Clone)]
+struct Table {
+    items: Vec<Named>,
+    places: Places,
+    seed: u64,
+}
+impl Table {
+    /// From names that are all different.
+    fn new(items: Vec<Named>) -> Self {
+        let mut new = Self {
+            places: Places::default(),
+            seed: seed(),
+            items: Vec::with_capacity(2 * items.len()),
+        };
+        for (name, x) in items {
+            let i = new.item(&name.clone(), || name).0;
+            new.items[i].1 = x
+        }
+        new
+    }
+    /// The item of a name, or the free place where it belongs.
+    fn find(&self, name: &str, hash: u64) -> Result<usize, usize> {
+        let right = |i: usize| short::same(self.items[i].0.as_bytes(), name.as_bytes());
+        self.places.find(hash, right)
+    }
+    fn position(&self, name: &str) -> Option<usize> {
+        self.find(name, short::hash(name, self.seed)).ok()
     }
     /// The item of a name, and whether it was added just now.
     fn item(&mut self, name: &str, new: impl FnOnce() -> Rc<str>) -> (usize, bool) {
-        let hash = self.hash(name);
-        let at = match self.find(name, hash) {
-            Ok(item) => return (item, false),
-            Err(at) => at,
-        };
-        let count = self.items.len() + 1;
-        assert!(count < u32::MAX as usize, "too many names in a Dict");
-        self.items.push((new(), Value::Unit));
-        if 4 * count > 3 * self.places.len() {
-            self.spread(2 * self.places.len())
-        } else {
-            self.places[at] = hash << 32 | count as u64
+        let hash = short::hash(name, self.seed);
+        match self.find(name, hash) {
+            Ok(item) => (item, false),
+            Err(at) => {
+                self.places.add(at, hash);
+                self.items.push((new(), Value::Unit));
+                (self.items.len() - 1, true)
+            }
         }
-        (count - 1, true)
     }
     fn in_order(&self) -> Vec<&Named> {
         let mut all: Vec<_> = self.items.iter().collect();
