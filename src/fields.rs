@@ -4,6 +4,7 @@
 // Names are shared: every struct of a type uses the same ones.
 type Named = (Rc<str>, Value);
 #[derive(Clone)]
+#[repr(C, u8)]
 enum Fields {
     Few(Vec<Named>),
     Many(Box<Table>),

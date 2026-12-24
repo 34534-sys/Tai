@@ -337,7 +337,17 @@ mod letters_tests {
     // Every operation beside the same one on an ordinary String.
     #[test]
     fn like_an_ordinary_text() {
-        let words = ["", "a", "ab c", "ไทย", "กำลังทำ", "é", "🙂", "\n", "0123456789"];
+        let words = [
+            "",
+            "a",
+            "ab c",
+            "ไทย",
+            "กำลังทำ",
+            "é",
+            "🙂",
+            "\n",
+            "0123456789",
+        ];
         let mut seed = 11u64;
         let mut next = |n: usize| {
             seed ^= seed << 13;

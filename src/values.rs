@@ -1,25 +1,29 @@
 type R<T> = Result<T, String>;
+// The layout is fixed, because machine code reads and writes values. Kinds before `String`
+// are plain numbers. All others are a pointer to a block that starts with the number of
+// its owners.
 #[derive(Clone)]
+#[repr(C, u8)]
 enum Value {
+    Int(i64),
+    F64(f64),
+    Bool(bool),
+    F32(f32),
+    Unit,
+    Missing,
+    String(Str),
+    Array(Rc<Buffer>),
+    Object(Rc<(Rc<str>, Fields)>),
     Model(Rc<nn::Network>),
     // Shared, because it is larger than any other and would make them all larger.
     Layer(Rc<nn::Kind>),
-    Missing,
     Scan(Rc<Scan>),
     Frame(Rc<Frame>),
     Database(Rc<sqlite::Database>),
     Task(Rc<parallel::ReadTask>),
-    Object(Rc<(Rc<str>, Fields)>),
-    F32(f32),
-    F64(f64),
     Matrix(Rc<math::Matrix>),
     Tensor(Rc<tensor::Tensor>),
     Tracked(Rc<autograd::Node>),
-    Int(i64),
-    Bool(bool),
-    String(Str),
-    Array(Rc<Buffer>),
-    Unit,
 }
 // Tracking is execution metadata. Equality sees the same numeric value
 // through tensor literals, aliases, frozen snapshots and nested arrays.
@@ -52,6 +56,7 @@ impl PartialEq for Value {
 // Homogeneous vectors own just the numeric lanes. A mixed update widens
 // storage once, without changing the type of any existing element.
 #[derive(Clone)]
+#[repr(C, u8)]
 enum Buffer {
     Int(Vec<i64>),
     Real(Vec<f64>),

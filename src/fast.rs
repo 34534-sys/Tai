@@ -36,6 +36,13 @@ impl Pure {
         })
     }
 }
+impl Pure {
+    /// Whether there can still be code for numbers.
+    pub fn hopeful(&self) -> bool {
+        !matches!(self.code.get(), jit::Code::Never)
+    }
+}
+
 impl Vm {
     /// The answer of a function, when there is machine code for these arguments. None also
     /// when it fails, because the interpreter then says why.

@@ -1,0 +1,436 @@
+// Loops and functions with any values, as machine code once they have run for a while. For
+// those that only work with numbers `jit` has something better.
+use super::*;
+use crate::{
+    code::{Look, Program, Root, SOURCE, Through, Ty, Types},
+    jit::{ANSWER, DONE, Jit, engine::Shared},
+    support::Ctx,
+};
+use std::{
+    cell::{Cell, RefCell},
+    mem::MaybeUninit,
+    ops::Range,
+};
+
+/// (variables around the loop and a place for its answer, first round, end, depth) -> DONE,
+/// FAILED or ANSWER.
+type LoopEntry = unsafe extern "C" fn(*mut Value, i64, i64, i64) -> i64;
+/// (arguments, place for the answer, depth) -> 0 when it failed.
+type CallEntry = unsafe extern "C" fn(*const Value, *mut Value, i64) -> i64;
+
+/// Nodes of the program after which code is worth making. The interpreter takes about as
+/// long for them.
+pub const HOT: u64 = 50_000;
+/// Rounds taken for a loop inside, whose number is not known.
+const ROUNDS: u64 = 32;
+/// Of one loop or function, for values of other types. One more takes any elements.
+const MOST_FORMS: usize = 4;
+
+/// What the code for all loops and functions shares.
+#[derive(Default)]
+pub struct Hot {
+    types: Types,
+    shared: Option<Shared>,
+    /// By the number of the loop.
+    loops: Vec<Option<Rc<Warm<LoopForm>>>>,
+    /// Loops and functions.
+    #[cfg(test)]
+    pub made: [usize; 2],
+    #[cfg(test)]
+    pub only_functions: bool,
+}
+/// How much a loop or function has run, and its code.
+struct Warm<F> {
+    /// About how many nodes one round or call takes.
+    weight: u64,
+    work: Cell<u64>,
+    /// The work after which code is worth making. None: it cannot be made.
+    limit: Cell<Option<u64>>,
+    /// How often the code was looked for.
+    asked: Cell<u32>,
+    forms: RefCell<Vec<Rc<F>>>,
+}
+struct LoopForm {
+    /// The variables around the loop, in the order in which the code has them.
+    around: Vec<(Word, Ty)>,
+    code: LoopEntry,
+}
+struct CallForm {
+    /// The types of the arguments, and whether the program says them.
+    args: Vec<(Ty, bool)>,
+    /// Whether the answer always has the type that the program says.
+    good: bool,
+    code: CallEntry,
+}
+/// A function of the program.
+pub struct Own {
+    pub f: Rc<Function>,
+    name: Rc<str>,
+    warm: Warm<CallForm>,
+}
+impl Own {
+    pub fn new(name: &str, f: &Rc<Function>, limit: Option<u64>) -> Self {
+        Self {
+            f: f.clone(),
+            name: shared(name),
+            warm: Warm::new(weight(&f.2), limit),
+        }
+    }
+}
+impl<F> Warm<F> {
+    fn new(weight: u64, limit: Option<u64>) -> Self {
+        Self {
+            weight: weight.max(1),
+            work: Cell::new(0),
+            limit: Cell::new(limit),
+            asked: Cell::new(0),
+            forms: RefCell::default(),
+        }
+    }
+    /// Counts rounds or calls, and says whether there were enough.
+    #[inline(always)]
+    fn hot(&self, rounds: u64) -> bool {
+        let work = self.weight.saturating_mul(rounds);
+        let work = self.work.get().saturating_add(work);
+        self.work.set(work);
+        self.limit.get().is_some_and(|limit| work >= limit)
+    }
+    /// The rounds after which there will be enough.
+    fn wait(&self) -> i64 {
+        match self.limit.get() {
+            Some(limit) => (limit.saturating_sub(self.work.get()) / self.weight) as i64,
+            None => i64::MAX,
+        }
+    }
+    /// How many values in arrays may be looked at to find their types: about as many as the
+    /// rounds to come will use. The first few times it may be more.
+    fn most(&self, rounds: u64) -> usize {
+        let asked = self.asked.get();
+        self.asked.set(asked.saturating_add(1));
+        let most = if asked < 8 { 1 << 18 } else { 64 };
+        usize::try_from(rounds.saturating_mul(8)).map_or(usize::MAX, |n| n.max(most))
+    }
+}
+impl Hot {
+    /// Forgets the code, because names may mean something else now.
+    pub fn clear(&mut self) {
+        self.loops.clear()
+    }
+    pub fn wait(&self, id: Loop) -> i64 {
+        let warm = self.loops.get(id.0).and_then(Option::as_ref);
+        warm.map_or(0, |w| w.wait())
+    }
+    pub fn note(&self, id: Loop, rounds: u64) {
+        if let Some(Some(warm)) = self.loops.get(id.0) {
+            warm.hot(rounds);
+        }
+    }
+    fn warm(
+        &mut self,
+        id: Loop,
+        weight: impl FnOnce() -> u64,
+        limit: Option<u64>,
+    ) -> Rc<Warm<LoopForm>> {
+        if self.loops.len() <= id.0 {
+            self.loops.resize_with(id.0 + 1, || None)
+        }
+        let new = || Rc::new(Warm::new(weight(), limit));
+        self.loops[id.0].get_or_insert_with(new).clone()
+    }
+}
+/// About how many nodes of the program one run of a block takes.
+fn weight(b: &Block) -> u64 {
+    fn expr(e: &Expr) -> u64 {
+        1 + match e {
+            Expr::Lit(_) | Expr::Name(_) => 0,
+            Expr::Not(a) | Expr::Field(a, _) => expr(a),
+            Expr::Binary(_, a, b) | Expr::Index(a, b) => expr(a) + expr(b),
+            Expr::Array(v) | Expr::Call(_, v) => v.iter().map(expr).sum(),
+            Expr::Dict(v) => v.iter().map(|(_, e)| expr(e)).sum(),
+        }
+    }
+    let inside = |e: &Expr, b| (expr(e) + weight(b)).saturating_mul(ROUNDS);
+    b.iter().fold(0, |sum: u64, (_, s)| {
+        sum.saturating_add(match s {
+            Stmt::Import(_) | Stmt::Struct(..) | Stmt::Def(..) => 0,
+            Stmt::Bind(.., e) | Stmt::Set(_, e) | Stmt::Return(e) | Stmt::Eval(e) => expr(e),
+            Stmt::If(c, yes, no) => expr(c).saturating_add(weight(yes).max(weight(no))),
+            Stmt::While(_, c, b) => inside(c, b),
+            Stmt::Each(_, _, e, b) => inside(e, b),
+            Stmt::For(_, _, a, z, b) => expr(a) + inside(z, b),
+            Stmt::Break | Stmt::Continue => 1,
+        })
+    })
+}
+
+impl Vm {
+    /// Runs the rounds of a `for` loop, when they are worth making code for it.
+    // Out of line, because growing the main interpreter function slows every program.
+    #[inline(never)]
+    pub fn hot_loop(
+        &mut self,
+        id: Loop,
+        input: &Rc<str>,
+        range: Range<i64>,
+        source: Option<&Rc<Buffer>>,
+        body: &Block,
+    ) -> Fast {
+        let from = range.start;
+        let rounds = range.end.saturating_sub(from).max(0) as u64;
+        let list = source.map(|b| Value::Array(b.clone()));
+        let through = match &list {
+            Some(x) => Through::List(input, x),
+            None => Through::Range(input),
+        };
+        match self.loop_code(id, through, rounds, body) {
+            Ok(form) => self.run_loop(&form, list, range),
+            Err(_) => Fast::From(from),
+        }
+    }
+    /// The same for the rest of a `while` loop. Otherwise the number of rounds after which
+    /// to ask again.
+    #[inline(never)]
+    pub fn hot_while(&mut self, id: Loop, condition: &Expr, body: &Block) -> Fast {
+        match self.loop_code(id, Through::While(condition), 0, body) {
+            Ok(form) => self.run_loop(&form, None, 0..0),
+            Err(wait) => Fast::From(wait),
+        }
+    }
+    fn loop_code(
+        &self,
+        id: Loop,
+        through: Through,
+        rounds: u64,
+        body: &Block,
+    ) -> Result<Rc<LoopForm>, i64> {
+        let mut jit = self.jit.borrow_mut();
+        let limit = jit.any_limit();
+        #[cfg(test)]
+        let limit = limit.filter(|_| !jit.hot.only_functions);
+        let warm = jit.hot.warm(id, || weight(body), limit);
+        drop(jit);
+        if !warm.hot(rounds) {
+            return Err(warm.wait().max(1));
+        }
+        let list = match through {
+            Through::List(_, x) => Some(x),
+            _ => None,
+        };
+        let most = warm.most(rounds);
+        if let Some(form) = self.known_loop(&warm, list, most) {
+            return Ok(form);
+        }
+        let count = warm.forms.borrow().len();
+        if count > MOST_FORMS {
+            return Err(i64::MAX);
+        }
+        let general = count == MOST_FORMS;
+        match self.new_loop(through, body, Look { most, general }) {
+            Some(form) => {
+                let form = Rc::new(form);
+                warm.forms.borrow_mut().push(form.clone());
+                Ok(form)
+            }
+            None => {
+                warm.limit.set(None);
+                Err(i64::MAX)
+            }
+        }
+    }
+    /// Code that was made for variables like those that are there now.
+    fn known_loop(
+        &self,
+        warm: &Warm<LoopForm>,
+        list: Option<&Value>,
+        most: usize,
+    ) -> Option<Rc<LoopForm>> {
+        let forms = warm.forms.borrow();
+        let jit = self.jit.borrow();
+        let fits = |form: &&Rc<LoopForm>| {
+            let mut left = most;
+            form.around.iter().all(|(n, ty)| {
+                let x = match list {
+                    Some(x) if **n == *SOURCE => Some(x),
+                    _ => self.find(n).map(|at| &self.stack[at].1.0),
+                };
+                x.is_some_and(|x| jit.hot.types.fits(x, ty, &mut left))
+            })
+        };
+        forms.iter().find(fits).cloned()
+    }
+    fn new_loop(&self, through: Through, body: &Block, look: Look) -> Option<LoopForm> {
+        let mut jit = self.jit.borrow_mut();
+        let Jit { engine, hot, .. } = &mut *jit;
+        let around = |n: &str| self.read(n);
+        let root = Root::Loop(through, body, &around, self.depth > 0);
+        let program = Program::new(root, &self.functions, &self.structs, &mut hot.types, look)?;
+        let code = engine
+            .get()?
+            .program(&program, shared_by(&mut hot.shared)?)?;
+        let vars = program.units[0].unit.vars.iter().filter(|v| v.outer);
+        let around = vars.map(|v| (Word::from(&*v.name), v.ty.clone())).collect();
+        #[cfg(test)]
+        {
+            hot.made[0] += 1
+        }
+        // SAFETY: the first unit is a loop, which has this signature.
+        let code = unsafe { std::mem::transmute::<*const u8, LoopEntry>(code) };
+        Some(LoopForm { around, code })
+    }
+    fn run_loop(&mut self, form: &LoopForm, list: Option<Value>, range: Range<i64>) -> Fast {
+        let is_list = |n: &Word| list.is_some() && **n == *SOURCE;
+        let mut frame = Vec::with_capacity(form.around.len() + 1);
+        for (n, _) in &form.around {
+            frame.push(match &list {
+                Some(x) if is_list(n) => x.clone(),
+                _ => {
+                    let at = self.find(n).expect("the variable was there");
+                    std::mem::replace(&mut self.stack[at].1.0, Value::Unit)
+                }
+            })
+        }
+        frame.push(Value::Unit);
+        let depth = self.depth as i64;
+        let ctx = self.context();
+        // SAFETY: the values have the types for which the code was made, and there is room
+        // for the answer. The engine that owns the code lives in this Vm.
+        let status = unsafe { (form.code)(frame.as_mut_ptr(), range.start, range.end, depth) };
+        let answer = frame.pop().unwrap_or(Value::Unit);
+        for ((n, _), x) in form.around.iter().zip(frame) {
+            if !is_list(n) {
+                let at = self.find(n).expect("the variable was there");
+                self.stack[at].1.0 = x
+            }
+        }
+        const FINISHED: i64 = DONE as i64;
+        const ANSWERED: i64 = ANSWER as i64;
+        match status {
+            FINISHED => Fast::Done,
+            ANSWERED => Fast::Answer(answer),
+            _ => Fast::Failed(failure(ctx)),
+        }
+    }
+    /// Lets machine code find this Vm.
+    fn context(&mut self) -> *mut Ctx {
+        let vm = &raw mut *self;
+        let mut jit = self.jit.borrow_mut();
+        let shared = jit.hot.shared.as_mut().expect("code was made");
+        shared.ctx.vm = vm;
+        &raw mut *shared.ctx
+    }
+    /// Calls a function of the program.
+    #[inline(always)]
+    pub fn call_own<V>(&mut self, own: &Own, v: V) -> R<Value>
+    where
+        V: AsRef<[Value]> + IntoIterator<Item = Value>,
+    {
+        if own.warm.hot(1)
+            && let Some(answer) = self.hot_call(own, v.as_ref())
+        {
+            return answer;
+        }
+        self.enter(&own.f, v)
+    }
+    /// None: the interpreter must run it, also to say what is wrong with the arguments.
+    #[inline(never)]
+    fn hot_call(&mut self, own: &Own, args: &[Value]) -> Option<R<Value>> {
+        let f = &own.f;
+        let wrong = |((_, t), x): (&(_, String), &Value)| x.check(t).is_err();
+        if self.depth >= fast::DEEPEST || f.0.iter().zip(args).any(wrong) {
+            return None;
+        }
+        let form = self.call_form(own, args)?;
+        let mut answer = MaybeUninit::uninit();
+        let depth = self.depth as i64 + 1;
+        let ctx = self.context();
+        // SAFETY: the arguments have the types for which the code was made. The engine that
+        // owns the code lives in this Vm.
+        let status = unsafe { (form.code)(args.as_ptr(), answer.as_mut_ptr(), depth) };
+        if status == 0 {
+            let e = failure(ctx);
+            return Some(Err(self.placed(e, |e| f.annotate(e))));
+        }
+        // SAFETY: the code has written the answer.
+        let answer = unsafe { answer.assume_init() };
+        if !form.good
+            && let Err(e) = answer.check(&f.1)
+        {
+            return Some(Err(e));
+        }
+        Some(Ok(answer))
+    }
+    fn call_form(&self, own: &Own, args: &[Value]) -> Option<Rc<CallForm>> {
+        let most = own.warm.most(0);
+        let mut forms = own.warm.forms.borrow_mut();
+        let mut jit = self.jit.borrow_mut();
+        let fits = |form: &&Rc<CallForm>| {
+            let mut left = most;
+            form.args
+                .iter()
+                .zip(args)
+                .all(|((ty, said), x)| *said || jit.hot.types.fits(x, ty, &mut left))
+        };
+        if let Some(form) = forms.iter().find(fits) {
+            return Some(form.clone());
+        }
+        if forms.len() > MOST_FORMS {
+            return None;
+        }
+        let general = forms.len() == MOST_FORMS;
+        let form = self.new_call(&mut jit, own, args, Look { most, general });
+        let Some(form) = form.map(Rc::new) else {
+            own.warm.limit.set(None);
+            return None;
+        };
+        forms.push(form.clone());
+        Some(form)
+    }
+    fn new_call(&self, jit: &mut Jit, own: &Own, args: &[Value], look: Look) -> Option<CallForm> {
+        let Jit { engine, hot, .. } = jit;
+        let structs = &self.structs;
+        let mut left = look.most;
+        let mut known = vec![];
+        for ((_, t), x) in own.f.0.iter().zip(args) {
+            let named = hot.types.named(t, structs);
+            if named.exact() {
+                known.push((named, true));
+                continue;
+            }
+            let ty = hot.types.of(x, structs, &mut left);
+            let ty = if look.general { ty.general() } else { ty };
+            known.push((hot.types.narrow(ty, t, structs), false))
+        }
+        let types: Vec<_> = known.iter().map(|x| x.0.clone()).collect();
+        let root = Root::Function(&own.name, &types);
+        let program = Program::new(root, &self.functions, structs, &mut hot.types, look)?;
+        let code = engine
+            .get()?
+            .program(&program, shared_by(&mut hot.shared)?)?;
+        let result = &program.units[0].unit.result;
+        #[cfg(test)]
+        {
+            hot.made[1] += 1
+        }
+        Some(CallForm {
+            args: known,
+            good: program.types.passes(result, &own.f.1) == Some(true),
+            // SAFETY: the first unit is a function, whose entry has this signature.
+            code: unsafe { std::mem::transmute::<*const u8, CallEntry>(code) },
+        })
+    }
+}
+fn shared_by(all: &mut Option<Shared>) -> Option<&mut Shared> {
+    if all.is_none() {
+        *all = Shared::new()
+    }
+    all.as_mut()
+}
+/// Why the code failed.
+fn failure(ctx: *mut Ctx) -> String {
+    // SAFETY: the context lives in the Vm that ran the code.
+    let error = unsafe { (*ctx).error.take() };
+    error.expect("code that fails says why")
+}
+
+#[cfg(test)]
+mod tests;

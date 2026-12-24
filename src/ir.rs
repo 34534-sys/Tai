@@ -208,7 +208,7 @@ pub enum Math {
     Log,
 }
 impl Math {
-    fn parse(name: &str) -> Option<Self> {
+    pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "f64" => Self::Real,
             "abs" => Self::Abs,
@@ -1625,7 +1625,7 @@ impl Vm {
         over: Over,
         body: &Block,
     ) -> Option<Rc<jit::Site>> {
-        if self.jit.borrow().plain() {
+        if !self.jit.borrow().numbers() {
             return None;
         }
         let known = self.jit.borrow().known(id);

@@ -50,7 +50,6 @@ const MB: i64 = 1 << 20;
 
 #[test]
 fn small_values_stay_small() {
-    let none = program("none", "").1;
     // Bytes for each of 100,000 values, with room for how systems round.
     for (name, value, most) in [
         ("int", "i", 40),
@@ -58,12 +57,17 @@ fn small_values_stay_small() {
         ("struct", "P(i, i)", 320),
         ("dict", "{\"id\": i, \"name\": \"a\", \"ok\": true}", 480),
     ] {
-        let src = format!(
-            "struct P {{ x: Int, y: Int }}\nvar xs = []\nfor i in 0..100000 {{ xs = push(xs, {value}) }}\nprint(len(xs))"
-        );
-        let (out, peak) = program(name, &src);
-        assert_eq!(out, "100000\n");
-        let each = (peak - none) / 100_000;
+        // The same loop with only the last value left, so that machine code for it counts for
+        // neither.
+        let run = |to: &str, count: &str| {
+            let src = format!(
+                "struct P {{ x: Int, y: Int }}\nvar xs = []\nfor i in 0..100000 {{ xs = push({to}, {value}) }}\nprint(len(xs))"
+            );
+            let (out, peak) = program(name, &src);
+            assert_eq!(out, count);
+            peak
+        };
+        let each = (run("xs", "100000\n") - run("[]", "1\n")) / 100_000;
         assert!(each < most, "{name}: {each} bytes");
     }
 }

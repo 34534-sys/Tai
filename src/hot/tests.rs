@@ -1,0 +1,1004 @@
+// Machine code for any values against the interpreter.
+use super::*;
+use crate::jit::Mode;
+use std::fmt::Write;
+
+/// A value with the type of everything in it, bit by bit.
+fn exactly(x: &Value, out: &mut String) {
+    match x {
+        Value::F64(x) if x.is_nan() => out.push_str("NaN"),
+        Value::F64(x) => write!(out, "{x}~{:x}", x.to_bits()).unwrap(),
+        Value::Array(b) => {
+            out.push('[');
+            for x in b.iter() {
+                exactly(&x, out);
+                out.push(' ')
+            }
+            out.push(']')
+        }
+        Value::Object(o) => {
+            write!(out, "{}{{", o.0).unwrap();
+            for (k, x) in o.1.iter() {
+                write!(out, "{k}:").unwrap();
+                exactly(x, out);
+                out.push(' ')
+            }
+            out.push('}')
+        }
+        x => write!(out, "{x:?}").unwrap(),
+    }
+}
+/// When to make machine code.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum How {
+    Plain,
+    Always,
+    /// Not for loops, which would take their functions with them.
+    Functions,
+    After(u64),
+    /// Until there is no room for more functions.
+    Few(usize),
+}
+/// The error of a program, then all of its variables, and how many loops and functions
+/// became machine code.
+fn run(src: &str, how: How) -> (Vec<String>, [usize; 2]) {
+    let mut vm = Vm::default();
+    let (mode, limit) = match how {
+        How::Plain => (Mode::Plain, 0),
+        How::Always | How::Functions | How::Few(_) => (Mode::Always, 0),
+        How::After(work) => (Mode::Auto, work),
+    };
+    *vm.jit.borrow_mut() = Jit::for_any_values(mode, limit);
+    vm.jit.borrow_mut().hot.only_functions = how == How::Functions;
+    if let (How::Few(most), Some(engine)) = (how, vm.jit.borrow_mut().engine.get()) {
+        engine.most = most
+    }
+    let error = vm.execute(src, false).err().unwrap_or_default();
+    let mut all = vec![error];
+    for (n, (x, mutable, guard)) in &vm.stack {
+        let mut line = format!("{n} {mutable} {guard:?} ");
+        exactly(x, &mut line);
+        all.push(line)
+    }
+    all.push(vm.rng.to_string());
+    let made = vm.jit.borrow().hot.made;
+    (all, made)
+}
+/// Runs it with and without machine code, and says what differs. What it leaves in memory
+/// must be the same too.
+fn compare(src: &str) -> Result<(Vec<String>, [usize; 2]), String> {
+    let work = std::panic::AssertUnwindSafe(|| in_all_ways(src));
+    std::panic::catch_unwind(work).unwrap_or_else(|_| Err("panic, see above".into()))
+}
+fn in_all_ways(src: &str) -> Result<(Vec<String>, [usize; 2]), String> {
+    let (wanted, none) = run(src, How::Plain);
+    assert_eq!(none, [0, 0]);
+    let mut made = [0, 0];
+    let few = How::Few(1 + src.len() % 9);
+    for how in [
+        How::Always,
+        How::Functions,
+        How::After(60),
+        How::After(400),
+        few,
+    ] {
+        let mut left = vec![];
+        // Names and the like stay in memory after the first time.
+        while left.len() < 2 || left.len() < 4 && left.last() != Some(&0) {
+            let before = memory::live();
+            let (got, count) = run(src, how);
+            for i in 0..wanted.len().max(got.len()) {
+                let [a, b] = [&wanted, &got].map(|v| v.get(i).map_or("", |s| s));
+                if a != b {
+                    return Err(format!("{how:?}\nplain: {a}\n code: {b}"));
+                }
+            }
+            drop(got);
+            left.push(memory::live() - before);
+            match how {
+                How::Always => made[0] = count[0],
+                How::Functions => made[1] = count[1],
+                _ => {}
+            }
+        }
+        if left.last() != Some(&0) {
+            return Err(format!("{how:?}\nblocks of memory left: {left:?}"));
+        }
+    }
+    Ok((wanted, made))
+}
+/// Shorter programs that may still show the same.
+fn shorter(src: &str) -> Vec<String> {
+    let lines: Vec<_> = src.lines().collect();
+    let without = |from: usize, to: usize| {
+        let left = lines[..from].iter().chain(&lines[to..]);
+        left.map(|s| format!("{s}\n")).collect::<String>()
+    };
+    let mut all = vec![];
+    for (i, line) in lines.iter().enumerate() {
+        // Without this line `while` would never end.
+        let counts = i > 0 && lines[i - 1].starts_with("while");
+        if line.ends_with('{') && !line.starts_with('}') {
+            let mut deep = 0;
+            for (j, inner) in lines.iter().enumerate().skip(i) {
+                let [more, less] = ['{', '}'].map(|c| inner.matches(c).count() as i32);
+                deep += more - less;
+                if deep == 0 {
+                    all.push(without(i, j + 1));
+                    let inside = lines[i + 1..j].join("\n");
+                    if !inside.contains("} else {") && !line.starts_with("fn") {
+                        let rest = lines[j + 1..].join("\n");
+                        let start = lines[..i].join("\n");
+                        all.push(format!("{start}\n{inside}\n{rest}\n"))
+                    }
+                    break;
+                }
+            }
+        } else if line.matches('{').count() == line.matches('}').count() && !counts {
+            all.push(without(i, i + 1))
+        }
+    }
+    all.sort_by_key(String::len);
+    all
+}
+/// The same on a thread with enough room. Panics with a short program when they differ.
+fn agree(src: &str) -> (Vec<String>, [usize; 2]) {
+    // Test threads have less stack than the program.
+    let deep = std::thread::Builder::new().stack_size(256 << 20);
+    std::thread::scope(|s| {
+        let work = || {
+            let mut what = match compare(src) {
+                Ok(same) => return same,
+                Err(what) => what,
+            };
+            let mut src = src.to_string();
+            while let Some((less, still)) = shorter(&src)
+                .into_iter()
+                .find_map(|less| Some((less.clone(), compare(&less).err()?)))
+            {
+                (src, what) = (less, still)
+            }
+            panic!("{what}\n{src}")
+        };
+        deep.spawn_scoped(s, work).unwrap().join().unwrap()
+    })
+}
+#[test]
+fn loops_by_hand() {
+    let cases = [
+        (
+            "var xs = []\nfor i in 0..50 { xs = push(xs, i * 2) }\nvar t = 0\nfor x in xs { t = t + x }",
+            "",
+        ),
+        ("var xs = [1, 2]\nfor i in 0..9 { xs = push(xs, 0.5) }", ""),
+        (
+            "var xs: Array<Int> = [1, 2]\nfor i in 0..9 { xs = push(xs, 0.5) }",
+            "line 2: expected Int, got Float64",
+        ),
+        (
+            "var xs = [1, 2, 3]\nfor i in 0..9 { xs = set_at(xs, i, 7) }",
+            "line 2: index out of bounds",
+        ),
+        (
+            "xs = [1, 2, 3]\nvar t = 0\nfor i in 0..9 {\n t = t + 1\n t = t + xs[i]\n}",
+            "line 5: index out of bounds",
+        ),
+        (
+            "var s = \"\"\nfor i in 0..40 { s = s + str(i) + \",\" }\nn = len(s)",
+            "",
+        ),
+        ("var s = \"ก\"\nfor i in 0..5 { s = s + s[0] + s[i] }", ""),
+        ("var s = \"ab\"\nfor i in 0..5 { s = s + s }", ""),
+        (
+            "var d = {}\nfor i in 0..50 {\n k = str(i % 7)\n if has(d, k) { d = put(d, k, d[k] + i) } else { d = put(d, k, i) }\n}",
+            "",
+        ),
+        (
+            "var d = {\"a\": 1}\nfor i in 0..5 { d = put(d, \"b\", d.c) }",
+            "line 2: missing field c",
+        ),
+        (
+            "var d = {\"a\": 1}\nfor i in 0..5 { d = put(d, \"b\", d[\"c\"]) }",
+            "line 2: missing key c",
+        ),
+        (
+            "struct P { x: Float64, y: Int }\nvar p = P(1.0, 2)\nfor i in 0..20 { p = P(p.x * 0.5 + f64(p.y), p.y + 1) }",
+            "",
+        ),
+        (
+            "struct P { b: Float64, a: Int }\nvar ps = []\nfor i in 0..20 { ps = push(ps, P(f64(i), i)) }\nvar t = 0.0\nfor p in ps { t = t + p.b * f64(p.a) }",
+            "",
+        ),
+        (
+            "struct P { x: Int }\nvar p = P(1)\nfor i in 0..20 { p = P(0.5) }",
+            "line 3: expected Int, got Float64",
+        ),
+        (
+            "var a = 1\nfor i in 0..20 { a = a * 1000 }",
+            "line 2: integer overflow",
+        ),
+        (
+            "var a = 5\nfor i in 0..20 { a = 10 / (a - 1) }",
+            "line 2: division by zero",
+        ),
+        (
+            "var a = 1\nfor i in 0..20 { a = a + 0.5 }",
+            "line 2: expected Int, got Float64",
+        ),
+        (
+            "var a = 1\nfor i in 0..20 { a = \"x\" + a }",
+            "line 2: expected String, got Int",
+        ),
+        (
+            "var xs = [[1], [2, 3]]\nvar t = 0\nfor x in xs { for y in x { t = t + y } }\nxs = push(xs, xs)",
+            "",
+        ),
+        ("var xs = [1]\nfor x in [1, 2, 3] { xs = push(xs, xs) }", ""),
+        ("var xs = [1, 2, 3]\nfor x in xs { xs = push(xs, x) }", ""),
+        (
+            "var xs = [1, \"a\", 0.5, true]\nvar s = \"\"\nfor x in xs { s = s + str(x) }",
+            "",
+        ),
+        (
+            "var xs = [1, \"a\", 0.5, true]\nvar t = 0\nfor x in xs { t = t + x }",
+            "line 3: expected String, got Int",
+        ),
+        (
+            "var i = 0\nvar s = \"\"\nwhile i < 20 {\n i = i + 1\n if i % 3 == 0 { continue }\n if i == 17 { break }\n s = s + str(i)\n}",
+            "",
+        ),
+        (
+            "var i = 0\nwhile i { i = i + 1 }",
+            "line 2: expected Bool, got Int",
+        ),
+        (
+            "var a = 0\nfor i in 0..20 { if a { a = 1 } }",
+            "line 2: expected Bool, got Int",
+        ),
+        (
+            "for i in 0..20 { assert(i < 9) }",
+            "line 1: assertion failed",
+        ),
+        ("for i in 0..20 { fail(\"no \" + str(i)) }", "line 1: no 0"),
+        (
+            "for i in 0..20 {\n var x = i\n x = push(x, 1)\n}",
+            "line 3: invalid arguments to push",
+        ),
+        (
+            "var xs = split(\"a b c d\", \" \")\nvar s = \"\"\nfor i in 0..20 { for x in xs { s = s + x } }",
+            "",
+        ),
+    ];
+    for (src, error) in cases {
+        let (all, made) = agree(src);
+        assert_eq!(all[0], error, "{src}");
+        assert!(made[0] > 0, "no code for\n{src}")
+    }
+}
+#[test]
+fn functions_by_hand() {
+    let cases = [
+        (
+            "fn f(s) { return s + \"x\" }\nvar s = \"\"\nfor i in 0..20 { s = f(s) }",
+            "",
+        ),
+        (
+            "fn f(n: Int) -> Int { if n < 2 { return n }\n return f(n - 1) + f(n - 2) }\nvar t = 0\nfor i in 0..12 { t = f(i) }",
+            "",
+        ),
+        (
+            "struct T { l: Array, r: Array }\nfn make(n) { if n == 0 { return [] }\n return [make(n - 1), make(n - 1)] }\nfn count(t) { if len(t) == 0 { return 1 }\n return count(t[0]) + count(t[1]) + 1 }\nvar n = 0\nfor i in 0..4 { n = n + count(make(i)) }",
+            "",
+        ),
+        (
+            "fn f(n) { return f(n + 1) }\nfor i in 0..3 { f(i) }",
+            "line 1: call depth exceeded",
+        ),
+        (
+            "fn f(n: Int) -> Int { return n }\nvar x = 0\nfor i in 0..3 { x = f(0.5) }",
+            "line 3: expected Int, got Float64",
+        ),
+        (
+            "fn f(n) -> Int { return n }\nvar x = 0\nfor i in 0..3 { x = f(0.5) }",
+            "line 3: expected Int, got Float64",
+        ),
+        (
+            "fn f(n) {\n if n > 3 { return \"a\" }\n}\nvar s = []\nfor i in 0..9 { s = push(s, f(i)) }",
+            "",
+        ),
+        (
+            "fn f(xs, i) { return xs[i] }\nxs = [1, 2]\nfor i in 0..9 {\n f(xs, i)\n}",
+            "line 1: index out of bounds",
+        ),
+        (
+            "fn g(x) { return attempt(1 / x) }\nvar s = []\nfor i in 0..5 { s = push(s, g(i)) }",
+            "",
+        ),
+        (
+            "fn g(x) {\n r = attempt(1 / x)\n return h(x)\n}\nfn h(x) { return 5 / (3 - x) }\nvar s = []\nfor i in 0..5 { s = push(s, g(i)) }",
+            "line 5: division by zero",
+        ),
+        (
+            "fn f(a, b, c, d, e, g, h, i) { return a + b + c + d + e + g + h + i }\nvar t = 0\nfor i in 0..5 { t = f(i, 1, 2, 3, 4, 5, 6, t) }",
+            "",
+        ),
+        (
+            "fn f(a) { for x in a { if x > 3 { return x } }\n return 0 }\nvar t = 0\nfor i in 0..5 { t = t + f([i, i + 1, i + 2]) }",
+            "",
+        ),
+    ];
+    for (src, error) in cases {
+        let (all, made) = agree(src);
+        assert_eq!(all[0], error, "{src}");
+        assert!(made != [0, 0], "no code for\n{src}")
+    }
+}
+
+/// The type of a value in a random program.
+#[derive(Clone, PartialEq, Debug)]
+enum T {
+    Int,
+    Real,
+    Bool,
+    Text,
+    Point,
+    List(Box<T>),
+    Dict(Box<T>),
+    Any,
+}
+struct Call {
+    name: String,
+    args: Vec<T>,
+    gives: T,
+    /// About how many statements run.
+    cost: usize,
+}
+/// Writes programs. It knows the type of each name, so that most of them run for a while.
+struct Writer {
+    seed: u64,
+    src: String,
+    /// Names with their types, and whether they can change. The innermost block is last.
+    vars: Vec<(String, T, bool)>,
+    /// Where the innermost block starts.
+    block: usize,
+    calls: Vec<Call>,
+    names: usize,
+    loops: usize,
+    rounds: usize,
+    cost: usize,
+    /// What `return` gives.
+    gives: Option<T>,
+}
+impl Writer {
+    fn new(seed: u64) -> Self {
+        Self {
+            seed: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
+            src: String::new(),
+            vars: vec![],
+            block: 0,
+            calls: vec![],
+            names: 0,
+            loops: 0,
+            rounds: 1,
+            cost: 0,
+            gives: None,
+        }
+    }
+    fn next(&mut self, n: usize) -> usize {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        (self.seed >> 11) as usize % n
+    }
+    fn one_in(&mut self, n: usize) -> bool {
+        self.next(n) == 0
+    }
+    fn pick(&mut self, of: &[&str]) -> String {
+        of[self.next(of.len())].into()
+    }
+    fn name(&mut self) -> String {
+        self.names += 1;
+        format!("v{}", self.names)
+    }
+    fn plain_type(&mut self) -> T {
+        [T::Int, T::Int, T::Real, T::Bool, T::Text, T::Text, T::Point][self.next(7)].clone()
+    }
+    fn some_type(&mut self) -> T {
+        match self.next(12) {
+            0..5 => self.plain_type(),
+            5..8 => T::List(Box::new(self.plain_type())),
+            8 => T::List(Box::new(T::List(Box::new(self.plain_type())))),
+            9 | 10 => T::Dict(Box::new(self.plain_type())),
+            _ => T::Any,
+        }
+    }
+    /// The type as a program writes it, when it can.
+    fn written(t: &T) -> &'static str {
+        match t {
+            T::Int => "Int",
+            T::Real => "Float64",
+            T::Bool => "Bool",
+            T::Text => "String",
+            T::Point => "P",
+            T::List(t) => match **t {
+                T::Int => "Array<Int>",
+                T::Real => "Array<Float64>",
+                T::Bool => "Array<Bool>",
+                T::Text => "Array<String>",
+                T::Point => "Array<P>",
+                _ => "Array",
+            },
+            T::Dict(t) => match **t {
+                T::Int => "Dict<Int>",
+                T::Text => "Dict<String>",
+                _ => "Dict",
+            },
+            T::Any => "",
+        }
+    }
+    /// A variable of the type that nothing else hides.
+    fn var(&mut self, t: &T, mutable: bool) -> Option<String> {
+        let all = self.vars.iter().enumerate();
+        let fits: Vec<_> = all
+            .filter(|(i, (n, ty, m))| {
+                ty == t && (*m || !mutable) && !self.vars[i + 1..].iter().any(|v| v.0 == *n)
+            })
+            .map(|(_, v)| v.0.clone())
+            .collect();
+        (!fits.is_empty()).then(|| fits[self.next(fits.len())].clone())
+    }
+    fn expr(&mut self, t: &T, deep: usize) -> String {
+        if self.one_in(150) {
+            // Something of another type, which is mostly an error.
+            let t = self.some_type();
+            return self.leaf(&t);
+        }
+        if deep == 0 || self.one_in(3) {
+            return self.leaf(t);
+        }
+        if self.one_in(6)
+            && let Some(call) = self.call(t, deep - 1)
+        {
+            return call;
+        }
+        if self.one_in(8) {
+            let list = T::List(Box::new(t.clone()));
+            if let Some(xs) = self.var(&list, false) {
+                return format!("{xs}[{}]", self.place(&xs, deep - 1));
+            }
+        }
+        if self.one_in(10) {
+            let dict = T::Dict(Box::new(t.clone()));
+            if let Some(d) = self.var(&dict, false) {
+                return match self.next(3) {
+                    0 => format!("{d}.a"),
+                    1 => format!("{d}[\"b\"]"),
+                    _ => format!("{d}[{}]", self.key()),
+                };
+            }
+        }
+        let d = deep - 1;
+        match t {
+            T::Int => match self.next(9) {
+                0..5 => {
+                    let op = self.pick(&["+", "-", "*", "/", "%", "+", "-"]);
+                    let (a, b) = (self.expr(t, d), self.expr(t, d));
+                    match op.as_str() {
+                        // Mostly no error.
+                        "/" | "%" if !self.one_in(20) => format!("({a} {op} ({b} % 5 + 7))"),
+                        "*" => format!("({a} % 1000 * {b} % 1000)"),
+                        _ => format!("({a} {op} {b})"),
+                    }
+                }
+                5 => format!("len({})", self.expr(&T::Text, d)),
+                6 => {
+                    let t = self.plain_type();
+                    format!("len({})", self.expr(&T::List(Box::new(t)), d))
+                }
+                7 => format!("{}.a", self.expr(&T::Point, d)),
+                _ => {
+                    let f = self.pick(&["int", "round"]);
+                    format!("{f}({} % 100.0)", self.expr(&T::Real, d))
+                }
+            },
+            T::Real => match self.next(8) {
+                0..4 => {
+                    let op = self.pick(&["+", "-", "*", "/", "%"]);
+                    let left = if self.one_in(3) { T::Int } else { T::Real };
+                    let (a, b) = (self.expr(&left, d), self.expr(t, d));
+                    match op.as_str() {
+                        "/" if !self.one_in(20) => format!("({a} / (abs({b}) + 0.5))"),
+                        _ => format!("({a} {op} {b})"),
+                    }
+                }
+                4 => format!("f64({})", self.expr(&T::Int, d)),
+                5 => format!("sqrt(abs({}))", self.expr(t, d)),
+                6 => format!("{}.x", self.expr(&T::Point, d)),
+                _ => self.pick(&["random()", "sum([1.5, 2.0])", "pow(1.5, 2)"]),
+            },
+            T::Bool => match self.next(8) {
+                0..4 => {
+                    let t = [T::Int, T::Real, T::Text][self.next(3)].clone();
+                    let op = match t {
+                        T::Text => self.pick(&["==", "!="]),
+                        _ => self.pick(&["<", "<=", ">", ">=", "==", "!="]),
+                    };
+                    format!("{} {op} {}", self.expr(&t, d), self.expr(&t, d))
+                }
+                4 | 5 => {
+                    let op = self.pick(&["&&", "||"]);
+                    format!("({} {op} {})", self.expr(t, d), self.expr(t, d))
+                }
+                6 => format!("!({})", self.expr(t, d)),
+                _ => {
+                    let f = self.pick(&["contains", "starts_with", "ends_with"]);
+                    let (a, b) = (self.expr(&T::Text, d), self.expr(&T::Text, d));
+                    format!("{f}({a}, {b})")
+                }
+            },
+            T::Text => match self.next(8) {
+                0..3 => format!("({} + {})", self.expr(t, d), self.expr(t, d)),
+                3 | 4 => {
+                    let t = self.some_type();
+                    format!("str({})", self.expr(&t, d))
+                }
+                5 => {
+                    let f = self.pick(&["upper", "lower", "trim"]);
+                    format!("{f}({})", self.expr(t, d))
+                }
+                6 => format!("slice({} + \"abc\", 1, 3)", self.expr(t, d)),
+                _ => match self.var(t, false) {
+                    Some(s) => format!("({s} + \"é\")[{}]", self.next(2)),
+                    None => self.leaf(t),
+                },
+            },
+            T::Point => format!(
+                "P({}, {}, {})",
+                self.expr(&T::Int, d),
+                self.expr(&T::Real, d),
+                self.expr(&T::Text, d)
+            ),
+            T::List(of) => match self.next(6) {
+                0..3 => {
+                    let n = self.next(4);
+                    let items: Vec<_> = (0..n).map(|_| self.expr(of, d)).collect();
+                    format!("[{}]", items.join(", "))
+                }
+                3 => format!("push({}, {})", self.expr(t, d), self.expr(of, d)),
+                4 => format!("slice({}, 0, 1)", self.leaf_list(t, of)),
+                _ if **of == T::Text => {
+                    format!("split({} + \"-b-c\", \"-\")", self.expr(of, d))
+                }
+                _ => format!("set_at({}, 0, {})", self.leaf_list(t, of), self.expr(of, d)),
+            },
+            T::Dict(of) => match self.next(3) {
+                0 => format!(
+                    "put({}, {}, {})",
+                    self.leaf(t),
+                    self.key(),
+                    self.expr(of, d)
+                ),
+                _ => format!(
+                    "{{\"a\": {}, \"b\": {}}}",
+                    self.expr(of, d),
+                    self.expr(of, d)
+                ),
+            },
+            T::Any => match self.next(4) {
+                0 => {
+                    let (a, b) = (self.expr(t, d), self.expr(t, d));
+                    let test = self.pick(&["==", "!="]);
+                    format!("({a} {test} {b})")
+                }
+                1 => format!("[1, \"a\", 0.5, true][{}]", self.next(4)),
+                _ => {
+                    let t = self.some_type();
+                    self.expr(&t, d)
+                }
+            },
+        }
+    }
+    /// An array that is not empty.
+    fn leaf_list(&mut self, t: &T, of: &T) -> String {
+        match self.var(t, false) {
+            Some(xs) => format!("push({xs}, {})", self.leaf(of)),
+            None => format!("[{}, {}]", self.leaf(of), self.leaf(of)),
+        }
+    }
+    /// An index that is mostly inside.
+    fn place(&mut self, xs: &str, deep: usize) -> String {
+        if self.one_in(40) {
+            return self.expr(&T::Int, deep);
+        }
+        match self.next(3) {
+            0 => format!("len({xs}) - 1"),
+            1 => "0".into(),
+            _ => format!("abs_int({}) % len({xs})", self.expr(&T::Int, deep)),
+        }
+    }
+    fn key(&mut self) -> String {
+        match self.next(30) {
+            0..12 => "\"a\"".into(),
+            12..20 => "\"b\"".into(),
+            20..28 => format!("str({} % 2 + 5)", self.leaf(&T::Int)),
+            _ => self.leaf(&T::Text),
+        }
+    }
+    fn leaf(&mut self, t: &T) -> String {
+        if !self.one_in(4)
+            && let Some(n) = self.var(t, false)
+        {
+            return n;
+        }
+        match t {
+            T::Int => self.next(12).to_string(),
+            T::Real => self.pick(&["0.5", "1.0", "2.25", "0.1", "100.0"]),
+            T::Bool => self.pick(&["true", "false"]),
+            T::Text => self.pick(&["\"\"", "\"a\"", "\"b c\"", "\"ก\"", "\"xyz\""]),
+            T::Point => {
+                let (a, s) = (self.leaf(&T::Int), self.leaf(&T::Text));
+                format!("P({a}, 0.5, {s})")
+            }
+            T::List(of) => {
+                let n = self.next(3);
+                let items: Vec<_> = (0..n).map(|_| self.leaf(of)).collect();
+                format!("[{}]", items.join(", "))
+            }
+            T::Dict(of) => {
+                if self.one_in(4) {
+                    return "{}".into();
+                }
+                format!("{{\"a\": {}, \"b\": {}}}", self.leaf(of), self.leaf(of))
+            }
+            T::Any => {
+                let t = self.plain_type();
+                self.leaf(&t)
+            }
+        }
+    }
+    fn call(&mut self, t: &T, deep: usize) -> Option<String> {
+        let left = 1500usize.saturating_sub(self.cost) / self.rounds;
+        let fits: Vec<_> = (0..self.calls.len())
+            .filter(|&i| self.calls[i].gives == *t && self.calls[i].cost < left)
+            .collect();
+        if fits.is_empty() {
+            return None;
+        }
+        let i = fits[self.next(fits.len())];
+        self.cost += self.calls[i].cost * self.rounds;
+        let args = self.calls[i].args.clone();
+        let args: Vec<_> = args.iter().map(|t| self.expr(t, deep)).collect();
+        Some(format!("{}({})", self.calls[i].name, args.join(", ")))
+    }
+    fn line(&mut self, s: &str) {
+        self.src.push_str(s);
+        self.src.push('\n')
+    }
+    /// Text and arrays must not grow without end.
+    fn shorten(&mut self, n: &str, t: &T) {
+        match t {
+            T::Text => self.line(&format!("if len({n}) > 60 {{ {n} = \"z\" }}")),
+            T::List(_) => self.line(&format!("if len({n}) > 9 {{ {n} = slice({n}, 0, 3) }}")),
+            _ => {}
+        }
+    }
+    fn statement(&mut self, deep: usize) {
+        self.cost += self.rounds;
+        match self.next(16) {
+            0..3 => self.declare(2),
+            3..7 => {
+                let t = self.some_type();
+                let Some(n) = self.var(&t, true) else {
+                    return self.declare(2);
+                };
+                let e = self.expr(&t, 2);
+                match t {
+                    T::Int if self.one_in(3) => {
+                        let e = self.expr(&t, 1);
+                        self.line(&format!("{n} += {e}"));
+                        self.line(&format!("{n} = {n} % 100000"))
+                    }
+                    _ => self.line(&format!("{n} = {e}")),
+                }
+                self.shorten(&n, &t)
+            }
+            7..10 => {
+                // In place.
+                let of = self.plain_type();
+                let t = match self.next(3) {
+                    0 => T::Text,
+                    1 => T::Dict(Box::new(of.clone())),
+                    _ => T::List(Box::new(of.clone())),
+                };
+                let Some(n) = self.var(&t, true) else {
+                    return self.declare(1);
+                };
+                match t {
+                    T::Text => {
+                        let (a, b) = (self.expr(&t, 1), self.expr(&t, 1));
+                        self.line(&format!("{n} = {n} + {a} + {b}"))
+                    }
+                    T::Dict(_) => {
+                        let (k, x) = (self.key(), self.expr(&of, 1));
+                        self.line(&format!("{n} = put({n}, {k}, {x})"))
+                    }
+                    _ if self.one_in(3) => {
+                        let (i, x) = (self.place(&n, 1), self.expr(&of, 1));
+                        self.line(&format!(
+                            "if len({n}) > 0 {{ {n} = set_at({n}, {i}, {x}) }}"
+                        ))
+                    }
+                    _ => {
+                        let x = self.expr(&of, 1);
+                        self.line(&format!("{n} = push({n}, {x})"))
+                    }
+                }
+                self.shorten(&n, &t)
+            }
+            10 | 11 if deep > 0 => {
+                let c = self.expr(&T::Bool, 2);
+                self.line(&format!("if {c} {{"));
+                self.block(deep - 1, |_| {});
+                if self.one_in(2) {
+                    self.line("} else {");
+                    self.block(deep - 1, |_| {})
+                }
+                self.line("}")
+            }
+            12..15 if deep > 0 && self.loops < 3 && self.rounds < 60 => self.a_loop(deep - 1),
+            15 if self.loops > 0 && self.one_in(2) => {
+                let c = self.expr(&T::Bool, 1);
+                let end = self.pick(&["break", "continue"]);
+                self.line(&format!("if {c} {{ {end} }}"))
+            }
+            15 if self.gives.is_some() => {
+                let t = self.gives.clone().unwrap_or(T::Int);
+                let (c, x) = (self.expr(&T::Bool, 1), self.expr(&t, 1));
+                self.line(&format!("if {c} {{ return {x} }}"))
+            }
+            _ => {
+                let t = self.some_type();
+                let e = self.expr(&t, 2);
+                self.line(&format!("str({e})"))
+            }
+        }
+    }
+    fn declare(&mut self, deep: usize) {
+        let t = self.some_type();
+        let mut n = self.name();
+        // Sometimes a name that hides another one.
+        if self.one_in(8) && self.block > 0 {
+            let i = self.next(self.block);
+            let old = self.vars[i].0.clone();
+            if !self.vars[self.block..].iter().any(|v| v.0 == old) {
+                n = old
+            }
+        }
+        let e = self.expr(&t, deep);
+        let ty = Self::written(&t);
+        let mutable = !self.one_in(4);
+        // Without a type an old name would change.
+        let var = if mutable || !n.starts_with('v') {
+            "var "
+        } else {
+            ""
+        };
+        let hides = self.vars.iter().any(|v| v.0 == n);
+        if !ty.is_empty() && (self.one_in(3) || hides && !mutable) {
+            self.line(&format!("{var}{n}: {ty} = {e}"))
+        } else if hides && !mutable {
+            return;
+        } else {
+            self.line(&format!("{var}{n} = {e}"))
+        }
+        self.vars.push((n, t, mutable))
+    }
+    fn block(&mut self, deep: usize, first: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.block, self.vars.len());
+        first(self);
+        for _ in 0..1 + self.next(4) {
+            self.statement(deep)
+        }
+        self.vars.truncate(self.block);
+        self.block = outer
+    }
+    fn a_loop(&mut self, deep: usize) {
+        let count = 2 + self.next(6);
+        let (rounds, n) = (self.rounds, self.name());
+        self.loops += 1;
+        match self.next(4) {
+            0 | 1 => {
+                let from = self.next(3);
+                self.line(&format!("for {n} in {from}..{} {{", from + count));
+                self.rounds *= count;
+                self.block(deep, |w| w.vars.push((n, T::Int, false)))
+            }
+            2 => {
+                let t = self.plain_type();
+                let list = T::List(Box::new(t.clone()));
+                let xs = self.expr(&list, 1);
+                self.line(&format!("for {n} in {xs} {{"));
+                self.rounds *= 5;
+                self.block(deep, |w| w.vars.push((n, t, false)))
+            }
+            _ => {
+                // The number of rounds is a variable that nothing else changes.
+                self.line(&format!("var {n} = 0"));
+                self.vars.push((n.clone(), T::Int, false));
+                let c = if self.one_in(2) {
+                    format!(" && {}", self.expr(&T::Bool, 1))
+                } else {
+                    String::new()
+                };
+                self.line(&format!("while {n} < {count}{c} {{"));
+                self.rounds *= count;
+                self.block(deep, |w| w.line(&format!("{n} = {n} + 1")))
+            }
+        }
+        self.line("}");
+        self.loops -= 1;
+        self.rounds = rounds
+    }
+    fn function(&mut self) {
+        let name = format!("f{}", self.calls.len());
+        let args: Vec<_> = (0..self.next(4)).map(|_| self.some_type()).collect();
+        let gives = self.some_type();
+        let mut head = vec![];
+        let outer = std::mem::take(&mut self.vars);
+        for t in &args {
+            let n = self.name();
+            let ty = Self::written(t);
+            head.push(if ty.is_empty() || self.one_in(2) {
+                n.clone()
+            } else {
+                format!("{n}: {ty}")
+            });
+            self.vars.push((n, t.clone(), false))
+        }
+        // Sometimes it calls itself.
+        let again = self.one_in(4);
+        if again {
+            head.insert(0, "left: Int".into())
+        }
+        let ty = Self::written(&gives);
+        let ty = if ty.is_empty() || self.one_in(2) {
+            String::new()
+        } else {
+            format!(" -> {ty}")
+        };
+        self.line(&format!("fn {name}({}){ty} {{", head.join(", ")));
+        (self.cost, self.rounds, self.block) = (0, 1, 0);
+        self.gives = Some(gives.clone());
+        if again {
+            let x = self.expr(&gives, 1);
+            self.line(&format!("if left <= 0 {{ return {x} }}"))
+        }
+        for _ in 0..1 + self.next(4) {
+            self.statement(2)
+        }
+        let x = self.expr(&gives, 2);
+        if again {
+            let args: Vec<_> = args.iter().map(|t| self.expr(t, 1)).collect();
+            let args = ["left - 1".to_string()].into_iter().chain(args);
+            let args = args.collect::<Vec<_>>().join(", ");
+            let c = self.expr(&T::Bool, 1);
+            self.line(&format!("if {c} {{ return {name}({args}) }}"))
+        }
+        self.line(&format!("return {x}\n}}"));
+        self.gives = None;
+        self.vars = outer;
+        let cost = self.cost + 1;
+        self.calls.push(if again {
+            let first = [T::Int].into_iter();
+            Call {
+                name,
+                args: first.chain(args).collect(),
+                gives,
+                cost: cost * 12,
+            }
+        } else {
+            Call {
+                name,
+                args,
+                gives,
+                cost,
+            }
+        });
+        (self.cost, self.rounds, self.block) = (0, 1, 0)
+    }
+    fn program(mut self) -> String {
+        self.line("struct P { a: Int, x: Float64, s: String }");
+        self.line("fn abs_int(n: Int) -> Int { if n < 0 { return 0 - n }\n return n }");
+        for _ in 0..self.next(4) {
+            self.function()
+        }
+        for _ in 0..3 + self.next(4) {
+            self.declare(1)
+        }
+        for _ in 0..1 + self.next(3) {
+            self.a_loop(2);
+            for _ in 0..self.next(3) {
+                self.statement(1)
+            }
+        }
+        self.src
+    }
+}
+/// Many programs, on all CPUs.
+fn random_programs(from: u64, count: u64) {
+    let next = std::sync::atomic::AtomicU64::new(from);
+    let done = std::sync::Mutex::new([0usize; 4]);
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if seed >= from + count {
+                        break;
+                    }
+                    let src = Writer::new(seed).program();
+                    let (all, made) = agree(&src);
+                    let mut done = done.lock().unwrap();
+                    done[0] += usize::from(all[0].is_empty());
+                    done[1] += usize::from(made[0] > 0);
+                    done[2] += usize::from(made[1] > 0);
+                    done[3] += 1
+                }
+            });
+        }
+    });
+    let done = done.into_inner().unwrap();
+    println!("ran to the end, loops, functions, all: {done:?}");
+    // Otherwise the programs test little.
+    assert!(done[0] * 3 > done[3] && done[1] * 2 > done[3], "{done:?}");
+}
+#[test]
+fn random_programs_match_the_interpreter() {
+    let number = |name| std::env::var(name).ok().and_then(|x| x.parse().ok());
+    let from = number("TAI_SEED").unwrap_or(0);
+    random_programs(from, number("TAI_COUNT").unwrap_or(1500))
+}
+mod memory {
+    // Counts the blocks of each thread, and spoils what is given back, so that a value used
+    // after its end does not go unnoticed.
+    use std::{
+        alloc::{GlobalAlloc, Layout, System},
+        cell::Cell,
+    };
+    thread_local! {
+        static LIVE: Cell<isize> = const { Cell::new(0) };
+    }
+    pub fn live() -> isize {
+        LIVE.get()
+    }
+    fn count(n: isize) {
+        // A thread that ends has no counter any more.
+        let _ = LIVE.try_with(|x| x.set(x.get() + n));
+    }
+    struct Counting;
+    #[global_allocator]
+    static MEMORY: Counting = Counting;
+    // SAFETY: the system does the work. What it gives and takes is only written to.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            count(1);
+            // SAFETY: as above.
+            unsafe {
+                let new = System.alloc(layout);
+                if !new.is_null() {
+                    new.write_bytes(0xc5, layout.size())
+                }
+                new
+            }
+        }
+        unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
+            count(-1);
+            // SAFETY: as above.
+            unsafe {
+                at.write_bytes(0xd7, layout.size());
+                System.dealloc(at, layout)
+            }
+        }
+    }
+}

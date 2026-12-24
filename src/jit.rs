@@ -11,11 +11,11 @@ pub type LoopCode = unsafe extern "C" fn(i64, i64, *mut i64) -> i32;
 /// (arguments, depth, answer) -> 0 on success.
 pub type CallCode = unsafe extern "C" fn(*const i64, i64, *mut i64) -> i32;
 
-const DONE: i32 = 0;
-const FAILED: i32 = 1;
+pub const DONE: i32 = 0;
+pub const FAILED: i32 = 1;
 const STOPPED: i32 = 2;
 /// The loop ran `return`, and the answer is in the first register.
-const ANSWER: i32 = 3;
+pub const ANSWER: i32 = 3;
 
 // Interpreting this many operations takes about as long as the first compilation.
 const HOT_OPERATIONS: u64 = 400_000;
@@ -125,20 +125,23 @@ pub enum Fast {
     Done,
     /// `return` in the loop.
     Answer(Value),
-    /// The rounds from this one on must run one statement at a time.
+    /// It failed, and all variables are as they were then.
+    Failed(String),
+    /// The rounds from this one on must run one statement at a time. For `while`: that
+    /// many rounds, before asking again.
     From(i64),
 }
 impl Vm {
-    /// Runs a loop of plain arithmetic: as machine code when hot, else by the interpreter
-    /// made for it.
+    /// Runs the rounds of a loop: as machine code when hot, else plain arithmetic by the
+    /// interpreter made for it.
     // Out of line, because growing the main interpreter function slows every program.
     #[inline(never)]
     pub fn fast_loop(
         &mut self,
         id: Loop,
-        input: &str,
+        input: &Rc<str>,
         range: std::ops::Range<i64>,
-        over: ir::Over,
+        source: Option<&Rc<Buffer>>,
         body: &Block,
     ) -> Fast {
         // Working in parts limits what an error repeats.
@@ -147,11 +150,17 @@ impl Vm {
         let left = range.end.saturating_sub(from).max(0) as u64;
         let seen = u64::from(self.jit.borrow().seen(id)).saturating_add(left);
         if seen < u64::from(ENOUGH) {
-            self.jit.borrow_mut().note(id, seen as u32);
-            return Fast::From(from);
+            let mut jit = self.jit.borrow_mut();
+            jit.note(id, left as i64);
+            if !jit.at_once(id) {
+                return Fast::From(from);
+            }
+            drop(jit);
+            return self.hot_loop(id, input, range, source, body);
         }
+        let over = source.map_or(ir::Over::Range, |b| ir::Over::Array(b));
         let Some(site) = self.site(id, input, over, body) else {
-            return Fast::From(from);
+            return self.hot_loop(id, input, range, source, body);
         };
         let mut size = MOST;
         while from < range.end {
@@ -170,16 +179,20 @@ impl Vm {
         }
         Fast::Done
     }
-    /// The same for the rest of a `while` loop.
+    /// The same for the rest of a `while` loop, after some rounds since the last time.
     #[inline(never)]
-    pub fn fast_while(&mut self, id: Loop, condition: &Expr, body: &Block) -> Fast {
+    pub fn fast_while(&mut self, id: Loop, condition: &Expr, body: &Block, rounds: i64) -> Fast {
         // All state is in outer variables, so the loop can move between interpreter and
         // machine code after any round.
         const MOST: i64 = 1 << 16;
+        self.jit.borrow_mut().note(id, rounds);
+        if self.jit.borrow().seen(id) < ENOUGH {
+            return self.hot_while(id, condition, body);
+        }
         let over = ir::Over::While(condition);
         let (mut rounds, mut fails) = (64, false);
         let Some(site) = self.site(id, "while", over, body) else {
-            return Fast::From(0);
+            return self.hot_while(id, condition, body);
         };
         loop {
             match site.run(self, 0..rounds, rounds as u64, None) {
@@ -189,14 +202,14 @@ impl Vm {
                 Some(ir::Ran::Done(ir::End::Rounds)) => rounds = (rounds * 4).min(MOST),
                 Some(ir::Ran::Paused(_)) => {}
                 None if rounds > 1 => (rounds, fails) = (rounds / 2, true),
-                Some(ir::Ran::Until(_)) | None => return Fast::From(0),
+                Some(ir::Ran::Until(_)) | None => return Fast::From(i64::MAX),
             }
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Mode {
+pub enum Mode {
     Auto,
     Off,
     Always,
@@ -234,20 +247,35 @@ pub enum Code<F> {
     Never,
 }
 #[derive(Default)]
-enum State {
+pub enum State {
     #[default]
     Untried,
     Ready(Box<engine::Engine>),
     Unavailable,
 }
+impl State {
+    pub fn get(&mut self) -> Option<&mut engine::Engine> {
+        if let Self::Untried = self {
+            *self = engine::Engine::new().map_or(Self::Unavailable, |e| Self::Ready(Box::new(e)))
+        }
+        match self {
+            Self::Ready(engine) => Some(engine),
+            _ => None,
+        }
+    }
+}
 pub struct Jit {
     mode: Mode,
     /// Operations after which code is worth compiling.
     limit: u64,
-    engine: State,
+    pub engine: State,
     loops: HashMap<Vec<u64>, Code<LoopCode>>,
     /// By the number of the loop.
     sites: Vec<Known>,
+    /// For all loops and functions that do more than arithmetic.
+    pub hot: hot::Hot,
+    /// Which of the two kinds of code to make: for arithmetic, and for any values.
+    kinds: [bool; 2],
     /// Loops and functions.
     #[cfg(test)]
     pub compiled: [usize; 2],
@@ -265,8 +293,19 @@ impl Jit {
             engine: State::Untried,
             loops: HashMap::new(),
             sites: vec![],
+            hot: hot::Hot::default(),
+            kinds: [true; 2],
             #[cfg(test)]
             compiled: [0; 2],
+        }
+    }
+    /// Only what `hot` does, for its tests.
+    #[cfg(test)]
+    pub fn for_any_values(mode: Mode, limit: u64) -> Self {
+        Self {
+            limit,
+            kinds: [false, true],
+            ..Self::new(mode)
         }
     }
     /// Whether to compile everything at once, for tests.
@@ -279,6 +318,10 @@ impl Jit {
     fn hot(&self, work: u64) -> bool {
         self.always() || work >= self.limit
     }
+    /// Whether loops of plain arithmetic get plans.
+    pub fn numbers(&self) -> bool {
+        !self.plain() && self.kinds[0]
+    }
     pub fn plain(&self) -> bool {
         #[cfg(test)]
         return self.mode == Mode::Plain;
@@ -286,32 +329,56 @@ impl Jit {
         false
     }
     fn compile<F>(&mut self, make: impl FnOnce(&mut engine::Engine) -> Option<F>) -> Code<F> {
-        if let State::Untried = self.engine {
-            self.engine =
-                engine::Engine::new().map_or(State::Unavailable, |e| State::Ready(Box::new(e)))
+        let code = self.engine.get().and_then(make);
+        code.map_or(Code::Never, Code::Ready)
+    }
+    /// The work after which code for any values is worth making. None: it is never made.
+    pub fn any_limit(&self) -> Option<u64> {
+        if self.off() || !self.kinds[1] {
+            None
+        } else if self.always() {
+            Some(0)
+        } else {
+            #[cfg(test)]
+            return Some(self.limit.min(hot::HOT));
+            #[cfg(not(test))]
+            Some(hot::HOT)
         }
-        let State::Ready(engine) = &mut self.engine else {
-            return Code::Never;
-        };
-        make(engine).map_or(Code::Never, Code::Ready)
+    }
+    /// Whether the code for any values comes first. With everything compiled it takes
+    /// turns, so that tests see both kinds, and loops that begin in the interpreter.
+    fn at_once(&self, id: Loop) -> bool {
+        self.always() && self.kinds[1] && (!self.kinds[0] || id.0.is_multiple_of(2))
     }
     pub fn known(&self, id: Loop) -> Known {
         self.sites.get(id.0).cloned().unwrap_or(Known::Seen(0))
     }
-    /// The rounds of a loop that nothing is known about, `ENOUGH` when it has a plan, and
-    /// more when it never will.
+    /// The rounds of a loop that nothing is known about, and `ENOUGH` for all others.
     pub fn seen(&self, id: Loop) -> u32 {
         match self.sites.get(id.0) {
             Some(Known::Seen(rounds)) => *rounds,
-            Some(Known::Site(_)) => ENOUGH,
-            Some(Known::Other) => ENOUGH + 1,
+            Some(_) => ENOUGH,
             None => 0,
         }
     }
-    /// Remembers the rounds, until there are enough.
-    pub fn note(&mut self, id: Loop, rounds: u32) {
-        if rounds < ENOUGH {
-            self.set(id, Known::Seen(rounds))
+    /// The rounds of a `while` loop before `fast_while` is of any use.
+    pub fn wait(&self, id: Loop) -> i64 {
+        match self.sites.get(id.0) {
+            Some(Known::Site(_)) => 0,
+            Some(Known::Other) => self.hot.wait(id),
+            _ if self.at_once(id) => 0,
+            _ => i64::from(ENOUGH - self.seen(id)),
+        }
+    }
+    /// Remembers rounds that the interpreter ran.
+    pub fn note(&mut self, id: Loop, rounds: i64) {
+        match self.sites.get(id.0) {
+            Some(Known::Site(_)) => {}
+            Some(Known::Other) => self.hot.note(id, rounds as u64),
+            _ => {
+                let all = i64::from(self.seen(id)).saturating_add(rounds);
+                self.set(id, Known::Seen(all.min(i64::from(ENOUGH)) as u32))
+            }
         }
     }
     pub fn set(&mut self, id: Loop, known: Known) {
@@ -370,7 +437,7 @@ impl Jit {
 }
 
 #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-mod engine {
+pub mod engine {
     use super::*;
     pub enum Engine {}
     impl Engine {
@@ -383,10 +450,21 @@ mod engine {
         pub fn function(&mut self, _: &ir::Plan) -> Option<CallCode> {
             match *self {}
         }
+        pub fn program(&mut self, _: &code::Program, _: &mut Shared) -> Option<*const u8> {
+            match *self {}
+        }
+    }
+    pub struct Shared {
+        pub ctx: Box<support::Ctx>,
+    }
+    impl Shared {
+        pub fn new() -> Option<Self> {
+            None
+        }
     }
 }
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-mod engine {
+pub mod engine {
     use super::*;
     use crate::ir::{Init, Inst, Kind, Math, Number, Op, Test};
     use cranelift_codegen::{
@@ -401,36 +479,37 @@ mod engine {
     };
     use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
     use cranelift_jit::{JITBuilder, JITModule};
-    use cranelift_module::{FuncId, Linkage, Module};
+    use cranelift_module::{FuncId, Linkage, Module, ModuleError};
+    pub use emit::Shared;
 
     // The same `%` as the interpreter: neither CPU has an instruction for it.
-    extern "C" fn remainder(a: f64, b: f64) -> f64 {
+    pub extern "C" fn remainder(a: f64, b: f64) -> f64 {
         a % b
     }
     // The same functions as the interpreter, so the last digit agrees too.
-    extern "C" fn sin(x: f64) -> f64 {
+    pub extern "C" fn sin(x: f64) -> f64 {
         Math::Sin.eval(x)
     }
-    extern "C" fn cos(x: f64) -> f64 {
+    pub extern "C" fn cos(x: f64) -> f64 {
         Math::Cos.eval(x)
     }
-    extern "C" fn exp(x: f64) -> f64 {
+    pub extern "C" fn exp(x: f64) -> f64 {
         Math::Exp.eval(x)
     }
-    extern "C" fn log(x: f64) -> f64 {
+    pub extern "C" fn log(x: f64) -> f64 {
         Math::Log.eval(x)
     }
-    extern "C" fn power(x: f64, y: f64) -> f64 {
+    pub extern "C" fn power(x: f64, y: f64) -> f64 {
         x.powf(y)
     }
-    extern "C" fn round(x: f64) -> f64 {
+    pub extern "C" fn round(x: f64) -> f64 {
         x.round()
     }
     // Where the code goes on a Mac. Signed programs may run new code only from memory made
     // with MAP_JIT, and need the entitlement com.apple.security.cs.allow-jit. Without it
     // the system refuses this memory, but with ordinary memory it would end the program.
     #[cfg(target_os = "macos")]
-    mod memory {
+    pub mod memory {
         use cranelift_jit::{BranchProtection, JITMemoryKind, JITMemoryProvider};
         use cranelift_module::ModuleResult;
         use std::io;
@@ -510,7 +589,7 @@ mod engine {
         }
     }
     #[cfg(not(target_os = "macos"))]
-    mod memory {
+    pub mod memory {
         pub struct Writing;
         impl Writing {
             pub fn start() -> Self {
@@ -563,10 +642,16 @@ mod engine {
 
     pub struct Engine {
         // Always present. Taken only by drop.
-        module: Option<JITModule>,
-        context: Context,
-        builder: FunctionBuilderContext,
-        count: usize,
+        pub module: Option<JITModule>,
+        pub context: Context,
+        pub builder: FunctionBuilderContext,
+        pub count: usize,
+        /// A function could not be made, for example because there is no room for more code.
+        /// Another one may call it, so nothing new can be finished. Older code still runs.
+        pub full: bool,
+        /// The functions there is room for.
+        #[cfg(test)]
+        pub most: usize,
     }
     impl Drop for Engine {
         fn drop(&mut self) {
@@ -600,10 +685,13 @@ mod engine {
                 module: Some(module),
                 builder: FunctionBuilderContext::new(),
                 count: 0,
+                full: false,
+                #[cfg(test)]
+                most: usize::MAX,
             })
         }
         // Declares a function and fills its body. Not runnable before `finish`.
-        fn define(
+        pub fn define(
             &mut self,
             sig: Signature,
             body: impl FnOnce(&mut Body, &mut JITModule, FuncId),
@@ -629,12 +717,33 @@ mod engine {
             let mut b = body_builder.b;
             b.seal_all_blocks();
             b.finalize(module.target_config());
-            let done = module.define_function(id, &mut self.context);
-            module.clear_context(&mut self.context);
-            done.ok()?;
+            self.fill(id)?;
             Some(id)
         }
-        fn finish(&mut self, id: FuncId) -> Option<*const u8> {
+        /// Makes the code of a function from what is in the context.
+        pub fn fill(&mut self, id: FuncId) -> Option<()> {
+            let module = self.module.as_mut()?;
+            #[cfg(test)]
+            {
+                self.full |= self.count > self.most
+            }
+            if !self.full {
+                let done = module.define_function(id, &mut self.context);
+                // Room can run out. Anything else is a mistake of whoever wrote the body.
+                debug_assert!(
+                    !matches!(done, Err(ModuleError::Compilation(_))),
+                    "{done:?}\n{}",
+                    self.context.func.display()
+                );
+                self.full = done.is_err()
+            }
+            module.clear_context(&mut self.context);
+            (!self.full).then_some(())
+        }
+        pub fn finish(&mut self, id: FuncId) -> Option<*const u8> {
+            if self.full {
+                return None;
+            }
             let module = self.module.as_mut()?;
             module.finalize_definitions().ok()?;
             Some(module.get_finalized_function(id))
@@ -822,21 +931,52 @@ mod engine {
         undo: Vec<[Variable; 2]>,
         stopped: Option<Block>,
     }
-    struct Body<'a> {
-        b: FunctionBuilder<'a>,
+    /// A sum, difference or product, and whether it does not fit. `constant` is `y` when
+    /// known. A comparison goes right into a branch, unlike the answer of `sadd_overflow`,
+    /// which Cranelift puts into a register first.
+    pub fn checked(b: &mut FunctionBuilder, op: Op, x: V, y: V, constant: Option<i64>) -> (V, V) {
+        match (op, constant) {
+            (Op::Mul, _) if cfg!(target_arch = "aarch64") => {
+                let (low, high) = (b.ins().imul(x, y), b.ins().smulhi(x, y));
+                let sign = b.ins().sshr_imm_u(low, 63);
+                (low, b.ins().icmp(IntCC::NotEqual, high, sign))
+            }
+            (Op::Mul, _) => b.ins().smul_overflow(x, y),
+            (Op::Sub, None) => b.ins().ssub_overflow(x, y),
+            (Op::Sub, Some(c)) => {
+                let v = b.ins().isub(x, y);
+                (v, b.ins().icmp(moved(c > 0), v, x))
+            }
+            (_, None) => b.ins().sadd_overflow(x, y),
+            (_, Some(c)) => {
+                let v = b.ins().iadd(x, y);
+                (v, b.ins().icmp(moved(c < 0), v, x))
+            }
+        }
+    }
+    /// How a number compares with itself after a step the wrong way.
+    fn moved(down: bool) -> IntCC {
+        if down {
+            IntCC::SignedGreaterThan
+        } else {
+            IntCC::SignedLessThan
+        }
+    }
+    pub struct Body<'a> {
+        pub b: FunctionBuilder<'a>,
         entry: Block,
-        failed: Block,
+        pub failed: Block,
         /// How the CPU calls C functions.
         call: CallConv,
     }
     impl Body<'_> {
-        fn params<const N: usize>(&self) -> [V; N] {
+        pub fn params<const N: usize>(&self) -> [V; N] {
             std::array::from_fn(|i| self.b.block_params(self.entry)[i])
         }
         fn block(&mut self) -> Block {
             self.b.create_block()
         }
-        fn int(&mut self, x: i64) -> V {
+        pub fn int(&mut self, x: i64) -> V {
             self.b.ins().iconst(I64, x)
         }
         fn zero(&mut self, kind: Kind) -> V {
@@ -896,9 +1036,7 @@ mod engine {
         // Checked like i64::checked_*. `constant` is the right side when known.
         fn integer(&mut self, op: Op, x: V, y: V, constant: Option<i64>) -> V {
             let (v, overflow) = match op {
-                Op::Add => self.b.ins().sadd_overflow(x, y),
-                Op::Sub => self.b.ins().ssub_overflow(x, y),
-                Op::Mul => self.b.ins().smul_overflow(x, y),
+                Op::Add | Op::Sub | Op::Mul => checked(&mut self.b, op, x, y, constant),
                 Op::Div | Op::Rem => {
                     if constant.is_none_or(|c| c == 0 || c == -1) {
                         let zero = self.b.ins().icmp_imm_s(IntCC::Equal, y, 0);
@@ -1182,6 +1320,8 @@ mod tests {
     fn vm(mode: Mode) -> Vm {
         let vm = Vm::default();
         *vm.jit.borrow_mut() = Jit::new(mode);
+        // Only what this file is about.
+        vm.jit.borrow_mut().kinds = [true, false];
         vm
     }
     // Everything a program can observe: its error, then its variables bit by bit. And how
