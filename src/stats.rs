@@ -1,6 +1,7 @@
 // R-inspired statistics over Tai's existing numeric vectors.
 use super::*;
 use Value::{Array, Dict, F64, Int};
+use std::mem::MaybeUninit;
 pub fn signature(name: &str) -> Option<(&'static [&'static str], &'static str)> {
     Some(match name {
         "mean" | "median" | "sd" | "variance" => (&["Array"], "Float64"),
@@ -36,7 +37,8 @@ fn number(a: &Buffer, i: usize) -> R<f64> {
 fn blocks<const N: usize>(all: [&Buffer; N], mut take: impl FnMut([&[f64]; N])) -> R<()> {
     const MOST: usize = 256;
     let len = all[0].len();
-    let mut room = [[0.; MOST]; N];
+    // Most arrays are short, and writing zeros everywhere would take longer than the rest.
+    let mut room = [[MaybeUninit::<f64>::uninit(); MOST]; N];
     for from in (0..len).step_by(MOST) {
         let places = from..len.min(from + MOST);
         let mut good = true;
@@ -47,15 +49,15 @@ fn blocks<const N: usize>(all: [&Buffer; N], mut take: impl FnMut([&[f64]; N])) 
                     good &= v[places.clone()].iter().fold(true, all_finite)
                 }
                 Buffer::Int(v) => {
-                    let numbers = room.iter_mut().zip(&v[places.clone()]);
-                    numbers.for_each(|(to, x)| *to = *x as f64)
+                    for (to, x) in room.iter_mut().zip(&v[places.clone()]) {
+                        to.write(*x as f64);
+                    }
                 }
                 _ => {
                     for (to, i) in room.iter_mut().zip(places.clone()) {
-                        match number(a, i) {
-                            Ok(x) => *to = x,
-                            Err(_) => good = false,
-                        }
+                        let x = number(a, i);
+                        good &= x.is_ok();
+                        to.write(x.unwrap_or(0.));
                     }
                 }
             }
@@ -67,7 +69,11 @@ fn blocks<const N: usize>(all: [&Buffer; N], mut take: impl FnMut([&[f64]; N])) 
         }
         take(std::array::from_fn(|k| match all[k] {
             Buffer::Real(v) => &v[places.clone()],
-            _ => &room[k][..places.len()],
+            _ => {
+                let room = &room[k][..places.len()];
+                // SAFETY: all of these were written just now.
+                unsafe { std::slice::from_raw_parts(room.as_ptr().cast(), room.len()) }
+            }
         }))
     }
     Ok(())

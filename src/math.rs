@@ -558,8 +558,20 @@ impl Vm {
                     if row.len() != dst.len() {
                         return Err("ragged matrix".into());
                     }
-                    for (x, y) in row.iter().zip(dst) {
-                        *y = x.num()? as f32
+                    match row.as_ref() {
+                        Buffer::Int(v) => {
+                            let v = v.iter().map(|x| *x as f64 as f32);
+                            dst.iter_mut().zip(v).for_each(|(y, x)| *y = x)
+                        }
+                        Buffer::Real(v) => {
+                            let v = v.iter().map(|x| *x as f32);
+                            dst.iter_mut().zip(v).for_each(|(y, x)| *y = x)
+                        }
+                        _ => {
+                            for (x, y) in row.iter().zip(dst) {
+                                *y = x.num()? as f32
+                            }
+                        }
                     }
                 }
                 Ok(m.value())
@@ -621,6 +633,32 @@ impl Vm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rows_from_any_storage() {
+        let array = |b| Value::Array(Rc::new(b));
+        // The last one is rounded twice, to a decimal first.
+        let ints = [0, -7, i64::MAX, i64::MIN, (1 << 60) + (1 << 36) + 1];
+        let reals = [-0., 0.1, 1e300, 1e-300, 16_777_217.];
+        let stored = [
+            array(Buffer::Int(ints.to_vec())),
+            array(Buffer::Real(reals.to_vec())),
+        ];
+        let mixed = [
+            array(Buffer::Mixed(ints.map(Value::Int).to_vec())),
+            array(Buffer::Mixed(reals.map(Value::F64).to_vec())),
+        ];
+        for name in ["matrix", "tensor"] {
+            let bits = |rows: &[Value; 2]| -> Vec<u32> {
+                let rows = array(Buffer::Mixed(rows.to_vec()));
+                match Vm::default().builtin(name, &[rows]).unwrap() {
+                    Value::Matrix(m) => m.data.iter().map(|x| x.to_bits()).collect(),
+                    Value::Tensor(t) => t.data.iter().map(|x| x.to_bits()).collect(),
+                    _ => unreachable!(),
+                }
+            };
+            assert_eq!(bits(&stored), bits(&mixed), "{name}");
+        }
+    }
     #[test]
     fn rectangular_products() {
         for (m, k, n) in [(8, 7, 32), (5, 9, 17), (4, 1, 16), (12, 33, 48)] {

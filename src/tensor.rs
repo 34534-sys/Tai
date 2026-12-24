@@ -46,8 +46,15 @@ fn parse(x: &Value, depth: usize, shape: &mut Vec<usize>, data: &mut Vec<f32>) -
         if shape.get(depth) != Some(&a.len()) {
             return Err("ragged tensor".into());
         }
-        for v in a.iter() {
-            parse(&v, depth + 1, shape, data)?
+        let last = shape.len() == depth + 1;
+        match a.as_ref() {
+            Buffer::Int(v) if last => data.extend(v.iter().map(|x| *x as f64 as f32)),
+            Buffer::Real(v) if last => data.extend(v.iter().map(|x| *x as f32)),
+            _ => {
+                for v in a.iter() {
+                    parse(&v, depth + 1, shape, data)?
+                }
+            }
         }
     } else {
         if depth != shape.len() {

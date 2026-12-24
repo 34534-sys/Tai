@@ -1104,7 +1104,9 @@ fn mutate(df: &Frame, alias: &str, name: &str, op: &str, rhs: &Value, workers: u
         Err(rhs)
     };
     let rows = Rows::of(df);
-    let result = match columns::compute(left, right, op.as_bytes()[0], &rows, workers) {
+    let quick = || columns::compute(left, right, op.as_bytes()[0], &rows, workers);
+    // It always works on several hundred rows at once.
+    let result = match (df.len() > 32).then(quick).flatten() {
         Some(result) => result,
         None => compute(left, right, op, &rows).map_err(|(i, e)| {
             i.map_or(e.clone(), |i| {
