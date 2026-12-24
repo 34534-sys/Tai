@@ -154,20 +154,23 @@ pub fn replace(args: &[Value]) -> R<Value> {
     if old.is_empty() {
         return Err("replace needs text to look for, got an empty String".into());
     }
-    let Some(mut at) = short::find(s, old) else {
+    let Some(first) = short::find(s, old) else {
         return Ok(Text(s.clone()));
     };
-    let (mut out, mut rest) = (Str::with_room(s.len()), s.as_str());
-    loop {
-        out.push_str(&rest[..at]);
-        out.push_str(new);
-        rest = &rest[at + old.len()..];
-        match short::find(rest, old) {
-            Some(next) => at = next,
-            None => break,
-        }
+    // Counting single bytes is much faster than growing a long text.
+    let mut more = 0;
+    if old.len() == 1 && new.len() > 1 && s.len() > 1000 {
+        short::places(s, old, |_| more += new.len() - 1)
     }
-    out.push_str(rest);
+    let mut out = Str::with_room(s.len() + more);
+    out.push_str(&s[..first]);
+    let mut from = first;
+    short::places(&s[first..], old, |at| {
+        out.push_str(&s[from..first + at]);
+        out.push_str(new);
+        from = first + at + old.len()
+    });
+    out.push_str(&s[from..]);
     Ok(Text(out))
 }
 pub fn starts_with(args: &[Value]) -> R<Value> {

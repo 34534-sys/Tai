@@ -31,6 +31,47 @@ fn dict<const N: usize>(fields: [(&str, Value); N]) -> Value {
 fn number(a: &Buffer, i: usize) -> R<f64> {
     number_at(a, i, i)
 }
+/// Passes on the numbers of arrays with the same length, a few hundred at a time. The first
+/// value that is not a finite number is the error.
+fn blocks<const N: usize>(all: [&Buffer; N], mut take: impl FnMut([&[f64]; N])) -> R<()> {
+    const MOST: usize = 256;
+    let len = all[0].len();
+    let mut room = [[0.; MOST]; N];
+    for from in (0..len).step_by(MOST) {
+        let places = from..len.min(from + MOST);
+        let mut good = true;
+        for (a, room) in all.iter().zip(&mut room) {
+            match a {
+                Buffer::Real(v) => {
+                    let all_finite = |all: bool, x: &f64| all & x.is_finite();
+                    good &= v[places.clone()].iter().fold(true, all_finite)
+                }
+                Buffer::Int(v) => {
+                    let numbers = room.iter_mut().zip(&v[places.clone()]);
+                    numbers.for_each(|(to, x)| *to = *x as f64)
+                }
+                _ => {
+                    for (to, i) in room.iter_mut().zip(places.clone()) {
+                        match number(a, i) {
+                            Ok(x) => *to = x,
+                            Err(_) => good = false,
+                        }
+                    }
+                }
+            }
+        }
+        if !good {
+            for i in places.clone() {
+                all.iter().try_for_each(|a| number(a, i).map(drop))?
+            }
+        }
+        take(std::array::from_fn(|k| match all[k] {
+            Buffer::Real(v) => &v[places.clone()],
+            _ => &room[k][..places.len()],
+        }))
+    }
+    Ok(())
+}
 fn number_at(a: &Buffer, source: usize, i: usize) -> R<f64> {
     let x = match a {
         Buffer::Int(v) => v[source] as f64,
@@ -43,17 +84,16 @@ fn number_at(a: &Buffer, source: usize, i: usize) -> R<f64> {
     };
     finite(x).map_err(|_| format!("non-finite number at index {i}"))
 }
-// Neumaier compensation keeps small residuals when magnitudes differ.
-#[derive(Default)]
+// Compensation keeps small residuals when magnitudes differ.
+#[derive(Clone, Copy, Default)]
 struct Total(f64, f64);
 impl Total {
+    #[inline(always)]
     fn add(&mut self, x: f64) {
         let sum = self.0 + x;
-        self.1 += if self.0.abs() >= x.abs() {
-            (self.0 - sum) + x
-        } else {
-            (x - sum) + self.0
-        };
+        // What rounding lost, exactly (Knuth). This needs no comparison.
+        let added = sum - self.0;
+        self.1 += (self.0 - (sum - added)) + (x - added);
         self.0 = sum;
     }
     fn value(self) -> R<f64> {
@@ -61,10 +101,19 @@ impl Total {
     }
 }
 fn average(a: &Buffer) -> R<f64> {
-    average_indices(a, 0..a.len())
+    if a.len() == 0 {
+        return Err("expected non-empty numeric array".into());
+    }
+    let mut total = Total::default();
+    blocks([a], |[a]| a.iter().for_each(|x| total.add(*x)))?;
+    Ok(total.value()? / a.len() as f64)
 }
 pub fn mean_column(df: &Frame, key: &str) -> R<Value> {
-    Ok(F64(average_indices(df.col(key)?, df.indices())?))
+    let c = df.col(key)?;
+    Ok(F64(match df.rows {
+        None => average(c)?,
+        Some(_) => average_indices(c, df.indices())?,
+    }))
 }
 fn average_indices(a: &Buffer, indices: impl ExactSizeIterator<Item = usize>) -> R<f64> {
     let len = indices.len();
@@ -83,25 +132,49 @@ fn variance(a: &Buffer, m: f64) -> R<f64> {
     }
     let mut ss = Total::default();
     let mut error = Total::default();
-    for i in 0..a.len() {
-        let d = number(a, i)? - m;
-        ss.add(d * d);
-        error.add(d);
-    }
+    blocks([a], |[a]| {
+        for x in a {
+            let d = x - m;
+            ss.add(d * d);
+            error.add(d);
+        }
+    })?;
     let n = a.len() as f64;
     finite((ss.value()? - error.value()?.powi(2) / n).max(0.) / (n - 1.))
 }
-// Type 7 interpolation. The input is never reordered.
-fn percentile(values: &mut [f64], p: f64) -> f64 {
-    let h = p * (values.len() - 1) as f64;
-    let lo = h.floor() as usize;
-    let w = h - lo as f64;
-    let (_, left, right) = values.select_nth_unstable_by(lo, f64::total_cmp);
-    if w == 0. {
-        return *left;
+/// Finds quantiles, from the lowest to the highest one, in a copy of the numbers.
+struct Quantiles {
+    /// Whole numbers in the same order as the decimals: they are compared faster.
+    keys: Vec<i64>,
+    /// Those before this one are not above the others.
+    from: usize,
+}
+impl Quantiles {
+    fn new(a: &Buffer) -> R<Self> {
+        let mut keys = Vec::with_capacity(a.len());
+        blocks([a], |[a]| {
+            keys.extend(a.iter().map(|x| Self::swap(x.to_bits() as i64)))
+        })?;
+        Ok(Self { keys, from: 0 })
     }
-    let next = right.iter().copied().min_by(f64::total_cmp).unwrap();
-    *left * (1. - w) + next * w
+    /// From the bits of a decimal to its key and back, in the order of `f64::total_cmp`.
+    fn swap(x: i64) -> i64 {
+        x ^ ((x >> 63) as u64 >> 1) as i64
+    }
+    // Type 7 interpolation. The input is never reordered.
+    fn next(&mut self, p: f64) -> Value {
+        let h = p * (self.keys.len() - 1) as f64;
+        let lo = h.floor() as usize;
+        let w = h - lo as f64;
+        let number = |x: i64| f64::from_bits(Self::swap(x) as u64);
+        let (_, left, right) = self.keys[self.from..].select_nth_unstable(lo - self.from);
+        self.from = lo;
+        let left = number(*left);
+        if w == 0. {
+            return F64(left);
+        }
+        F64(left * (1. - w) + number(*right.iter().min().unwrap()) * w)
+    }
 }
 fn pair(name: &str, x: &Buffer, y: &Buffer) -> R<Value> {
     if x.len() != y.len() {
@@ -112,22 +185,30 @@ fn pair(name: &str, x: &Buffer, y: &Buffer) -> R<Value> {
     }
     // Center relative to an observed pair before accumulating small changes.
     let (ox, oy) = (number(x, 0)?, number(y, 0)?);
-    let (mut dx, mut dy) = (Total::default(), Total::default());
-    for i in 0..x.len() {
-        dx.add(number(x, i)? - ox);
-        dy.add(number(y, i)? - oy);
-    }
+    let mut all = [Total::default(); 2];
+    blocks([x, y], |[x, y]| {
+        // The sums stay in registers this way.
+        let [mut dx, mut dy] = all;
+        for (x, y) in x.iter().zip(y) {
+            dx.add(x - ox);
+            dy.add(y - oy);
+        }
+        all = [dx, dy]
+    })?;
+    let [dx, dy] = all;
     let (mx, my) = (dx.value()? / x.len() as f64, dy.value()? / x.len() as f64);
-    let (mut xx, mut xy, mut yy) = (Total::default(), Total::default(), Total::default());
-    for i in 0..x.len() {
-        let a = (number(x, i)? - ox) - mx;
-        let b = (number(y, i)? - oy) - my;
-        xx.add(a * a);
-        xy.add(a * b);
-        if name == "cor" {
+    let mut all = [Total::default(); 3];
+    blocks([x, y], |[x, y]| {
+        let [mut xx, mut xy, mut yy] = all;
+        for (x, y) in x.iter().zip(y) {
+            let (a, b) = ((x - ox) - mx, (y - oy) - my);
+            xx.add(a * a);
+            xy.add(a * b);
             yy.add(b * b)
         }
-    }
+        all = [xx, xy, yy]
+    })?;
+    let [xx, xy, yy] = all;
     let (xx, xy) = (xx.value()?, xy.value()?);
     if xx == 0. {
         return Err("x must vary".into());
@@ -210,11 +291,10 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
             if sd == 0. {
                 return Err("zscore requires varying data".into());
             }
-            Ok(vector(
-                (0..a.len())
-                    .map(|i| finite((number(a, i)? - m) / sd))
-                    .collect::<R<_>>()?,
-            ))
+            let mut out = Vec::with_capacity(a.len());
+            blocks([a], |[a]| out.extend(a.iter().map(|x| (x - m) / sd)))?;
+            out.iter().try_for_each(|x| finite(*x).map(drop))?;
+            Ok(vector(out))
         }
         ("median" | "summary", [Array(a)]) | ("quantile", [Array(a), _]) => {
             if a.len() == 0 {
@@ -228,8 +308,8 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
             if !(0.0..=1.0).contains(&p) {
                 return Err("probability must be between 0 and 1".into());
             }
-            let mut values = (0..a.len()).map(|i| number(a, i)).collect::<R<Vec<_>>>()?;
-            let mut q = |p| F64(percentile(&mut values, p));
+            let mut quantiles = Quantiles::new(a)?;
+            let mut q = |p| quantiles.next(p);
             if name != "summary" {
                 return Ok(q(p));
             }

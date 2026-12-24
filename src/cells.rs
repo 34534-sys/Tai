@@ -112,7 +112,7 @@ fn digits(bytes: &[u8], mut at: usize, mut n: u64) -> (u64, usize) {
 }
 /// A whole number in its usual form and where it ends.
 #[inline(always)]
-fn whole(bytes: &[u8], at: usize) -> Option<(i64, usize)> {
+pub fn whole(bytes: &[u8], at: usize) -> Option<(i64, usize)> {
     let minus = bytes[at] == b'-';
     let start = at + usize::from(minus);
     let (n, end) = digits(bytes, start, 0);
@@ -124,7 +124,7 @@ fn whole(bytes: &[u8], at: usize) -> Option<(i64, usize)> {
 }
 /// A decimal number in its usual form and where it ends.
 #[inline(always)]
-fn decimal(bytes: &[u8], at: usize) -> Option<(f64, usize)> {
+pub fn decimal(bytes: &[u8], at: usize) -> Option<(f64, usize)> {
     let minus = bytes[at] == b'-';
     let start = at + usize::from(minus);
     let (mut n, mut end) = digits(bytes, start, 0);
@@ -171,7 +171,7 @@ fn delimiter(bytes: &[u8], mut at: usize) -> usize {
     at
 }
 /// The next field without its quotes, and where it ends.
-fn field(text: &str, at: usize) -> Option<(Cow<'_, str>, usize)> {
+pub fn field(text: &str, at: usize) -> Option<(Cow<'_, str>, usize)> {
     let bytes = text.as_bytes();
     if bytes[at] != b'"' {
         let end = delimiter(bytes, at);

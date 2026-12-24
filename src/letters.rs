@@ -108,6 +108,57 @@ mod short {
             at += 8
         }
     }
+    /// All places of a part, which must not be empty, from left to right. None of them starts
+    /// in the one before.
+    #[inline]
+    pub fn places(s: &str, part: &str, mut found: impl FnMut(usize)) {
+        const EACH: u64 = 0x0101_0101_0101_0101;
+        const LOW: u64 = 0x7f * EACH;
+        let all = s.as_bytes();
+        if part.len() > 1 || all.len() < 8 {
+            let mut from = 0;
+            while let Some(at) = find(&s[from..], part) {
+                found(from + at);
+                from += at + part.len()
+            }
+            return;
+        }
+        let wanted = EACH * u64::from(part.as_bytes()[0]);
+        let mut done = 0;
+        while done < all.len() {
+            let at = done.min(all.len() - 8);
+            // SAFETY: all eight bytes are inside.
+            let other = unsafe { read::<u64>(all.as_ptr(), at) }.to_le() ^ wanted;
+            // The highest bit of every byte that is zero and was not looked at before.
+            let new = u64::MAX << (8 * (done - at));
+            let mut hits = !(((other & LOW) + LOW) | other | LOW) & new;
+            while hits != 0 {
+                found(at + hits.trailing_zeros() as usize / 8);
+                hits &= hits - 1
+            }
+            done = at + 8
+        }
+    }
+    /// Where the next quote, backslash or control character is, or the length.
+    #[inline]
+    pub fn special(bytes: &[u8]) -> usize {
+        const EACH: u64 = 0x0101_0101_0101_0101;
+        let mut at = 0;
+        while let Some(word) = bytes.get(at..at + 8) {
+            let word = u64::from_le_bytes(word.try_into().unwrap());
+            let below = |word: u64, n: u8| word.wrapping_sub(EACH * u64::from(n)) & !word;
+            let same = |c: u8| below(word ^ (EACH * u64::from(c)), 1);
+            // The lowest of these bits belongs to the first such byte.
+            let hits = (below(word, b' ') | same(b'"') | same(b'\\')) & (EACH << 7);
+            if hits != 0 {
+                return at + hits.trailing_zeros() as usize / 8;
+            }
+            at += 8
+        }
+        let more = |b: &u8| matches!(b, b'"' | b'\\' | 0..b' ');
+        let end = bytes[at..].iter().position(more);
+        end.map_or(bytes.len(), |i| at + i)
+    }
     /// All bits of the result depend on all bits of both.
     #[inline(always)]
     pub fn mix(a: u64, b: u64) -> u64 {
@@ -209,6 +260,50 @@ impl Str {
             unsafe { new.add(s) }
         }
         new
+    }
+    /// Many texts, one after another, which have this length together.
+    fn gather<'a>(size: usize, parts: impl Iterator<Item = &'a str>) -> Self {
+        let mut new = Self::with_room(size);
+        let (to, mut len) = (new.bytes_at(), 0);
+        for s in parts {
+            assert!(s.len() <= size - len, "a text got longer");
+            // SAFETY: nobody else has it, and there is room for this part.
+            unsafe { short::copy(s.as_ptr(), to.add(len), s.len()) }
+            len += s.len()
+        }
+        // SAFETY: as before. All these bytes have a value now.
+        unsafe { new.0.as_mut().len = len }
+        new
+    }
+    /// The text of an ordinary file, read right into its place. Gives nothing if anything
+    /// is wrong.
+    fn of_file(path: &str) -> Option<Self> {
+        use std::io::{ErrorKind::Interrupted, Read};
+        let about = std::fs::metadata(path).ok().filter(|x| x.is_file())?;
+        let size = usize::try_from(about.len()).ok()?;
+        let mut file = std::fs::File::open(path).ok()?;
+        // One more byte shows whether the file ends there.
+        let mut new = Self::with_room(size.checked_add(1)?);
+        // SAFETY: nobody else has it. There is that much room, and it gets a value first.
+        let room = unsafe {
+            new.bytes_at().write_bytes(0, size + 1);
+            std::slice::from_raw_parts_mut(new.bytes_at(), size + 1)
+        };
+        let mut len = 0;
+        while len <= size {
+            match file.read(&mut room[len..]) {
+                Ok(0) => break,
+                Ok(n) => len += n,
+                Err(e) if e.kind() == Interrupted => (),
+                Err(_) => return None,
+            }
+        }
+        if len > size || std::str::from_utf8(&room[..len]).is_err() {
+            return None;
+        }
+        // SAFETY: as before. These bytes are UTF-8.
+        unsafe { new.0.as_mut().len = len }
+        Some(new)
     }
     fn head(&self) -> &Head {
         // SAFETY: the block lives as long as its owners.
@@ -672,6 +767,42 @@ mod letters_tests {
             assert_eq!(to[3..3 + count], *s.as_bytes());
             assert!(to[..3].iter().chain(&to[3 + count..]).all(|x| *x == 7));
         }
+    }
+    #[test]
+    fn all_places_and_the_next_special_byte() {
+        let mut seed = 9u64;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(11);
+            (seed >> 33) as usize % n
+        };
+        for _ in 0..30_000 {
+            let some = ["a", "b", "\"", "\\", "\n", "ก", " ", "é", "\x7f", "\x1f"];
+            let kinds = 1 + next(some.len());
+            let s: String = (0..next(40)).map(|_| some[next(kinds)]).collect();
+            for part in ["a", "ab", "aa", "\"", "ก", "b\\"] {
+                let mut found = vec![];
+                short::places(&s, part, |at| found.push(at));
+                let known: Vec<_> = s.match_indices(part).map(|x| x.0).collect();
+                assert_eq!(found, known, "{s:?} {part:?}");
+            }
+            let special = |b| matches!(b, b'"' | b'\\' | 0..b' ');
+            let first = s.bytes().position(special).unwrap_or(s.len());
+            assert_eq!(short::special(s.as_bytes()), first, "{s:?}");
+        }
+    }
+    #[test]
+    fn a_file_right_into_its_place() {
+        let path = std::env::temp_dir().join(format!("tai-letters-{}", std::process::id()));
+        let read = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            Str::of_file(path.to_str().unwrap())
+        };
+        for text in ["", "a", "ไทย", &"0123456789".repeat(20_000)] {
+            assert_eq!(read(text.as_bytes()).unwrap().as_str(), text);
+        }
+        assert!(read(b"\xff").is_none() && Str::of_file("/").is_none());
+        std::fs::remove_file(&path).unwrap();
+        assert!(Str::of_file(path.to_str().unwrap()).is_none());
     }
     #[test]
     fn a_part_is_found_where_it_starts() {
