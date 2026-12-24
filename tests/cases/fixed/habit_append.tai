@@ -1,0 +1,3 @@
+var names = ["เอ"]
+names = push(names, "บี")
+print(names)

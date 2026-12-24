@@ -1,0 +1,3 @@
+line 1: expected ')', found '' — help: // starts a comment. Whole numbers drop the fraction with /, e.g. 7 / 2 [T110]
+  1 | print(7 // 2)
+    |              ^

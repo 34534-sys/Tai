@@ -1,0 +1,3 @@
+var names = ["เอ"]
+names.append("บี")
+print(names)

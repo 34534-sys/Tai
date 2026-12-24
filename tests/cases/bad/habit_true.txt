@@ -1,0 +1,3 @@
+line 1: unknown variable 'True' — help: Write true or false [T101]
+  1 | ready = True
+    |         ^

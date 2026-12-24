@@ -1,0 +1,3 @@
+line 2: index out of bounds — help: The last item is items[len(items) - 1] [T201]
+  2 | print(items[-1])
+    | ^

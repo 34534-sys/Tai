@@ -1,0 +1,3 @@
+line 1: expected newline or ';' — help: Start a function with fn, e.g. fn double(x) { return x * 2 } [T110]
+  1 | def double(x):
+    | ^

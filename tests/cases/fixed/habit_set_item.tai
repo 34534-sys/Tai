@@ -1,0 +1,3 @@
+var scores = [70, 80]
+scores = set_at(scores, 1, 90)
+print(scores)

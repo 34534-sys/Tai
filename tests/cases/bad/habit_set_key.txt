@@ -1,0 +1,3 @@
+line 2: expected newline or ';' — help: Write ราคา = put(ราคา, "ชา", 45) [T110]
+  2 | ราคา["ชา"] = 45
+    | ^

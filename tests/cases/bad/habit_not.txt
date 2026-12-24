@@ -1,0 +1,3 @@
+line 2: expected ')', found 'done' — help: Write && for and, || for or, ! for not [T110]
+  2 | print(not done)
+    | ^

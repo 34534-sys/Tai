@@ -1,0 +1,3 @@
+line 2: expected newline or ';' — help: Write names = push(names, "บี") [T110]
+  2 | names.append("บี")
+    | ^

@@ -1,0 +1,3 @@
+line 2: expected ')', found '(' — help: Write upper(name) with the value inside [T110]
+  2 | print(name.upper())
+    | ^

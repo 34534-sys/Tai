@@ -1,0 +1,4 @@
+struct Point { x: Int, y: Int }
+var p = Point(1, 2)
+p = Point(5, p.y)
+print(p)

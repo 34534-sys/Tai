@@ -1,0 +1,3 @@
+line 1: unknown function 'range' — help: Write for i in 0..3 { print(i) } [T102]
+  1 | for i in range(3) { print(i) }
+    |          ^

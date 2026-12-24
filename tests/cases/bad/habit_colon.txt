@@ -1,0 +1,3 @@
+line 2: expected '{', found ':' — help: Put the lines inside { and }, e.g. if x > 1 { print(x) } [T110]
+  2 | if x > 1:
+    | ^

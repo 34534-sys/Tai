@@ -1,0 +1,3 @@
+line 1: expected newline or ';' — help: Write total = 0, or var total = 0 if it changes later [T110]
+  1 | let total = 0
+    | ^

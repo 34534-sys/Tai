@@ -211,6 +211,129 @@ fn occurrence(spans: &[(usize, &str)], word: &str) -> Option<usize> {
     }
     None
 }
+/// Help for what people bring from other languages, found in the line of the error. It uses
+/// the names in that line where it can.
+fn habit(raw: &str, detail: &str) -> Option<String> {
+    let help = |text: &str| Some(text.to_owned());
+    if let Some((_, rest)) = detail
+        .split_once("unknown function '")
+        .or_else(|| detail.split_once("unknown variable '"))
+    {
+        return help(match rest.split('\'').next()? {
+            "range" => "Write for i in 0..3 { print(i) }",
+            "append" => "Write items = push(items, value)",
+            "float" => r#"Write parse_float("1.5") for text, or f64(2) for a number"#,
+            "input" => "Type the text after the file name and read it with args()[0]",
+            "True" | "False" => "Write true or false",
+            "None" | "null" | "nil" => "Tai has no empty value. In a table, na() is a missing one",
+            _ => return None,
+        });
+    }
+    let tokens = lex(raw).ok()?;
+    let spans = fmt::spans(raw, &tokens[..tokens.len() - 1]).ok()?;
+    let word = |i: usize| spans.get(i).map_or("", |w| w.1);
+    let pair = |a: &str, b: &str| spans.windows(2).any(|w| w[0].1 == a && w[1].1 == b);
+    let has = |all: &[&str]| spans.iter().any(|w| all.contains(&w.1));
+    // The text from one word up to another.
+    let text = |from: usize, to: usize| {
+        let (start, end) = (spans.get(from)?.0, spans.get(to.checked_sub(1)?)?);
+        raw.get(start..end.0 + end.1.len())
+            .filter(|t| t.len() <= 60)
+    };
+    if detail == "index out of bounds" {
+        return pair("[", "-")
+            .then(|| help("The last item is items[len(items) - 1]"))
+            .flatten();
+    }
+    if detail == "expected identifier" {
+        return match () {
+            _ if has(&["'"]) => help(r#"Put text between double quotes, e.g. "Hello""#),
+            _ if pair("*", "*") => help("Write pow(2, 3) for 2 * 2 * 2"),
+            _ => None,
+        };
+    }
+    if detail.starts_with("expected ']', found ':'") {
+        return help("Write slice(items, 0, 2) for a part of a list");
+    }
+    let (line, block) = (
+        detail.starts_with("expected newline"),
+        detail.starts_with("expected '{', found "),
+    );
+    if !line && !block && !detail.starts_with("expected ')', found ") {
+        return None;
+    }
+    if has(&["and", "or", "not"]) {
+        return help("Write && for and, || for or, ! for not");
+    }
+    if detail.ends_with("found ''") && raw.contains("//") {
+        return help("// starts a comment. Whole numbers drop the fraction with /, e.g. 7 / 2");
+    }
+    if block && matches!(word(0), "if" | "while" | "for" | "fn" | "else" | "}") {
+        return help(if detail.ends_with("found '='") {
+            "Compare with ==, e.g. if x == 1 { print(x) }"
+        } else {
+            "Put the lines inside { and }, e.g. if x > 1 { print(x) }"
+        });
+    }
+    // A call written as value.name(...).
+    let method = (0..spans.len()).find(|&i| word(i + 1) == "." && word(i + 3) == "(");
+    if let Some(i) = method {
+        let (value, name) = (word(i), word(i + 2));
+        return if matches!(name, "append" | "push" | "add") {
+            let item = text(i + 4, spans.len() - 1).unwrap_or("value");
+            Some(format!("Write {value} = push({value}, {item})"))
+        } else if FUNCTIONS.split(' ').any(|f| f == name) {
+            Some(format!("Write {name}({value}) with the value inside"))
+        } else {
+            help("Write a function with the value inside, e.g. len(items)")
+        };
+    }
+    if !line {
+        return None;
+    }
+    let change = |i: usize| matches!(word(i), "=" | "+=" | "-=" | "*=" | "/=");
+    match (word(0), word(1)) {
+        ("def" | "function" | "func" | "fun", _) => {
+            help("Start a function with fn, e.g. fn double(x) { return x * 2 }")
+        }
+        ("let" | "const" | "int" | "float", _) if change(2) => {
+            help("Write total = 0, or var total = 0 if it changes later")
+        }
+        ("print", next) if next != "(" => help(r#"Write print("Hello") with ( and )"#),
+        (name, "[") => {
+            let mut depth = 0;
+            let close = (1..spans.len()).find(|&i| {
+                match word(i) {
+                    "[" => depth += 1,
+                    "]" => depth -= 1,
+                    _ => (),
+                }
+                depth == 0
+            })?;
+            if !change(close + 1) {
+                return None;
+            }
+            let (key, item) = (text(2, close)?, text(close + 2, spans.len())?);
+            let item = match word(close + 1).strip_suffix('=')? {
+                "" => item.to_owned(),
+                op => format!("{name}[{key}] {op} {item}"),
+            };
+            let (list, dict) = (
+                format!("{name} = set_at({name}, {key}, {item})"),
+                format!("{name} = put({name}, {key}, {item})"),
+            );
+            Some(match key.as_bytes()[0] {
+                b'"' => format!("Write {dict}"),
+                b'0'..=b'9' => format!("Write {list}"),
+                _ => format!("Write {list} for an Array, or {dict} for a Dict"),
+            })
+        }
+        (_, ".") if change(3) => help(
+            "Fields do not change. Make a new struct, or for a Dict write d = put(d, \"name\", 5)",
+        ),
+        _ => None,
+    }
+}
 // Code and help for an error from a file operation (T401) or another program (T402).
 // Also returns where the operation starts: a path after it may contain "line 9:".
 fn outside(error: &str) -> Option<(&'static str, &'static str, usize)> {
@@ -298,6 +421,11 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
     };
     let mut message = error.to_string();
     let mut replacement = None;
+    let habit = if outside.is_none() {
+        habit(raw, detail)
+    } else {
+        None
+    };
     for (prefix, kind) in [("unknown function '", 3), ("unknown variable '", 6)] {
         if let Some((_, rest)) = error.split_once(prefix)
             && let Some((word, _)) = rest.split_once('\'')
@@ -307,7 +435,7 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
         {
             start = pos;
             end = start + word.len();
-            if word.len() <= 128 {
+            if word.len() <= 128 && habit.is_none() {
                 // Every one-letter name is one step from every other, so none is a likely typo.
                 let limit = match word.chars().count() {
                     0..=1 => 0,
@@ -332,6 +460,8 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
     }
     if replacement.is_none() {
         let hint = if let Some((_, hint, _)) = outside {
+            hint
+        } else if let Some(hint) = &habit {
             hint
         } else if detail.contains("formatted string") {
             r#"Use f"Hi {name}" with a variable name. Write {{ and }} for literal braces"#

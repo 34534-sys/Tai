@@ -1,0 +1,3 @@
+line 1: expected newline or ';' — help: Write print("Hello") with ( and ) [T110]
+  1 | print "Hello"
+    | ^

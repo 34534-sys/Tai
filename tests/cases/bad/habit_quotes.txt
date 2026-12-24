@@ -1,0 +1,3 @@
+line 1: expected identifier — help: Put text between double quotes, e.g. "Hello" [T110]
+  1 | print('Hello')
+    | ^
