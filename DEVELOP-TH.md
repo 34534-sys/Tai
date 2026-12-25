@@ -89,7 +89,7 @@ demo_dir=$(mktemp -d)
 | HTTP และ HTML | src/web.rs, src/html.rs | scripts/check_web.py, scripts/check_html.py |
 | โมดูล แพ็กเกจ และ CLI | src/modules.rs, src/project.rs, src/main.rs | tests/project.rs |
 | คำแนะนำโค้ดใน VS Code | src/editor.rs, src/lsp.rs, editors/vscode/extension | tests/editor.rs, scripts/check_lsp.py |
-| เครื่องมือสร้างรุ่น | Cargo.toml, Cargo.lock, build.rs, scripts/preview.sh | ตรวจ ZIP ที่แตกแล้วและ VSIX |
+| เครื่องมือสร้างรุ่น | Cargo.toml, Cargo.lock, build.rs, scripts/release_mac.sh, scripts/package.py, .github/workflows/packages.yml | ติดตั้งและใช้งานจาก ZIP จริง |
 
 ดูการเชื่อมฟังก์ชันใหม่ตั้งแต่ต้นจนจบโดยค้นหา `html::known`, `html::signature`, `uses_html` และ `include_str!("html.rs")` ด้วย Command + Shift + F ใน VS Code
 
@@ -173,7 +173,7 @@ python3 benchmarks/views/compare.py target/release/tai OLD_TAI Rscript
 
 ### สถานะ v0.1.0-alpha.1
 
-ชุดทดลองในเครื่องผ่านการติดตั้งจาก ZIP บน Mac Apple Silicon ดู START-TH.md และสร้างชุดใหม่ด้วย `python3 scripts/package.py target/release/tai dist` ในโฟลเดอร์โปรเจกต์ ใช้ cargo test --release --locked เพื่อตรวจชุดทดสอบหลัก และ python3 benchmarks/alpha.py OLD_CLI NEW_CLI เพื่อวัดเวลาและ RAM บน Mac
+สร้างแพ็กเกจ Mac จากสำเนาสะอาดของ commit ปัจจุบันด้วย `bash scripts/release_mac.sh dist` แพ็กเกจ Linux และ Windows สร้างบน GitHub เมื่อ push สาขา `release/...` ทั้งสามระบบใช้ scripts/package.py ติดตั้งและลองใช้จากไฟล์จริง ใช้ cargo test --release --locked เพื่อตรวจชุดทดสอบหลัก และ python3 benchmarks/alpha.py OLD_CLI NEW_CLI เพื่อวัดเวลาและ RAM บน Mac
 
 ### เกณฑ์ก่อนประกาศ v0.1.0 Alpha
 
