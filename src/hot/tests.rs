@@ -743,8 +743,7 @@ fn moves_by_hand() {
     }
 }
 /// Numbers that are asked for again, and tests that the code may leave out.
-#[test]
-fn numbers_by_hand() {
+pub fn numbers() -> Vec<String> {
     // What fails has a line that says so.
     let cases = [
         // The same number again, after something in it has changed or not.
@@ -792,8 +791,12 @@ fn numbers_by_hand() {
         "fn f(n: Int) -> Int {\n var a = n\n var s = 0\n for i in 0..30 {\n  s = s + a * 3\n  if i % 4 == 1 { a = a + 1 }\n  if s > 400 { return s - a * 3 }\n }\n return s + a * 3\n}\nvar s = 0\nfor i in 0..40 { s = s + f(i) }",
         "var s = 0.0\nfor i in 1..40 {\n x = i * 0.5\n s = s + sqrt(x) * sqrt(x) + sin(x) * sin(x) + pow(x, 1.5) - pow(x, 1.5) / 2\n k = int(x)\n s = s + int(x) * k + round(x) - round(x) / 2 + abs(0 - x)\n}",
     ];
-    for src in cases {
-        by_hand(src)
+    cases.map(String::from).into()
+}
+#[test]
+fn numbers_by_hand() {
+    for src in numbers() {
+        by_hand(&src)
     }
 }
 /// Runs a program whose error is in its last line, if it has one, and then the same in a loop:
@@ -816,8 +819,7 @@ fn by_hand(src: &str) {
     assert_eq!(all[0], error, "{src}")
 }
 /// Loops over the elements of arrays that are in other arrays or in structs.
-#[test]
-fn grids_by_hand() {
+pub fn grids() -> Vec<String> {
     let start = "var g = []\nfor y in 0..5 {\n var row = []\n for x in 0..6 { row = push(row, (y * 5 + x) % 7) }\n g = push(g, row)\n}\nvar s = 0\n";
     // What fails has a line that says so.
     let cases = [
@@ -873,13 +875,16 @@ fn grids_by_hand() {
         "GRID fn next(g) {\n var v = g\n for y in 0..len(g) { for x in 0..len(g[y]) { v = set_at(v, y, set_at(v[y], x, g[y][len(g[y]) - 1 - x] + v[0][x])) } }\n return v\n}\nold = g\nfor i in 0..5 { g = next(g) }",
         "fn table(n) {\n var g = []\n for y in 0..n {\n  var row = []\n  for x in 0..n { row = push(row, 0.5) }\n  g = push(g, row)\n }\n for y in 1..n { for x in 1..n { g = set_at(g, y, set_at(g[y], x, g[y - 1][x] + g[y][x - 1] * 0.5)) } }\n return g\n}\nvar s = []\nfor i in 0..5 { s = push(s, table(i + 2)) }",
     ];
-    for src in cases {
-        by_hand(&src.replace("GRID ", start))
+    cases.map(|src| src.replace("GRID ", start)).into()
+}
+#[test]
+fn grids_by_hand() {
+    for src in grids() {
+        by_hand(&src)
     }
 }
 /// Short functions, which are written out in place of their calls.
-#[test]
-fn calls_by_hand() {
+pub fn calls() -> Vec<String> {
     // What fails has a line that says so.
     let cases = [
         // Numbers in and out, one inside of the other, and several ways to end.
@@ -946,9 +951,13 @@ fn calls_by_hand() {
         // More calls than are worth it.
         "fn f(x, y) {\n if x > y { return x * 2 - y }\n if x == y { return x + y * 3 }\n return y - x\n}\nvar s = 0\nfor i in 0..20 {\n a = f(i, 1) + f(i, 2) + f(i, 3) + f(i, 4) + f(i, 5) + f(i, 6) + f(i, 7)\n b = f(1, i) + f(2, i) + f(3, i) + f(4, i) + f(5, i) + f(6, i) + f(7, i)\n c = f(a, b) + f(b, a) + f(a, a) + f(b, b) + f(f(a, 1), f(b, 1)) + f(f(1, a), b)\n s = f(s, c) % 1000 + f(c, s) % 1000 + f(s, s) % 10\n}",
     ];
-    for src in cases {
+    cases.map(String::from).into()
+}
+#[test]
+fn calls_by_hand() {
+    for src in calls() {
         let error = src.split_once("// ").map_or("", |(_, e)| e);
-        let (all, made) = agree(src);
+        let (all, made) = agree(&src);
         assert_eq!(all[0], error, "{src}");
         assert!(made[0] > 0, "{src}")
     }

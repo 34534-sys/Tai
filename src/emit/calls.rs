@@ -8,10 +8,8 @@
 //
 // Nobody may notice that. An error inside says the same about the way it came, and the depth
 // of calls counts as before.
-use super::{
-    views::{Keeps, Uses, View},
-    *,
-};
+use super::{views::View, *};
+use crate::uses::{self, Keeps, Uses};
 
 /// What is known about all units before code for one of them is written.
 pub(super) struct Plan {
@@ -63,10 +61,10 @@ impl Plan {
                 copies[v] += more
             }
         }
-        let keeps = views::keeps(units);
+        let keeps = uses::keeps(units);
         let mut uses = vec![vec![]; units.len()];
         for &u in &order {
-            uses[u] = views::uses(units[u], &keeps, |v| short[v].then(|| &*uses[v]))
+            uses[u] = uses::uses(units[u], &keeps, |v| short[v].then(|| &*uses[v]))
         }
         Self {
             order,

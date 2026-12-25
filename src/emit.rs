@@ -16,6 +16,7 @@ use crate::{
         engine::{Engine, checked, cos, exp, log, memory, power, remainder, round, sin},
     },
     support::{self, Ctx, Layout, Outside, fault, stored, tag},
+    uses::{Inside, Uses, has_no_part, inner},
 };
 use calls::{Plan, Within};
 use cranelift_codegen::{
@@ -33,7 +34,6 @@ use cranelift_frontend::{FunctionBuilder, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Linkage, Module};
 use facts::{Facts, Limits};
-use rows::Inside;
 use std::{any::Any, borrow::Cow};
 
 mod calls;
@@ -172,7 +172,7 @@ pub struct Emit<'e, 'b, 'p> {
     used: usize,
     most: usize,
     homes: Vec<Home>,
-    uses: &'e [views::Uses],
+    uses: &'e [Uses],
     views: Vec<Option<views::View>>,
     plan: &'e Plan,
     facts: Facts<'e>,
@@ -221,10 +221,6 @@ fn kind(ty: &Ty) -> Option<i64> {
         Ty::Struct(_) => tag::STRUCT,
         Ty::Any | Ty::Never => return None,
     })
-}
-/// Whether no value of the type can have an array in it, or be one.
-fn has_no_part(ty: &Ty) -> bool {
-    !counted(ty) || *ty == Ty::Text
 }
 /// How an array with elements of this type most likely stores them.
 fn storage(elem: &Ty) -> i64 {

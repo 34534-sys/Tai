@@ -80,11 +80,9 @@ fn same(dir: &Path, programs: &[String]) -> usize {
     }
     count
 }
-#[test]
-fn native_programs_match_the_interpreter() {
-    let from = std::env::var("TAI_SEED").map_or(0, |x| x.parse().unwrap());
-    let all = made::programs(from..from + 60);
-    let dir = std::env::temp_dir().join(format!("tai-rust-{}", std::process::id()));
+/// Runs some of them at the same time, and gives how many pass the check that comes first.
+fn all_same(name: &str, all: &[String]) -> usize {
+    let dir = std::env::temp_dir().join(format!("tai-rust-{name}-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let count: usize = std::thread::scope(|s| {
         let dir = &dir;
@@ -96,7 +94,20 @@ fn native_programs_match_the_interpreter() {
         let parts: Vec<_> = parts.map(work).collect();
         parts.into_iter().map(|p| p.join().unwrap()).sum()
     });
+    fs::remove_dir_all(dir).unwrap();
+    count
+}
+#[test]
+fn native_programs_match_the_interpreter() {
+    let from = std::env::var("TAI_SEED").map_or(0, |x| x.parse().unwrap());
+    let all = made::programs(from..from + 60);
     // The others have a mistake that shows before they run.
-    assert!(count * 4 > all.len() * 3, "{count} of {}", all.len());
-    fs::remove_dir_all(dir).unwrap()
+    let count = all_same("random", &all);
+    assert!(count * 4 > all.len() * 3, "{count} of {}", all.len())
+}
+/// What was written for machine code goes wrong in the same places here.
+#[test]
+fn native_programs_by_hand() {
+    let all = [made::numbers(), made::grids(), made::calls()].concat();
+    assert_eq!(all_same("hand", &all), all.len())
 }

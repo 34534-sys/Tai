@@ -10,7 +10,8 @@
 // may give the array one owner more puts zeros there, and whoever may put another array in
 // its place looks at that one. Reading stays good all the time: nobody changes an array that
 // has several owners.
-use super::{loose::inner, rows::Inside, *};
+use super::*;
+use crate::uses::ROUNDS;
 
 /// The registers for the array of a variable.
 #[derive(Clone, Copy)]
@@ -47,124 +48,6 @@ pub(super) struct Elements {
     /// How many can be read right from memory.
     pub(super) seen: V,
 }
-/// How often a variable is used, as far as the program shows it.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Uses {
-    reads: u64,
-    changes: u64,
-    pushes: u64,
-    /// It gets another array.
-    news: u64,
-    /// Somebody gets the array who may keep it.
-    lent: u64,
-}
-/// By unit and parameter: whether the unit may give the value one owner more.
-pub(super) type Keeps = Vec<Vec<bool>>;
-
-/// What is in a loop counts this many times.
-const ROUNDS: u64 = 8;
-
-/// How often the unit uses each of its variables. `short` gives the same for the units that
-/// are written out in place of their calls.
-pub(super) fn uses<'u>(
-    unit: &Unit,
-    keeps: &Keeps,
-    short: impl Fn(usize) -> Option<&'u [Uses]>,
-) -> Vec<Uses> {
-    let there = |(i, v): (usize, &Var)| Uses {
-        news: u64::from(v.outer || i < unit.args.len()),
-        ..Uses::default()
-    };
-    let mut all = unit.vars.iter().enumerate().map(there).collect();
-    let others = Others {
-        keeps,
-        short: &short,
-    };
-    count(&unit.body, 1, &others, &mut all);
-    all
-}
-/// What is known about the units that one calls.
-struct Others<'o, 'u> {
-    keeps: &'o Keeps,
-    short: &'o dyn Fn(usize) -> Option<&'u [Uses]>,
-}
-fn count(steps: &[Step], times: u64, others: &Others, all: &mut Vec<Uses>) {
-    for (_, act) in steps {
-        let inside = match act {
-            Act::While(..) | Act::For(..) | Act::Each(..) | Act::Rows(..) => {
-                times.saturating_mul(ROUNDS)
-            }
-            _ => times,
-        };
-        match act {
-            Act::Let(v, _) | Act::Assign(v, _) | Act::Update(v, ..) => all[*v].news += times,
-            Act::Push(v, _) => all[*v].pushes += times,
-            // The array of the variable itself stays as it is.
-            Act::SetAt(v, i, x) if Inside::of(*v, i, x).is_some() => {}
-            Act::SetAt(v, ..) => all[*v].changes += times,
-            Act::Each(v, ..) | Act::Rows(v, ..) => all[*v].news += inside,
-            _ => {}
-        }
-        let each = matches!(act, Act::While(..));
-        for x in act.nodes() {
-            count_in(x, if each { inside } else { times }, others, all)
-        }
-        for b in act.blocks() {
-            count(b, inside, others, all)
-        }
-    }
-}
-fn count_in(x: &Node, times: u64, others: &Others, all: &mut Vec<Uses>) {
-    match &x.kind {
-        Kind::Var(v) => all[*v].lent += times,
-        Kind::Element(p) if let Kind::Var(v) = p[0].kind => {
-            all[v].reads += times;
-            count_in(&p[1], times, others, all)
-        }
-        // Only looks at it, or leaves the variable without its value.
-        Kind::Length(x) | Kind::Take(x) if let Kind::Var(_) = x.kind => {}
-        Kind::Call(u, args, _) => {
-            let inside = (others.short)(*u);
-            for (i, x) in args.iter().enumerate() {
-                match x.kind {
-                    Kind::Var(v) if !others.keeps[*u][i] => {
-                        if let Some(inside) = inside {
-                            all[v].reads += times.saturating_mul(inside[i].reads)
-                        }
-                    }
-                    _ => count_in(x, times, others, all),
-                }
-            }
-        }
-        Kind::Outside(_, args) | Kind::Join(args) if has_no_part(&x.ty) => {
-            for x in args.iter().filter(|x| !matches!(x.kind, Kind::Var(_))) {
-                count_in(x, times, others, all)
-            }
-        }
-        _ => {
-            for x in x.children() {
-                count_in(x, times, others, all)
-            }
-        }
-    }
-}
-pub(super) fn keeps(units: &[&Unit]) -> Keeps {
-    let mut all: Keeps = units.iter().map(|u| u.takes.clone()).collect();
-    loop {
-        let mut changed = false;
-        for (u, unit) in units.iter().enumerate() {
-            let uses = uses(unit, &all, |_| None);
-            for (keeps, uses) in all[u].iter_mut().zip(uses) {
-                changed |= !*keeps && uses.lent > 0;
-                *keeps |= uses.lent > 0
-            }
-        }
-        if !changed {
-            return all;
-        }
-    }
-}
-
 impl Emit<'_, '_, '_> {
     /// Makes a view for a variable that just got its first array, if that is worth it.
     pub(super) fn view(&mut self, v: usize) {

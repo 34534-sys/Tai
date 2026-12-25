@@ -33,6 +33,7 @@ mod sqlite;
 mod support;
 mod tensor;
 mod ui;
+mod uses;
 mod web;
 include!("letters.rs");
 include!("values.rs");

@@ -8,11 +8,11 @@
 // This follows the program. A branch begins with what was known before it and with what its
 // condition says, and after it only what is true both ways is still known. Nothing is known
 // about what a loop changes, because a round may come after another one.
-use super::{
-    rows::{Inside, Row},
-    *,
+use super::{rows::Row, *};
+use crate::{
+    moves::{mentions, same},
+    uses::is_kept,
 };
-use crate::moves::{mentions, same};
 
 /// What an Int may be.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -347,28 +347,6 @@ impl<'e> Facts<'e> {
         }
     }
 }
-/// Whether it is less work to keep a number than to find it again.
-fn is_kept(x: &Node) -> bool {
-    register(&x.ty).is_some()
-        && matches!(
-            x.kind,
-            Kind::Calc(..)
-                | Kind::Float(_)
-                | Kind::Math(..)
-                | Kind::Power(_)
-                | Kind::Whole(..)
-                | Kind::Length(_)
-                | Kind::Element(_)
-                | Kind::Field(..)
-                | Kind::Lookup(..)
-                | Kind::Checked(..)
-        )
-}
-/// Whether the number is at hand as soon as it was found once.
-pub(super) fn stays_known(x: &Node) -> bool {
-    matches!(x.kind, Kind::Const(_) | Kind::Var(_) | Kind::Given(_)) || is_kept(x) && same(x, x)
-}
-
 impl<'e> Emit<'e, '_, '_> {
     /// The number that an expression gives, if a register has it already.
     pub(super) fn known(&mut self, x: &'e Node) -> Option<V> {

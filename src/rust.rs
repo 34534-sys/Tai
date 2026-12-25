@@ -11,9 +11,19 @@ use crate::code::{
 use crate::compiler::Needs;
 use crate::ir::{self, Math, Op, Test};
 use crate::parser::{Block, Operator};
+use crate::uses::{self, Inside, Keeps, has_no_part, inner};
 use crate::{Str, Value, moves};
+use near::{At, Row};
 use std::{collections::HashMap, fmt::Write as _, rc::Rc};
 
+/// Adds to the code.
+macro_rules! put {
+    ($to:expr, $($code:tt)*) => {
+        write!($to.code, $($code)*).expect("a text takes everything")
+    };
+}
+
+mod near;
 #[cfg(test)]
 mod tests;
 
@@ -32,8 +42,12 @@ pub fn write(
     };
     let mut types = Types::default();
     let program = Program::new(Root::Whole(block), functions, structs, &mut types, look)?;
+    let units: Vec<_> = program.units.iter().map(|d| &d.unit).collect();
     let mut writer = Writer {
         units: &program.units,
+        keeps: uses::keeps(&units),
+        views: vec![],
+        rows: vec![],
         types: program.types,
         needs,
         code: String::new(),
@@ -134,6 +148,16 @@ fn written(f: Math) -> &'static str {
         Math::Log => "f64::ln",
     }
 }
+/// The function of an operator.
+fn named(op: Op) -> &'static str {
+    match op {
+        Op::Add => "add",
+        Op::Sub => "sub",
+        Op::Mul => "mul",
+        Op::Div => "div",
+        Op::Rem => "rem",
+    }
+}
 /// A place that asks for a name, for the code that does this.
 const SITE: &str = "{static A:t::Site=t::Site::new();&A}";
 /// The text of a constant.
@@ -167,6 +191,11 @@ fn is_simple(place: &Node) -> bool {
 
 struct Writer<'a> {
     units: &'a [Draft],
+    keeps: Keeps,
+    /// By variable. The view of `v1` is `w1`.
+    views: Vec<At>,
+    /// Those of the loops around.
+    rows: Vec<Row>,
     types: &'a Types,
     needs: &'a Needs,
     code: String,
@@ -179,12 +208,6 @@ struct Writer<'a> {
     /// The number of the last name.
     last: usize,
     understood: bool,
-}
-/// Adds to the code.
-macro_rules! put {
-    ($to:expr, $($code:tt)*) => {
-        write!($to.code, $($code)*).expect("a text takes everything")
-    };
 }
 impl<'a> Writer<'a> {
     fn unit(&mut self, i: usize) -> String {
@@ -206,6 +229,10 @@ impl<'a> Writer<'a> {
         }
         let result = self.rust(&unit.result);
         head += &format!(")->t::Q<{result}>{{");
+        self.views = self.viewed(i);
+        for v in 0..unit.args.len() {
+            self.view(v)
+        }
         self.steps(&unit.body);
         let body = std::mem::take(&mut self.code);
         // Only these words are followed by a bracket right away.
@@ -280,7 +307,7 @@ impl<'a> Writer<'a> {
         name
     }
     /// The same for code that is used more than once, unless that is only a name or number.
-    fn again(&mut self, code: String) -> String {
+    fn once(&mut self, code: String) -> String {
         if code.bytes().all(|c| c.is_ascii_alphanumeric()) {
             return code;
         }
@@ -384,14 +411,34 @@ impl Writer<'_> {
             got => got,
         }
     }
-    /// Values that must all be there before somebody looks at them.
-    fn look(&mut self, all: &[Node], changes: Option<usize>) -> Vec<Got> {
+    /// Values that must all be there before somebody looks at them, who gives something of
+    /// this type.
+    fn look(&mut self, all: &[Node], changes: Option<usize>, gives: &Ty) -> Vec<Got> {
         let mut found = vec![];
         for (i, x) in all.iter().enumerate() {
-            let got = self.eval(x);
+            let got = match has_no_part(gives) {
+                true => self.seen(x),
+                false => self.eval(x),
+            };
             found.push(self.stay(got, &all[i + 1..], changes))
         }
         found
+    }
+    /// A value for somebody who does not keep it.
+    fn seen(&mut self, x: &Node) -> Got {
+        match x.kind {
+            Kind::Var(v) if counted(&x.ty) => Got::Lent(format!("v{v}"), Some(v)),
+            Kind::Field(..)
+            | Kind::Element(_)
+            | Kind::Lookup(..)
+            | Kind::AnyIndex(_)
+            | Kind::AnyField(_)
+                if counted(&x.ty) =>
+            {
+                self.find(x, &mut None)
+            }
+            _ => self.eval(x),
+        }
     }
     /// A value of its own that stays as it is while more is found.
     fn kept(&mut self, x: &Node, to: &Ty) -> String {
@@ -430,7 +477,7 @@ impl Writer<'_> {
     /// Two values as `&Value`.
     fn both(&mut self, p: &[Node; 2]) -> [String; 2] {
         self.needs.full.set(true);
-        let all = self.look(p, None);
+        let all = self.look(p, None, &Ty::Any);
         [0, 1].map(|i| self.lend(&all[i], &p[i].ty, &Ty::Any))
     }
     /// A block that gives a value of its own.
@@ -463,7 +510,10 @@ impl Writer<'_> {
                 _ => self.unknown(),
             },
             Kind::Var(_) if !counted(&x.ty) && word(&x.ty) == "unit" => Got::nothing(),
-            Kind::Var(v) if counted(&x.ty) => Got::Lent(format!("v{v}"), Some(*v)),
+            Kind::Var(v) if counted(&x.ty) => {
+                self.lend_all(x);
+                Got::Lent(format!("v{v}"), Some(*v))
+            }
             Kind::Var(v) => Got::Number(format!("v{v}")),
             Kind::Given(_) if counted(&x.ty) => Got::Own("g0".into()),
             Kind::Given(_) => Got::Number("g0".into()),
@@ -477,13 +527,7 @@ impl Writer<'_> {
                     }
                     _ => {}
                 }
-                let f = match op {
-                    Op::Add => "add",
-                    Op::Sub => "sub",
-                    Op::Mul => "mul",
-                    Op::Div => "div",
-                    Op::Rem => "rem",
-                };
+                let f = named(*op);
                 let kind = if real { "_real" } else { "" };
                 Got::Number(self.named(format!("t::{f}{kind}({a},{b})?")))
             }
@@ -514,8 +558,11 @@ impl Writer<'_> {
             }
             Kind::Not(x) => Got::Number(format!("(!{})", self.number(x))),
             Kind::Join(parts) => self.join(parts),
+            Kind::Length(a) if let Some(v) = self.has_view(a) => {
+                Got::Number(self.named(format!("w{v}.len(&v{v})")))
+            }
             Kind::Length(a) => {
-                let got = self.eval(a);
+                let got = self.seen(a);
                 let code = got.code();
                 Got::Number(self.named(match a.ty {
                     Ty::Text => format!("{code}.count() as i64"),
@@ -547,7 +594,10 @@ impl Writer<'_> {
             | Kind::Element(_)
             | Kind::Lookup(..)
             | Kind::AnyIndex(_)
-            | Kind::AnyField(_) => self.find(x, &mut None),
+            | Kind::AnyField(_) => {
+                self.lend_all(x);
+                self.find(x, &mut None)
+            }
             Kind::Make(id, args, checks) => self.make(*id, args, checks),
             Kind::List(items) => {
                 let Ty::List(elem) = &x.ty else {
@@ -647,7 +697,7 @@ impl Writer<'_> {
                         put!(self, "let mut {new}={code};")
                     }
                 }
-                let code = self.change(f, &a.ty, rest, &x.ty, var);
+                let code = self.change(f, &a.ty, rest, &x.ty, var, false);
                 if let Some((place, mut keys)) = later {
                     let code = self.spot_taken(place, &mut keys);
                     put!(self, "let mut {new}={code};")
@@ -657,13 +707,7 @@ impl Writer<'_> {
             }
             Kind::AnyCalc(op, p) => {
                 let [a, b] = self.both(p);
-                let f = match op {
-                    Op::Add => "add",
-                    Op::Sub => "sub",
-                    Op::Mul => "mul",
-                    Op::Div => "div",
-                    Op::Rem => "rem",
-                };
+                let f = named(*op);
                 Got::Own(self.named(format!("t::any_{f}({a},{b})?")))
             }
             Kind::AnyTest(test, p) => {
@@ -724,11 +768,11 @@ impl Writer<'_> {
                 if &**f == "sum"
                     && matches!(args.as_slice(), [x] if matches!(x.ty, Ty::List(_))) =>
             {
-                let got = self.eval(&args[0]);
+                let got = self.seen(&args[0]);
                 Got::Number(self.named(format!("{}.sum()?", got.code())))
             }
             Kind::Outside(f, args) => {
-                let all = self.look(args, None);
+                let all = self.look(args, None, &x.ty);
                 let inputs = self.values(&all, args);
                 let model = match args.first().map(|x| &x.ty) {
                     Some(Ty::Any) => None,
@@ -774,7 +818,7 @@ impl Writer<'_> {
             };
             return Got::Own(self.named(code));
         }
-        let all = self.look(parts, None);
+        let all = self.look(parts, None, &Ty::Text);
         let text = |s: &Self, got: &Got, x: &Node| match &x.kind {
             Kind::Const(Value::String(t)) => format!("{:?}", t.as_str()),
             _ => s.lend(got, &x.ty, &Ty::Text),
@@ -839,7 +883,7 @@ impl Writer<'_> {
         for (x, t) in args.iter().zip(checks) {
             let code = self.kept(x, &Ty::Any);
             parts.push(match t {
-                Some(_) => self.again(code),
+                Some(_) => self.once(code),
                 None => code,
             })
         }
@@ -918,13 +962,30 @@ impl Writer<'_> {
                     got.root(),
                 )
             }
+            Kind::Element(p)
+                if let Some(v) = self.has_view(&p[0])
+                    && !takes(&p[1], v) =>
+            {
+                let mut i = self.number(&p[1]);
+                if let Some(keys) = keys {
+                    i = self.once(i);
+                    keys.push(i.clone())
+                }
+                Got::Number(self.named(format!("w{v}.at(&v{v},{i})?")))
+            }
+            Kind::Element(p)
+                if keys.is_none()
+                    && let Some(got) = self.element_inside(p) =>
+            {
+                got
+            }
             Kind::Element(p) => {
                 let got = self.find(&p[0], keys);
                 let got = self.stay(got, [&p[1]], None);
                 let (list, root) = (got.code(), got.root());
                 let mut i = self.number(&p[1]);
                 if let Some(keys) = keys {
-                    i = self.again(i);
+                    i = self.once(i);
                     keys.push(i.clone())
                 }
                 let what = word(&x.ty);
@@ -965,7 +1026,7 @@ impl Writer<'_> {
                 let changes = keys.is_some().then_some(got.root()).flatten();
                 let mut key = self.key(&p[1], changes);
                 if let Some(keys) = keys {
-                    key = self.again(key);
+                    key = self.once(key);
                     keys.push(key.clone())
                 }
                 let (root, from) = (got.root(), &p[0].ty);
@@ -992,7 +1053,7 @@ impl Writer<'_> {
                 };
                 Got::Lent(self.named(code), root)
             }
-            _ => self.eval(x),
+            _ => self.seen(x),
         }
     }
     /// What a part of any value is found with: a `&str`, a number or a `&Value`.
@@ -1108,7 +1169,8 @@ impl Writer<'_> {
         }
     }
     /// Finds all that a function needs to change a value, and gives the code that does it for
-    /// a place like `&mut v1`. `var` is the variable of the place.
+    /// a place like `&mut v1`. `var` is the variable of the place, and `near` says that this
+    /// is the place and has a view.
     fn change(
         &mut self,
         f: &str,
@@ -1116,6 +1178,7 @@ impl Writer<'_> {
         rest: &[Node],
         new: &Ty,
         var: Option<usize>,
+        near: bool,
     ) -> Box<dyn Fn(&str) -> String> {
         // Numbers go right into arrays that hold nothing else.
         let elem = match new {
@@ -1126,10 +1189,15 @@ impl Writer<'_> {
             Ty::Any => String::new(),
             t => format!("_{}", word(t)),
         };
+        let near = var.filter(|_| near);
+        let again = near.map_or(String::new(), |v| self.again(v));
         match (f, old, rest) {
             ("push", Ty::List(_), [x]) => {
                 let x = self.kept(x, elem);
-                Box::new(move |to| format!("t::push{how}({to},{x});"))
+                Box::new(move |to| match near {
+                    Some(v) => format!("w{v}.push({to},{x});"),
+                    None => format!("t::push{how}({to},{x});"),
+                })
             }
             ("push", Ty::Any, [x]) => {
                 let x = self.kept(x, elem);
@@ -1154,7 +1222,10 @@ impl Writer<'_> {
                     } else {
                         to.to_owned()
                     };
-                    format!("t::set{how}({list},{at},{x})?;")
+                    match near {
+                        Some(v) => format!("w{v}.set({list},{at},{x})?;"),
+                        None => format!("t::set{how}({list},{at},{x})?;"),
+                    }
                 })
             }
             ("put", Ty::Dict(_) | Ty::Any, [k, x]) if matches!(k.ty, Ty::Text | Ty::Any) => {
@@ -1189,10 +1260,10 @@ impl Writer<'_> {
             ("slice", Ty::List(_), [a, b]) => {
                 let (a, b) = (self.number(a), self.number(b));
                 self.needs.text.set(true);
-                Box::new(move |to| format!("text::cut({to},{a},{b})?;"))
+                Box::new(move |to| format!("text::cut({to},{a},{b})?;{again}"))
             }
             ("+", Ty::Text, parts) => {
-                let all = self.look(parts, var);
+                let all = self.look(parts, var, &Ty::Text);
                 let room = self.room(&all, parts);
                 let code = self.added(&all, parts, "to");
                 Box::new(move |to| {
@@ -1203,7 +1274,7 @@ impl Writer<'_> {
                 let all: Vec<_> = rest.iter().map(|x| self.kept(x, &Ty::Any)).collect();
                 let (f, all) = (f.to_owned(), all.join(","));
                 let word = word(old);
-                Box::new(move |to| format!("t::update_{word}({to},{f:?},&[{all}])?;"))
+                Box::new(move |to| format!("t::update_{word}({to},{f:?},&[{all}])?;{again}"))
             }
         }
     }
@@ -1218,7 +1289,14 @@ impl Writer<'_> {
         let mut all = vec![];
         for (i, x) in args.iter().enumerate() {
             let Kind::Take(place) = &x.kind else {
-                let got = self.eval(x);
+                let got = if self.keeps[u][i] {
+                    self.eval(x)
+                } else {
+                    if !has_no_part(&unit.result) {
+                        self.lend_parts(x)
+                    }
+                    self.seen(x)
+                };
                 all.push((self.stay(got, others(i), None), None));
                 continue;
             };
@@ -1332,7 +1410,9 @@ impl<'a> Writer<'a> {
                 let ty = &self.vars[*v].ty;
                 put!(self, "let mut v{v}:{}=", self.rust(ty));
                 self.block(x, ty);
-                put!(self, ";\n")
+                put!(self, ";");
+                self.view(*v);
+                put!(self, "\n")
             }
             Act::Assign(v, x) => {
                 // `x = slice(x, ...)` changes the variable itself.
@@ -1344,7 +1424,7 @@ impl<'a> Writer<'a> {
                 }
                 put!(self, "v{v}=");
                 self.block(x, &self.vars[*v].ty);
-                put!(self, ";\n")
+                put!(self, ";{}\n", self.again(*v))
             }
             Act::AssignAny(v, x) => {
                 put!(self, "{{");
@@ -1352,17 +1432,20 @@ impl<'a> Writer<'a> {
                 put!(self, "t::assign(&mut v{v},{x})?;}}\n")
             }
             Act::Push(v, x) => self.changed(*v, "push", std::slice::from_ref(x), self.ty(*v)),
+            Act::SetAt(v, i, x)
+                if let Some(new) = Inside::of(*v, i, x)
+                    && self.set_inside(*v, i, new) => {}
             Act::SetAt(v, i, x) => self.changed(*v, "set_at", &[i.clone(), x.clone()], self.ty(*v)),
             Act::Put(v, k, x) => self.changed(*v, "put", &[k.clone(), x.clone()], self.ty(*v)),
             Act::Append(v, parts) => {
                 put!(self, "{{");
-                let all = self.look(parts, Some(*v));
+                let all = self.look(parts, Some(*v), &Ty::Text);
                 self.code += &self.added(&all, parts, &format!("v{v}"));
                 put!(self, "}}\n")
             }
             Act::Update(v, op, args) => {
                 put!(self, "{{");
-                let all = self.look(args, Some(*v));
+                let all = self.look(args, Some(*v), &Ty::Any);
                 let inputs = self.values(&all, args);
                 let ty = self.ty(*v);
                 if *ty == Ty::Any
@@ -1372,7 +1455,11 @@ impl<'a> Writer<'a> {
                     put!(self, "t::add_any(&mut v{v},{x})?;}}\n")
                 } else if counted(ty) {
                     let word = word(ty);
-                    put!(self, "t::update_{word}(&mut v{v},{op:?},{inputs})?;}}\n")
+                    let again = self.again(*v);
+                    put!(
+                        self,
+                        "t::update_{word}(&mut v{v},{op:?},{inputs})?;{again}}}\n"
+                    )
                 } else {
                     // It always fails, with an error about the value.
                     let x = self.own(Got::Number(format!("v{v}")), ty, &Ty::Any);
@@ -1393,18 +1480,23 @@ impl<'a> Writer<'a> {
                 put!(self, "\n")
             }
             Act::While(c, b) => {
+                put!(self, "{{");
+                let rows = self.look_ahead(None, Some(c), b);
                 put!(self, "while ");
                 self.block(c, &Ty::Bool);
                 put!(self, "{{\n");
                 self.steps(b);
-                put!(self, "}}\n")
+                put!(self, "}}}}\n");
+                self.rows.truncate(rows)
             }
             Act::For(v, a, z, b) => {
                 put!(self, "{{");
                 let (a, z) = (self.number(a), self.number(z));
+                let rows = self.look_ahead(Some(*v), None, b);
                 put!(self, "for v{v} in {a}..{z}{{\n");
                 self.steps(b);
-                put!(self, "}}}}\n")
+                put!(self, "}}}}\n");
+                self.rows.truncate(rows)
             }
             Act::Each(v, list, _, b) => self.each(*v, list, b),
             Act::Rows(v, path, b) => {
@@ -1415,10 +1507,12 @@ impl<'a> Writer<'a> {
                     Some(x) => self.kept(x, &Ty::Any),
                     None => return self.understood = false,
                 };
-                put!(self, "for r{v} in data::rows({path})?{{");
-                put!(self, "let mut v{v}=t::to_list(r{v}?);\n");
+                let rows = self.look_ahead(Some(*v), None, b);
+                put!(self, "for l{v} in data::rows({path})?{{");
+                put!(self, "let mut v{v}=t::to_list(l{v}?);\n");
                 self.steps(b);
-                put!(self, "}}}}\n")
+                put!(self, "}}}}\n");
+                self.rows.truncate(rows)
             }
             Act::Return(x) => {
                 put!(self, "return Ok(");
@@ -1440,8 +1534,12 @@ impl<'a> Writer<'a> {
     /// A function that changes the value of a variable.
     fn changed(&mut self, v: usize, f: &str, rest: &[Node], new: &Ty) {
         put!(self, "{{");
-        let code = self.change(f, self.ty(v), rest, new, Some(v));
+        let near = self.views[v] == At::Mine && new == self.ty(v);
+        let code = self.change(f, self.ty(v), rest, new, Some(v), near);
         self.code += &code(&format!("&mut v{v}"));
+        if !near {
+            self.code += &self.again(v)
+        }
         put!(self, "}}\n")
     }
     fn each(&mut self, v: usize, list: &Node, b: &[Step]) {
@@ -1458,6 +1556,7 @@ impl<'a> Writer<'a> {
             put!(self, "}}\n");
             return;
         }
+        let rows = self.look_ahead(Some(v), None, b);
         let what = word(&elem);
         match elem {
             Ty::Int | Ty::Real | Ty::Bool => {
@@ -1474,10 +1573,15 @@ impl<'a> Writer<'a> {
                     }
                     _ => put!(self, "let v{v}=t::as_{what}(t::value_at(&l{v},i{v})?);"),
                 }
+                if self.views[v] == At::Mine {
+                    self.views[v] = At::Seen
+                }
+                self.view(v);
                 put!(self, "\n")
             }
         }
         self.steps(b);
-        put!(self, "}}}}\n")
+        put!(self, "}}}}\n");
+        self.rows.truncate(rows)
     }
 }

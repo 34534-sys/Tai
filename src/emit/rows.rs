@@ -10,12 +10,11 @@
 //
 // `g = set_at(g, y, set_at(g[y], x, v))` changes one element inside of `g`. If nobody else has
 // `g` or `g[y]` it changes right there, and all arrays in `g` stay where they are.
-use super::{
-    facts::{New, stays_known},
-    loose::inner,
-    *,
+use super::{facts::New, *};
+use crate::{
+    moves::mentions,
+    uses::{needed, needed_by, root},
 };
-use crate::moves::{mentions, same};
 
 /// The registers for an array inside of something else.
 #[derive(Clone, Copy, PartialEq)]
@@ -33,79 +32,6 @@ impl Row {
         self.mine.is_some()
     }
 }
-/// A new value for an element inside of an array that is in the array of a variable.
-#[derive(Clone, Copy)]
-pub(super) struct Inside<'e> {
-    /// The inner array.
-    pub(super) list: &'e Node,
-    pub(super) at: &'e Node,
-    pub(super) x: &'e Node,
-}
-impl<'e> Inside<'e> {
-    /// Finds `v = set_at(v, i, set_at(v[i], at, x))`.
-    pub(super) fn of(v: usize, i: &Node, new: &'e Node) -> Option<Self> {
-        let Kind::Changed(f, old, rest) = &new.kind else {
-            return None;
-        };
-        let (Kind::Take(list), [at, x]) = (&old.kind, rest.as_slice()) else {
-            return None;
-        };
-        let Kind::Element(p) = &list.kind else {
-            return None;
-        };
-        let good = **f == *"set_at"
-            && matches!(p[0].kind, Kind::Var(w) if w == v)
-            && same(i, &p[1])
-            && stays_known(i)
-            && is_inside(list)
-            && [&old.ty, &new.ty, inner(&p[0].ty)] == [&list.ty; 3]
-            && at.ty == Ty::Int;
-        good.then_some(Self { list, at, x })
-    }
-}
-/// Whether it is an array inside of another value, and says how it stores its elements.
-fn is_inside(x: &Node) -> bool {
-    matches!(&x.ty, Ty::List(t) if !matches!(**t, Ty::Any | Ty::Never))
-        && matches!(x.kind, Kind::Field(..) | Kind::Element(_))
-}
-/// The variable that has the value.
-fn root(x: &Node) -> Option<usize> {
-    match &x.kind {
-        Kind::Var(v) => Some(*v),
-        Kind::Checked(_, x) | Kind::Field(x, _) => root(x),
-        Kind::Element(p) | Kind::Lookup(p, _) | Kind::AnyIndex(p) | Kind::AnyField(p) => {
-            root(&p[0])
-        }
-        _ => None,
-    }
-}
-/// The arrays inside of others that some steps need, and whether they change them.
-fn needed<'e>(steps: &'e [Step], all: &mut Vec<(&'e Node, bool)>) {
-    for (_, act) in steps {
-        if let Act::SetAt(v, i, x) = act
-            && let Some(inside) = Inside::of(*v, i, x)
-        {
-            all.push((inside.list, true))
-        }
-        for x in act.nodes() {
-            needed_by(x, all)
-        }
-        for b in act.blocks() {
-            needed(b, all)
-        }
-    }
-}
-fn needed_by<'e>(x: &'e Node, all: &mut Vec<(&'e Node, bool)>) {
-    if let Kind::Element(p) = &x.kind
-        && is_inside(&p[0])
-    {
-        all.push((&p[0], false))
-    }
-    for x in x.children() {
-        needed_by(x, all)
-    }
-}
-
 impl<'e> Emit<'e, '_, '_> {
     /// Writes code that does not run each time, so nothing new is known after it.
     pub(super) fn aside<T>(&mut self, code: impl FnOnce(&mut Self) -> T) -> T {

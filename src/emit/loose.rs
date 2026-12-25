@@ -23,13 +23,6 @@ pub(super) struct Part {
 // A comparison gives the kind of a number.
 const _: () = assert!(tag::INT == 0 && tag::REAL == 1);
 
-/// The type of what is in an array or Dict of this type.
-pub(super) fn inner(ty: &Ty) -> &Ty {
-    match ty {
-        Ty::List(t) | Ty::Dict(t) => t,
-        _ => &Ty::Any,
-    }
-}
 /// The text of a constant.
 pub(super) fn text(x: &Node) -> Option<&Str> {
     match &x.kind {
