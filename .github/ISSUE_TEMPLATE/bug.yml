@@ -1,0 +1,32 @@
+name: แจ้งปัญหา / Report a bug
+description: Tai ทำงานผิดหรือข้อความผิดพลาดไม่ช่วย / Tai is wrong, or an error does not help
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ทุกคนอ่านหน้านี้ได้ อย่าใส่ชื่อจริง อีเมล รหัสผ่าน หรือข้อมูลจริงของงาน แทนด้วยข้อมูลสมมติ
+        Everybody can read this. Leave out names, addresses, passwords and real data.
+        ถ้าเป็นช่องโหว่ความปลอดภัย อ่าน SECURITY.md ก่อน / For a vulnerability read SECURITY.md first.
+  - type: input
+    id: version
+    attributes:
+      label: ผลของ `tai --version` / Output of `tai --version`
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes:
+      label: ระบบ / System
+      options: [macOS (Apple), Linux (x86-64), Windows (x86-64), อื่น ๆ / other]
+    validations: { required: true }
+  - type: textarea
+    id: code
+    attributes:
+      label: โค้ดสั้นที่สุดที่ทำให้เกิดปัญหา / The shortest program that shows it
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: seen
+    attributes:
+      label: ได้อะไร และคาดว่าจะได้อะไร / What happened, and what you expected
+    validations: { required: true }

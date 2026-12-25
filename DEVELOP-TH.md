@@ -173,7 +173,7 @@ python3 benchmarks/views/compare.py target/release/tai OLD_TAI Rscript
 
 ### สถานะ v0.1.0-alpha.1
 
-ชุดทดลองในเครื่องผ่านการติดตั้งจาก ZIP บน Mac Apple Silicon ดู START-TH.md และสร้างชุดใหม่ด้วย bash scripts/alpha.sh ในโฟลเดอร์โปรเจกต์ ใช้ cargo test --release --locked เพื่อตรวจชุดทดสอบหลัก และ python3 benchmarks/alpha.py OLD_CLI NEW_CLI เพื่อวัดเวลาและ RAM บน Mac
+ชุดทดลองในเครื่องผ่านการติดตั้งจาก ZIP บน Mac Apple Silicon ดู START-TH.md และสร้างชุดใหม่ด้วย `python3 scripts/package.py target/release/tai dist` ในโฟลเดอร์โปรเจกต์ ใช้ cargo test --release --locked เพื่อตรวจชุดทดสอบหลัก และ python3 benchmarks/alpha.py OLD_CLI NEW_CLI เพื่อวัดเวลาและ RAM บน Mac
 
 ### เกณฑ์ก่อนประกาศ v0.1.0 Alpha
 
