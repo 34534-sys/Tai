@@ -184,6 +184,9 @@ pub fn plainly(src: &str) -> String {
 }
 /// The same on a thread with enough room, which owns the pool as in a program.
 fn agree(src: &str) -> (Vec<String>, [usize; 2]) {
+    if std::env::var("TAI_EACH").is_ok() {
+        eprintln!("{src}\n")
+    }
     SEEN.with_borrow_mut(|all| {
         if let Some(all) = all {
             all.push(src.into())
@@ -739,7 +742,128 @@ fn moves_by_hand() {
         assert!(made[0] > 0, "no code for\n{src}")
     }
 }
-/// Work on a large value takes no memory for copies of it.
+/// Numbers that are asked for again, and tests that the code may leave out.
+#[test]
+fn numbers_by_hand() {
+    // What fails has a line that says so.
+    let cases = [
+        // The same number again, after something in it has changed or not.
+        "var a = 1\nvar s = 0\nfor i in 0..40 {\n x = a * 3 + i\n a = a % 7 + 1\n y = a * 3 + i\n s = s + x * y + a * 3\n}",
+        "var xs = [1, 2, 3]\nvar s = 0\nfor i in 0..40 {\n k = i % 3\n if xs[k] < 9 { xs = set_at(xs, k, xs[k] + 1) }\n s = s + xs[k]\n if xs[k] == 5 { xs = [xs[k], 2, xs[k] + 1] }\n s = s + xs[k]\n}",
+        "struct P { a: Int, x: Float64 }\nvar p = P(1, 0.5)\nvar s = 0.0\nfor i in 0..40 {\n s = s + p.a * p.x\n if p.a > 20 { p = P(p.a - 19, p.x) } else { p = P(p.a + 2, p.x * 1.5) }\n s = s + p.a * p.x + p.a * p.x\n}",
+        "var d = {\"a\": 1, \"b\": 2}\nvar s = 0\nfor i in 0..40 {\n s = s + d[\"a\"] + d.b\n d = put(d, \"a\", d.b % 5)\n s = s + d[\"a\"] + d.b\n if i % 3 == 0 { d = put(d, \"b\", d.a + i) }\n s = s + d.b * d[\"a\"]\n}",
+        // Only one way knows it, or both do.
+        "var s = 0\nfor i in 0..40 {\n var a = i\n if i % 3 == 0 { s = s + a * a } else { a = a + 1 }\n s = s + a * a\n if a * a > 50 && a * a < 500 || a % 5 == 2 { s = s - a * a }\n s = s + a % 5\n}",
+        "var s = 0\nvar xs = [4, 0, 2, 1]\nfor i in 0..40 {\n k = i % 6\n if k < 4 && xs[k] > 0 || i % 7 == 0 && k < 4 { s = s + xs[k] } else { if k < 4 { s = s - xs[k] - 1 } }\n b = k > 4 || xs[k % 4] == 2\n if !b { s = s + xs[k % 4] }\n}",
+        "var s = 0\nfor i in 0..40 {\n var a = i % 5\n r = attempt(100 / a + a * 7)\n if r.ok { s = s + r.value }\n s = s + a * 7\n a = a + 1\n s = s + 100 / a + a * 7\n}",
+        // From one round to the next, and after the last one.
+        "var a = 3\nvar s = 0\ns = a * 5\nfor i in 0..40 {\n s = s + a * 5\n for k in 0..3 { s = s + a * 5 + k\n  if k == 1 { a = (a + i) % 11 } }\n s = s + a * 5\n}\ns = s + a * 5",
+        "var i = 0\nvar s = 0\nvar xs = [1, 5, 2, 8, 3, 9]\nfor n in 0..40 {\n i = 0\n while i < 6 {\n  if xs[i] > n % 9 { break }\n  i = i + 1\n }\n if i < 6 { s = s + xs[i] * i }\n while i > 0 && xs[i - 1] > 2 { i = i - 1\n  if i == n % 4 { continue }\n  s = s + xs[i] }\n s = s + i * i\n}",
+        "var s = 0\nvar xs = [5, 3, 8, 1, 9, 2]\nfor n in 0..20 {\n for i in 1..len(xs) {\n  x = xs[i]\n  var j = i - 1\n  while j >= 0 && xs[j] > x {\n   xs = set_at(xs, j + 1, xs[j])\n   j -= 1\n  }\n  xs = set_at(xs, j + 1, x)\n }\n s = s + xs[0] * xs[n % 6]\n xs = set_at(xs, n % 6, n * 7 % 10)\n}",
+        // The largest and the least numbers.
+        "var s = 0\nfor i in 9223372036854775780..9223372036854775807 {\n s = s + (i + 1) % 1000 + (i - 1) / 3 % 1000 + i % 8 + i / 16 % 10\n}",
+        "for i in 9223372036854775780..9223372036854775807 {\n x = i + 1\n y = i + 2\n}\n// line 3: integer overflow",
+        "var s = 0\nfor i in -20..20 {\n s = s + i / 4 + i % 4 + (i + 20) / 4 + (i + 20) % 8 + (i - 20) / 2 + (i - 20) % 2\n}",
+        "var a = -9223372036854775800\nfor i in 0..40 {\n x = a / 8 + a % 8\n a = a - 1\n}\n// line 4: integer overflow",
+        "var a = 9223372036854775800\nfor i in 0..40 {\n if a > 0 { x = a - 1\n  a = a + 1 }\n}\n// line 4: integer overflow",
+        "var a = -9223372036854775807 - 1\nfor i in 0..40 {\n b = 1 - 2 * (i / 39)\n x = a / b + a % b\n}\n// line 4: integer overflow",
+        "var s = 0\nfor i in 0..40 {\n d = 30 - i\n s = s + 100 / d + 100 % (d + 1)\n}\n// line 4: division by zero",
+        "var a = 1\nfor i in 0..80 {\n if i > 2 { a = a * i }\n if a > 1000000 && i < 20 { a = a % 1000 + 1 }\n}\n// line 3: integer overflow",
+        "var a = 3037000490\nfor i in 0..40 {\n x = a * a\n if a < 3037000495 { y = a * a }\n a = a + 1\n}\n// line 3: integer overflow",
+        // Limits that a condition gives.
+        "var s = 0\nvar a = 0\nfor i in 0..200 {\n a = (a * 31 + 17) % 101 - 50\n if a >= 0 { s = s + a / 4 + a % 4 } else { s = s + a / 4 + a % 4 }\n if a == 7 { s = s + a * a }\n if a != 7 { s = s + a - 1 }\n if 3 < a { s = s + a % 16 }\n if !(a > -3) { s = s + a % 16 }\n if a <= -1 || a > 40 { s = s + a % 2 }\n if a <= -1 && a > -40 { s = s + a / 2 }\n}",
+        "var n = 0\nvar up = 0\nvar down = 60\nfor i in 0..50 {\n up = up + i % 3\n down = down - i % 2 - 1\n n = n + up / 2 + up % 4 + down / 2 + down % 4\n if i == 30 { up = -5 }\n if i == 40 { down = 9 }\n}",
+        "var s = 0\nvar i = 0\nwhile i < 40 {\n i += 1\n if i % 2 == 0 { continue }\n s += (i - 1) / 2 + (i - 1) % 2\n}\ns += i / 2",
+        "var a = 0\nfor i in 0..40 {\n x = a * 900000000000000000\n a = a + 1\n}\n// line 3: integer overflow",
+        "var a = 10\nfor i in 0..40 {\n x = a * 900000000000000000\n a = a - (i - 20)\n}\n// line 3: integer overflow",
+        "var a = 5000000000000000000\nfor i in 0..40 {\n x = a * 2\n a = i % 3\n}\n// line 3: integer overflow",
+        "var b = 0\nfor i in 0..40 {\n x = b * 2400000000000000000\n for k in 0..5 { b = k }\n}\n// line 3: integer overflow",
+        "var a = 10\nvar s = 0\nfor i in 0..40 {\n s = s + a / 4 + a % 4\n a = a + (i - 20)\n}",
+        "var s = 0\nfor i in 0..40 {\n a = i / (0 - 3)\n s = s + a / 4 + a % 4\n}",
+        "for i in 0..40 { if i <= 4 {\n x = i * 3000000000000000000\n} }\n// line 2: integer overflow",
+        "for i in -20..20 { if i >= -4 {\n if i < 0 { x = i * 3000000000000000000 }\n} }\n// line 2: integer overflow",
+        "for i in 0..40 { if 3 < i {\n x = i * 3000000000000000000\n} }\n// line 2: integer overflow",
+        "var s = 0\nfor i in -20..20 {\n if !(i >= 0) { s = s + i / 4 + i % 4 }\n if !(i < 0) { s = s + i / 4 + i % 4 }\n}",
+        "var s = 0\nfor i in 0..40 {\n var a = -20 - i % 3\n while a < 0 {\n  a = a + 3\n  if a % 5 == 0 { break }\n }\n s = s + a / 4 + a % 4\n}",
+        "var a = 3\nvar s = 0\nfor i in 0..20 {\n s = s + a * 5\n for x in [1, 2, 3] {\n  s = s + a * 5 + x\n  a = (a + x) % 50\n }\n s = s + a * 5\n}",
+        "var v = json_decode(\"{\\\"n\\\": 1}\")\nvar s = 0\nfor i in 0..20 {\n a: Int = v.n\n v = json_decode(\"{\\\"n\\\": \" + str(i) + \"}\")\n b: Int = v.n\n s = s + a * 100 + b\n}",
+        // Functions, whose numbers are their own.
+        "fn f(a, b) {\n if a * b > 50 { return a * b - 50 }\n c = a + 1\n return a * b + c * b\n}\nvar s = 0\nfor i in 0..40 {\n a = i % 9\n s = s + a * i + f(a, i) + f(i, a) + a * i\n}",
+        "fn f(n: Int) -> Int {\n var a = n\n var s = 0\n for i in 0..30 {\n  s = s + a * 3\n  if i % 4 == 1 { a = a + 1 }\n  if s > 400 { return s - a * 3 }\n }\n return s + a * 3\n}\nvar s = 0\nfor i in 0..40 { s = s + f(i) }",
+        "var s = 0.0\nfor i in 1..40 {\n x = i * 0.5\n s = s + sqrt(x) * sqrt(x) + sin(x) * sin(x) + pow(x, 1.5) - pow(x, 1.5) / 2\n k = int(x)\n s = s + int(x) * k + round(x) - round(x) / 2 + abs(0 - x)\n}",
+    ];
+    for src in cases {
+        let error = src.split_once("// ").map_or("", |(_, e)| e);
+        let (all, made) = agree(src);
+        assert_eq!(all[0], error, "{src}");
+        assert!(made[0] > 0, "{src}")
+    }
+}
+/// Loops over the elements of arrays that are in other arrays or in structs.
+#[test]
+fn grids_by_hand() {
+    let start = "var g = []\nfor y in 0..5 {\n var row = []\n for x in 0..6 { row = push(row, (y * 5 + x) % 7) }\n g = push(g, row)\n}\nvar s = 0\n";
+    // What fails has a line that says so.
+    let cases = [
+        // Only reading, with neighbours.
+        "GRID for y in 1..4 { for x in 1..5 {\n s = s + g[y - 1][x] * g[y + 1][x] - g[y][x - 1] + g[y][x + 1] * g[0][x]\n} }",
+        "GRID for y in 0..5 { for x in 0..6 { for k in 0..5 { s = (s + g[y][x] * g[k][5 - x]) % 1000 } } }",
+        "GRID var x = 0\nfor y in 0..5 {\n x = 0\n while x < len(g[y]) && g[y][x] != 3 { x += 1 }\n s = s * 7 + x\n}",
+        "struct M { w: Int, cells: Array<Int> }\nvar m = M(3, [1, 2, 3, 4, 5, 6, 7, 8, 9])\nvar s = 0\nfor y in 0..3 { for x in 0..3 {\n s = s + m.cells[y * m.w + x] * m.cells[x * m.w + y]\n if s % 5 == 0 { m = M(m.w, set_at(m.cells, x, s % 10)) }\n} }",
+        "struct A { rows: Array }\nstruct B { a: A }\nb = B(A([[1.5, 2.5], [3.5]]))\nvar s = 0.0\nfor i in 0..20 { for x in 0..2 { s = s + b.a.rows[0][x] - b.a.rows[1][0] } }",
+        "c = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]\nvar s = 0\nfor z in 0..2 { for y in 0..2 { for x in 0..2 { s = s * 3 + c[z][y][x] - c[1 - z][x][y] } } }",
+        "c = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]\nvar s = 0\nfor plane in c { for y in 0..2 { for x in 0..2 { s = s * 3 + plane[y][x] } } }",
+        "g = [[\"a\", \"b\"], [\"b\", \"c\"]]\nvar s = \"\"\nfor y in 0..2 { for i in 0..9 { if g[y][i % 2] == \"b\" { s = s + g[1 - y][i % 2] } } }",
+        "g = [[true, false], [false, true]]\nvar s = 0\nfor y in 0..2 { for i in 0..9 { if !g[y][i % 2] && g[1 - y][i % 2] { s = s + i } } }",
+        // Nothing happens before the program needs it, and errors come in their order.
+        "GRID for y in 0..5 { for x in 0..y - y { s = s + g[99][x] } }",
+        "GRID for y in 0..9 { for x in 0..6 { if y < 5 { s = s + g[y][x] } } }",
+        "GRID for y in 0..9 { for x in 0..6 { s = s + g[y][x] } }\n// line 8: index out of bounds",
+        "GRID for y in 0..6 { for x in 0..6 { s = s + g[y][x / (5 - y)] } }\n// line 8: index out of bounds",
+        "GRID for y in 0..5 { for x in 0..6 { s = s + g[y][x / (4 - y)] } }\n// line 8: division by zero",
+        "GRID for y in 0..5 { for x in 0..7 { s = s + g[y][x] } }\n// line 8: index out of bounds",
+        "GRID k = 9223372036854775804\nfor y in 0..5 { for x in 0..3 { if y < 3 { s = s + g[(k + y) % 5][x] } } }",
+        "GRID k = 9223372036854775804\nfor y in 0..5 { for x in 0..3 {\n s = s + 1\n s = s + g[(k + y) % 5][x]\n} }\n// line 11: integer overflow",
+        "GRID for y in 0..5 { for x in 0..6 {\n r = attempt(g[y + x][x * 2])\n if r.ok { s = s * 3 + r.value }\n} }",
+        "g = [[], [1], [1, 2]]\nvar s = 0\nfor y in 0..3 { for i in 0..20 { if i % 4 < len(g[y]) { s = s + g[y][i % 4] } } }",
+        "g = [[1, 2], []]\nvar s = 0\nfor y in 0..2 { for i in 0..20 { s = s + g[y][i % 2] } }\n// line 3: index out of bounds",
+        // One element changes, in an array that is nobody else's.
+        "GRID for y in 0..5 { for x in 0..6 { g = set_at(g, y, set_at(g[y], x, g[y][x] * 2 + g[4 - y][x])) } }",
+        "GRID for y in 1..5 { for x in 1..6 {\n if g[y][x] == g[y - 1][x - 1] { g = set_at(g, y, set_at(g[y], x, g[y - 1][x - 1] + 1)) } else {\n  var best = g[y - 1][x]\n  if g[y][x - 1] > best { best = g[y][x - 1] }\n  g = set_at(g, y, set_at(g[y], x, best))\n }\n} }",
+        "GRID ys = [0, 3, 1, 4, 3, 0]\nfor i in 0..30 { g = set_at(g, ys[i % 6], set_at(g[ys[i % 6]], i % 5, i + g[ys[i % 6]][0])) }",
+        "var g = [[\"a\", \"b\"], [\"b\", \"c\"]]\nfor y in 0..2 { for i in 0..9 { g = set_at(g, y, set_at(g[y], i % 2, g[1 - y][i % 2] + str(i))) } }",
+        "var g = [[[1], [2]], [[3], [4]]]\nfor y in 0..2 { for i in 0..9 { g = set_at(g, y, set_at(g[y], i % 2, [i, len(g[1 - y][i % 2])])) } }",
+        "var g = [[[1], [2]], [[3], [4]]]\nfor y in 0..2 { for i in 0..9 { g = set_at(g, y, set_at(g[y], i % 2, g[1 - y][i % 2])) } }",
+        "var c = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]\nfor z in 0..2 { for y in 0..2 { for i in 0..9 {\n c = set_at(c, z, set_at(c[z], y, set_at(c[z][y], i % 2, c[1 - z][y][i % 2] + i)))\n} } }",
+        "GRID for y in 0..5 { for x in 0..7 { g = set_at(g, y, set_at(g[y], x, 1)) } }\n// line 8: index out of bounds",
+        "GRID for y in 0..6 { for x in 0..6 { g = set_at(g, y, set_at(g[y], x / (5 - y), 1)) } }\n// line 8: index out of bounds",
+        "GRID for y in 0..5 { for x in 0..6 { g = set_at(g, y, set_at(g[y], x, 7 / (4 - y))) } }\n// line 8: division by zero",
+        // Others have the whole array, or one of those in it.
+        "GRID first = g\nfor y in 0..5 { for x in 0..6 { g = set_at(g, y, set_at(g[y], x, first[y][x] + g[y][5 - x])) } }",
+        "GRID var old = g\nfor y in 0..5 { for x in 0..6 {\n g = set_at(g, y, set_at(g[y], x, old[y][5 - x] + 1))\n if x == y { old = g }\n} }",
+        "GRID first = g[2]\nvar all = []\nfor y in 0..5 { for x in 0..6 {\n g = set_at(g, y, set_at(g[y], x, first[x] + g[2][x]))\n if x == 3 { all = push(all, g[y]) }\n} }",
+        "row = [1, 2, 3]\nvar g = [row, row, row]\nfor y in 0..3 { for x in 0..3 { g = set_at(g, y, set_at(g[y], x, y * 3 + g[2 - y][x])) } }",
+        "GRID for y in 0..5 { for x in 0..6 {\n g = set_at(g, y, set_at(g[y], x, g[y][x] + 1))\n if x == 2 { g = set_at(g, 4 - y, g[y]) }\n} }",
+        "GRID for y in 0..5 {\n k = (y * 2) % 5\n for x in 0..6 {\n  g = set_at(g, y, set_at(g[y], x, g[k][x] + 1))\n  g = set_at(g, k, set_at(g[k], x, g[y][5 - x] + 1))\n }\n}",
+        "GRID for y in 0..5 { for x in 0..6 {\n if x == 4 { g = set_at(g, y, push(g[y], x)) }\n g = set_at(g, y, set_at(g[y], x, g[y][len(g[y]) - 1]))\n} }",
+        "GRID for y in 0..5 { for x in 0..6 {\n if x == 4 { g = push(g, g[y]) }\n g = set_at(g, len(g) - 1, set_at(g[len(g) - 1], x, g[y][x] - 1))\n} }",
+        "GRID for y in 0..5 { for x in 0..6 {\n var row = g[y]\n row = set_at(row, x, g[4 - y][x] + 1)\n g = set_at(g, y, row)\n s = s + g[y][x]\n if x % 2 == 0 { row = set_at(row, 0, 99) }\n} }",
+        "GRID for row in g { for x in 0..6 {\n g = set_at(g, x % 5, set_at(g[x % 5], x, row[x] + g[x % 5][0]))\n s = s + row[x]\n} }",
+        "GRID for y in 0..5 { for x in 0..6 {\n if x == 3 { continue }\n if x + y == 8 { break }\n g = set_at(g, y, set_at(g[y], x, 0))\n s = s + g[y][5 - x]\n} }",
+        // Functions that look at it, keep a part of it or change it.
+        "GRID fn cell(g, y, x) { return g[y][x] }\nfor y in 0..5 { for x in 0..6 { g = set_at(g, y, set_at(g[y], x, cell(g, 4 - y, x) + g[y][x])) } }",
+        "GRID fn part(g, y) { return g[y] }\nvar all = []\nfor y in 0..5 { for x in 0..6 {\n row = part(g, y)\n g = set_at(g, y, set_at(g[y], x, row[5 - x] + 1))\n if x == 2 { all = push(all, row) }\n s = s + row[x]\n} }",
+        "GRID fn sums(g) {\n var all = []\n for y in 0..len(g) {\n  var t = 0\n  for x in 0..len(g[y]) { t = t + g[y][x] }\n  all = push(all, t)\n }\n return all\n}\nfor y in 0..5 { for x in 0..3 {\n t = sums(g)\n g = set_at(g, y, set_at(g[y], x, t[y] % 10))\n} }",
+        "GRID fn next(g) {\n var v = g\n for y in 0..len(g) { for x in 0..len(g[y]) { v = set_at(v, y, set_at(v[y], x, g[y][len(g[y]) - 1 - x] + v[0][x])) } }\n return v\n}\nold = g\nfor i in 0..5 { g = next(g) }",
+        "fn table(n) {\n var g = []\n for y in 0..n {\n  var row = []\n  for x in 0..n { row = push(row, 0.5) }\n  g = push(g, row)\n }\n for y in 1..n { for x in 1..n { g = set_at(g, y, set_at(g[y], x, g[y - 1][x] + g[y][x - 1] * 0.5)) } }\n return g\n}\nvar s = []\nfor i in 0..5 { s = push(s, table(i + 2)) }",
+    ];
+    for src in cases {
+        let error = src.split_once("// ").map_or("", |(_, e)| e);
+        let (all, made) = agree(&src.replace("GRID ", start));
+        assert_eq!(all[0], error, "{src}");
+        assert!(made[0] > 0, "{src}")
+    }
+}
 /// Loops that read and change arrays while others get them too, with elements of all kinds.
 #[test]
 fn arrays_by_hand() {
@@ -846,6 +970,7 @@ fn arrays_by_hand() {
         }
     }
 }
+/// Work on a large value takes no memory for copies of it.
 #[test]
 fn changes_need_no_copies() {
     let start = "struct S { items: Array<Int>, n: Int }\nfn many(n) {\n var xs = []\n for i in 0..n { xs = push(xs, i) }\n return xs\n}\n";
@@ -1181,6 +1306,14 @@ struct Writer {
     cost: usize,
     /// What `return` gives.
     gives: Option<T>,
+    /// Numbers that were asked for before, with the variables in them. Asking for the same
+    /// again often gives something else, because one of these has changed.
+    asked: Vec<Asked>,
+}
+struct Asked {
+    t: T,
+    text: String,
+    vars: Vec<(String, T)>,
 }
 impl Writer {
     fn new(seed: u64) -> Self {
@@ -1195,6 +1328,7 @@ impl Writer {
             rounds: 1,
             cost: 0,
             gives: None,
+            asked: vec![],
         }
     }
     fn next(&mut self, n: usize) -> usize {
@@ -1276,6 +1410,43 @@ impl Writer {
         (!fits.is_empty()).then(|| fits[self.next(fits.len())].clone())
     }
     fn expr(&mut self, t: &T, deep: usize) -> String {
+        if deep == 0 || !matches!(t, T::Int | T::Real) {
+            return self.new_expr(t, deep);
+        }
+        if self.one_in(4)
+            && let Some(x) = self.again(t)
+        {
+            return x;
+        }
+        let x = self.new_expr(t, deep);
+        // Calls may take long.
+        let calls = (0..self.calls.len()).any(|i| x.contains(&format!("f{i}(")));
+        if !calls && x.len() < 60 {
+            let known = |(n, _, _): &&(String, T, bool)| {
+                x.match_indices(n.as_str())
+                    .any(|(i, _)| !x[i + n.len()..].starts_with(|c: char| c.is_ascii_digit()))
+            };
+            let vars = self.vars.iter().filter(known);
+            self.asked.push(Asked {
+                t: t.clone(),
+                text: x.clone(),
+                vars: vars.map(|v| (v.0.clone(), v.1.clone())).collect(),
+            })
+        }
+        x
+    }
+    /// A number that was asked for before, if all variables in it are still there.
+    fn again(&mut self, t: &T) -> Option<String> {
+        let there = |(n, t): &(String, T)| {
+            let last = self.vars.iter().rev().find(|v| v.0 == *n);
+            last.is_some_and(|v| v.1 == *t)
+        };
+        let last = self.asked.iter().rev().take(20);
+        let all = last.filter(|x| x.t == *t && x.vars.iter().all(there));
+        let all: Vec<_> = all.map(|x| x.text.clone()).collect();
+        (!all.is_empty()).then(|| all[self.next(all.len())].clone())
+    }
+    fn new_expr(&mut self, t: &T, deep: usize) -> String {
         if self.one_in(150) {
             // Something of another type, which is mostly an error.
             let t = self.some_type();
@@ -1669,7 +1840,8 @@ impl Writer {
     fn statement(&mut self, deep: usize) {
         self.cost += self.rounds;
         match self.next(24) {
-            22.. if self.loops < 3 && self.rounds < 40 => self.work(),
+            22 if self.loops < 3 && self.rounds < 40 => self.work(),
+            23 if self.loops < 2 && self.rounds < 20 => self.grid(),
             16.. => self.change(),
             0..3 => self.declare(2),
             3..7 => {
@@ -1780,11 +1952,12 @@ impl Writer {
         self.line(&format!("while len({n}) < 3 {{ {n} = push({n}, {x}) }}"));
         self.line(&format!("var {old} = {n}\nvar {all} = []"));
         self.line(&format!("for {i} in 0..{count} {{"));
+        let places = [0; 3].map(|_| match self.next(60) {
+            0 => i.clone(),
+            x => format!("({i} * {} + {}) % len(#)", 1 + x % 3, x % 4),
+        });
         for _ in 0..2 + self.next(5) {
-            let [from, to] = [0; 2].map(|_| match self.next(60) {
-                0 => i.clone(),
-                x => format!("({i} * {} + {}) % len(#)", 1 + x % 3, x % 4),
-            });
+            let [from, to] = [0; 2].map(|_| places[self.next(3)].clone());
             let x = match self.next(8) {
                 0 | 1 => self.leaf(&of),
                 2 => format!("{old}[{i} % 3]"),
@@ -1793,8 +1966,10 @@ impl Writer {
                 _ => format!("#[{from}]"),
             };
             let (now, end) = (self.next(4), self.pick(&["break", "continue"]));
-            let line = match self.next(16) {
+            let line = match self.next(18) {
                 0..5 => format!("# = set_at(#, {to}, {x})"),
+                16 => format!("if #[{from}] == {x} {{ {all} = push({all}, [#[{from}], {x}]) }}"),
+                17 => format!("if {i} % 4 == {now} {{ # = set_at(#, {from}, #[{to}]) }}"),
                 5..7 => format!("# = push(#, {x})"),
                 7 => format!("{old} = #"),
                 8 => format!("if {i} % 4 == {now} {{ {old} = # }}"),
@@ -1811,6 +1986,114 @@ impl Writer {
         self.line(&format!("if len({n}) > 9 {{ {n} = slice({n}, 2, 6) }}\n}}"));
         self.vars.push((all, T::List(Box::new(list.clone())), true));
         self.vars.push((old, list, true))
+    }
+    /// Loops over the elements of arrays in an array, while others get these arrays too.
+    fn grid(&mut self) {
+        let of = match self.next(6) {
+            0 => T::List(Box::new(T::Int)),
+            _ => self.plain_type(),
+        };
+        let [n, old, all, rows, y, x, k] = [0; 7].map(|_| self.name());
+        let (h, w) = (2 + self.next(3), 2 + self.next(4));
+        self.cost += 4 * h * w * self.rounds;
+        let items = [self.leaf(&of), self.leaf(&of)];
+        let items: Vec<_> = (0..w).map(|i| items[i % 2].as_str()).collect();
+        let items = items.join(", ");
+        match self.next(3) {
+            // All of them are one array.
+            0 => self.line(&format!("{k} = [{items}]\nvar {n} = [{k}, {k}, {k}, {k}]")),
+            _ => self.line(&format!(
+                "var {n} = []\nfor i in 0..4 {{ {n} = push({n}, [{items}]) }}"
+            )),
+        }
+        self.line(&format!("var {old} = {n}\nvar {all} = []\nvar {rows} = []"));
+        let (far, first) = (usize::from(self.one_in(12)), self.next(2));
+        let mut places = vec![
+            y.clone(),
+            y.clone(),
+            format!("({y} + 1) % len(#)"),
+            format!("{y} * 3 % 4"),
+            "0".into(),
+            format!("{all}at[{x} % 3]"),
+        ];
+        let mut inner = vec![
+            x.clone(),
+            x.clone(),
+            format!("({x} + {y}) % {w}"),
+            "0".into(),
+            format!("{w} - 1 - {x} % {w}"),
+        ];
+        if first == 1 {
+            places.extend([format!("{y} - 1"), format!("{y} - 1")]);
+            inner.extend([format!("{x} - 1"), format!("{x} - 1")])
+        }
+        if self.one_in(9) {
+            inner.push(format!("{x} / ({y} - 1)"))
+        }
+        self.line(&format!("{all}at = [0, 2, 1]"));
+        self.line(&format!("for {y} in {first}..{} {{", h + far));
+        if self.one_in(2) {
+            let line = self.pick(&["up = #[Y * 2 % 4]", "OLD = #", "ROWS = push(ROWS, #[Y])"]);
+            let line = line.replace("OLD", &old).replace("ROWS", &rows);
+            self.line(&line.replace('#', &n).replace('Y', &y))
+        }
+        let turns = self.one_in(3);
+        if turns {
+            self.line(&format!("var {k} = {first}\nwhile {k} < {} {{", w + far));
+            self.line(&format!("{x} = {k}\n{k} += 1"))
+        } else {
+            self.line(&format!("for {x} in {first}..{} {{", w + far))
+        }
+        let few = [0; 3].map(|_| {
+            let (i, j) = (self.next(places.len()), self.next(inner.len()));
+            (places[i].clone(), inner[j].clone())
+        });
+        for _ in 0..2 + self.next(4) {
+            let [(i, j), (i2, j2)] = [0; 2].map(|_| few[self.next(3)].clone());
+            let v = match self.next(8) {
+                0 | 1 => self.leaf(&of),
+                2 => format!("{old}[{i2}][{j2}]"),
+                3 => format!("cell(#, {i2}, {j2})"),
+                4 if of == T::Int => format!("(#[{i2}][{j2}] % 100 * 3 + {x})"),
+                4 if of == T::Real => format!("(#[{i2}][{j2}] * 0.5 + #[{i}][{j}])"),
+                _ => format!("#[{i2}][{j2}]"),
+            };
+            let (now, end) = (self.next(w), self.pick(&["break", "continue"]));
+            let set = format!("# = set_at(#, {i}, set_at(#[{i}], {j}, {v}))");
+            let line = match self.next(24) {
+                0..9 => set,
+                9 => format!("{all} = push({all}, #[{i}][{j}])"),
+                10 => format!("if #[{i}][{j}] == {v} {{ {set} }}"),
+                11 => format!("if {x} % 4 == {now} {{ {old} = # }}"),
+                12 => format!("if {x} == {now} {{ {rows} = push({rows}, #[{i}]) }}"),
+                13 => format!("if {x} == {now} {{ # = set_at(#, {i}, #[{i2}]) }}"),
+                14 => format!("if {x} == {now} {{ # = set_at(#, {i}, push(#[{i2}], {v})) }}"),
+                15 => format!("if {x} == {now} && len(#) < 7 {{ # = push(#, #[{i}]) }}"),
+                16 => format!("{old} = set_at({old}, {i}, set_at({old}[{i}], {j}, #[{i2}][{j2}]))"),
+                17 => format!("if {x} + {y} == {now} {{ {end} }}"),
+                18 => format!(
+                    "{rows}r = attempt(#[{i} + {}][{j}])\nif {rows}r.ok {{ {all} = push({all}, {rows}r.value) }}",
+                    self.next(4)
+                ),
+                19 => format!("if {x} == {now} {{ # = flip(#, {i}) }}"),
+                20 => format!("if {x} == {now} {{ {rows} = push({rows}, look(#, {i})) }}"),
+                21 => format!(
+                    "for j in 0..{w} {{ # = set_at(#, {i}, set_at(#[{i}], j, #[{i2}][j])) }}"
+                ),
+                22 => format!("var r = #[{i}]\nr = set_at(r, {j}, {v})\n# = set_at(#, {i}, r)"),
+                _ => format!("for r in # {{ # = set_at(#, {i}, set_at(#[{i}], {j}, r[{j2}])) }}"),
+            };
+            self.line(&line.replace('#', &n))
+        }
+        self.line("}\n}");
+        self.line(&format!(
+            "if len({all}) > 9 {{ {all} = slice({all}, 0, 9) }}"
+        ));
+        self.vars.push((all, T::List(Box::new(of.clone())), true));
+        let row = T::List(Box::new(of));
+        for n in [n, old, rows] {
+            self.vars.push((n, T::List(Box::new(row.clone())), true))
+        }
     }
     /// Changes a part of a value, or has a function change it.
     fn change(&mut self) {
@@ -2206,6 +2489,8 @@ impl Writer {
         self.line("fn look(a, i) { return a[i % len(a)] }");
         self.line("fn hold(a, i) {\n if i % 3 == 0 { return look(a, i) }\n b = [a, a]\n return b[1][i % len(a)]\n}");
         self.line("fn turn(a, i) { return set_at(a, 0, hold(a, i)) }");
+        self.line("fn cell(a, i, j) { return a[i][j] }");
+        self.line("fn flip(a, i) {\n var b = a\n for j in 0..len(b[i]) { b = set_at(b, i, set_at(b[i], j, a[i][len(a[i]) - 1 - j])) }\n return b\n}");
         for _ in 0..self.next(4) {
             self.function()
         }
@@ -2213,8 +2498,9 @@ impl Writer {
             self.declare(1)
         }
         for _ in 0..1 + self.next(3) {
-            match self.next(4) {
+            match self.next(5) {
                 0 => self.work(),
+                1 => self.grid(),
                 _ => self.a_loop(2),
             }
             for _ in 0..self.next(3) {

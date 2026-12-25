@@ -102,8 +102,9 @@ fn is_new(x: &Node) -> bool {
         _ => counted(&x.ty),
     }
 }
-/// Whether both give the same, as long as no variable in them changes.
-fn same(a: &Node, b: &Node) -> bool {
+/// Whether both give the same, as long as no variable in them changes. False for something that
+/// gives another value each time, also when both are one.
+pub fn same(a: &Node, b: &Node) -> bool {
     let alike = match (&a.kind, &b.kind) {
         (Kind::Const(a), Kind::Const(b)) => match (a, b) {
             (Value::Int(a), Value::Int(b)) => a == b,
@@ -125,12 +126,17 @@ fn same(a: &Node, b: &Node) -> bool {
         | (Kind::Element(_), Kind::Element(_))
         | (Kind::Lookup(..), Kind::Lookup(..))
         | (Kind::AnyIndex(_), Kind::AnyIndex(_))
-        | (Kind::AnyField(_), Kind::AnyField(_)) => true,
+        | (Kind::AnyField(_), Kind::AnyField(_))
+        | (Kind::Power(_), Kind::Power(_)) => true,
+        (Kind::Checked(a, _), Kind::Checked(b, _)) => a == b,
         (Kind::Outside(a, _), Kind::Outside(b, _)) => a == b && text::signature(a).is_some(),
         _ => false,
     };
+    if !alike {
+        return false;
+    }
     let (a, b) = (a.children(), b.children());
-    alike && a.len() == b.len() && a.into_iter().zip(b).all(|(a, b)| same(a, b))
+    a.len() == b.len() && a.into_iter().zip(b).all(|(a, b)| same(a, b))
 }
 pub fn mentions(x: &Node, var: usize) -> bool {
     matches!(x.kind, Kind::Var(v) if v == var) || x.children().iter().any(|x| mentions(x, var))

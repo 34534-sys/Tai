@@ -10,7 +10,7 @@
 // may give the array one owner more puts zeros there, and whoever may put another array in
 // its place looks at that one. Reading stays good all the time: nobody changes an array that
 // has several owners.
-use super::{loose::inner, *};
+use super::{loose::inner, rows::Inside, *};
 
 /// The registers for the array of a variable.
 #[derive(Clone, Copy)]
@@ -27,6 +27,14 @@ pub(super) struct View {
     /// Whether to look at the array again before a function outside changes it, because others
     /// only have it for a while.
     again: bool,
+}
+/// What memory says about an array.
+pub(super) struct Elements {
+    pub(super) how: V,
+    pub(super) len: V,
+    pub(super) data: V,
+    /// How many can be read right from memory.
+    pub(super) seen: V,
 }
 /// How often a variable is used, as far as the program shows it.
 #[derive(Clone, Copy, Default)]
@@ -66,6 +74,8 @@ fn count(steps: &[Step], times: u64, keeps: &Keeps, all: &mut Vec<Uses>) {
         match act {
             Act::Let(v, _) | Act::Assign(v, _) | Act::Update(v, ..) => all[*v].news += times,
             Act::Push(v, _) => all[*v].pushes += times,
+            // The array of the variable itself stays as it is.
+            Act::SetAt(v, i, x) if Inside::of(*v, i, x).is_some() => {}
             Act::SetAt(v, ..) => all[*v].changes += times,
             Act::Each(v, ..) | Act::Rows(v, ..) => all[*v].news += inside,
             _ => {}
@@ -150,29 +160,40 @@ impl Emit<'_, '_, '_> {
         let elem = inner(&self.unit.vars[v].ty);
         let list = self.array(v);
         let p = self.word(list);
+        let all = self.elements(p, elem);
+        self.b.def_var(view.data, all.data);
+        self.b.def_var(view.seen, all.seen);
+        if view.mine.is_none() && view.room.is_none() {
+            return;
+        }
+        let zero = self.int(0);
+        let owners = self.b.ins().load(I64, FLAGS, p, 0);
+        let alone = self.b.ins().icmp_imm_u(IntCC::Equal, owners, 1);
+        let good = self.if_plain(alone, all.how, elem);
+        if let Some(mine) = view.mine {
+            let count = self.b.ins().select(good, all.len, zero);
+            self.b.def_var(mine, count)
+        }
+        if let Some(room) = view.room {
+            let count = self.b.ins().load(I64, FLAGS, p, self.shared.layout.room);
+            let count = self.b.ins().select(good, count, zero);
+            self.b.def_var(room, count)
+        }
+    }
+    /// Looks at the array in this block.
+    pub(super) fn elements(&mut self, p: V, elem: &Ty) -> Elements {
         let at = self.shared.layout;
         let how = self.b.ins().uload8(I64, FLAGS, p, at.stored);
         let len = self.b.ins().load(I64, FLAGS, p, at.len);
         let data = self.b.ins().load(I64, FLAGS, p, at.data);
-        self.b.def_var(view.data, data);
         let zero = self.int(0);
         let plain = self.readable(how, elem);
         let seen = self.b.ins().select(plain, len, zero);
-        self.b.def_var(view.seen, seen);
-        if view.mine.is_none() && view.room.is_none() {
-            return;
-        }
-        let owners = self.b.ins().load(I64, FLAGS, p, 0);
-        let alone = self.b.ins().icmp_imm_u(IntCC::Equal, owners, 1);
-        let good = self.if_plain(alone, how, elem);
-        if let Some(mine) = view.mine {
-            let count = self.b.ins().select(good, len, zero);
-            self.b.def_var(mine, count)
-        }
-        if let Some(room) = view.room {
-            let count = self.b.ins().load(I64, FLAGS, p, at.room);
-            let count = self.b.ins().select(good, count, zero);
-            self.b.def_var(room, count)
+        Elements {
+            how,
+            len,
+            data,
+            seen,
         }
     }
     /// The same after a function outside changed the array, if a variable has it.
@@ -224,16 +245,20 @@ impl Emit<'_, '_, '_> {
     #[cfg(not(test))]
     fn agrees(&mut self, _: usize) {}
 
-    /// An element of the array of a variable, and whether it is there and not a copy. None:
-    /// the variable has no view.
-    pub(super) fn element_seen(&mut self, v: usize, i: V, ty: &Ty) -> Option<(Got, V)> {
+    /// The address of the elements of a variable, and how many can be read there. None: the
+    /// variable has no view.
+    pub(super) fn elements_seen(&mut self, v: usize) -> Option<[V; 2]> {
         let view = self.views[v]?;
         self.agrees(v);
-        let seen = self.b.use_var(view.seen);
+        Some([view.data, view.seen].map(|x| self.b.use_var(x)))
+    }
+    /// An element of the array of a variable, and whether it is there and not a copy.
+    pub(super) fn element_seen(&mut self, v: usize, i: V, ty: &Ty) -> Option<(Got, V)> {
+        let [data, seen] = self.elements_seen(v)?;
         let good = self.b.ins().icmp(IntCC::UnsignedLessThan, i, seen);
-        let data = self.b.use_var(view.data);
         let list = self.array(v);
-        Some((self.element_of(good, data, list, i, ty), good))
+        let slow = |e: &mut Self, out| e.element_outside(list, i, out);
+        Some((self.element_of(good, data, i, ty, slow), good))
     }
     /// Goes to the first block, with the address of the elements, if element `i` can be
     /// changed there, and otherwise to the second one. None: the view does not say.

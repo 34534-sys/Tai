@@ -352,6 +352,31 @@ pub unsafe extern "C" fn agrees(list: Given, data: usize, seen: usize, mine: usi
         "{room} of {most}"
     )
 }
+/// The same for an array inside of another value, with what was known about it and what a new
+/// look at it says.
+#[cfg(test)]
+pub extern "C" fn row_agrees(
+    data: usize,
+    new_data: usize,
+    seen: usize,
+    new_seen: usize,
+    mine: usize,
+    new_mine: usize,
+) {
+    assert!(
+        seen == 0 || (data, seen) == (new_data, new_seen),
+        "{seen} are read, {new_seen} are there"
+    );
+    assert!(
+        mine == 0 || (data, mine) == (new_data, new_mine),
+        "{mine} of {new_mine} change"
+    )
+}
+/// Fails when a number is not what the code took it for.
+#[cfg(test)]
+pub extern "C" fn alike(known: u64, new: u64) {
+    assert_eq!(known, new, "the code knew something else")
+}
 /// Changes an element. Takes the value away if that works.
 pub unsafe extern "C" fn set(ctx: Context, list: Place, i: usize, x: Place, line: usize) -> usize {
     // SAFETY: see the top.
@@ -364,6 +389,29 @@ pub unsafe extern "C" fn set(ctx: Context, list: Place, i: usize, x: Place, line
         }
         Buffer::write(items, Some(i), &x.read());
         1
+    }
+}
+/// The same for an element of the array at `i` in the array.
+pub unsafe extern "C" fn set_inside(
+    ctx: Context,
+    list: Place,
+    i: usize,
+    at: usize,
+    x: Place,
+    line: usize,
+) -> usize {
+    // SAFETY: see the top.
+    unsafe {
+        let Value::Array(items) = &mut *list else {
+            unreachable!("not an array")
+        };
+        if i >= items.len() {
+            return (*ctx).fail(line, fault::ALL[fault::BOUNDS as usize].into());
+        }
+        let Buffer::Mixed(rows) = Rc::make_mut(items) else {
+            unreachable!("not an array of arrays")
+        };
+        set(ctx, &raw mut rows[i], at, x, line)
     }
 }
 /// Gives a name in the Dict of a variable a value, which is taken away.
