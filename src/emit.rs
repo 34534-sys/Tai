@@ -222,6 +222,10 @@ fn kind(ty: &Ty) -> Option<i64> {
         Ty::Any | Ty::Never => return None,
     })
 }
+/// Whether no value of the type can have an array in it, or be one.
+fn has_no_part(ty: &Ty) -> bool {
+    !counted(ty) || *ty == Ty::Text
+}
 /// How an array with elements of this type most likely stores them.
 fn storage(elem: &Ty) -> i64 {
     match elem {
@@ -1122,17 +1126,24 @@ impl<'e> Emit<'e, '_, '_> {
             }
         }
     }
-    /// The address of values beside each other that are only looked at.
-    fn look(&mut self, all: &'e [Node]) -> V {
+    /// The address of values beside each other that are only looked at, by a function that
+    /// gives a value of this type.
+    fn look(&mut self, all: &'e [Node], gives: &Ty) -> V {
+        let forgets = has_no_part(gives);
+        let get = |e: &mut Self, x: &'e Node| match counted(&x.ty) && forgets {
+            true => Got::Lent(e.seen(x)),
+            false => e.eval(x, None),
+        };
         if let [x] = all {
-            let s = self.value(x);
+            let got = get(self, x);
+            let s = self.settle(got, &x.ty);
             return self.address(s);
         }
         let first = self.cells(all.len());
         let mut lent = vec![];
         for (i, x) in all.iter().enumerate() {
             let to = Spot::Cell(first + i);
-            match self.eval(x, None) {
+            match get(self, x) {
                 Got::Number(v) => self.write_number(Some(v), &x.ty, to),
                 Got::Lent(s) => lent.push((s, to, &x.ty)),
                 Got::Own(c) => lent.push((Spot::Cell(c), to, &x.ty)),
@@ -1234,7 +1245,7 @@ impl<'e> Emit<'e, '_, '_> {
                     self.outside(support::digits as *const (), &[n, out], None);
                     return self.got(place, &x.ty);
                 }
-                let from = self.look(parts);
+                let from = self.look(parts, &x.ty);
                 let count = self.int(parts.len() as i64);
                 let place = self.result(to);
                 let out = self.address(place.0);
@@ -1401,7 +1412,7 @@ impl<'e> Emit<'e, '_, '_> {
                 self.got(place, &x.ty)
             }
             Kind::Outside(f, args) => {
-                let from = self.look(args);
+                let from = self.look(args, &x.ty);
                 let gives = kind(&x.ty);
                 let f = self.named(f, gives);
                 let place = self.result(to);
@@ -1412,7 +1423,8 @@ impl<'e> Emit<'e, '_, '_> {
                 self.got(place, &x.ty)
             }
             Kind::Interpret(f, args) => {
-                let from = self.look(args);
+                // It may give them to a task.
+                let from = self.look(args, &Ty::Any);
                 let f = self.named(f, None);
                 let place = self.result(to);
                 let count = self.int(args.len() as i64);
@@ -1805,7 +1817,7 @@ impl<'e> Emit<'e, '_, '_> {
                 self.must(ok)
             }
             ("+", Ty::Text, pieces) => {
-                let from = self.look(pieces);
+                let from = self.look(pieces, &Ty::Text);
                 let to = place(self);
                 let args = [self.address(to), from, self.int(pieces.len() as i64)];
                 self.outside(support::extend as *const (), &args, None);
@@ -2193,7 +2205,7 @@ impl<'e> Emit<'e, '_, '_> {
             Act::Append(v, pieces) => {
                 let mark = self.mark();
                 let to = self.variable(*v);
-                let from = self.look(pieces);
+                let from = self.look(pieces, &Ty::Text);
                 let args = [self.address(to), from, self.int(pieces.len() as i64)];
                 self.outside(support::append as *const (), &args, None);
                 self.facts.lose(*v);
@@ -2215,7 +2227,7 @@ impl<'e> Emit<'e, '_, '_> {
                         to
                     }
                 };
-                let from = self.look(args);
+                let from = self.look(args, &Ty::Any);
                 self.update(op, to, from, args.len());
                 self.refresh(*v);
                 self.facts.lose(*v);

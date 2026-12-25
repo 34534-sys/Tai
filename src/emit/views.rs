@@ -136,6 +136,11 @@ fn count_in(x: &Node, times: u64, others: &Others, all: &mut Vec<Uses>) {
                 }
             }
         }
+        Kind::Outside(_, args) | Kind::Join(args) if has_no_part(&x.ty) => {
+            for x in args.iter().filter(|x| !matches!(x.kind, Kind::Var(_))) {
+                count_in(x, times, others, all)
+            }
+        }
         _ => {
             for x in x.children() {
                 count_in(x, times, others, all)
