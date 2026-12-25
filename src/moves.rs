@@ -121,6 +121,7 @@ pub fn same(a: &Node, b: &Node) -> bool {
         (Kind::Whole(_, a), Kind::Whole(_, b)) => a == b,
         (Kind::Float(_), Kind::Float(_))
         | (Kind::Length(_), Kind::Length(_))
+        | (Kind::IsMissing(_), Kind::IsMissing(_))
         | (Kind::Join(_), Kind::Join(_))
         | (Kind::Letter(_), Kind::Letter(_))
         | (Kind::Element(_), Kind::Element(_))

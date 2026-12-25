@@ -1235,7 +1235,7 @@ pub mod engine {
                         (d, self.b.ins().fcvt_to_sint_sat(I64, x))
                     }
                     Inst::Random(d, r) => {
-                        // The steps of `math::random`.
+                        // The steps of `small::random`.
                         let mix = |body: &mut Self, z: V, by: i64| {
                             let half = body.b.ins().ushr_imm_u(z, by);
                             body.b.ins().bxor(z, half)

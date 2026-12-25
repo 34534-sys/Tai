@@ -36,6 +36,7 @@ pub mod tag {
     pub const REAL: i64 = 1;
     pub const BOOL: i64 = 2;
     pub const UNIT: i64 = 4;
+    pub const MISSING: i64 = 5;
     /// From here on a value is the address of a block with its number of owners in front.
     pub const TEXT: i64 = 6;
     pub const LIST: i64 = 7;
@@ -124,6 +125,7 @@ impl Layout {
             (Value::F64(1.), tag::REAL),
             (Value::Bool(true), tag::BOOL),
             (Value::Unit, tag::UNIT),
+            (Value::Missing, tag::MISSING),
             (Value::String("".into()), tag::TEXT),
             (Value::Array(other.clone()), tag::LIST),
             (Value::Dict(dict.clone()), tag::DICT),

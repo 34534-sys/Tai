@@ -214,7 +214,7 @@ fn count_in(x: &Node, times: u64, others: &Others, all: &mut Vec<Uses>) {
             count_in(&p[1], times, others, all)
         }
         // Only looks at it, or leaves the variable without its value.
-        Kind::Length(x) | Kind::Take(x) if let Kind::Var(_) = x.kind => {}
+        Kind::Length(x) | Kind::IsMissing(x) | Kind::Take(x) if let Kind::Var(_) = x.kind => {}
         Kind::Call(u, args, _) => {
             let inside = (others.short)(*u);
             for (i, x) in args.iter().enumerate() {

@@ -29,6 +29,7 @@ mod nn;
 mod parallel;
 mod pool;
 mod rust;
+mod small;
 mod sqlite;
 mod support;
 mod tensor;

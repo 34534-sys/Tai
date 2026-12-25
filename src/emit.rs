@@ -1335,6 +1335,15 @@ impl<'e> Emit<'e, '_, '_> {
                 Got::Number(self.whole(x, *nearest))
             }
             Kind::Random => Got::Number(self.random()),
+            Kind::IsMissing(a) if a.ty == Ty::Any => {
+                let s = self.seen(a);
+                let tag = self.tag(s);
+                Got::Number(self.b.ins().icmp_imm_u(IntCC::Equal, tag, tag::MISSING))
+            }
+            Kind::IsMissing(a) => {
+                self.eval(a, None);
+                Got::Number(self.b.ins().iconst(I8, 0))
+            }
             Kind::Call(u, args, checks) => self.call_unit(*u, args, checks, to),
             Kind::Checked(t, a)
                 if let Kind::AnyCalc(op, p) = &a.kind
@@ -1962,7 +1971,7 @@ impl<'e> Emit<'e, '_, '_> {
         };
         self.b.ins().fcvt_to_sint_sat(I64, x)
     }
-    /// The steps of `math::random`.
+    /// The steps of `small::random`.
     fn random(&mut self) -> V {
         let ctx = self.ctx();
         let vm = self.b.ins().load(I64, FLAGS, ctx, support::VM);

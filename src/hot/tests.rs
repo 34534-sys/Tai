@@ -323,6 +323,14 @@ fn loops_by_hand() {
             "line 3: expected number, got Missing",
         ),
         (
+            "xs = [1, na(), 3]\nys = [1, 2]\nzs = [\"a\", na(), 2.5, [1], {\"a\": na()}]\nvar n = 0\nfor i in 0..30 {\n if is_na(xs[i % 3]) { n = n + 1 }\n if is_na(ys[i % 2]) || is_na(str(i)) || is_na([i]) || is_na(i) { n = n + 1000 }\n if is_na(zs[i % 5]) == is_na(na()) { n = n + 10 }\n if !is_na(zs[4].a) { n = n + 2000 }\n}\nv = na()\nw = is_na(v)",
+            "",
+        ),
+        (
+            "xs = [1, na()]\nvar n = 0\nfor i in 0..30 { if is_na(xs[i / 10]) { n = n + 1 } }",
+            "line 3: index out of bounds",
+        ),
+        (
             "var xs = set_at([1, na()], 1, 5)\nvar t = 0\nfor i in 0..40 {\n t = xs[i % len(xs)]\n xs = push(xs, i % 5 - 9223372036854775807 - 1)\n xs = set_at(xs, i / 2, t)\n}\nfor x in xs { t = x }",
             "",
         ),
@@ -1633,7 +1641,7 @@ impl Writer {
                 6 => format!("{}.x", self.expr(&T::Point, d)),
                 _ => self.pick(&["random()", "sum([1.5, 2.0])", "pow(1.5, 2)"]),
             },
-            T::Bool => match self.next(8) {
+            T::Bool => match self.next(9) {
                 0..4 => {
                     let t = [T::Int, T::Real, T::Text][self.next(3)].clone();
                     let op = match t {
@@ -1647,6 +1655,10 @@ impl Writer {
                     format!("({} {op} {})", self.expr(t, d), self.expr(t, d))
                 }
                 6 => format!("!({})", self.expr(t, d)),
+                7 => {
+                    let t = if self.one_in(2) { T::Any } else { self.some_type() };
+                    format!("is_na({})", self.expr(&t, d))
+                }
                 _ => {
                     let f = self.pick(&["contains", "starts_with", "ends_with"]);
                     let (a, b) = (self.expr(&T::Text, d), self.expr(&T::Text, d));
@@ -1729,13 +1741,14 @@ impl Writer {
                 let all: Vec<_> = parts().iter().map(|(_, t)| self.expr(t, d)).collect();
                 format!("[{}]", all.join(", "))
             }
-            T::Any => match self.next(5) {
+            T::Any => match self.next(6) {
                 0 => {
                     let (a, b) = (self.expr(t, d), self.expr(t, d));
                     let test = self.pick(&["==", "!="]);
                     format!("({a} {test} {b})")
                 }
                 1 => format!("[1, \"a\", 0.5, true][{}]", self.next(4)),
+                3 => "na()".into(),
                 2 => format!(
                     "{}[{}]",
                     self.pick(&["[1, na(), 3]", "[na(), 2.5, na()]"]),

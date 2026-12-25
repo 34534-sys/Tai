@@ -507,6 +507,10 @@ impl Writer<'_> {
                 Value::F64(f) => Got::Number(format!("f64::from_bits({}u64)", f.to_bits())),
                 Value::Bool(b) => Got::Number(b.to_string()),
                 Value::String(s) => Got::Lent(self.text(s), None),
+                Value::Missing => {
+                    self.needs.full.set(true);
+                    Got::Own("Value::Missing".into())
+                }
                 _ => self.unknown(),
             },
             Kind::Var(_) if !counted(&x.ty) && word(&x.ty) == "unit" => Got::nothing(),
@@ -650,9 +654,13 @@ impl Writer<'_> {
                 let x = self.number(x);
                 Got::Number(self.named(format!("t::whole({x},{nearest})?")))
             }
-            Kind::Random => {
-                self.needs.full.set(true);
-                Got::Number(self.named("math::random(&mut vm.rng)"))
+            Kind::Random => Got::Number(self.named("small::random(&mut vm.rng)")),
+            Kind::IsMissing(a) => {
+                let got = self.seen(a);
+                Got::Number(match a.ty {
+                    Ty::Any => self.named(format!("matches!({},Value::Missing)", got.code())),
+                    _ => "false".into(),
+                })
             }
             Kind::Call(u, args, checks) => self.call(*u, args, checks),
             Kind::Checked(t, a) => self.checked(t, a, &x.ty),
@@ -741,6 +749,7 @@ impl Writer<'_> {
                     format!("stats::mean_column(df,{key:?})")
                 };
                 let other = if &**f == "sum" {
+                    self.needs.large.set(true);
                     "t::total(vm,&x)".to_owned()
                 } else {
                     self.needs.outside(f, 1, None, "&[x]")
@@ -755,6 +764,7 @@ impl Writer<'_> {
                     && (Math::parse(f).is_some() || &**f == "sum") =>
             {
                 self.needs.full.set(true);
+                self.needs.large.set(true);
                 let x = self.any(&args[0], None);
                 match Math::parse(f) {
                     Some(how) => {
@@ -770,6 +780,16 @@ impl Writer<'_> {
             {
                 let got = self.seen(&args[0]);
                 Got::Number(self.named(format!("{}.sum()?", got.code())))
+            }
+            Kind::Outside(f, args) if &**f == "clock_ms" && args.is_empty() => {
+                Got::Number(self.named("small::clock(&mut vm.start)"))
+            }
+            Kind::Outside(f, args)
+                if &**f == "seed" && matches!(args.as_slice(), [x] if x.ty == Ty::Int) =>
+            {
+                let start = self.number(&args[0]);
+                put!(self, "vm.rng={start} as u64;");
+                Got::nothing()
             }
             Kind::Outside(f, args) => {
                 let all = self.look(args, None, &x.ty);
