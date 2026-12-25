@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -20,19 +20,23 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
-      - name: Build both versions
+      - name: Build the versions
         shell: bash
         run: |
-          pip install --quiet numpy pandas
-          cargo build --release --locked
-          mkdir bin
-          cp target/release/tai* bin/
+          git config --global core.autocrlf false
           git worktree add old "$(cat bench/old.txt)"
-          (cd old && cargo build --release --locked)
+          git worktree add timed HEAD
+          (cd timed && git apply ../bench/times.patch)
+          for d in old timed .; do
+            (cd $d && CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked > build.log 2>&1 || { cat build.log; touch failed; }) &
+          done
+          wait
+          test ! -e failed && test ! -e old/failed && test ! -e timed/failed
       - name: Measure
         shell: bash
         env:
           PYTHONIOENCODING: utf-8
         run: |
           ext=""; [ "$RUNNER_OS" = Windows ] && ext=.exe
-          python bench/run.py "old/target/release/tai$ext" "bin/tai$ext"
+          [ "$RUNNER_OS" = Linux ] && lscpu | head -20
+          python bench/limits.py "old/target/release/tai$ext" "target/release/tai$ext" "timed/target/release/tai$ext"

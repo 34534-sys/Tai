@@ -1,0 +1,142 @@
+diff --git a/src/emit.rs b/src/emit.rs
+index 72c7d4c..b5f1fc5 100644
+--- a/src/emit.rs
++++ b/src/emit.rs
+@@ -225,6 +225,7 @@ impl Engine {
+     /// The code of the first unit, together with all units it needs. A loop is a `LoopEntry`
+     /// and a function a `CallEntry`.
+     pub fn program(&mut self, program: &Program, shared: &mut Shared) -> Option<*const u8> {
++        let t0 = std::time::Instant::now();
+         let _writing = memory::Writing::start();
+         let units: Vec<_> = program.units.iter().map(|u| &u.unit).collect();
+         let mut needed = vec![false; units.len()];
+@@ -262,7 +263,9 @@ impl Engine {
+         let known: Known = known
+             .filter_map(|(id, u)| Some(((*id)?.as_u32(), u)))
+             .collect();
++        let t1 = t0.elapsed();
+         self.put_in(&units, &known, &mut bodies)?;
++        let t2 = t0.elapsed();
+         // Many are not called any more.
+         let mut open = vec![0];
+         while let Some(u) = open.pop() {
+@@ -277,7 +280,10 @@ impl Engine {
+         } else {
+             self.entry(units[0], ids[0]?)?
+         };
+-        self.finish(entry)
++        let t3 = t0.elapsed();
++        let r = self.finish(entry);
++        eprintln!("  bodies {:?} put_in {:?} compile {:?} finish {:?}", t1, t2 - t1, t3 - t2, t0.elapsed() - t3);
++        r
+     }
+     /// Some words in, and one word out.
+     fn outer_signature(&self, count: usize) -> Option<Signature> {
+diff --git a/src/hot.rs b/src/hot.rs
+index d40d67e..c903656 100644
+--- a/src/hot.rs
++++ b/src/hot.rs
+@@ -19,9 +19,9 @@ type LoopEntry = unsafe extern "C" fn(*mut Value, i64, i64, i64) -> i64;
+ /// away, and then leaves empty values there.
+ type CallEntry = unsafe extern "C" fn(*mut Value, *mut Value, i64) -> i64;
+ 
+-/// Nodes of the program after which code is worth making. The interpreter takes about half as
+-/// long for them, because most programs that come this far go on for longer.
+-pub const HOT: u64 = 20_000;
++/// Nodes of the program after which code is worth making. The interpreter takes about as
++/// long for them.
++pub static HOT: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| std::env::var("HOT").ok().and_then(|x| x.parse().ok()).unwrap_or(20_000));
+ /// Rounds taken for a loop inside, whose number is not known.
+ const ROUNDS: u64 = 32;
+ /// Of one loop or function, for values of other types. One more takes any elements.
+@@ -39,7 +39,7 @@ impl Copies {
+     pub fn much(&mut self) -> u64 {
+         let all = copied();
+         let new = all - self.0;
+-        if new < HOT / 8 {
++        if new < *HOT / 8 {
+             return 0;
+         }
+         self.0 = all;
+@@ -353,11 +353,17 @@ impl Vm {
+         let mut jit = self.jit.borrow_mut();
+         let Jit { engine, hot, .. } = &mut *jit;
+         let around = |n: &str| self.read(n);
++        let t0 = std::time::Instant::now();
+         let root = Root::Loop(through, body, &around, self.depth > 0);
+         let program = Program::new(root, &self.functions, &self.structs, &mut hot.types, look)?;
+-        let code = engine
+-            .get()?
+-            .program(&program, shared_by(&mut hot.shared)?)?;
++        let t1 = t0.elapsed();
++        let engine = engine.get()?;
++        let t2 = t0.elapsed();
++        let sh = shared_by(&mut hot.shared)?;
++        let t3 = t0.elapsed();
++        let code = engine.program(&program, sh)?;
++        let t4 = t0.elapsed();
++        eprintln!("types {:?} engine {:?} shared {:?} code {:?}", t1, t2 - t1, t3 - t2, t4 - t3);
+         let vars = program.units[0].unit.vars.iter().filter(|v| v.outer);
+         let around = vars.map(|v| (Word::from(&*v.name), v.ty.clone())).collect();
+         #[cfg(test)]
+@@ -385,7 +391,9 @@ impl Vm {
+         let ctx = self.context();
+         // SAFETY: the values have the types for which the code was made, and there is room
+         // for the answer. The engine that owns the code lives in this Vm.
++        let t0 = std::time::Instant::now();
+         let status = unsafe { (form.code)(frame.as_mut_ptr(), range.start, range.end, depth) };
++        eprintln!("run {:?}", t0.elapsed());
+         let answer = frame.pop().unwrap_or(Value::Unit);
+         for ((n, _), x) in form.around.iter().zip(frame) {
+             if !is_list(n) {
+diff --git a/src/jit.rs b/src/jit.rs
+index 674feb5..e4b2e84 100644
+--- a/src/jit.rs
++++ b/src/jit.rs
+@@ -17,9 +17,8 @@ const STOPPED: i32 = 2;
+ /// The loop ran `return`, and the answer is in the first register.
+ pub const ANSWER: i32 = 3;
+ 
+-// Interpreting this many operations takes about half as long as the first compilation, and
+-// longer than those after it.
+-const HOT_OPERATIONS: u64 = 50_000;
++// Interpreting this many operations takes about as long as the first compilation.
++static HOT_OPERATIONS: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| std::env::var("HOTN").ok().and_then(|x| x.parse().ok()).unwrap_or(50_000));
+ const MOST_LOOPS: usize = 256;
+ 
+ /// One loop of the program: the plan from its last run, and how hot it is.
+@@ -290,7 +289,7 @@ impl Jit {
+     fn new(mode: Mode) -> Self {
+         Self {
+             mode,
+-            limit: HOT_OPERATIONS,
++            limit: *HOT_OPERATIONS,
+             engine: State::Untried,
+             loops: HashMap::new(),
+             sites: vec![],
+@@ -341,9 +340,9 @@ impl Jit {
+             Some(0)
+         } else {
+             #[cfg(test)]
+-            return Some(self.limit.min(hot::HOT));
++            return Some(self.limit.min(*hot::HOT));
+             #[cfg(not(test))]
+-            Some(hot::HOT)
++            Some(*hot::HOT)
+         }
+     }
+     /// Whether the code for any values comes first. With everything compiled it takes
+@@ -753,7 +752,13 @@ pub mod engine {
+                 self.full |= self.count > self.most
+             }
+             if !self.full {
++                if std::env::var("CLIF").is_ok() { eprintln!("{}", self.context.func.display()); }
++                let insts = self.context.func.dfg.num_insts();
++                let blocks = self.context.func.dfg.num_blocks();
++                let t = std::time::Instant::now();
+                 let done = module.define_function(id, &mut self.context);
++                let size = self.context.compiled_code().map(|c| c.code_buffer().len());
++                eprintln!("    insts {insts} blocks {blocks} bytes {size:?} in {:?}", t.elapsed());
+                 // Room can run out. Anything else is a mistake of whoever wrote the body.
+                 debug_assert!(
+                     !matches!(done, Err(ModuleError::Compilation(_))),
