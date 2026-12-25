@@ -160,6 +160,7 @@ db_close(db)
 ## ไฟล์และโฟลเดอร์
 
 ```tai
+make_dir("รูป")
 make_dir("ผลลัพธ์")
 for path in list_files("รูป") {
     if ends_with(path, ".jpg") { copy_file(path, "ผลลัพธ์/" + file_name(path)) }

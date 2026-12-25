@@ -161,6 +161,7 @@ print(len(scores), sum(scores), sum(twice))
 ผลของ parallel_map มีชนิด Array<Int> หากต้องการเก็บข้อความร่วมกับตัวเลข ให้เลือก Array ตอนประกาศตัวแปร เช่น
 
 ```tai
+// ต่อจากตัวอย่างข้างบน
 var mixed: Array = scores
 mixed = set_at(mixed, 0, "start")
 print(scores[0], mixed[0])
