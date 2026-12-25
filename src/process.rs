@@ -66,15 +66,12 @@ fn capture(mut command: Command) -> Result<Value, String> {
         return Err(failure);
     }
     let status = child.wait().map_err(reason)?;
-    let [output, error] = texts.map(|s| Text(Rc::new(s)));
-    Ok(Value::Object(Rc::new((
-        "Dict".into(),
-        Fields::from([
-            ("code".into(), Int(code(status))),
-            ("output".into(), output),
-            ("error".into(), error),
-        ]),
-    ))))
+    let [output, error] = texts.map(|s| Text(s.into()));
+    Ok(Value::Dict(Rc::new(Fields::from([
+        ("code".into(), Int(code(status))),
+        ("output".into(), output),
+        ("error".into(), error),
+    ]))))
 }
 pub fn call(name: &str, args: &[Value]) -> R<Value> {
     let [program, list] = args else {
@@ -92,6 +89,8 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
         };
         command.arg(s.as_str());
     }
+    // Both may write to the same place.
+    printed().map_err(|e| e.to_string())?;
     let done = if name == "run" {
         capture(command)
     } else {

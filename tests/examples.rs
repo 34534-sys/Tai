@@ -25,6 +25,10 @@ enum Tol {
     F64,
     /// Values derived from f32 tensors or training loops: relative 1e-4, absolute 1e-9.
     F32,
+    /// Outputs close to 0 after hundreds of steps of training, where the rounding of each
+    /// step adds up and processors with and without fused multiply-add round differently:
+    /// relative 1e-4, absolute 1e-5.
+    Trained,
 }
 
 fn root() -> PathBuf {
@@ -72,6 +76,7 @@ fn close(a: f64, b: f64, tol: Tol) -> bool {
     let (rel, abs) = match tol {
         Tol::F64 => (1e-9, 0.0),
         Tol::F32 => (1e-4, 1e-9),
+        Tol::Trained => (1e-4, 1e-5),
     };
     (a - b).abs() <= abs || (a - b).abs() <= rel * a.abs().max(b.abs())
 }
@@ -241,7 +246,7 @@ golden! {
     students: "students", [], F64;
     tensor: "tensor", [], F32;
     train_device: "train_device", [], F32;
-    xor: "xor", [], F32;
+    xor: "xor", [], Trained;
 }
 
 #[test]

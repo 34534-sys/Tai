@@ -1,6 +1,8 @@
 use super::*;
 use Value::{Array, F64, Int, String as Text};
-use std::collections::{HashMap, HashSet};
+use cells::{Cells, Kind, Texts, csv_int};
+use groups::{Matches, NONE, Reduction, Rows};
+use std::collections::HashSet;
 use std::io::BufRead;
 
 pub fn is_join(n: &str) -> bool {
@@ -67,32 +69,148 @@ fn text(v: &Value) -> R<&str> {
 }
 const BATCH: usize = 4096;
 enum Builder {
-    Categories(Vec<u16>, Vec<Rc<String>>, HashMap<String, u16>),
-    Nullable(String, Vec<Value>),
     Skip,
-    FixedInts(Vec<i64>),
     Empty,
     Ints(Vec<i64>),
+    FixedInts(Vec<i64>),
     Reals(Vec<f64>),
-    Strings(Vec<Value>, HashMap<String, Rc<String>>),
+    MaybeInts(Vec<i64>),
+    /// The same with the one whole number that stands for a missing value.
+    AnyInts(Vec<Value>),
+    MaybeReals(Vec<f64>),
+    /// And whether some may be missing.
+    Categories(Vec<u16>, Words, bool),
+    Strings(Vec<Value>, Words, bool),
 }
-// Short unsigned fields are common. Preserve signs, whitespace, full i64
-// boundaries and the existing float promotion rules via the standard parser.
-fn csv_int(s: &str) -> Result<i64, std::num::ParseIntError> {
-    if !s.is_empty() && s.len() <= 18 {
-        let mut n = 0;
-        for b in s.bytes() {
-            let digit = b.wrapping_sub(b'0');
-            if digit > 9 {
-                return s.trim().parse();
-            }
-            n = n * 10 + i64::from(digit);
+/// Different texts in the order they came, up to a number of them.
+struct Words {
+    all: Vec<Str>,
+    places: Places,
+    seed: u64,
+}
+impl Words {
+    fn new() -> Self {
+        Self {
+            all: vec![],
+            places: Places::default(),
+            seed: seed(),
         }
-        return Ok(n);
     }
-    s.trim().parse()
+    /// The number of a text, unless there is no room for another one.
+    fn id(&mut self, s: &str) -> Option<usize> {
+        let hash = short::hash(s, self.seed);
+        let known = |i: usize| short::same(self.all[i].as_bytes(), s.as_bytes());
+        match self.places.find(hash, known) {
+            Ok(i) => Some(i),
+            Err(at) if self.all.len() < Texts::MOST && s.len() <= Texts::LONGEST => {
+                self.places.add(at, hash);
+                self.all.push(s.into());
+                Some(self.all.len() - 1)
+            }
+            Err(_) => None,
+        }
+    }
+    /// The text as a value, which shares its memory with the others like it.
+    fn text(&mut self, s: &str) -> Value {
+        Text(self.id(s).map_or_else(|| s.into(), |i| self.all[i].clone()))
+    }
 }
 impl Builder {
+    fn texts(maybe: bool) -> Self {
+        Self::Categories(vec![], Words::new(), maybe)
+    }
+    /// What the next cells have to be, once that is known.
+    fn kind(&self) -> Option<Kind> {
+        Some(match self {
+            Self::Empty => return None,
+            Self::Skip => Kind::Skip,
+            Self::Ints(_) => Kind::Number,
+            Self::FixedInts(_) => Kind::Int,
+            Self::Reals(_) => Kind::Real,
+            Self::MaybeInts(_) | Self::AnyInts(_) => Kind::MaybeInt,
+            Self::MaybeReals(_) => Kind::MaybeReal,
+            Self::Categories(_, _, true) | Self::Strings(_, _, true) => Kind::MaybeText,
+            Self::Categories(..) | Self::Strings(..) => Kind::Text,
+        })
+    }
+    /// Makes room for this many values in all.
+    fn reserve(&mut self, rows: usize) {
+        match self {
+            Self::Skip | Self::Empty => (),
+            Self::Categories(v, ..) => v.reserve_exact(rows.saturating_sub(v.len())),
+            Self::Ints(v) | Self::FixedInts(v) | Self::MaybeInts(v) => {
+                v.reserve_exact(rows.saturating_sub(v.len()))
+            }
+            Self::Reals(v) | Self::MaybeReals(v) => v.reserve_exact(rows.saturating_sub(v.len())),
+            Self::AnyInts(v) | Self::Strings(v, ..) => {
+                v.reserve_exact(rows.saturating_sub(v.len()))
+            }
+        }
+    }
+    /// Adds some of the cells that were read together.
+    fn extend(&mut self, cells: &Cells, rows: std::ops::Range<usize>) {
+        match (&mut *self, cells) {
+            (Self::Ints(v) | Self::FixedInts(v), Cells::Ints(x))
+            | (Self::MaybeInts(v), Cells::MaybeInts(x)) => v.extend_from_slice(&x[rows]),
+            (Self::Ints(v), Cells::Reals(x)) => {
+                let mut all = Vec::with_capacity(v.capacity().max(v.len() + rows.len()));
+                all.extend(v.iter().map(|x| *x as f64));
+                all.extend_from_slice(&x[rows]);
+                *self = Self::Reals(all)
+            }
+            (Self::Reals(v), Cells::Ints(x)) => v.extend(x[rows].iter().map(|x| *x as f64)),
+            (Self::Reals(v), Cells::Reals(x)) | (Self::MaybeReals(v), Cells::MaybeReals(x)) => {
+                v.extend_from_slice(&x[rows])
+            }
+            (Self::AnyInts(v), Cells::MaybeInts(x)) => v.extend(x[rows].iter().map(|x| match *x {
+                NO_INT => Value::Missing,
+                x => Int(x),
+            })),
+            (Self::Categories(ids, words, _), Cells::Texts(x)) => {
+                let numbers: Option<Vec<_>> = x
+                    .different
+                    .iter()
+                    .map(|s| words.id(s).map(|i| i as u16))
+                    .collect();
+                if let Some(numbers) = numbers
+                    && x.all.is_empty()
+                {
+                    // Not one of them: it is missing.
+                    let number = |i: &u16| numbers.get(*i as usize).copied().unwrap_or(NO_TEXT);
+                    ids.extend(x.ids[rows].iter().map(number))
+                } else {
+                    self.spell();
+                    self.extend(cells, rows)
+                }
+            }
+            (Self::Strings(v, words, _), Cells::Texts(x)) if x.all.is_empty() => {
+                let different: Vec<_> = x.different.iter().map(|s| words.text(s)).collect();
+                let text = |i: &u16| different.get(*i as usize).cloned();
+                v.extend(
+                    x.ids[rows]
+                        .iter()
+                        .map(|i| text(i).unwrap_or(Value::Missing)),
+                )
+            }
+            (Self::Strings(v, words, _), Cells::Texts(x)) => {
+                let mut text = |s: &str| words.text(s);
+                for s in &x.all[rows] {
+                    v.push(s.as_deref().map_or(Value::Missing, &mut text))
+                }
+            }
+            _ => (),
+        }
+    }
+    /// A column with long or many different texts returns to plain values.
+    fn spell(&mut self) {
+        if let Self::Categories(ids, words, maybe) = self {
+            let words = std::mem::replace(words, Words::new());
+            let mut values = Vec::with_capacity(ids.capacity());
+            let text = |id: &u16| words.all.get(*id as usize).map(|s| Text(s.clone()));
+            values.extend(ids.iter().map(|id| text(id).unwrap_or(Value::Missing)));
+            *self = Self::Strings(values, words, *maybe)
+        }
+    }
     fn push(&mut self, s: &str) -> R<()> {
         let numeric = || s.trim().parse::<f64>().ok().filter(|x| x.is_finite());
         // An empty cell in a column of numbers is common, so say what to do about it.
@@ -105,26 +223,35 @@ impl Builder {
             }
         };
         match self {
-            Self::Nullable(ty, v) => {
-                v.push(if s.is_empty() || s == "NA" {
-                    Value::Missing
-                } else {
-                    match ty.as_str() {
-                        "Int?" => Int(csv_int(s).map_err(|_| "expected Int or NA")?),
-                        "Float64?" => F64(numeric().ok_or("expected finite number or NA")?),
-                        _ => Text(Rc::new(s.to_owned())),
+            Self::MaybeInts(v) => match cells::missing(s) {
+                true => v.push(NO_INT),
+                false => match csv_int(s).ok_or("expected Int or NA")? {
+                    NO_INT => {
+                        let all = Buffer::MaybeInt(std::mem::take(v));
+                        let one = std::iter::once(Int(NO_INT));
+                        *self = Self::AnyInts(all.iter().chain(one).collect())
                     }
-                });
-            }
+                    x => v.push(x),
+                },
+            },
+            Self::AnyInts(v) => v.push(match cells::missing(s) {
+                true => Value::Missing,
+                false => Int(csv_int(s).ok_or("expected Int or NA")?),
+            }),
+            Self::MaybeReals(v) => v.push(match cells::missing(s) {
+                true => NO_REAL,
+                false => numeric().ok_or("expected finite number or NA")?,
+            }),
             Self::Skip => {}
-            Self::FixedInts(v) => v.push(
-                csv_int(s)
-                    .map_err(|_| bad("expected Int, use scan_csv_as with Float64 for decimals"))?,
-            ),
+            Self::FixedInts(v) => {
+                v.push(csv_int(s).ok_or_else(|| {
+                    bad("expected Int, use scan_csv_as with Float64 for decimals")
+                })?)
+            }
             Self::Empty => {
                 let t = s.trim();
                 if t.len() > 1 && t.starts_with('0') && t.bytes().all(|b| b.is_ascii_digit()) {
-                    *self = Self::Categories(vec![], vec![], HashMap::new());
+                    *self = Self::texts(false);
                 } else if let Ok(i) = t.parse::<i64>() {
                     *self = Self::Ints(vec![i]);
                     return Ok(());
@@ -132,12 +259,12 @@ impl Builder {
                     *self = Self::Reals(vec![f]);
                     return Ok(());
                 } else {
-                    *self = Self::Categories(vec![], vec![], HashMap::new())
+                    *self = Self::texts(false)
                 }
                 self.push(s)?
             }
             Self::Ints(v) => {
-                if let Ok(i) = csv_int(s) {
+                if let Some(i) = csv_int(s) {
                     v.push(i)
                 } else {
                     let f = numeric().ok_or_else(|| bad("expected finite number"))?;
@@ -147,50 +274,31 @@ impl Builder {
                 }
             }
             Self::Reals(v) => v.push(numeric().ok_or_else(|| bad("expected finite number"))?),
-            Self::Categories(ids, dict, cache) => {
-                if let Some(&id) = cache.get(s) {
-                    ids.push(id)
-                } else if dict.len() < 4096 && s.len() <= 128 {
-                    let id = dict.len() as u16;
-                    cache.insert(s.to_owned(), id);
-                    dict.push(Rc::new(s.to_owned()));
-                    ids.push(id)
+            Self::Categories(ids, _, true) if cells::missing(s) => ids.push(NO_TEXT),
+            Self::Strings(v, _, true) if cells::missing(s) => v.push(Value::Missing),
+            Self::Categories(ids, words, _) => {
+                if let Some(id) = words.id(s) {
+                    ids.push(id as u16)
                 } else {
-                    // A long or high-cardinality column returns to plain values.
-                    let mut values = Vec::with_capacity(ids.len() + 1);
-                    values.extend(ids.iter().map(|&id| Text(dict[id as usize].clone())));
-                    let saved = std::mem::take(cache)
-                        .into_iter()
-                        .map(|(k, id)| (k, dict[id as usize].clone()))
-                        .collect();
-                    *self = Self::Strings(values, saved);
+                    self.spell();
                     self.push(s)?
                 }
             }
-            Self::Strings(v, cache) => {
-                let item = if let Some(x) = cache.get(s) {
-                    x.clone()
-                } else {
-                    let x = Rc::new(s.to_owned());
-                    if cache.len() < 4096 && s.len() <= 128 {
-                        cache.insert(s.into(), x.clone());
-                    }
-                    x
-                };
-                v.push(Text(item));
-            }
+            Self::Strings(v, words, _) => v.push(words.text(s)),
         }
         Ok(())
     }
     fn finish(self) -> Rc<Buffer> {
         Rc::new(match self {
-            Self::Empty => Buffer::Mixed(vec![]),
-            Self::Nullable(_, v) => Buffer::Mixed(v),
             Self::Skip => unreachable!(),
+            Self::Empty => Buffer::Mixed(vec![]),
             Self::Ints(v) | Self::FixedInts(v) => Buffer::Int(v),
             Self::Reals(v) => Buffer::Real(v),
-            Self::Strings(v, _) => Buffer::Mixed(v),
-            Self::Categories(ids, dict, _) => Buffer::Categories(ids, Rc::new(dict)),
+            Self::MaybeInts(v) => Buffer::MaybeInt(v),
+            Self::MaybeReals(v) => Buffer::MaybeReal(v),
+            Self::AnyInts(v) | Self::Strings(v, ..) => Buffer::Mixed(v),
+            Self::Categories(ids, words, false) => Buffer::Categories(ids, Rc::new(words.all)),
+            Self::Categories(ids, words, true) => Buffer::MaybeCategories(ids, Rc::new(words.all)),
         })
     }
 }
@@ -245,14 +353,13 @@ fn take_batch(cols: &mut [(String, Builder)]) -> R<Value> {
     let mut output = Vec::new();
     for (name, col) in cols {
         let next = match col {
-            Builder::Nullable(t, _) => Builder::Nullable(t.clone(), vec![]),
             Builder::Skip => continue,
             Builder::Empty => Builder::Empty,
             Builder::Ints(_) | Builder::FixedInts(_) => Builder::FixedInts(Vec::new()),
             Builder::Reals(_) => Builder::Reals(Vec::new()),
-            Builder::Strings(_, _) | Builder::Categories(..) => {
-                Builder::Categories(vec![], vec![], HashMap::new())
-            }
+            Builder::MaybeInts(_) | Builder::AnyInts(_) => Builder::MaybeInts(Vec::new()),
+            Builder::MaybeReals(_) => Builder::MaybeReals(Vec::new()),
+            Builder::Categories(.., maybe) | Builder::Strings(.., maybe) => Builder::texts(*maybe),
         };
         output.push((name.clone(), std::mem::replace(col, next).finish()));
     }
@@ -264,10 +371,12 @@ fn configure(cols: &mut [(String, Builder)], plan: &Scan) -> R<()> {
             return Err(format!("missing column '{name}'"));
         };
         *col = match text(ty)? {
-            t @ ("Int?" | "Float64?" | "String?") => Builder::Nullable(t.into(), vec![]),
+            "Int?" => Builder::MaybeInts(vec![]),
+            "Float64?" => Builder::MaybeReals(vec![]),
+            "String?" => Builder::texts(true),
             "Int" => Builder::FixedInts(vec![]),
             "Float64" => Builder::Reals(vec![]),
-            "String" => Builder::Categories(vec![], vec![], HashMap::new()),
+            "String" => Builder::texts(false),
             _ => {
                 return Err(format!(
                     "unknown CSV type for '{name}', expected Int, Float64 or String"
@@ -296,9 +405,9 @@ fn configure(cols: &mut [(String, Builder)], plan: &Scan) -> R<()> {
     }
     Ok(())
 }
-fn read(path: &str, schema: Option<&Fields>) -> R<Value> {
+fn read(path: &str, schema: Option<&Fields>, workers: usize) -> R<Value> {
     let mut result = None;
-    batches(path, None, schema, |v| {
+    batches(path, None, schema, workers, |v| {
         result = Some(v);
         Ok(())
     })?;
@@ -308,10 +417,33 @@ fn batches(
     path: &str,
     plan: Option<&Scan>,
     schema: Option<&Fields>,
-    mut consume: impl FnMut(Value) -> R<()>,
+    workers: usize,
+    consume: impl FnMut(Value) -> R<()>,
 ) -> R<()> {
     let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut reader = std::io::BufReader::with_capacity(65536, file);
+    let length = file.metadata().map_or(0, |x| x.len() as usize);
+    // Several cores need large blocks. For batches a block is one of the few things in
+    // memory.
+    let most = match plan {
+        None => 1 << 22,
+        Some(_) if parallel::limit(workers) > 1 => 1 << 20,
+        Some(_) => 1 << 17,
+    };
+    let block = (length + 1).clamp(1 << 16, most);
+    let reader = std::io::BufReader::with_capacity(block, file);
+    records(reader, length, 0, plan, schema, workers, consume)
+}
+/// `careful` says how many bytes to read record by record before trying many at once.
+fn records(
+    mut reader: std::io::BufReader<impl std::io::Read>,
+    length: usize,
+    mut careful: usize,
+    plan: Option<&Scan>,
+    schema: Option<&Fields>,
+    workers: usize,
+    mut consume: impl FnMut(Value) -> R<()>,
+) -> R<()> {
+    let mut done = 0;
     let mut line = String::new();
     let mut parts = vec![];
     // Spreadsheets often save Thai text in another encoding.
@@ -324,6 +456,68 @@ fn batches(
     let mut rec = 0usize;
     let mut cols: Vec<(String, Builder)> = vec![];
     loop {
+        // The first record says what the columns hold.
+        if rec > 1 && careful == 0 {
+            let kinds = cols
+                .iter()
+                .map(|(_, col)| col.kind())
+                .collect::<Option<Vec<_>>>();
+            let bytes = reader.fill_buf().map_err(|e| e.to_string())?;
+            let bytes = &bytes[..cells::complete(bytes)];
+            if let Some(kinds) = kinds
+                && !bytes.is_empty()
+            {
+                // Batches have a certain number of records. The first one may still find
+                // decimals in a column of numbers, those after it may not.
+                let left = |rec: usize| match plan {
+                    Some(_) => BATCH - (rec - 1) % BATCH,
+                    None => usize::MAX,
+                };
+                let pieces = if plan.is_some() && kinds.contains(&Kind::Number) {
+                    cells::parse(bytes, &kinds, left(rec)).into_iter().collect()
+                } else {
+                    cells::pieces(bytes, &kinds, workers)
+                };
+                let mut size = 0;
+                for piece in pieces {
+                    // The column got decimals in an earlier piece. They have such a zero.
+                    let changed = |((_, col), kind): (&(String, Builder), &Kind)| {
+                        *kind == Kind::Number && matches!(col, Builder::Reals(_))
+                    };
+                    if piece.minus && cols.iter().zip(&kinds).any(changed) {
+                        break;
+                    }
+                    let mut from = 0;
+                    while from < piece.rows {
+                        let to = piece.rows.min(from.saturating_add(left(rec)));
+                        for ((_, col), cells) in cols.iter_mut().zip(&piece.columns) {
+                            col.extend(cells, from..to)
+                        }
+                        rec += to - from;
+                        from = to;
+                        if plan.is_some() && (rec - 1).is_multiple_of(BATCH) {
+                            consume(take_batch(&mut cols)?)?
+                        }
+                    }
+                    size += piece.size
+                }
+                // The first batch ends in the middle of the text.
+                if !(plan.is_some() && size > 0 && rec == BATCH + 1) {
+                    careful = bytes.len() - size
+                }
+                if plan.is_none() && done == 0 && size > 0 && length > size {
+                    // Growing step by step would copy the columns and take twice the room.
+                    let rows = rec as f64 * (length as f64 / size as f64) * 1.01;
+                    cols.iter_mut()
+                        .for_each(|(_, col)| col.reserve(rows as usize))
+                }
+                done += size;
+                reader.consume(size);
+                if size > 0 {
+                    continue;
+                }
+            }
+        }
         // Borrow a complete, unquoted prefix. Leave partial records,
         // quotes and invalid UTF-8 to the line reader for identical errors.
         if rec > 0 {
@@ -356,6 +550,7 @@ fn batches(
                         consume(take_batch(&mut cols)?)?
                     }
                 }
+                careful = careful.saturating_sub(end);
                 reader.consume(end);
                 continue;
             }
@@ -436,13 +631,14 @@ fn batches(
         if count != cols.len() {
             return Err(format!("missing field at record {rec}"));
         }
+        careful = careful.saturating_sub(line.len());
         if rec == 1
             && let Some(types) = schema
         {
             configure(
                 &mut cols,
                 &Scan {
-                    path: Rc::new(path.into()),
+                    path: "".into(),
                     schema: types.clone(),
                     steps: vec![],
                 },
@@ -506,7 +702,17 @@ fn sort(c: &Buffer, down: bool, ids: &mut Vec<usize>) {
     let mut rows: Vec<(u64, usize)> = Vec::with_capacity(ids.len());
     match c {
         Buffer::Int(v) => rows.extend(ids.iter().map(|&i| (int(v[i]), i))),
-        Buffer::Real(v) => {
+        Buffer::MaybeInt(v) => {
+            for &i in ids.iter() {
+                match v[i] {
+                    NO_INT => missing.push(i),
+                    x => rows.push((int(x), i)),
+                }
+            }
+        }
+        Buffer::Bool(v) => rows.extend(ids.iter().map(|&i| (u64::from(v[i]), i))),
+        // What stands for a missing one is not a number either.
+        Buffer::Real(v) | Buffer::MaybeReal(v) => {
             for &i in ids.iter() {
                 if v[i].is_nan() {
                     missing.push(i)
@@ -515,7 +721,7 @@ fn sort(c: &Buffer, down: bool, ids: &mut Vec<usize>) {
                 }
             }
         }
-        Buffer::Categories(keys, dict) => {
+        Buffer::Categories(keys, dict) | Buffer::MaybeCategories(keys, dict) => {
             let mut sorted: Vec<_> = (0..dict.len()).collect();
             sorted.sort_by(|&a, &b| dict[a].cmp(&dict[b]));
             let mut rank = vec![0; dict.len()];
@@ -523,7 +729,12 @@ fn sort(c: &Buffer, down: bool, ids: &mut Vec<usize>) {
                 // The same text can be in a dictionary twice.
                 rank[pair[1]] = rank[pair[0]] + u64::from(dict[pair[0]] != dict[pair[1]])
             }
-            rows.extend(ids.iter().map(|&i| (rank[keys[i] as usize], i)))
+            for &i in ids.iter() {
+                match rank.get(keys[i] as usize) {
+                    Some(rank) => rows.push((*rank, i)),
+                    None => missing.push(i),
+                }
+            }
         }
         Buffer::Mixed(v) => {
             let whole = ids.iter().all(|&i| matches!(v[i], Int(_) | Value::Missing));
@@ -586,115 +797,6 @@ fn column<T: Copy + Default + Send>(
     (!failed.load(Ordering::Relaxed)).then_some(out)
 }
 
-fn dense(
-    left: &Buffer,
-    right: Option<&Buffer>,
-    rhs: &Value,
-    op: &str,
-    workers: usize,
-) -> Option<Buffer> {
-    let n = left.len();
-    if let Buffer::Int(x) = left {
-        let operand = match (right, rhs) {
-            (Some(Buffer::Int(y)), _) => Some((Some(y.as_slice()), 0)),
-            (None, Int(k)) => Some((None, *k)),
-            _ => None,
-        };
-        if let Some((y, k)) = operand {
-            let b = |i: usize| y.map_or(k, |v| v[i]);
-            return match op {
-                "+" => column(n, workers, |i| x[i].checked_add(b(i))),
-                "-" => column(n, workers, |i| x[i].checked_sub(b(i))),
-                "*" => column(n, workers, |i| x[i].checked_mul(b(i))),
-                "/" => column(n, workers, |i| x[i].checked_div(b(i))),
-                "%" => column(n, workers, |i| x[i].checked_rem(b(i))),
-                _ => None,
-            }
-            .map(Buffer::Int);
-        }
-    }
-    // F32 scalar operations on integers require rounding in math::binary.
-    if right.is_none() && matches!(rhs, Value::F32(_)) {
-        return None;
-    }
-    fn numbers(c: &Buffer) -> Option<impl Fn(usize) -> f64 + Sync + '_> {
-        let (ints, reals) = match c {
-            Buffer::Int(x) => (Some(x.as_slice()), &[][..]),
-            Buffer::Real(x) => (None, x.as_slice()),
-            _ => return None,
-        };
-        Some(move |i: usize| ints.map_or_else(|| reals[i], |x| x[i] as f64))
-    }
-    let a = numbers(left)?;
-    let (col, k) = match right {
-        Some(c) => (Some(numbers(c)?), 0.),
-        None => (None, rhs.num().ok()?),
-    };
-    let b = |i| col.as_ref().map_or(k, |f| f(i));
-    match op {
-        "+" => column(n, workers, |i| Some(a(i) + b(i))),
-        "-" => column(n, workers, |i| Some(a(i) - b(i))),
-        "*" => column(n, workers, |i| Some(a(i) * b(i))),
-        "/" => column(n, workers, |i| {
-            let y = b(i);
-            (y != 0.).then(|| a(i) / y)
-        }),
-        "%" => column(n, workers, |i| {
-            let y = b(i);
-            (y != 0.).then(|| a(i) % y)
-        }),
-        _ => None,
-    }
-    .map(Buffer::Real)
-}
-
-// One bit per row. Decode in input order and allocate the index vector once.
-fn selected(
-    values: &[i64],
-    base_index: usize,
-    workers: usize,
-    keep: impl Fn(i64) -> bool + Sync,
-) -> RowMap {
-    let mut masks = vec![0u64; values.len().div_ceil(64)];
-    parallel::chunks(&mut masks, 1024, parallel::limit(workers), |base, part| {
-        for (word, rows) in part.iter_mut().zip(values[base * 64..].chunks(64)) {
-            let mut mask = 0;
-            for (bit, &x) in rows.iter().enumerate() {
-                mask |= (keep(x) as u64) << bit;
-            }
-            *word = mask;
-        }
-    });
-    let count: usize = masks.iter().map(|m| m.count_ones() as usize).sum();
-    if count == 0 {
-        return RowMap::Span(0..0);
-    }
-    let first = masks
-        .iter()
-        .enumerate()
-        .find(|(_, m)| **m != 0)
-        .map(|(i, m)| i * 64 + m.trailing_zeros() as usize)
-        .unwrap();
-    let end = masks
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, m)| **m != 0)
-        .map(|(i, m)| (i + 1) * 64 - m.leading_zeros() as usize)
-        .unwrap();
-    if end - first == count {
-        return RowMap::Span(base_index + first..base_index + end);
-    }
-    let mut rows = Vec::with_capacity(count);
-    for (block, mut bits) in masks.into_iter().enumerate() {
-        while bits != 0 {
-            rows.push(base_index + block * 64 + bits.trailing_zeros() as usize);
-            bits &= bits - 1;
-        }
-    }
-    RowMap::Ids(rows)
-}
-
 // A missing value is neither equal to, unlike, above nor below anything, so its row is left out.
 fn filter(df: &Frame, key: &str, op: &str, rhs: &Value, workers: usize) -> R<RowMap> {
     let c = df.col(key)?;
@@ -703,432 +805,33 @@ fn filter(df: &Frame, key: &str, op: &str, rhs: &Value, workers: usize) -> R<Row
             "nothing equals a missing value, use drop_na({key}) or is_na"
         ));
     }
-    let span = match df.rows.as_deref() {
-        None => Some(0..df.len()),
-        Some(RowMap::Span(r)) => Some(r.clone()),
-        _ => None,
-    };
-    if let Some(range) = span
-        && df.len() >= 4096
-        && let (Buffer::Int(v), Int(k)) = (c.as_ref(), rhs)
-    {
-        let start = range.start;
-        let v = &v[range];
-        return Ok(match op {
-            ">" => selected(v, start, workers, |x| x > *k),
-            ">=" => selected(v, start, workers, |x| x >= *k),
-            "<" => selected(v, start, workers, |x| x < *k),
-            "<=" => selected(v, start, workers, |x| x <= *k),
-            "==" => selected(v, start, workers, |x| x == *k),
-            "!=" => selected(v, start, workers, |x| x != *k),
-            _ => return Err("invalid comparison".into()),
-        });
-    }
-    use std::cmp::Ordering;
-    let keep: fn(Ordering) -> bool = match op {
-        ">" => Ordering::is_gt,
-        ">=" => Ordering::is_ge,
-        "<" => Ordering::is_lt,
-        "<=" => Ordering::is_le,
-        "==" => Ordering::is_eq,
-        "!=" => Ordering::is_ne,
+    // Less, the same, greater.
+    let wanted = match op {
+        "<" => [true, false, false],
+        "<=" => [true, true, false],
+        "==" => [false, true, false],
+        ">=" => [false, true, true],
+        ">" => [false, false, true],
+        "!=" => [true, false, true],
         _ => return Err("invalid comparison".into()),
     };
-    let mut rows = Vec::new();
-    let mut add = |i: usize, order: Ordering| {
-        if keep(order) {
-            rows.push(i)
-        }
-    };
-    match (c.as_ref(), rhs) {
-        (Buffer::Int(v), Int(x)) => df.indices().for_each(|i| add(i, v[i].cmp(x))),
-        (Buffer::Mixed(v), _) => {
-            for i in df.indices() {
-                if !matches!(v[i], Value::Missing) {
-                    add(i, compare(&v[i], rhs)?)
-                }
-            }
-        }
-        // Each text of a dictionary is compared once.
-        (Buffer::Categories(keys, dict), Text(x)) => {
-            let orders: Vec<_> = dict.iter().map(|text| text.cmp(x)).collect();
-            df.indices().for_each(|i| add(i, orders[keys[i] as usize]))
-        }
-        _ => {
-            for i in df.indices() {
-                add(i, compare(&c.get(i).unwrap(), rhs)?)
-            }
+    let rows = Rows::of(df);
+    if let Some(found) = columns::filter(c, &rows, wanted, rhs, workers) {
+        return Ok(found);
+    }
+    let mut found = vec![];
+    for i in rows.iter() {
+        let x = c.get(i).unwrap();
+        if !matches!(x, Value::Missing) && wanted[(compare(&x, rhs)? as i8 + 1) as usize] {
+            found.push(i)
         }
     }
-    Ok(RowMap::Ids(rows))
-}
-#[derive(Hash, PartialEq, Eq)]
-enum Key {
-    Int(i64),
-    Text(Rc<String>),
-    Bool(bool),
-    Float(u64),
-}
-fn key(c: &Buffer, i: usize) -> R<Key> {
-    match c {
-        Buffer::Int(v) => Ok(Key::Int(v[i])),
-        Buffer::Categories(ids, dict) => Ok(Key::Text(dict[ids[i] as usize].clone())),
-        Buffer::Real(v) if v[i].is_finite() => {
-            Ok(Key::Float(if v[i] == 0. { 0 } else { v[i].to_bits() }))
-        }
-        Buffer::Mixed(v) => match &v[i] {
-            Text(s) => Ok(Key::Text(s.clone())),
-            Int(x) => Ok(Key::Int(*x)),
-            F64(x) if x.is_finite() => Ok(Key::Float(if *x == 0. { 0 } else { x.to_bits() })),
-            Value::Missing => Err("missing group key, use fill_na or drop_na".into()),
-            Value::Bool(x) => Ok(Key::Bool(*x)),
-            _ => Err("expected a homogeneous grouping column".into()),
-        },
-        _ => Err("non-finite group key".into()),
-    }
-}
-#[derive(Clone, Copy)]
-enum Op {
-    Count,
-    Sum,
-    Mean,
-    Min,
-    Max,
-}
-#[derive(Clone, Default)]
-struct Acc {
-    count: i64,
-    int: i128,
-    real: f64,
-    correction: f64,
-    floating: bool,
-}
-impl Acc {
-    fn add(&mut self, op: Op, c: Option<&Buffer>, i: usize) -> R<()> {
-        self.count += 1;
-        let Some(c) = c else { return Ok(()) };
-        let integer = match c {
-            Buffer::Int(v) => Some(v[i]),
-            Buffer::Mixed(v) => match v[i] {
-                Int(x) => Some(x),
-                Value::Missing => {
-                    return Err("missing aggregate input, use fill_na or drop_na".into());
-                }
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(x) = integer
-            && !self.floating
-        {
-            let x = x as i128;
-            self.int = match op {
-                Op::Min | Op::Max if self.count == 1 => x,
-                Op::Min => self.int.min(x),
-                Op::Max => self.int.max(x),
-                _ => self.int + x,
-            };
-        } else {
-            if !self.floating {
-                self.floating = true;
-                self.real = self.int as f64;
-            }
-            let x = match c {
-                Buffer::Real(v) => v[i],
-                _ => c.get(i).unwrap().num()?,
-            };
-            if !x.is_finite() {
-                return Err("non-finite aggregate input".into());
-            }
-            match op {
-                Op::Min | Op::Max if self.count == 1 => self.real = x,
-                Op::Min => self.real = self.real.min(x),
-                Op::Max => self.real = self.real.max(x),
-                _ => {
-                    let next = self.real + x;
-                    self.correction += if self.real.abs() >= x.abs() {
-                        (self.real - next) + x
-                    } else {
-                        (x - next) + self.real
-                    };
-                    self.real = next;
-                }
-            }
-        }
-        Ok(())
-    }
-    fn finish(&self, op: Op, integer: bool) -> R<Value> {
-        if matches!(op, Op::Count) {
-            return Ok(Int(self.count));
-        }
-        if self.count == 0 && !matches!(op, Op::Sum) {
-            return Err("empty aggregation".into());
-        }
-
-        let integer = if self.count == 0 {
-            integer
-        } else {
-            !self.floating
-        };
-        if integer && !matches!(op, Op::Mean) {
-            return Ok(Int(self.int.try_into().map_err(|_| "integer overflow")?));
-        }
-        let mut result = if integer {
-            self.int as f64
-        } else {
-            self.real + self.correction
-        };
-        if matches!(op, Op::Mean) {
-            result /= self.count as f64
-        }
-        if !result.is_finite() {
-            return Err("non-finite aggregate".into());
-        }
-        Ok(F64(result))
-    }
-}
-#[derive(Default)]
-struct Reduction {
-    lookup: HashMap<Key, usize>,
-    labels: Vec<Vec<Value>>,
-    combinations: HashMap<Vec<Key>, usize>,
-    states: Vec<Vec<Acc>>,
-    output: Vec<(String, Op, bool)>,
-    group: Vec<String>,
-}
-// Each worker emits groups in encounter order. Merge partials in partition
-// order, never hash iteration order. No Rc or dynamic values cross threads.
-type IntOp<'a> = (Op, Option<&'a [i64]>);
-type PartialGroups = Vec<(usize, Vec<Acc>)>;
-fn partition_groups<K: Copy + Eq + std::hash::Hash + Sync>(
-    keys: &[K],
-    rows: Option<&RowMap>,
-    offset: usize,
-    ops: &[IntOp<'_>],
-    workers: usize,
-) -> Option<Vec<PartialGroups>> {
-    let jobs = workers.min(keys.len().div_ceil(16384));
-    let width = keys.len().div_ceil(jobs);
-    let mut parts: Vec<Option<PartialGroups>> = (0..jobs).map(|_| None).collect();
-    parallel::chunks(&mut parts, 1, jobs, |job, dst| {
-        let start = job * width;
-        let mut lookup = HashMap::<K, usize>::new();
-        let mut groups = PartialGroups::new();
-        for (j, &k) in keys[start..keys.len().min(start + width)]
-            .iter()
-            .enumerate()
-        {
-            let pos = offset + start + j;
-            let i = rows.map_or(pos, |r| r.at(pos));
-            let id = *lookup.entry(k).or_insert_with(|| {
-                groups.push((i, vec![Acc::default(); ops.len()]));
-                groups.len() - 1
-            });
-            if groups.len() * ops.len() > 4096 {
-                return;
-            }
-            for (a, (op, col)) in groups[id].1.iter_mut().zip(ops) {
-                a.count += 1;
-                if let Some(v) = col {
-                    let x = i128::from(v[i]);
-                    a.int = match op {
-                        Op::Max | Op::Min if a.count == 1 => x,
-                        Op::Max => a.int.max(x),
-                        Op::Min => a.int.min(x),
-                        _ => a.int + x,
-                    };
-                }
-            }
-        }
-        dst[0] = Some(groups)
-    });
-    parts.into_iter().collect()
-}
-fn grouped_int(df: &Frame, c: &Buffer, ops: &[IntOp<'_>], workers: usize) -> Option<PartialGroups> {
-    let rows = df.rows.as_deref();
-    let mut lookup = HashMap::<Key, usize>::new();
-    let mut result = PartialGroups::new();
-    // Bound temporary key storage, even for a very large filtered view.
-    for offset in (0..df.len()).step_by(131072) {
-        let end = (offset + 131072).min(df.len());
-        let parts = match c {
-            Buffer::Categories(ids, _) => {
-                if let Some(rows) = rows {
-                    let keys: Vec<_> = (offset..end).map(|i| ids[rows.at(i)]).collect();
-                    partition_groups(&keys, Some(rows), offset, ops, workers)?
-                } else {
-                    partition_groups(&ids[offset..end], None, offset, ops, workers)?
-                }
-            }
-            Buffer::Int(v) if rows.is_none() => {
-                partition_groups(&v[offset..end], rows, offset, ops, workers)?
-            }
-            Buffer::Int(v) => {
-                let keys: Vec<_> = (offset..end).map(|i| v[rows.unwrap().at(i)]).collect();
-                partition_groups(&keys, rows, offset, ops, workers)?
-            }
-            Buffer::Mixed(v) => {
-                let keys = (offset..end)
-                    .map(|p| {
-                        let i = rows.map_or(p, |r| r.at(p));
-                        if let Text(s) = &v[i] {
-                            Some(s.as_str())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                partition_groups(&keys, rows, offset, ops, workers)?
-            }
-            _ => return None,
-        };
-        for (i, partial) in parts.into_iter().flatten() {
-            let k = key(c, i).ok()?;
-            if let Some(&idx) = lookup.get(&k) {
-                for ((a, b), (op, _)) in result[idx].1.iter_mut().zip(partial).zip(ops) {
-                    a.count += b.count;
-                    a.int = match op {
-                        Op::Min => a.int.min(b.int),
-                        Op::Max => a.int.max(b.int),
-                        _ => a.int + b.int,
-                    }
-                }
-            } else {
-                lookup.insert(k, result.len());
-                result.push((i, partial));
-                if result.len() * ops.len() > 8192 {
-                    return None;
-                }
-            }
-        }
-    }
-    Some(result)
-}
-
-impl Reduction {
-    fn append(&mut self, df: &Frame, specs: &Buffer, workers: usize) -> R<()> {
-        let mut ops = vec![];
-        for spec in specs.iter() {
-            let Array(parts) = spec else {
-                return Err("expected aggregation".into());
-            };
-            let parts = parts.iter().collect::<Vec<_>>();
-            let [alias, fun, name] = parts.as_slice() else {
-                return Err("expected aggregation triple".into());
-            };
-            let op = match text(fun)? {
-                "count" => Op::Count,
-                "sum" => Op::Sum,
-                "mean" => Op::Mean,
-                "min" => Op::Min,
-                "max" => Op::Max,
-                _ => return Err("unknown aggregation".into()),
-            };
-            let c = if matches!(op, Op::Count) {
-                None
-            } else {
-                Some(df.col(text(name)?)?.as_ref())
-            };
-            ops.push((text(alias)?.to_string(), op, c));
-        }
-        if ops.is_empty() {
-            return Err("expected aggregation".into());
-        }
-        let group = df.group.iter().map(|n| df.col(n)).collect::<R<Vec<_>>>()?;
-        if self.output.is_empty() {
-            self.group = df.group.clone();
-            self.labels = vec![vec![]; group.len()];
-            self.output = ops
-                .iter()
-                .map(|(alias, op, c)| (alias.clone(), *op, matches!(c, Some(Buffer::Int(_)))))
-                .collect();
-            if group.is_empty() {
-                self.states.push(vec![Acc::default(); ops.len()]);
-            }
-        }
-        // Only whole frames use this path. Streaming batches keep the
-        // incremental reduction, including compensated floating-point sums.
-        if let [col] = group.as_slice()
-            && df.len() >= 65536
-            && parallel::limit(workers) > 1
-            && let Some(columns) = ops
-                .iter()
-                .map(|(_, op, c)| match c {
-                    None => Some((*op, None)),
-                    Some(Buffer::Int(v)) => Some((*op, Some(v.as_slice()))),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()
-            && let Some(groups) = grouped_int(df, col, &columns, parallel::limit(workers))
-        {
-            for (i, state) in groups {
-                self.labels[0].push(col.get(i).unwrap());
-                self.states.push(state)
-            }
-            return Ok(());
-        }
-        let Self {
-            lookup,
-            combinations,
-            states,
-            labels,
-            ..
-        } = self;
-        let mut scratch = Vec::with_capacity(group.len());
-        for i in df.indices() {
-            let mut insert = || {
-                for (values, col) in labels.iter_mut().zip(&group) {
-                    values.push(col.get(i).unwrap())
-                }
-                states.push(vec![Acc::default(); ops.len()]);
-                states.len() - 1
-            };
-            let j = match group.as_slice() {
-                [] => 0,
-                [col] => *lookup.entry(key(col, i)?).or_insert_with(insert),
-                _ => {
-                    scratch.clear();
-                    for col in &group {
-                        scratch.push(key(col, i)?);
-                    }
-                    if let Some(&j) = combinations.get(&scratch) {
-                        j
-                    } else {
-                        let j = insert();
-                        combinations.insert(
-                            std::mem::replace(&mut scratch, Vec::with_capacity(group.len())),
-                            j,
-                        );
-                        j
-                    }
-                }
-            };
-            for (state, (_, op, col)) in states[j].iter_mut().zip(&ops) {
-                state.add(*op, *col, i)?
-            }
-        }
-        Ok(())
-    }
-    fn finish(self) -> R<Value> {
-        let mut out = vec![];
-        for (n, labels) in self.group.into_iter().zip(self.labels) {
-            out.push((n, Rc::new(labels.into())))
-        }
-        for (j, (alias, op, integer)) in self.output.into_iter().enumerate() {
-            let v = self
-                .states
-                .iter()
-                .map(|s| s[j].finish(op, integer))
-                .collect::<R<Vec<_>>>()?;
-            out.push((alias, Rc::new(v.into())));
-        }
-        frame(out)
-    }
+    Ok(RowMap::Ids(found))
 }
 fn summarize(df: &Frame, specs: &Buffer, workers: usize) -> R<Value> {
     let mut reduction = Reduction::default();
     reduction.append(df, specs, workers)?;
-    reduction.finish()
+    frame(reduction.finish()?)
 }
 fn execute(plan: &Scan, specs: &Buffer, workers: usize) -> R<Value> {
     let mut reduction = Reduction::default();
@@ -1144,13 +847,13 @@ fn execute(plan: &Scan, specs: &Buffer, workers: usize) -> R<Value> {
             }
         })
         .collect::<R<Vec<_>>>()?;
-    batches(&plan.path, Some(plan), None, |mut batch| {
+    batches(&plan.path, Some(plan), None, workers, |mut batch| {
         for ((op, args), index) in plan.steps.iter().zip(&indexes) {
             if let Some(index) = index {
                 let Value::Frame(df) = batch else {
                     return Err("join expects DataFrame".into());
                 };
-                batch = index.apply(op, &df)?;
+                batch = index.apply(op, &df, 1)?;
                 continue;
             }
             let mut inputs = Vec::with_capacity(1 + args.len());
@@ -1163,7 +866,7 @@ fn execute(plan: &Scan, specs: &Buffer, workers: usize) -> R<Value> {
         };
         reduction.append(&df, specs, 1)
     })?;
-    reduction.finish()
+    frame(reduction.finish()?)
 }
 pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
     use Value::Frame as Table;
@@ -1176,10 +879,10 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
                 steps: vec![],
             })));
         }
-        ("scan_csv_as", [Text(path), Value::Object(schema)]) if schema.0.as_ref() == "Dict" => {
+        ("scan_csv_as", [Text(path), Value::Dict(schema)]) => {
             return Ok(Value::Scan(Rc::new(Scan {
                 path: path.clone(),
-                schema: schema.1.clone(),
+                schema: schema.as_ref().clone(),
                 steps: vec![],
             })));
         }
@@ -1192,15 +895,15 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
         ("na", []) => return Ok(Value::Missing),
         ("is_na", [value]) => return Ok(Value::Bool(matches!(value, Value::Missing))),
         (_, [Table(df), params @ ..]) if is_join(name) => {
-            return JoinIndex::new(params)?.apply(name, df);
+            return JoinIndex::new(params)?.apply(name, df, workers);
         }
-        ("read_csv_as", [Text(path), Value::Object(schema)]) if schema.0.as_ref() == "Dict" => {
-            return read(path, Some(&schema.1));
+        ("read_csv_as", [Text(path), Value::Dict(schema)]) => {
+            return read(path, Some(schema), workers);
         }
-        ("read_csv", [Text(path)]) => return read(path, None),
-        ("dataframe", [Value::Object(d)]) if d.0.as_ref() == "Dict" => {
+        ("read_csv", [Text(path)]) => return read(path, None, workers),
+        ("dataframe", [Value::Dict(d)]) => {
             return frame(
-                d.1.iter()
+                d.iter()
                     .map(|(k, v)| {
                         let Array(a) = v else {
                             return Err(format!("expected array for '{k}'"));
@@ -1210,7 +913,7 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
                     .collect::<R<_>>()?,
             );
         }
-        ("write_csv", [Table(df), Text(path)]) => return export(df, path),
+        ("write_csv", [Table(df), Text(path)]) => return export(df, path, workers),
         ("mutate", [Table(df), Text(alias), Text(col), Text(op), rhs]) => {
             return mutate(df, alias, col, op, rhs, workers);
         }
@@ -1220,7 +923,7 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
             return Ok(Array(Rc::new(Buffer::Mixed(
                 df.columns
                     .iter()
-                    .map(|(n, _)| Text(Rc::new(n.clone())))
+                    .map(|(n, _)| Text(n.as_str().into()))
                     .collect(),
             ))));
         }
@@ -1234,34 +937,15 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
     match (name, &args[1..]) {
         ("drop_na", [Text(k)]) => {
             let col = df.col(k)?;
-            if let Buffer::Mixed(values) = col.as_ref() {
-                result.rows = Some(Rc::new(RowMap::Ids(
-                    df.indices()
-                        .filter(|&i| !matches!(values[i], Value::Missing))
-                        .collect(),
-                )));
+            if let Some(present) = columns::present(col, &Rows::of(df), workers)
+                && present.len() != df.len()
+            {
+                result.rows = Some(Rc::new(present))
             }
         }
         ("fill_na", [Text(k), replacement]) => {
-            let col = df.col(k)?;
-            if let Buffer::Mixed(values) = col.as_ref() {
-                // One decimal makes all of the column decimals, also in a part of a
-                // file where nothing is missing.
-                let decimal = matches!(replacement, F64(_) | Value::F32(_))
-                    || values.iter().any(|v| matches!(v, F64(_)));
-                let widen = |v: &Value| match v {
-                    Int(_) | Value::F32(_) if decimal => F64(v.num().unwrap()),
-                    _ => v.clone(),
-                };
-                let fill = widen(replacement);
-                let filled = values
-                    .iter()
-                    .map(|v| match v {
-                        Value::Missing => fill.clone(),
-                        _ => widen(v),
-                    })
-                    .collect::<Vec<_>>();
-                result.columns.iter_mut().find(|c| c.0 == **k).unwrap().1 = Rc::new(filled.into());
+            if let Some(filled) = fill(df.col(k)?, replacement, workers) {
+                result.columns.iter_mut().find(|c| c.0 == **k).unwrap().1 = Rc::new(filled)
             }
         }
         ("select", [Array(keys)]) => {
@@ -1350,8 +1034,61 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
     Ok(Table(Rc::new(result)))
 }
 
-// Keep computed data aligned with the source columns. Excluded rows are never
-// evaluated, so e.g. filtering out a zero divisor prevents a division error.
+/// A column with another value for each missing one. Gives nothing if it has no room for
+/// missing ones.
+fn fill(c: &Buffer, replacement: &Value, workers: usize) -> Option<Buffer> {
+    /// One decimal makes all of the column decimals, also in a part of a file where nothing
+    /// is missing.
+    fn any(c: &Buffer) -> bool {
+        match c {
+            Buffer::MaybeReal(v) => v.iter().any(|x| !no_real(*x)),
+            Buffer::Mixed(v) => v.iter().any(|x| matches!(x, F64(_))),
+            _ => false,
+        }
+    }
+    let decimal = matches!(replacement, F64(_) | Value::F32(_)) || any(c);
+    let n = c.len();
+    match (c, replacement) {
+        (Buffer::Int(_) | Buffer::Real(_) | Buffer::Categories(..) | Buffer::Bool(_), _) => {
+            return None;
+        }
+        (Buffer::MaybeInt(v), Int(new)) => {
+            let filled = |i: usize| Some(if v[i] == NO_INT { *new } else { v[i] });
+            return column(n, workers, filled).map(Buffer::Int);
+        }
+        (Buffer::MaybeInt(v), F64(_) | Value::F32(_)) => {
+            let new = replacement.num().unwrap();
+            let filled = |i: usize| Some(if v[i] == NO_INT { new } else { v[i] as f64 });
+            return column(n, workers, filled).map(Buffer::Real);
+        }
+        (Buffer::MaybeReal(v), Int(_) | F64(_) | Value::F32(_)) if decimal => {
+            let new = replacement.num().unwrap();
+            let filled = |i: usize| Some(if no_real(v[i]) { new } else { v[i] });
+            return column(n, workers, filled).map(Buffer::Real);
+        }
+        (Buffer::MaybeCategories(ids, dict), Text(new)) if dict.len() < NO_TEXT.into() => {
+            let new_id = dict.len() as u16;
+            let mut dict = dict.as_ref().clone();
+            dict.push(new.clone());
+            let filled = |id: &u16| if *id == NO_TEXT { new_id } else { *id };
+            return Some(Buffer::Categories(
+                ids.iter().map(filled).collect(),
+                Rc::new(dict),
+            ));
+        }
+        _ => (),
+    }
+    let widen = |v: Value| match v {
+        Int(_) | Value::F32(_) if decimal => F64(v.num().unwrap()),
+        _ => v,
+    };
+    let new = widen(replacement.clone());
+    let filled = c.iter().map(|v| match v {
+        Value::Missing => new.clone(),
+        _ => widen(v),
+    });
+    Some(filled.collect::<Vec<_>>().into())
+}
 fn mutate(df: &Frame, alias: &str, name: &str, op: &str, rhs: &Value, workers: usize) -> R<Value> {
     if alias.is_empty() || df.col(alias).is_ok() {
         return Err(format!("empty or duplicate column '{alias}'"));
@@ -1359,27 +1096,42 @@ fn mutate(df: &Frame, alias: &str, name: &str, op: &str, rhs: &Value, workers: u
     if !matches!(op, "+" | "-" | "*" | "/" | "%") {
         return Err("invalid numeric operator".into());
     }
-    let left = df.col(name)?;
-    let other = if let Text(k) = rhs {
-        Some(df.col(k)?)
+    let left = df.col(name)?.as_ref();
+    let right = if let Text(k) = rhs {
+        Ok(df.col(k)?.as_ref())
     } else {
         rhs.num()?;
-        None
+        Err(rhs)
     };
-    if df.rows.is_none()
-        && let Some(result) = dense(left, other.map(Rc::as_ref), rhs, op, workers)
-    {
-        let mut out = df.clone();
-        out.columns.push((alias.into(), Rc::new(result)));
-        return Ok(Value::Frame(Rc::new(out)));
-    }
+    let rows = Rows::of(df);
+    let quick = || columns::compute(left, right, op.as_bytes()[0], &rows, workers);
+    // It always works on several hundred rows at once.
+    let result = match (df.len() > 32).then(quick).flatten() {
+        Some(result) => result,
+        None => compute(left, right, op, &rows).map_err(|(i, e)| {
+            i.map_or(e.clone(), |i| {
+                format!("column '{alias}', source index {i}: {e}")
+            })
+        })?,
+    };
+    let mut out = df.clone();
+    out.columns.push((alias.into(), Rc::new(result)));
+    Ok(Value::Frame(Rc::new(out)))
+}
+// Keep computed data aligned with the source columns. Excluded rows are never
+// evaluated, so e.g. filtering out a zero divisor prevents a division error.
+fn compute(
+    left: &Buffer,
+    right: Result<&Buffer, &Value>,
+    op: &str,
+    rows: &Rows,
+) -> Result<Buffer, (Option<usize>, String)> {
     // A column of whole numbers stays one when some are missing. With a decimal
     // anywhere in it, all of it counts as decimals.
     let whole = |c: &Buffer| match c {
-        Buffer::Int(_) => true,
-        Buffer::Mixed(v) => df
-            .indices()
-            .all(|i| matches!(v[i], Int(_) | Value::Missing)),
+        Buffer::Int(_) | Buffer::MaybeInt(_) => true,
+        Buffer::MaybeReal(v) => rows.iter().all(|i| no_real(v[i])),
+        Buffer::Mixed(v) => rows.iter().all(|i| matches!(v[i], Int(_) | Value::Missing)),
         _ => false,
     };
     let widen = |x: Value, whole: bool| match x {
@@ -1388,7 +1140,7 @@ fn mutate(df: &Frame, alias: &str, name: &str, op: &str, rhs: &Value, workers: u
     };
     let (left_whole, right_whole) = (
         whole(left),
-        other.map_or(matches!(rhs, Int(_)), |c| whole(c)),
+        right.map_or_else(|x| matches!(x, Int(_)), whole),
     );
     let ints = left_whole && right_whole;
     let mut result = if ints {
@@ -1396,30 +1148,25 @@ fn mutate(df: &Frame, alias: &str, name: &str, op: &str, rhs: &Value, workers: u
     } else {
         Buffer::Real(vec![0.; left.len()])
     };
-    let symbol = op.as_bytes()[0];
     // Rows whose result is missing, because a value it needs is missing.
     let mut missing = vec![];
-    for i in df.indices() {
+    for i in rows.iter() {
         let a = left.get(i).unwrap();
-        let b = other.map_or_else(|| rhs.clone(), |c| c.get(i).unwrap());
+        let b = right.map_or_else(Value::clone, |c| c.get(i).unwrap());
         if matches!(a, Value::Missing) || matches!(b, Value::Missing) {
             missing.push(i);
             continue;
         }
-        a.num()?;
-        b.num()?;
-        let (a, b) = (widen(a, left_whole), widen(b, right_whole));
-        let x = match (symbol, &a, &b) {
-            (b'+', F64(x), F64(y)) => F64(x + y),
-            (b'-', F64(x), F64(y)) => F64(x - y),
-            (b'*', F64(x), F64(y)) => F64(x * y),
-            _ => a
-                .binary(op, b)
-                .map_err(|e| format!("column '{alias}', source index {i}: {e}"))?,
+        let one = || {
+            a.num()?;
+            b.num()?;
+            Ok((widen(a, left_whole), widen(b, right_whole)))
         };
+        let (a, b) = one().map_err(|e| (None, e))?;
+        let x = a.binary(op, b).map_err(|e| (Some(i), e))?;
         match &mut result {
-            Buffer::Int(v) => v[i] = x.int()?,
-            Buffer::Real(v) => v[i] = x.num()?,
+            Buffer::Int(v) => v[i] = x.int().map_err(|e| (None, e))?,
+            Buffer::Real(v) => v[i] = x.num().map_err(|e| (None, e))?,
             _ => unreachable!(),
         }
     }
@@ -1428,109 +1175,62 @@ fn mutate(df: &Frame, alias: &str, name: &str, op: &str, rhs: &Value, workers: u
         for i in missing {
             values[i] = Value::Missing
         }
-        result = Buffer::Mixed(values)
+        result = values.into()
     }
-    let mut out = df.clone();
-    out.columns.push((alias.into(), Rc::new(result)));
-    Ok(Value::Frame(Rc::new(out)))
+    Ok(result)
 }
 
-fn export(df: &Frame, path: &str) -> R<Value> {
-    use std::io::Write;
-    let file = std::fs::File::create_new(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut out = std::io::BufWriter::new(file);
-    let mut save = || -> std::io::Result<()> {
-        let mut line = String::new();
-        for (i, (k, _)) in df.columns.iter().enumerate() {
-            if i != 0 {
-                line.push(',')
-            }
-            data::csv_field(&mut line, k);
-        }
-        writeln!(out, "{line}\r")?;
-        for index in df.indices() {
-            line.clear();
-            for (i, (_, c)) in df.columns.iter().enumerate() {
-                use std::fmt::Write as _;
-                if i != 0 {
-                    line.push(',')
-                }
-                match c.get(index).unwrap() {
-                    Value::Missing => {}
-                    Text(s) => data::csv_field(&mut line, &s),
-                    Int(x) => write!(line, "{x}").unwrap(),
-                    Value::Bool(b) => write!(line, "{b}").unwrap(),
-                    F64(x) if x.is_finite() => write!(line, "{x:?}").unwrap(),
-                    Value::F32(x) if x.is_finite() => write!(line, "{x:?}").unwrap(),
-                    _ => return Err(std::io::Error::other("CSV requires finite scalar values")),
-                }
-            }
-            writeln!(out, "{line}\r")?;
-        }
-        out.flush()
-    };
-
-    if let Err(e) = save() {
-        drop(out);
+fn export(df: &Frame, path: &str, workers: usize) -> R<Value> {
+    let mut file = std::fs::File::create_new(path).map_err(|e| format!("{path}: {e}"))?;
+    if let Err(e) = cells::write(df, &mut file, workers) {
+        drop(file);
         let _ = std::fs::remove_file(path);
         return Err(format!("{path}: {e}"));
     }
     Ok(Value::Unit)
 }
 
-// Most dimension tables have a unique key. Allocate a list only for duplicates.
-enum Matches {
-    One(usize),
-    Many(Vec<usize>),
-}
-impl Matches {
-    fn push(&mut self, i: usize) {
-        match self {
-            Self::One(first) => *self = Self::Many(vec![*first, i]),
-            Self::Many(v) => v.push(i),
-        }
+/// The values in some rows. `gaps` says that some of them are no rows of the column, and then
+/// its values are missing there.
+fn gather(c: &Buffer, ids: &[usize], gaps: bool, workers: usize) -> Rc<Buffer> {
+    fn some<T: Copy + Default + Send + Sync>(
+        v: &[T],
+        ids: &[usize],
+        gap: T,
+        workers: usize,
+    ) -> Vec<T> {
+        let value = |i: usize| Some(v.get(ids[i]).copied().unwrap_or(gap));
+        column(ids.len(), workers, value).unwrap()
     }
-    fn rows(&self) -> &[usize] {
-        match self {
-            Self::One(i) => std::slice::from_ref(i),
-            Self::Many(v) => v,
+    Rc::new(match c {
+        Buffer::MaybeInt(v) => Buffer::MaybeInt(some(v, ids, NO_INT, workers)),
+        Buffer::MaybeReal(v) => Buffer::MaybeReal(some(v, ids, NO_REAL, workers)),
+        Buffer::MaybeCategories(v, dict) => {
+            Buffer::MaybeCategories(some(v, ids, NO_TEXT, workers), dict.clone())
         }
-    }
+        Buffer::Int(v) if !gaps => Buffer::Int(some(v, ids, 0, workers)),
+        Buffer::Real(v) if !gaps => Buffer::Real(some(v, ids, 0., workers)),
+        Buffer::Bool(v) if !gaps => Buffer::Bool(some(v, ids, false, workers)),
+        Buffer::Categories(v, dict) if !gaps => {
+            Buffer::Categories(some(v, ids, 0, workers), dict.clone())
+        }
+        Buffer::Int(v) if !v.contains(&NO_INT) => Buffer::MaybeInt(some(v, ids, NO_INT, workers)),
+        Buffer::Real(v) if !v.iter().any(|x| no_real(*x)) => {
+            Buffer::MaybeReal(some(v, ids, NO_REAL, workers))
+        }
+        Buffer::Categories(v, dict) => {
+            Buffer::MaybeCategories(some(v, ids, NO_TEXT, workers), dict.clone())
+        }
+        c => {
+            let value = |i: &usize| c.get(*i).unwrap_or(Value::Missing);
+            Buffer::Mixed(ids.iter().map(value).collect())
+        }
+    })
 }
 struct JoinIndex<'a> {
     right: &'a Frame,
     names: Vec<String>,
-    map: HashMap<Vec<Key>, Matches>,
-    ints: Option<HashMap<(i64, i64), Matches>>,
-}
-// Missing key components never match, even if both sides are missing.
-fn join_key(cols: &[&Buffer], i: usize, scratch: &mut Vec<Key>) -> R<bool> {
-    scratch.clear();
-    for c in cols {
-        if matches!(c,Buffer::Mixed(v) if matches!(v[i],Value::Missing)) {
-            return Ok(false);
-        }
-        scratch.push(key(c, i)?);
-    }
-    Ok(true)
-}
-fn gather(c: &Rc<Buffer>, ids: &[usize], nullable: bool) -> Rc<Buffer> {
-    if !nullable && c.len() == ids.len() && ids.iter().copied().eq(0..ids.len()) {
-        return c.clone();
-    }
-    let data = match c.as_ref() {
-        Buffer::Categories(keys, dict) if !nullable => {
-            Buffer::Categories(ids.iter().map(|&i| keys[i]).collect(), dict.clone())
-        }
-        Buffer::Int(v) if !nullable => Buffer::Int(ids.iter().map(|&i| v[i]).collect()),
-        Buffer::Real(v) if !nullable => Buffer::Real(ids.iter().map(|&i| v[i]).collect()),
-        _ => Buffer::Mixed(
-            ids.iter()
-                .map(|&i| c.get(i).unwrap_or(Value::Missing))
-                .collect(),
-        ),
-    };
-    Rc::new(data)
+    matches: Matches,
 }
 impl<'a> JoinIndex<'a> {
     fn new(args: &'a [Value]) -> R<Self> {
@@ -1548,112 +1248,98 @@ impl<'a> JoinIndex<'a> {
         if names.is_empty() || names.iter().collect::<HashSet<_>>().len() != names.len() {
             return Err("expected distinct join keys".into());
         }
-        let keys = names
-            .iter()
-            .map(|k| right.col(k).map(|c| c.as_ref()))
-            .collect::<R<Vec<_>>>()?;
-        // Single and two-part Int keys fit inline with no per-key allocation.
-        let mut map = HashMap::<Vec<Key>, Matches>::new();
-        let ints = if keys.len() <= 2 && keys.iter().all(|c| matches!(c, Buffer::Int(_))) {
-            let mut fast = HashMap::<(i64, i64), Matches>::new();
-            for i in right.indices() {
-                let key = match keys.as_slice() {
-                    [Buffer::Int(x)] => (x[i], 0),
-                    [Buffer::Int(x), Buffer::Int(y)] => (x[i], y[i]),
-                    _ => unreachable!(),
-                };
-                fast.entry(key)
-                    .and_modify(|hits| hits.push(i))
-                    .or_insert(Matches::One(i));
-            }
-            Some(fast)
-        } else {
-            let mut scratch = Vec::with_capacity(names.len());
-            for i in right.indices() {
-                if !join_key(&keys, i, &mut scratch)? {
-                    continue;
-                }
-                if let Some(found) = map.get_mut(&scratch) {
-                    found.push(i)
-                } else {
-                    map.insert(
-                        std::mem::replace(&mut scratch, Vec::with_capacity(names.len())),
-                        Matches::One(i),
-                    );
-                }
-            }
-            None
-        };
+        let matches = Matches::new(&Self::keys(right, &names)?, &Rows::of(right))?;
         Ok(Self {
             right,
             names,
-            map,
-            ints,
+            matches,
         })
     }
-    fn probe(&self, cols: &[&Buffer], i: usize, scratch: &mut Vec<Key>) -> R<Option<&Matches>> {
-        if let Some(map) = &self.ints {
-            let pair = match cols {
-                [Buffer::Int(x)] => (x[i], 0),
-                [Buffer::Int(x), Buffer::Int(y)] => (x[i], y[i]),
-                _ => {
-                    if !join_key(cols, i, scratch)? {
-                        return Ok(None);
-                    }
-                    match scratch.as_slice() {
-                        [Key::Int(x)] => (*x, 0),
-                        [Key::Int(x), Key::Int(y)] => (*x, *y),
-                        _ => return Ok(None),
-                    }
-                }
-            };
-            return Ok(map.get(&pair));
-        }
-        if join_key(cols, i, scratch)? {
-            Ok(self.map.get(scratch))
-        } else {
-            Ok(None)
-        }
+    fn keys<'b>(df: &'b Frame, names: &[String]) -> R<Vec<&'b Buffer>> {
+        names.iter().map(|k| df.col(k).map(Rc::as_ref)).collect()
     }
-    fn apply(&self, op: &str, left: &Frame) -> R<Value> {
-        let keys = self
-            .names
-            .iter()
-            .map(|k| left.col(k).map(|c| c.as_ref()))
-            .collect::<R<Vec<_>>>()?;
-        let mut scratch = Vec::with_capacity(keys.len());
-        let mut lhs = Vec::with_capacity(left.len().min(4096));
-        let mut rhs = Vec::new();
-        let probe_only = matches!(op, "semi_join" | "anti_join");
-        for i in left.indices() {
-            let matched = self.probe(&keys, i, &mut scratch)?;
-            if probe_only {
-                if matched.is_some() == (op == "semi_join") {
-                    lhs.push(i)
-                }
-            } else if let Some(found) = matched {
-                let hits = found.rows();
-                lhs.try_reserve(hits.len())
-                    .map_err(|_| "join result too large")?;
-                rhs.try_reserve(hits.len())
-                    .map_err(|_| "join result too large")?;
-                lhs.extend(std::iter::repeat_n(i, hits.len()));
-                rhs.extend_from_slice(hits);
-            } else if op == "left_join" {
-                lhs.push(i);
-                rhs.push(usize::MAX);
-            }
-        }
-        if probe_only {
+    fn apply(&self, op: &str, left: &Frame, workers: usize) -> R<Value> {
+        const NOWHERE: usize = usize::MAX;
+        let rows = Rows::of(left);
+        let ids = self.matches.find(&Self::keys(left, &self.names)?, &rows)?;
+        if matches!(op, "semi_join" | "anti_join") {
+            let found = |id: u32| !self.matches.rows(id).is_empty() == (op == "semi_join");
+            let kept = rows.iter().zip(ids).filter(|(_, id)| found(*id));
             let mut result = left.clone();
-            result.rows = Some(Rc::new(RowMap::Ids(lhs)));
+            result.rows = Some(Rc::new(RowMap::Ids(kept.map(|(i, _)| i).collect())));
             return Ok(Value::Frame(Rc::new(result)));
         }
-        let mut columns = left
+        // How many rows each row of the left table becomes.
+        let all = op == "left_join";
+        let becomes = |id: u32| self.matches.rows(id).len().max(usize::from(all));
+        let single = self.matches.single();
+        let mut count = 0usize;
+        let mut same = left.rows.is_none();
+        if single.is_some() {
+            count = ids.iter().filter(|id| all || **id != NONE).count();
+            same &= count == ids.len()
+        } else {
+            for id in &ids {
+                let n = becomes(*id);
+                same &= n == 1;
+                count = count.checked_add(n).ok_or("join result too large")?
+            }
+        }
+        let (mut lhs, mut rhs) = (vec![], vec![]);
+        rhs.try_reserve_exact(count)
+            .map_err(|_| "join result too large")?;
+        if !same {
+            lhs.try_reserve_exact(count)
+                .map_err(|_| "join result too large")?
+        }
+        if let Some(places) = single {
+            // One row or none for each, which is found without a jump that is hard to guess.
+            let place = |id: u32| places.get(id as usize).copied().unwrap_or(NOWHERE);
+            if count == ids.len() {
+                rhs.extend(ids.iter().map(|id| place(*id)));
+                if !same {
+                    lhs.extend(rows.iter())
+                }
+            } else {
+                rhs.resize(count, 0);
+                lhs.resize(count, 0);
+                let mut next = 0;
+                for (i, id) in rows.iter().zip(&ids) {
+                    if next == count {
+                        break;
+                    }
+                    lhs[next] = i;
+                    rhs[next] = place(*id);
+                    next += usize::from(*id != NONE)
+                }
+            }
+        } else {
+            for id in &ids {
+                match self.matches.rows(*id) {
+                    [] if all => rhs.push(NOWHERE),
+                    hits => rhs.extend_from_slice(hits),
+                }
+            }
+            if !same {
+                for (i, id) in rows.iter().zip(&ids) {
+                    lhs.extend(std::iter::repeat_n(i, becomes(*id)))
+                }
+            }
+        }
+        let mut columns: Vec<_> = left
             .columns
             .iter()
-            .map(|(k, c)| (k.clone(), gather(c, &lhs, false)))
-            .collect::<Vec<_>>();
+            .map(|(k, c)| {
+                let c = if same {
+                    c.clone()
+                } else {
+                    gather(c, &lhs, false, workers)
+                };
+                (k.clone(), c)
+            })
+            .collect();
+        // The sum of an empty column depends on what it could hold.
+        let missing = all && (count == 0 || rhs.contains(&NOWHERE));
         for (name, col) in &self.right.columns {
             if self.names.contains(name) {
                 continue;
@@ -1662,7 +1348,7 @@ impl<'a> JoinIndex<'a> {
             while columns.iter().any(|c| c.0 == alias) {
                 alias.push_str("_right")
             }
-            columns.push((alias, gather(col, &rhs, op == "left_join")));
+            columns.push((alias, gather(col, &rhs, missing, workers)));
         }
         Ok(Value::Frame(Rc::new(Frame {
             columns,
@@ -1714,5 +1400,224 @@ mod tests {
             taken += 1
         }
         assert!(taken > 10_000, "{taken}")
+    }
+    // Whole columns at a time give the same as one row after the other.
+    #[test]
+    fn columns_match_single_rows() {
+        use groups::tests::{Random, show};
+        let mut r = Random(21);
+        let list = |rows: &RowMap| (0..rows.len()).map(|i| rows.at(i)).collect::<Vec<_>>();
+        let (mut quick, mut slow, mut wrong) = ([0; 2], 0, [0; 2]);
+        for round in 0..20_000 {
+            let rows = [0, 1, 3, 63, 64, 65, 130, 511, 512, 513, 1100][r.next(11)];
+            let df = r.frame(2, rows);
+            let (a, b) = (df.columns[0].1.as_ref(), df.columns[1].1.as_ref());
+            let number = match r.next(7) {
+                0 => Text(r.word()),
+                1 => F64([r.real(), 0., f64::NAN][r.next(3)]),
+                2 => Value::F32(0.1),
+                3 => Value::Bool(true),
+                4 => Int(0),
+                // Often a value that is there.
+                5 if rows > 0 => a.get(r.next(rows)).unwrap(),
+                _ => Int(r.int(0)),
+            };
+            let (part, workers) = (Rows::of(&df), [1, 4][r.next(2)]);
+            let op = ["<", "<=", "==", ">=", ">", "!="][r.next(6)];
+            let result = filter(&df, "c0", op, &number, workers);
+            let plain = || {
+                let mut found = vec![];
+                for i in part.iter() {
+                    let x = a.get(i).unwrap();
+                    if !matches!(x, Value::Missing) {
+                        let order = compare(&x, &number)?;
+                        let keep = match op {
+                            "<" => order.is_lt(),
+                            "<=" => order.is_le(),
+                            "==" => order.is_eq(),
+                            ">=" => order.is_ge(),
+                            ">" => order.is_gt(),
+                            _ => order.is_ne(),
+                        };
+                        if keep {
+                            found.push(i)
+                        }
+                    }
+                }
+                Ok::<_, String>(found)
+            };
+            if !matches!(number, Value::Missing) {
+                let right = plain();
+                assert_eq!(
+                    result.map(|x| list(&x)),
+                    right,
+                    "{round} {op} {}",
+                    show(&number)
+                );
+                wrong[0] += usize::from(right.is_err())
+            }
+            let kept = part.iter().filter(|i| !a.lacks(*i));
+            match columns::present(a, &part, workers) {
+                Some(found) => assert_eq!(list(&found), kept.collect::<Vec<_>>()),
+                None => assert_eq!(kept.count(), part.len()),
+            }
+            let right = match r.next(2) {
+                0 if !matches!(number, Text(_) | Value::Missing) => Err(&number),
+                _ => Ok(b),
+            };
+            let op = ["+", "-", "*", "/", "%"][r.next(5)];
+            let found = columns::compute(a, right, op.as_bytes()[0], &part, workers);
+            match (found, compute(a, right, op, &part)) {
+                (Some(found), right) => {
+                    let right = right.unwrap();
+                    let all = |c: &Buffer| c.iter().map(|x| show(&x)).collect::<Vec<_>>();
+                    assert_eq!(all(&found), all(&right), "{round} {op}");
+                    // The sum of no rows is a whole number for one kind only.
+                    let ints = [&found, &right].map(|c| matches!(c, Buffer::Int(_)));
+                    assert_eq!(ints[0], ints[1], "{round} {op}");
+                    quick[usize::from(found.iter().any(|x| x == Value::Missing))] += 1
+                }
+                (None, Ok(_)) => slow += 1,
+                (None, Err(_)) => wrong[1] += 1,
+            }
+        }
+        assert!(
+            quick[0] > 3000 && quick[1] > 300 && slow < 2500,
+            "{quick:?} {slow}"
+        );
+        assert!(wrong[0] > 2000 && wrong[1] > 2000, "{wrong:?}")
+    }
+    // Reading many records at once gives the same values, kinds of columns and errors as
+    // reading one after the other.
+    #[test]
+    fn many_records_match_single_ones() {
+        let mut seed = 11u64;
+        let mut next = |n: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        fn show(x: &Value) -> String {
+            match x {
+                F64(x) => format!("{:x}", x.to_bits()),
+                Text(s) => format!("{:?}", s.as_str()),
+                x => format!("{x}"),
+            }
+        }
+        const TYPES: [&str; 7] = [
+            "", "Int", "Float64", "String", "Int?", "Float64?", "String?",
+        ];
+        const ODD: [&str; 24] = [
+            "-0",
+            "+7",
+            " 12 ",
+            "007",
+            "NA",
+            "",
+            "-0.0",
+            "1e3",
+            ".5",
+            "5.",
+            "\"\"",
+            "\"3\"",
+            "\"-0\"",
+            "9223372036854775807",
+            "9223372036854775808",
+            "123456789012345678901.5",
+            "\"a,b\"",
+            "\"a\"\"b\"",
+            "\"two\nlines\"",
+            "\"cr\r\nlf\"",
+            "nan",
+            "ก",
+            "\" x\"",
+            "0.30000000000000004",
+        ];
+        const BAD: [&str; 5] = ["a\"b", "\"open", "\"a\"b", "\r", "1,1"];
+        let (mut fine, mut wrong) = (0, 0);
+        for round in 0..6000 {
+            // Types that mostly suit the values: numbers, decimals and two sorts of texts.
+            let kinds: Vec<_> = (0..1 + next(4))
+                .map(|_| match (next(4), next(12)) {
+                    (values, 0) => (next(7), values),
+                    (0, kind) => ([0, 1, 4, 2, 5][kind % 5], 0),
+                    (1, kind) => ([0, 2, 5][kind % 3], 1),
+                    (values, kind) => ([0, 3, 6][kind % 3], values),
+                })
+                .collect();
+            let names: Vec<_> = (0..kinds.len()).map(|i| format!("c{i}")).collect();
+            let mut file = names.join(",") + "\n";
+            let (odd, end) = ([0, 40, 400][next(3)], ["\n", "\r\n"][next(2)]);
+            let different = [3, 90][next(2)];
+            for _ in 0..next(120) {
+                for (i, (_, values)) in kinds.iter().enumerate() {
+                    let n = next(100_000) as i64 - 50_000;
+                    file += if i > 0 { "," } else { "" };
+                    file += &match (odd > 0 && next(odd) == 0, values) {
+                        (true, _) if next(40) == 0 => BAD[next(BAD.len())].into(),
+                        (true, _) if next(9) == 0 => "ย".repeat(next(90)),
+                        (true, _) => ODD[next(ODD.len())].into(),
+                        (_, 0) => n.to_string(),
+                        (_, 1) => format!("{:.*}", next(5), n as f64 / 1000.),
+                        (_, 2) => format!("\"ชื่อ {}\"", next(different)),
+                        _ => format!("t{}{}", next(different), "x".repeat(next(9))),
+                    }
+                }
+                file += end;
+            }
+            if next(4) == 0 {
+                file.pop();
+            }
+            let typed = kinds.iter().zip(&names).filter(|((t, _), _)| *t > 0);
+            let schema: Fields = typed
+                .map(|((t, _), name)| (name.as_str().into(), Text(TYPES[*t].into())))
+                .collect();
+            let plan = Scan {
+                path: "".into(),
+                schema: schema.clone(),
+                steps: vec![],
+            };
+            let batches = round % 3 == 0;
+            let mut read = |careful: usize| {
+                let mut out = String::new();
+                let reader = std::io::BufReader::with_capacity(1 + next(900), file.as_bytes());
+                let done = records(
+                    reader,
+                    file.len(),
+                    careful,
+                    batches.then_some(&plan),
+                    (!batches).then_some(&schema),
+                    1 + next(4),
+                    |x| {
+                        let Value::Frame(df) = x else { panic!() };
+                        for (name, c) in &df.columns {
+                            out += &format!("{name} {}:", c.len());
+                            out += match **c {
+                                Buffer::Int(_) => "whole",
+                                Buffer::Real(_) => "real",
+                                Buffer::Mixed(_) => "mixed",
+                                Buffer::Categories(..) => "texts",
+                                Buffer::Bool(_) => "bool",
+                                Buffer::MaybeInt(_) => "whole?",
+                                Buffer::MaybeReal(_) => "real?",
+                                Buffer::MaybeCategories(..) => "texts?",
+                            };
+                            c.iter().for_each(|x| out += &format!(" {}", show(&x)));
+                        }
+                        Ok(())
+                    },
+                );
+                (done, out)
+            };
+            let (many, single) = (read(0), read(usize::MAX));
+            assert_eq!(many, single, "{file:?}");
+            *(if many.0.is_ok() {
+                &mut fine
+            } else {
+                &mut wrong
+            }) += 1
+        }
+        assert!(fine > 2000 && wrong > 500, "{fine} {wrong}")
     }
 }

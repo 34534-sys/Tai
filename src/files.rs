@@ -197,6 +197,25 @@ fn relocate(from: &Path, to: &Path) -> Step<()> {
     }
     at(to, rename_new(from, to, folder))
 }
+/// What is in the file reaches the disk before anything that is written after this.
+fn in_order(file: &fs::File) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    {
+        use std::{ffi::c_int, os::fd::AsRawFd};
+        unsafe extern "C" {
+            fn fcntl(file: c_int, what: c_int, ...) -> c_int;
+        }
+        // `sync_all` also waits until the disk has emptied its own memory, which takes six
+        // times as long.
+        const BARRIER: c_int = 85;
+        // SAFETY: the file is open, and this takes nothing more.
+        if unsafe { fcntl(file.as_raw_fd(), BARRIER) } != -1 {
+            return Ok(());
+        }
+    }
+    // Some disks cannot do that.
+    file.sync_all()
+}
 fn overwrite(path: &Path, body: &str) -> Step<()> {
     use std::io::Write as _;
     // Write through a link instead of replacing the link itself.
@@ -225,7 +244,7 @@ fn overwrite(path: &Path, body: &str) -> Step<()> {
             file.set_permissions(old.permissions())?
         }
         // The new text must be on disk before it takes the old one's name.
-        file.sync_all()?;
+        in_order(&file)?;
         drop(file);
         fs::rename(scratch.file(), &target)
     };
@@ -239,7 +258,7 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
     for x in args {
         x.check("String")?
     }
-    let text = |s: &str| Text(Rc::new(s.to_owned()));
+    let text = |s: &str| Text(s.into());
     let (Text(first), second) = (&args[0], args.get(1)) else {
         unreachable!()
     };

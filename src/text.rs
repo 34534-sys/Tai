@@ -42,7 +42,7 @@ fn whole(x: f64) -> R<Value> {
 }
 // Format the stored value. Rust rounds an exact tie to even, so move that case
 // away from zero to agree with round().
-fn fixed(x: f64, digits: usize) -> String {
+fn with_digits(x: f64, digits: usize) -> String {
     let mut out = format!("{x:.digits$}");
     // A tie has at most digits + 1 binary places, so one more decimal is exact.
     let scaled = x * 2f64.powi(digits as i32 + 1);
@@ -82,59 +82,219 @@ fn range(len: usize, start: i64, end: i64) -> R<std::ops::Range<usize>> {
         )),
     }
 }
+/// The function itself, for a place that calls it often.
+pub(super) fn direct(name: &str) -> Option<Direct> {
+    Some(match name {
+        "int" => int,
+        "round" => round,
+        "fixed" => fixed,
+        "replace" => replace,
+        "starts_with" => starts_with,
+        "ends_with" => ends_with,
+        "slice" => slice,
+        _ => return None,
+    })
+}
 pub fn call(name: &str, args: &[Value]) -> R<Value> {
-    let text = |s: String| Ok(Text(Rc::new(s)));
-    match (name, args) {
-        ("int" | "round", [Int(x)]) => Ok(Int(*x)),
-        ("int", [x @ (F32(_) | F64(_))]) => whole(x.num()?.trunc()),
-        ("round", [x @ (F32(_) | F64(_))]) => whole(x.num()?.round()),
-        ("fixed", [x @ (Int(_) | F32(_) | F64(_)), Int(digits)]) => {
-            let digits = usize::try_from(*digits)
-                .ok()
-                .filter(|d| *d <= 15)
-                .ok_or("fixed expects 0 to 15 digits")?;
-            match x {
-                // Large Int values do not fit f64 exactly.
-                Int(x) if digits == 0 => text(x.to_string()),
-                Int(x) => text(format!("{x}.{}", "0".repeat(digits))),
-                _ => text(fixed(finite(x.num()?)?, digits)),
-            }
+    match direct(name) {
+        Some(f) => f(args),
+        None => Err(format!("unknown function '{name}'")),
+    }
+}
+#[cold]
+fn misused(name: &str, args: &[Value]) -> R<Value> {
+    let (types, _) = signature(name).ok_or_else(|| format!("unknown function '{name}'"))?;
+    if types.len() != args.len() {
+        return Err(format!("{name} expects {} arguments", types.len()));
+    }
+    if let Some(e) = misuse(name, args[0].ty()) {
+        return Err(e);
+    }
+    for (x, t) in args.iter().zip(types) {
+        if !t.is_empty() && *t != "number" {
+            x.check(t)?
         }
-        ("replace", [Text(_), Text(old), Text(_)]) if old.is_empty() => {
-            Err("replace needs text to look for, got an empty String".into())
+    }
+    Err(format!("invalid arguments for {name}"))
+}
+pub fn int(args: &[Value]) -> R<Value> {
+    match args {
+        [Int(x)] => Ok(Int(*x)),
+        [x @ (F32(_) | F64(_))] => whole(x.num()?.trunc()),
+        _ => misused("int", args),
+    }
+}
+pub fn round(args: &[Value]) -> R<Value> {
+    match args {
+        [Int(x)] => Ok(Int(*x)),
+        [x @ (F32(_) | F64(_))] => whole(x.num()?.round()),
+        _ => misused("round", args),
+    }
+}
+pub fn fixed(args: &[Value]) -> R<Value> {
+    let [x @ (Int(_) | F32(_) | F64(_)), Int(digits)] = args else {
+        return misused("fixed", args);
+    };
+    let digits = usize::try_from(*digits)
+        .ok()
+        .filter(|d| *d <= 15)
+        .ok_or("fixed expects 0 to 15 digits")?;
+    // Large Int values do not fit f64 exactly.
+    if let Int(x) = x {
+        const ZEROS: &str = ".000000000000000";
+        let mut out = Str::with_room(20 + ZEROS.len());
+        out.push_int(*x);
+        if digits > 0 {
+            out.push_str(&ZEROS[..digits + 1])
         }
-        ("replace", [Text(s), Text(old), Text(new)]) => text(s.replace(old.as_str(), new)),
-        ("starts_with", [Text(s), Text(part)]) => Ok(Bool(s.starts_with(part.as_str()))),
-        ("ends_with", [Text(s), Text(part)]) => Ok(Bool(s.ends_with(part.as_str()))),
-        ("slice", [Text(s), Int(a), Int(b)]) => {
-            let r = range(s.chars().count(), *a, *b)?;
-            text(s.chars().skip(r.start).take(r.len()).collect())
+        return Ok(Text(out));
+    }
+    let x = finite(x.num()?)?;
+    Ok(Text(match Decimal::rounded(x, digits) {
+        Some(s) => s.as_str().into(),
+        None => with_digits(x, digits).into(),
+    }))
+}
+pub fn replace(args: &[Value]) -> R<Value> {
+    let [Text(s), Text(old), Text(new)] = args else {
+        return misused("replace", args);
+    };
+    if old.is_empty() {
+        return Err("replace needs text to look for, got an empty String".into());
+    }
+    let Some(first) = short::find(s, old) else {
+        return Ok(Text(s.clone()));
+    };
+    // Counting single bytes is much faster than growing a long text.
+    let mut more = 0;
+    if old.len() == 1 && new.len() > 1 && s.len() > 1000 {
+        short::places(s, old, |_| more += new.len() - 1)
+    }
+    let mut out = Str::with_room(s.len() + more);
+    out.push_str(&s[..first]);
+    let mut from = first;
+    short::places(&s[first..], old, |at| {
+        out.push_str(&s[from..first + at]);
+        out.push_str(new);
+        from = first + at + old.len()
+    });
+    out.push_str(&s[from..]);
+    Ok(Text(out))
+}
+pub fn starts_with(args: &[Value]) -> R<Value> {
+    let [Text(s), Text(part)] = args else {
+        return misused("starts_with", args);
+    };
+    let first = s.as_bytes().get(..part.len());
+    Ok(Bool(first.is_some_and(|x| short::same(x, part.as_bytes()))))
+}
+pub fn ends_with(args: &[Value]) -> R<Value> {
+    let [Text(s), Text(part)] = args else {
+        return misused("ends_with", args);
+    };
+    let from = s.len().checked_sub(part.len());
+    let same = |i: usize| short::same(&s.as_bytes()[i..], part.as_bytes());
+    Ok(Bool(from.is_some_and(same)))
+}
+pub fn slice(args: &[Value]) -> R<Value> {
+    match args {
+        [Text(s), Int(a), Int(b)] => {
+            let r = range(s.count(), *a, *b)?;
+            Ok(Text(s.part(r.start, r.end)))
         }
-        ("slice", [Array(v), Int(a), Int(b)]) => {
+        [Array(v), Int(a), Int(b)] => {
             let r = range(v.len(), *a, *b)?;
-            Ok(Array(Rc::new(match v.as_ref() {
-                Buffer::Int(v) => Buffer::Int(v[r].to_vec()),
-                Buffer::Real(v) => Buffer::Real(v[r].to_vec()),
-                Buffer::Mixed(v) => Buffer::Mixed(v[r].to_vec()),
-                Buffer::Categories(ids, names) => {
-                    Buffer::Categories(ids[r].to_vec(), names.clone())
-                }
-            })))
+            Ok(Array(Rc::new(v.part(r))))
         }
-        _ => {
-            let (types, _) = signature(name).ok_or_else(|| format!("unknown function '{name}'"))?;
-            if types.len() != args.len() {
-                return Err(format!("{name} expects {} arguments", types.len()));
-            }
-            if let Some(e) = misuse(name, args[0].ty()) {
-                return Err(e);
-            }
-            for (x, t) in args.iter().zip(types) {
-                if !t.is_empty() && *t != "number" {
-                    x.check(t)?
+        _ => misused("slice", args),
+    }
+}
+/// The same for an array that nobody needs any more afterwards. With one owner it keeps its
+/// place in memory.
+pub fn cut(items: &mut Rc<Buffer>, start: i64, end: i64) -> R<()> {
+    let places = range(items.len(), start, end)?;
+    match Rc::get_mut(items) {
+        Some(items) => items.keep(places),
+        None => *items = Rc::new(items.part(places)),
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The quick way against the digits of the exact value.
+    #[test]
+    fn rounded_like_the_exact_value() {
+        let mut seed = 9u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed >> 11
+        };
+        let (mut quick, mut ties) = (0, 0);
+        let mut check = |x: f64| {
+            for x in [x, -x] {
+                for digits in 0..=15 {
+                    let exact = with_digits(x, digits);
+                    if let Some(ours) = Decimal::rounded(x, digits) {
+                        assert_eq!(ours.as_str(), exact, "{x:e} {digits}");
+                        quick += 1
+                    } else {
+                        assert!(
+                            x.abs() * 10f64.powi(digits as i32) >= 9e15,
+                            "{x:e} {digits}"
+                        )
+                    }
+                    let Ok(Text(text)) = fixed(&[F64(x), Int(digits as i64)]) else {
+                        panic!("no text for {x:e}")
+                    };
+                    assert_eq!(*text, *exact)
                 }
             }
-            Err(format!("invalid arguments for {name}"))
+        };
+        for x in [
+            0.,
+            1.,
+            9.5,
+            99.995,
+            0.999_999_999_999_999_9,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            f64::MAX,
+            2f64.powi(-74),
+            2f64.powi(-75),
+            2f64.powi(53) - 1.,
+            2f64.powi(53),
+            18_446.744_073_709_55,
+            18_446.744_073_709_552,
+            184_467_440_737_095_516.,
+        ] {
+            check(x);
+            check(x.next_down());
+            if x < f64::MAX {
+                check(x.next_up())
+            }
+        }
+        for i in 0..6_000 {
+            // A half of the last digit, exactly, then numbers of all sizes.
+            let half = (next() % 1_000_000) as f64 / 2f64.powi(1 + i % 16);
+            ties += usize::from(half.fract() != 0.);
+            check(half);
+            check((next() % 100_000_000) as f64 / 10f64.powi((next() % 9) as i32));
+            check(half.next_up());
+            let size = 1023 + next() % 160 - 100;
+            check(f64::from_bits(size << 52 | next() >> 1))
+        }
+        assert!(quick > 400_000 && ties > 3_000, "{quick} {ties}");
+        for (x, digits, text) in [(7, 0, "7"), (-7, 2, "-7.00"), (i64::MIN, 15, "")] {
+            let Ok(Text(ours)) = fixed(&[Int(x), Int(digits)]) else {
+                panic!("no text for {x}")
+            };
+            match text {
+                "" => assert_eq!(*ours, *format!("{x}.{}", "0".repeat(15))),
+                _ => assert_eq!(*ours, *text),
+            }
         }
     }
 }

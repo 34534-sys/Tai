@@ -131,54 +131,34 @@ fn create(kinds: &[Kind], mut init: impl FnMut(usize, usize, bool) -> R<Vec<f32>
     })))
 }
 
-pub fn activate(op: &str, x: &Tensor) -> R<Value> {
-    let width = x.shape.last().copied().unwrap_or(1);
-    let mut data = x.data.to_vec();
-    match op {
-        "sigmoid" => {
-            for a in &mut data {
-                *a = 1. / (1. + (-*a).exp())
-            }
-        }
-        "tanh" => {
-            for a in &mut data {
-                *a = a.tanh()
-            }
-        }
-        "softmax" => {
-            for row in data.chunks_exact_mut(width) {
-                let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                let mut sum = 0.;
-                for x in &mut *row {
-                    *x = (*x - max).exp();
-                    sum += *x
-                }
-                for x in row {
-                    *x /= sum
-                }
-            }
-        }
-        _ => return Err("unknown activation".into()),
-    }
-    autograd::finite(&data)?;
+pub fn activate(op: &str, x: &Tensor, workers: usize) -> R<Value> {
+    // The values of a softmax belong together in rows.
+    let width = match op {
+        "softmax" => x.shape.last().copied().unwrap_or(1),
+        _ => 1,
+    };
+    let values = x.data.as_slice();
+    // SAFETY: every part has as many values as there is room for.
+    let data = unsafe {
+        tensor::rows(values.len() / width, width, workers, |first, out| {
+            curves::fill(op, width, &values[first * width..][..out.len()], out)
+        })
+    };
+    autograd::all_finite(&data, workers)?;
     Ok(tensor::make(x.shape.clone(), data))
 }
-pub fn activation_grad(op: &str, out: &Tensor, grad: &mut [f32]) {
-    let width = out.shape.last().copied().unwrap_or(1);
-    for (g, y) in grad
-        .chunks_exact_mut(width)
-        .zip(out.data.chunks_exact(width))
-    {
-        let dot = if op == "softmax" {
-            g.iter().zip(y).map(|(d, p)| d * p).sum()
-        } else {
-            0.
-        };
-        for (v, &p) in g.iter_mut().zip(y) {
-            *v = match op {
-                "tanh" => *v * (1. - p * p),
-                "sigmoid" => *v * p * (1. - p),
-                _ => p * (*v - dot),
+pub fn activation_grad(op: &str, out: &Tensor, grad: &mut [f32], workers: usize) {
+    match op {
+        "tanh" => tensor::each(grad, &out.data, workers, |v, p| *v *= 1. - p * p),
+        "sigmoid" => tensor::each(grad, &out.data, workers, |v, p| *v = *v * p * (1. - p)),
+        _ => {
+            let width = out.shape.last().copied().unwrap_or(1);
+            for (g, y) in grad
+                .chunks_exact_mut(width)
+                .zip(out.data.chunks_exact(width))
+            {
+                let dot: f32 = g.iter().zip(y).map(|(d, p)| d * p).sum();
+                tensor::each(g, y, 1, |v, p| *v = p * (*v - dot));
             }
         }
     }
@@ -237,7 +217,7 @@ impl Network {
                     autograd::call("+", &[z, b.clone()], workers)?
                 } else {
                     let z = tensor::call("matmul", &[x, autograd::plain(w)], workers)?;
-                    tensor::binary(&z, "+", &autograd::plain(b))?
+                    tensor::binary(&z, "+", &autograd::plain(b), workers)?
                 }
             } else {
                 autograd::call(op, &[x], workers)?
@@ -269,35 +249,107 @@ fn accuracy(pred: &Tensor, y: &Tensor) -> R<Value> {
     Ok(F64(hits as f64 / y.shape[0] as f64))
 }
 
+/// Part of a parameter with its gradient, which becomes the new value, and its moments.
+struct Part<'a> {
+    old: &'a [f32],
+    new: &'a mut [f32],
+    mean: &'a mut [f32],
+    variance: &'a mut [f32],
+}
+impl Part<'_> {
+    /// Gives the largest patterns of the gradient, the variance and the new value.
+    fn step(self, rate: f32, scale: f32) -> [u32; 3] {
+        #[cfg(target_arch = "x86_64")]
+        {
+            #[target_feature(enable = "avx2")]
+            fn wide(part: Part, rate: f32, scale: f32) -> [u32; 3] {
+                part.work(rate, scale)
+            }
+            if is_x86_feature_detected!("avx2") {
+                // SAFETY: the processor has it.
+                return unsafe { wide(self, rate, scale) };
+            }
+        }
+        self.work(rate, scale)
+    }
+    // One loop without branches, which becomes vector instructions.
+    #[inline(always)]
+    fn work(self, rate: f32, scale: f32) -> [u32; 3] {
+        let len = self.old.len();
+        let [new, mean, variance] = [self.new, self.mean, self.variance].map(|x| &mut x[..len]);
+        let mut top = [0; 3];
+        for i in 0..len {
+            let d = new[i];
+            mean[i] = 0.9 * mean[i] + 0.1 * d;
+            variance[i] = 0.999 * variance[i] + 0.001 * d * d;
+            new[i] = self.old[i] - rate * mean[i] / ((variance[i] * scale).sqrt() + 1e-8);
+            top[0] = autograd::pattern(d).max(top[0]);
+            top[1] = autograd::pattern(variance[i]).max(top[1]);
+            top[2] = autograd::pattern(new[i]).max(top[2]);
+        }
+        top
+    }
+}
 #[derive(Default)]
 struct Adam {
     t: u64,
-    moments: std::collections::HashMap<*const autograd::Node, (Vec<f32>, Vec<f32>)>,
+    moments: autograd::Nodes<(Vec<f32>, Vec<f32>)>,
 }
 impl Adam {
     fn apply(&mut self, loss: &Rc<autograd::Node>, lr: f32, workers: usize) -> R<()> {
-        let mut changes = autograd::gradients(loss, workers, None)?;
+        let mut changes = autograd::gradients(loss, workers, autograd::Use::Raw)?;
         self.t += 1;
-        let correction = (1. - 0.9f64.powf(self.t as f64)) as f32;
-        let variance = (1. - 0.999f64.powf(self.t as f64)) as f32;
+        let rate = lr / (1. - 0.9f64.powf(self.t as f64)) as f32;
+        let scale = 1. / (1. - 0.999f64.powf(self.t as f64)) as f32;
+        let (mut bad_gradient, mut failed) = (false, None);
         for (param, g) in &mut changes {
-            let v = param.value();
-            let len = v.data.len();
-            let (m, s) = self
+            let old = param.value();
+            let len = old.data.len();
+            let (mean, variance) = self
                 .moments
                 .entry(Rc::as_ptr(param))
                 .or_insert_with(|| (vec![0.; len], vec![0.; len]));
-            let dst = Rc::make_mut(&mut Rc::make_mut(g).data);
-            for i in 0..len {
-                let d = dst[i];
-                m[i] = 0.9 * m[i] + 0.1 * d;
-                s[i] = 0.999 * s[i] + 0.001 * d * d;
-                if !s[i].is_finite() {
-                    return Err("Adam variance overflow".into());
-                }
-                dst[i] = v.data[i] - lr * (m[i] / correction) / ((s[i] / variance).sqrt() + 1e-8);
+            let part = Part {
+                old: &old.data,
+                new: &mut Rc::make_mut(&mut Rc::make_mut(g).data)[..],
+                mean,
+                variance,
+            };
+            let size = parallel::piece(len, workers);
+            let top = if size >= len {
+                part.step(rate, scale)
+            } else {
+                let parts = part.old.chunks(size).zip(part.new.chunks_mut(size));
+                let moments = part.mean.chunks_mut(size);
+                let moments = moments.zip(part.variance.chunks_mut(size));
+                let parts = parts.zip(moments);
+                let parts = parts.map(|((old, new), (mean, variance))| Part {
+                    old,
+                    new,
+                    mean,
+                    variance,
+                });
+                let top = std::sync::Mutex::new([0; 3]);
+                parallel::jobs(parts.collect(), |part| {
+                    let new = part.step(rate, scale);
+                    let mut top = top.lock().unwrap();
+                    *top = std::array::from_fn(|i| top[i].max(new[i]))
+                });
+                top.into_inner().unwrap()
+            };
+            let [gradient, variance, new] = top.map(|x| x < f32::INFINITY.to_bits());
+            bad_gradient |= !gradient;
+            if !variance {
+                failed = failed.or(Some("Adam variance overflow"))
+            } else if !new {
+                failed = failed.or(Some("non-finite value in training"))
             }
-            autograd::finite(dst)?;
+        }
+        if bad_gradient {
+            return Err("non-finite value in training".into());
+        }
+        if let Some(e) = failed {
+            return Err(e.into());
         }
         // A failed batch drops the optimizer and never installs a partial update.
         for (p, next) in changes {
@@ -575,9 +627,7 @@ pub fn call(name: &str, args: &[Value], vm: &mut Vm) -> R<Value> {
             })
         }
         ("train", [Model(m), x, y]) => train(m, x, y, &Fields::new(), vm),
-        ("train", [Model(m), x, y, Value::Object(opts)]) if opts.0.as_ref() == "Dict" => {
-            train(m, x, y, &opts.1, vm)
-        }
+        ("train", [Model(m), x, y, Value::Dict(opts)]) => train(m, x, y, opts, vm),
         ("predict", [Model(m), x]) => m.forward(T(matrix(x)?), false, vm.workers),
         ("accuracy", [a, b]) => accuracy(matrix(a)?.as_ref(), matrix(b)?.as_ref()),
         ("save", [Model(m), Text(path)]) => save(m, path),

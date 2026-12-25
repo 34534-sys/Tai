@@ -1,6 +1,6 @@
-// All handles are VM-local. A statement borrows its connection, is finalized
-// before that borrow ends, and retains any SQLite STATIC text until unbound.
-use super::{Buffer, Fields, R, Rc, Value};
+// All handles are VM-local. A statement borrows its connection, is finalized or
+// put aside before that borrow ends, and retains any SQLite STATIC text until unbound.
+use super::{Buffer, Fields, R, Rc, Str, Value};
 #[cfg(not(target_os = "macos"))]
 use libsqlite3_sys as _;
 use std::{
@@ -62,27 +62,55 @@ pub fn signature(n: &str) -> Option<(&'static [&'static str], &'static str)> {
     })
 }
 pub struct Database(RefCell<Option<Connection>>);
-struct Connection(Handle);
+struct Connection {
+    raw: Handle,
+    /// Statements that were used and may be again, because preparing one often takes longer
+    /// than running it. The last one was used last. None of them runs or has values.
+    aside: RefCell<Vec<(Str, Handle)>>,
+}
+/// So many statements are put aside.
+const MOST: usize = 16;
 struct Statement<'a> {
     db: &'a Connection,
     raw: Handle,
-    strings: Vec<Rc<String>>,
+    strings: Vec<Str>,
+    /// Its text if it can be put aside.
+    sql: Option<Str>,
 }
 impl Drop for Connection {
     fn drop(&mut self) {
+        self.forget();
         // SAFETY: this is the sole owner. No live Statement can outlast it.
         unsafe {
-            sqlite3_close_v2(self.0);
+            sqlite3_close_v2(self.raw);
         }
     }
 }
 impl Drop for Statement<'_> {
     fn drop(&mut self) {
         // SAFETY: the statement is owned here and strings still holds bound memory.
+        // Resetting repeats the last error, which was reported before.
         unsafe {
-            sqlite3_finalize(self.raw);
+            let Some(sql) = self.sql.take() else {
+                sqlite3_finalize(self.raw);
+                return;
+            };
+            sqlite3_reset(self.raw);
+            if !self.strings.is_empty() {
+                sqlite3_clear_bindings(self.raw);
+            }
+            let mut aside = self.db.aside.borrow_mut();
+            aside.push((sql, self.raw));
+            if aside.len() > MOST {
+                sqlite3_finalize(aside.remove(0).1);
+            }
         }
     }
+}
+/// The first word of a statement in capital letters.
+fn verb(sql: &str) -> String {
+    let word = sql.trim_start().split_ascii_whitespace().next();
+    word.unwrap_or("").to_ascii_uppercase()
 }
 impl Connection {
     fn open(path: &str) -> R<Self> {
@@ -93,25 +121,68 @@ impl Connection {
         if raw.is_null() {
             return Err("cannot allocate SQLite handle".into());
         }
-        let db = Self(raw);
+        let db = Self {
+            raw,
+            aside: RefCell::default(),
+        };
         db.check(rc)?;
         db.command("PRAGMA foreign_keys = ON")?;
         Ok(db)
     }
     fn error(&self) -> String {
         // SAFETY: copy the borrowed error before another call on this connection.
-        let msg = unsafe { CStr::from_ptr(sqlite3_errmsg(self.0)) };
+        let msg = unsafe { CStr::from_ptr(sqlite3_errmsg(self.raw)) };
         format!("SQLite: {}", msg.to_string_lossy())
     }
     fn check(&self, rc: c_int) -> R<()> {
         if rc == 0 { Ok(()) } else { Err(self.error()) }
+    }
+    /// Ends the statements that were put aside.
+    fn forget(&self) {
+        for (_, raw) in self.aside.take() {
+            // SAFETY: the list was the only owner.
+            unsafe {
+                sqlite3_finalize(raw);
+            }
+        }
+    }
+    /// A statement with its values. Takes one with the same text that was used before.
+    fn ready(&self, sql: &Str, values: &Buffer) -> R<Statement<'_>> {
+        let found = {
+            let mut aside = self.aside.borrow_mut();
+            let at = aside.iter().rposition(|(s, _)| s.as_str() == sql.as_str());
+            at.map(|at| aside.remove(at))
+        };
+        if let Some((sql, raw)) = found {
+            let mut statement = Statement {
+                db: self,
+                raw,
+                strings: Vec::new(),
+                sql: Some(sql),
+            };
+            if statement.bind(values).is_ok() {
+                return Ok(statement);
+            }
+            // Something else may be wrong by now, which a new statement finds first.
+            statement.sql = None
+        }
+        let mut statement = self.prepare(sql)?;
+        // SQLite prepares these again by itself when tables change. Anything else, such as
+        // PRAGMA, may change what a statement means.
+        if ["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "REPLACE"].contains(&&*verb(sql)) {
+            statement.sql = Some(sql.clone())
+        } else {
+            self.forget()
+        }
+        statement.bind(values)?;
+        Ok(statement)
     }
     fn prepare(&self, sql: &str) -> R<Statement<'_>> {
         let sql = CString::new(sql).map_err(|_| "NUL in SQL statement")?;
         let mut raw = ptr::null_mut();
         let mut tail = ptr::null();
         // SAFETY: prepare_v2 copies SQL. tail points into sql until it is dropped.
-        self.check(unsafe { sqlite3_prepare_v2(self.0, sql.as_ptr(), -1, &mut raw, &mut tail) })?;
+        self.check(unsafe { sqlite3_prepare_v2(self.raw, sql.as_ptr(), -1, &mut raw, &mut tail) })?;
         if raw.is_null() {
             return Err("expected one SQL statement".into());
         }
@@ -119,6 +190,7 @@ impl Connection {
             db: self,
             raw,
             strings: Vec::new(),
+            sql: None,
         };
         if !unsafe { CStr::from_ptr(tail) }
             .to_bytes()
@@ -183,15 +255,7 @@ impl Connection {
         })
     }
     fn batch(&self, sql: &str, rows: impl Iterator<Item = R<Rc<Buffer>>>) -> R<i64> {
-        let verb = sql
-            .trim_start()
-            .split_ascii_whitespace()
-            .next()
-            .unwrap_or("");
-        if !["INSERT", "UPDATE", "DELETE", "REPLACE"]
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case(verb))
-        {
+        if !["INSERT", "UPDATE", "DELETE", "REPLACE"].contains(&&*verb(sql)) {
             return Err("db_many expects INSERT, UPDATE, DELETE or REPLACE".into());
         }
         let mut s = self.prepare(sql)?;
@@ -210,7 +274,7 @@ impl Connection {
                         if unsafe { sqlite3_step(s.raw) } != DONE {
                             return Err(self.error());
                         }
-                        Ok(i64::from(unsafe { sqlite3_changes(self.0) }))
+                        Ok(i64::from(unsafe { sqlite3_changes(self.raw) }))
                     })
                     .map_err(|e| format!("row {}: {e}", i + 1))?;
                 total = total.checked_add(count).ok_or("row count overflow")?;
@@ -272,14 +336,14 @@ impl Statement<'_> {
             if sqlite3_column_count(self.raw) != 0 {
                 return Err("use db_query for result columns".into());
             }
-            let before = sqlite3_total_changes(self.db.0);
+            let before = sqlite3_total_changes(self.db.raw);
             if sqlite3_step(self.raw) != DONE {
                 return Err(self.db.error());
             }
-            Ok(if sqlite3_total_changes(self.db.0) == before {
+            Ok(if sqlite3_total_changes(self.db.raw) == before {
                 0
             } else {
-                i64::from(sqlite3_changes(self.db.0))
+                i64::from(sqlite3_changes(self.db.raw))
             })
         }
     }
@@ -304,7 +368,7 @@ impl Statement<'_> {
                     let len = sqlite3_column_bytes(self.raw, i) as usize;
                     let text = std::str::from_utf8(std::slice::from_raw_parts(p, len))
                         .map_err(|_| "SQLite text is not UTF-8")?;
-                    Value::String(Rc::new(text.to_owned()))
+                    Value::String(text.into())
                 }
                 5 => Value::Missing,
                 _ => return Err("SQLite BLOB is unsupported, select hex(column)".into()),
@@ -364,6 +428,12 @@ impl Statement<'_> {
                 if step != DONE {
                     return Err(self.db.error());
                 }
+                // Those that started with a missing value.
+                for (_, column) in &mut columns {
+                    if let Some(Buffer::Mixed(v)) = Rc::get_mut(column) {
+                        *column = Rc::new(std::mem::take(v).into())
+                    }
+                }
                 return Ok(Value::Frame(Rc::new(super::Frame {
                     columns,
                     rows: None,
@@ -377,7 +447,7 @@ impl Statement<'_> {
                 for (i, key) in keys.iter().enumerate() {
                     fields.insert(key.clone(), self.column(i as c_int)?);
                 }
-                rows.push(Value::Object(Rc::new(("Dict".into(), fields))));
+                rows.push(Value::Dict(Rc::new(fields)));
                 step = sqlite3_step(self.raw);
             }
             if step != DONE {
@@ -416,8 +486,7 @@ pub fn call(n: &str, v: &[Value]) -> R<Value> {
             return db.write(table, df).map(Value::Int);
         }
         ("db_frame" | "db_query" | "db_execute", [Value::String(sql), Value::Array(values)]) => {
-            let mut s = db.prepare(sql)?;
-            s.bind(values)?;
+            let mut s = db.ready(sql, values)?;
             return if n != "db_execute" {
                 s.query(n == "db_frame")
             } else {

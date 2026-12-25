@@ -31,24 +31,21 @@ pub fn run(
     }
 }
 mod common {
-    use super::super::{Fields, R, Rc, Value};
-    use Value::{Array, Int, Object, String as Text};
-    pub fn text(v: impl Into<String>) -> Value {
-        Text(Rc::new(v.into()))
+    use super::super::{Fields, R, Rc, Str, Value};
+    use Value::{Array, Dict, Int, String as Text};
+    pub fn text(v: impl Into<Str>) -> Value {
+        Text(v.into())
     }
     pub fn dict(d: Fields) -> Value {
-        Object(Rc::new(("Dict".into(), d)))
+        Dict(Rc::new(d))
     }
     pub fn array(v: Vec<Value>) -> Value {
         Array(Rc::new(v.into()))
     }
     pub fn fields(v: &Value) -> R<&Fields> {
-        if let Object(d) = v
-            && d.0.as_ref() == "Dict"
-        {
-            Ok(&d.1)
-        } else {
-            Err("window expects a Dict".into())
+        match v {
+            Dict(d) => Ok(d),
+            _ => Err("window expects a Dict".into()),
         }
     }
     pub fn string<'a>(d: &'a Fields, k: &str, default: &'a str) -> R<&'a str> {

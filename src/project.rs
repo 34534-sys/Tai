@@ -473,10 +473,12 @@ fn tests() -> R<()> {
             } else {
                 modules::load_in(&graph, f, None)?
             };
-            compiler::validate(&block)?;
-            let mut vm = Vm::default();
-            vm.program(&block, false)?;
-            Ok(())
+            check::program(&block)?;
+            let mut vm = Vm {
+                ends: true,
+                ..Vm::default()
+            };
+            vm.program(&block, false).and(all_printed())
         };
         match run() {
             Ok(()) => println!("ok {}", f.display()),

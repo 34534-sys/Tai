@@ -12,8 +12,10 @@ pub fn limit(requested: usize) -> usize {
         requested.min(available())
     }
 }
+// None of this depends on what the task is, so a program has it once and not for each task.
+type Task<'a> = &'a (dyn Fn(usize) + Sync);
 #[cfg(target_os = "macos")]
-fn apply<F: Fn(usize) + Sync>(jobs: usize, task: F) {
+fn apply(jobs: usize, task: Task) {
     use std::ffi::c_void;
     unsafe extern "C" {
         fn dispatch_get_global_queue(priority: isize, flags: usize) -> *mut c_void;
@@ -24,10 +26,10 @@ fn apply<F: Fn(usize) + Sync>(jobs: usize, task: F) {
             work: extern "C" fn(*mut c_void, usize),
         );
     }
-    extern "C" fn run<F: Fn(usize) + Sync>(ptr: *mut c_void, i: usize) {
+    extern "C" fn run(ptr: *mut c_void, i: usize) {
         // SAFETY: dispatch_apply_f is synchronous, the pointer is borrowed from
-        // task below and never mutated. F: Sync permits concurrent shared calls.
-        let f = unsafe { &*ptr.cast::<F>() };
+        // task below and never mutated. Sync permits concurrent shared calls.
+        let f = unsafe { *ptr.cast::<Task>() };
         f(i)
     }
     // SAFETY: the system default concurrent queue owns its worker threads.
@@ -37,19 +39,181 @@ fn apply<F: Fn(usize) + Sync>(jobs: usize, task: F) {
             jobs,
             dispatch_get_global_queue(0, 0),
             std::ptr::from_ref(&task).cast_mut().cast(),
-            run::<F>,
+            run,
         )
     }
 }
 #[cfg(not(target_os = "macos"))]
-fn apply<F: Fn(usize) + Sync>(jobs: usize, task: F) {
-    std::thread::scope(|s| {
-        for i in 1..jobs {
-            let f = &task;
-            s.spawn(move || f(i));
+use crew::apply;
+/// Threads that stay for the next call, because starting some takes longer than many a task.
+/// The queues of macOS have their own.
+#[cfg(any(test, not(target_os = "macos")))]
+mod crew {
+    use std::any::Any;
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    use std::sync::{Condvar, Mutex, MutexGuard};
+    struct Call<'a> {
+        task: super::Task<'a>,
+        count: usize,
+        next: AtomicUsize,
+        /// Threads at work besides the one that called. Only changes under the lock.
+        helpers: AtomicUsize,
+        failure: Mutex<Option<Box<dyn Any + Send>>>,
+    }
+    impl Call<'_> {
+        fn work(&self) {
+            loop {
+                let i = self.next.fetch_add(1, Relaxed);
+                if i >= self.count {
+                    return;
+                }
+                (self.task)(i)
+            }
         }
-        task(0)
-    })
+    }
+    struct Place(*const Call<'static>);
+    // SAFETY: a call can be shared, and `Crew` tells how long it stays.
+    unsafe impl Send for Place {}
+    struct Crew {
+        /// Calls, and how many threads each still wants. A call does not end before it is
+        /// taken out of here and nobody helps with it any more.
+        open: Vec<(Place, usize)>,
+        threads: usize,
+        waiting: usize,
+    }
+    static CREW: Mutex<Crew> = Mutex::new(Crew {
+        open: vec![],
+        threads: 0,
+        waiting: 0,
+    });
+    static WORK: Condvar = Condvar::new();
+    static DONE: Condvar = Condvar::new();
+    fn lock() -> MutexGuard<'static, Crew> {
+        CREW.lock().unwrap()
+    }
+    /// Ends the call, also when the task panics.
+    struct End<'a, 'b>(&'a Call<'b>);
+    impl Drop for End<'_, '_> {
+        fn drop(&mut self) {
+            let this = std::ptr::from_ref(self.0).cast();
+            let mut crew = lock();
+            crew.open.retain(|(place, _)| place.0 != this);
+            while self.0.helpers.load(Relaxed) > 0 {
+                crew = DONE.wait(crew).unwrap()
+            }
+        }
+    }
+    pub fn apply(count: usize, task: super::Task) {
+        let most = super::available();
+        if count <= 1 || most <= 1 {
+            return (0..count).for_each(task);
+        }
+        let call = Call {
+            task,
+            count,
+            next: AtomicUsize::new(0),
+            helpers: AtomicUsize::new(0),
+            failure: Mutex::new(None),
+        };
+        let wanted = count.min(most) - 1;
+        let end = End(&call);
+        let mut crew = lock();
+        let place = Place(std::ptr::from_ref(&call).cast());
+        crew.open.push((place, wanted));
+        for _ in crew.waiting..wanted.min(most - 1 - crew.threads + crew.waiting) {
+            let new = std::thread::Builder::new().name("tai-worker".into());
+            crew.threads += usize::from(new.spawn(help).is_ok())
+        }
+        let wake = wanted.min(crew.waiting);
+        drop(crew);
+        for _ in 0..wake {
+            WORK.notify_one()
+        }
+        call.work();
+        drop(end);
+        if let Some(e) = call.failure.into_inner().unwrap() {
+            resume_unwind(e)
+        }
+    }
+    fn help() {
+        let mut crew = lock();
+        loop {
+            let Some((place, more)) = crew.open.first_mut() else {
+                crew.waiting += 1;
+                crew = WORK.wait(crew).unwrap();
+                crew.waiting -= 1;
+                continue;
+            };
+            // SAFETY: it is still in the list, and from now on somebody helps.
+            let call = unsafe { &*place.0 };
+            call.helpers.fetch_add(1, Relaxed);
+            *more -= 1;
+            if *more == 0 {
+                crew.open.remove(0);
+            }
+            drop(crew);
+            if let Err(e) = catch_unwind(AssertUnwindSafe(|| call.work())) {
+                *call.failure.lock().unwrap() = Some(e)
+            }
+            crew = lock();
+            // Nothing here uses the call after the lock is free again.
+            if call.helpers.fetch_sub(1, Relaxed) == 1 {
+                DONE.notify_all()
+            }
+        }
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn every_job_runs_once() {
+            for count in [0, 1, 2, 7, 1000] {
+                let done: Vec<_> = (0..count).map(|_| AtomicUsize::new(0)).collect();
+                apply(count, &|i| {
+                    done[i].fetch_add(1, Relaxed);
+                });
+                assert!(done.iter().all(|x| x.load(Relaxed) == 1), "{count}")
+            }
+        }
+        #[test]
+        fn many_calls_at_once_and_inside_each_other() {
+            std::thread::scope(|s| {
+                for _ in 0..6 {
+                    s.spawn(|| {
+                        for _ in 0..300 {
+                            let sum = AtomicUsize::new(0);
+                            apply(5, &|i| {
+                                apply(3, &|j| {
+                                    sum.fetch_add(10 * i + j, Relaxed);
+                                })
+                            });
+                            assert_eq!(sum.load(Relaxed), 315)
+                        }
+                    });
+                }
+            });
+            let crew = lock();
+            assert!(crew.open.is_empty() && crew.threads < super::super::available())
+        }
+        #[test]
+        fn a_panic_comes_back_to_the_caller() {
+            for wrong in 0..4 {
+                let done = AtomicUsize::new(0);
+                let all = catch_unwind(AssertUnwindSafe(|| {
+                    apply(4, &|i| {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        done.fetch_add(1, Relaxed);
+                        assert_ne!(i, wrong, "job {i}")
+                    })
+                }));
+                let text = all.unwrap_err();
+                assert!(text.downcast_ref::<String>().unwrap().contains("job"));
+                assert!(done.load(Relaxed) >= 1)
+            }
+            every_job_runs_once()
+        }
+    }
 }
 pub fn chunks<T: Send, F: Fn(usize, &mut [T]) + Sync>(
     out: &mut [T],
@@ -64,10 +228,57 @@ pub fn chunks<T: Send, F: Fn(usize, &mut [T]) + Sync>(
         return task(0, out);
     }
     let size = out.len().div_ceil(unit).div_ceil(workers) * unit;
-    let parts: Vec<_> = out.chunks_mut(size).map(Mutex::new).collect();
-    apply(parts.len(), |i| {
-        task(i * size, &mut parts[i].lock().unwrap())
+    let parts = out.chunks_mut(size).enumerate().collect();
+    jobs(parts, |(i, part)| task(i * size, part))
+}
+/// Runs a task for every job. None of them may need another one.
+pub fn jobs<T: Send>(all: Vec<T>, task: impl Fn(T) + Sync) {
+    share(all, available(), task)
+}
+/// The same on at most so many cores. Each takes the next job when it is done with one.
+pub fn share<T: Send>(mut all: Vec<T>, workers: usize, task: impl Fn(T) + Sync) {
+    struct Jobs<T>(*const T);
+    // SAFETY: each of the values goes to one thread.
+    unsafe impl<T: Send> Sync for Jobs<T> {}
+    impl<T> Jobs<T> {
+        /// SAFETY: only once for each number of a value.
+        unsafe fn take(&self, i: usize) -> T {
+            unsafe { self.0.add(i).read() }
+        }
+    }
+    let (count, jobs) = (all.len(), Jobs(all.as_ptr()));
+    // SAFETY: from now on they belong to the tasks. The vector still has the memory.
+    unsafe { all.set_len(0) };
+    // SAFETY: `each` gives every number below the count once.
+    each(count, workers, &|i| task(unsafe { jobs.take(i) }))
+}
+/// Runs a task for all numbers below the count.
+fn each(count: usize, workers: usize, task: Task) {
+    if workers <= 1 || count <= 1 {
+        return (0..count).for_each(task);
+    }
+    let next = AtomicUsize::new(0);
+    apply(workers.min(count), &|_| {
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= count {
+                return;
+            }
+            task(i)
+        }
     })
+}
+/// How many values of many one core should take at a time, for work that only takes a few
+/// instructions each. All of them, when several cores would not save time.
+pub fn piece(len: usize, requested: usize) -> usize {
+    const PIECE: usize = 32_768;
+    let workers = if len < 4 * PIECE { 1 } else { limit(requested) };
+    match workers {
+        ..=1 => len.max(1),
+        // Each core takes the next piece when it gets free, and cores differ in speed.
+        _ if requested == 0 => PIECE,
+        _ => len.div_ceil(workers),
+    }
 }
 
 // Only plain integers cross workers. Tai objects remain on the calling thread.
@@ -158,6 +369,23 @@ impl Drop for ReadTask {
     fn drop(&mut self) {
         if self.0.get_mut().is_some() {
             let _ = self.wait();
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_job_gets_its_own_value() {
+        for (count, workers) in [(0, 4), (1, 4), (5, 1), (7, 3), (1000, 4), (3, 100)] {
+            let owner = std::sync::Arc::new(());
+            let all = (0..count).map(|i| (i, owner.clone())).collect();
+            let done: Vec<_> = (0..count).map(|_| AtomicUsize::new(0)).collect();
+            share(all, workers, |(i, _): (usize, _)| {
+                done[i].fetch_add(1, Ordering::Relaxed);
+            });
+            assert!(done.iter().all(|x| x.load(Ordering::Relaxed) == 1));
+            assert_eq!(std::sync::Arc::strong_count(&owner), 1)
         }
     }
 }

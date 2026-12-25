@@ -1,7 +1,7 @@
 // Nodes are ordinary Tai dictionaries. Validate the tree at render time,
 // including values that were modified after construction with put().
-use super::{Fields, R, Rc, Value};
-use Value::{Bool, Int, Object, String as Text};
+use super::{Fields, R, Rc, Str, Value};
+use Value::{Bool, Dict, Int, String as Text, Struct};
 pub fn known(n: &str) -> bool {
     signature(n, 0).is_some()
 }
@@ -17,11 +17,11 @@ pub fn signature(n: &str, argc: usize) -> Option<(&'static [&'static str], &'sta
         _ => return None,
     })
 }
-fn txt(s: impl Into<String>) -> Value {
-    Text(Rc::new(s.into()))
+fn txt(s: impl Into<Str>) -> Value {
+    Text(s.into())
 }
 fn dict(d: Fields) -> Value {
-    Object(Rc::new(("Dict".into(), d)))
+    Dict(Rc::new(d))
 }
 fn decode(s: &str) -> R<String> {
     let mut bytes = s.bytes();
@@ -96,10 +96,10 @@ impl Page {
         }
         Ok(())
     }
-    fn attrs(&mut self, d: &Fields) -> R<()> {
-        for (k, v) in d.iter() {
+    fn attrs(&mut self, all: &Value) -> R<()> {
+        for (k, v) in all.parts().into_iter().flatten() {
             if !matches!(
-                k.as_ref(),
+                k,
                 "id" | "class"
                     | "title"
                     | "role"
@@ -142,7 +142,7 @@ impl Page {
             {
                 return Err(format!("unsupported HTML attribute {k}"));
             }
-            if matches!(k.as_ref(), "action" | "href" | "src") {
+            if matches!(k, "action" | "href" | "src") {
                 let Text(path) = v else {
                     return Err("expected a local URL".into());
                 };
@@ -180,9 +180,9 @@ impl Page {
                 }
                 Ok(())
             }
-            Object(o) => {
+            Dict(_) | Struct(_) => {
                 let (Some(Text(tag)), Some(attrs), Some(children)) =
-                    (o.1.get("tag"), o.1.get("attrs"), o.1.get("children"))
+                    (v.part("tag"), v.part("attrs"), v.part("children"))
                 else {
                     return Err("expected HTML node".into());
                 };
@@ -260,7 +260,7 @@ impl Page {
                 self.add("<")?;
                 self.add(tag)?;
                 match attrs {
-                    Object(a) => self.attrs(&a.1)?,
+                    Dict(_) | Struct(_) => self.attrs(attrs)?,
                     Text(_) => {}
                     _ => return Err("invalid attributes".into()),
                 }
@@ -308,7 +308,7 @@ pub fn call(n: &str, v: &[Value]) -> R<Value> {
             };
             call(n, &[first.clone(), opt, children.clone()])
         }
-        ("element", [tag @ Text(_), attrs @ Object(_), children])
+        ("element", [tag @ Text(_), attrs @ (Dict(_) | Struct(_)), children])
         | ("component", [tag @ Text(_), attrs @ Text(_), children]) => Ok(dict(Fields::from([
             ("tag".into(), tag.clone()),
             ("attrs".into(), attrs.clone()),
@@ -349,11 +349,11 @@ mod tests {
     use super::*;
     #[test]
     fn form_encoding() {
-        let Object(o) = form("msg=Tai+%26+%E0%B9%84%E0%B8%97%E0%B8%A2&eq=a%3Db").unwrap() else {
+        let Dict(d) = form("msg=Tai+%26+%E0%B9%84%E0%B8%97%E0%B8%A2&eq=a%3Db").unwrap() else {
             panic!()
         };
-        assert!(o.1.get("msg") == Some(&txt("Tai & ไทย")));
-        assert!(o.1.get("eq") == Some(&txt("a=b")));
+        assert!(d.get("msg") == Some(&txt("Tai & ไทย")));
+        assert!(d.get("eq") == Some(&txt("a=b")));
         for v in ["x=%", "x=%fz", "x=%ff", "x=a&%78=b"] {
             assert!(form(v).is_err())
         }

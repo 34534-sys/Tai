@@ -196,7 +196,7 @@ impl Test {
     }
 }
 /// Built-in functions from one number to Float64. None of them can fail.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Math {
     /// Also how an Int beside a Float64 is converted.
     Real,
@@ -208,7 +208,7 @@ pub enum Math {
     Log,
 }
 impl Math {
-    fn parse(name: &str) -> Option<Self> {
+    pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "f64" => Self::Real,
             "abs" => Self::Abs,
@@ -275,6 +275,8 @@ pub enum Inst {
     /// The answer of the function itself, where the arguments start in `passed`, and how
     /// many calls that are written out are around this one.
     Call(Reg, usize, usize),
+    /// Fails if so many more calls inside each other are too many.
+    Deep(usize),
     /// Leaves the function with this answer.
     Return(Reg),
 }
@@ -295,6 +297,7 @@ impl Inst {
             Self::Jump(_)
             | Self::Branch { .. }
             | Self::Stop
+            | Self::Deep(_)
             | Self::Store(..)
             | Self::Return(_) => None,
         }
@@ -313,7 +316,9 @@ impl Inst {
             | Self::Random(_, a)
             | Self::Next(a)
             | Self::Return(a) => [Some(a), None],
-            Self::Jump(_) | Self::Stop | Self::Length(..) | Self::Call(..) => [None, None],
+            Self::Jump(_) | Self::Stop | Self::Deep(_) | Self::Length(..) | Self::Call(..) => {
+                [None, None]
+            }
         }
     }
 }
@@ -369,6 +374,10 @@ pub struct Plan {
     own: Option<(String, usize)>,
     /// Arguments of the calls that the function makes to itself.
     pub passed: Vec<Reg>,
+    /// Its calls to itself are written out once.
+    twice: bool,
+    /// How many instructions one call takes, without others that are written out.
+    pub steps: usize,
     /// What `return` gives.
     pub answer: Option<Kind>,
     /// Holds the state of `random`.
@@ -378,6 +387,8 @@ pub struct Plan {
 // without end.
 const MOST_EXPRESSIONS: usize = 4000;
 pub const MOST_NESTED: usize = 16;
+/// The most instructions of a function whose calls to itself are written out.
+const SHORT: usize = 40;
 /// A call whose function is written out in place of the call.
 struct Inline {
     function: String,
@@ -408,8 +419,6 @@ type Holes = Vec<usize>;
 pub enum Over<'a> {
     Range,
     Array(&'a Buffer),
-    /// An array of which only the kind is known, as in a program being compiled.
-    List(Kind),
     While(&'a Expr),
 }
 impl<'a> Over<'a> {
@@ -521,7 +530,11 @@ impl Plan {
             }
             Expr::Call(f, args) if self.full => {
                 if self.own.as_ref().is_some_and(|own| own.0 == **f) {
-                    return self.again(args, lookup);
+                    return if self.twice && self.calls.is_empty() {
+                        self.written_out(f, args, lookup)
+                    } else {
+                        self.again(args, lookup)
+                    };
                 }
                 if lookup.functions?.contains_key(&**f) {
                     let answer = self.inline(f, args, Answer::Number(None), lookup)?;
@@ -601,6 +614,17 @@ impl Plan {
         self.passed.extend(args);
         Some(r)
     }
+    /// The same, with the function itself in place of the call. How deep it is matters only
+    /// when it runs, so it does not count for the check at the start of the function.
+    fn written_out(&mut self, f: &str, args: &[Expr], lookup: &Lookup) -> Option<Reg> {
+        let nested = std::mem::take(&mut self.nested);
+        let answer = self.inline(f, args, Answer::Number(None), lookup)?;
+        self.nested = nested;
+        match answer {
+            Answer::Number(r) => r.filter(|&r| Some(self.slots[r].kind) == self.answer),
+            Answer::Test(..) => None,
+        }
+    }
     fn math(&mut self, f: Math, x: Reg) -> Reg {
         let r = self.slot(Kind::Float, Init::Temp, false);
         self.ops.push(Inst::Math(r, f, x));
@@ -616,9 +640,10 @@ impl Plan {
         lookup: &Lookup,
     ) -> Option<Answer> {
         // `attempt` is looked for before the user's functions.
+        let own = self.own.as_ref().is_some_and(|own| own.0 == name);
         if self.calls.len() == MOST_NESTED
             || name == "attempt"
-            || self.calls.iter().any(|c| c.function == name)
+            || !own && self.calls.iter().any(|c| c.function == name)
         {
             return None;
         }
@@ -656,6 +681,10 @@ impl Plan {
             ends: vec![],
         });
         self.nested = self.nested.max(self.calls.len());
+        let check = self.ops.len();
+        if own {
+            self.ops.push(Inst::Deep(0))
+        }
         let outside = std::mem::replace(&mut self.names, names);
         // `break` in the function has nothing to do with a loop around the call.
         let around = std::mem::take(&mut self.loops);
@@ -666,6 +695,9 @@ impl Plan {
         self.block(&f.2, &inside)?;
         self.names = outside;
         self.loops = around;
+        if own {
+            self.ops[check] = Inst::Deep(self.nested)
+        }
         let mut call = self.calls.pop()?;
         if matches!(f.2.last(), Some((_, Stmt::Return(_)))) {
             // The last `return` is where the code goes on anyway.
@@ -862,7 +894,6 @@ impl Plan {
         let mut id = p.slot(Kind::Int, Init::Counter, false);
         let elements = match over {
             Over::Array(b) => Some(Kind::stored(b)?),
-            Over::List(kind) => Some(kind),
             Over::Range | Over::While(_) => None,
         };
         if let Some(kind) = elements {
@@ -910,30 +941,42 @@ impl Plan {
         if f.0.len() != kinds.len() || !known || !returns(&f.2) {
             return None;
         }
-        all.into_iter()
-            .filter(|&k| fits(&f.1, k))
-            .find_map(|answer| {
-                let mut p = Self {
-                    full: true,
-                    own: Some((name.into(), kinds.len())),
-                    answer: Some(answer),
-                    ..Self::default()
-                };
-                for ((n, _), &kind) in f.0.iter().zip(kinds) {
-                    let r = p.slot(kind, Init::Temp, false);
-                    p.names.insert(n.clone(), r);
-                }
-                let lookup = Lookup {
-                    types: &|_| None,
-                    functions: Some(functions),
-                };
-                p.block(&f.2, &lookup)?;
-                if p.names.len() != kinds.len() || p.random.is_some() {
-                    return None;
-                }
-                p.prune();
-                Some(p)
-            })
+        let make = |answer: Kind, twice: bool| {
+            let mut p = Self {
+                full: true,
+                own: Some((name.into(), kinds.len())),
+                answer: Some(answer),
+                twice,
+                ..Self::default()
+            };
+            for ((n, _), &kind) in f.0.iter().zip(kinds) {
+                let r = p.slot(kind, Init::Temp, false);
+                p.names.insert(n.clone(), r);
+            }
+            let lookup = Lookup {
+                types: &|_| None,
+                functions: Some(functions),
+            };
+            p.block(&f.2, &lookup)?;
+            if p.names.len() != kinds.len() || p.random.is_some() {
+                return None;
+            }
+            p.prune();
+            p.steps = p.ops.len();
+            Some(p)
+        };
+        let mut answers = all.into_iter().filter(|&k| fits(&f.1, k));
+        let (answer, plan) = answers.find_map(|k| Some((k, make(k, false)?)))?;
+        // Calling is most of the work of a short function.
+        let calls = plan.passed.len() / kinds.len();
+        if !(1..=2).contains(&calls) || plan.steps > SHORT {
+            return Some(plan);
+        }
+        let Some(mut twice) = make(answer, true) else {
+            return Some(plan);
+        };
+        twice.steps = plan.steps;
+        Some(twice)
     }
     /// How many of the first registers are parameters of the function.
     pub fn parameters(&self) -> usize {
@@ -1212,6 +1255,7 @@ impl Plan {
                 Inst::Calc(d, op, x, y) => key.extend([op as u64, d as u64, x as u64, y as u64]),
                 Inst::Jump(to) => key.extend([10, to as u64]),
                 Inst::Stop => key.push(11),
+                Inst::Deep(more) => key.extend([23, more as u64]),
                 Inst::Load(d, a, i) => key.extend([13, d as u64, a as u64, i as u64]),
                 Inst::Length(d, a) => key.extend([14, d as u64, a as u64]),
                 Inst::Store(a, i, x) => key.extend([16, a as u64, i as u64, x as u64]),
@@ -1475,7 +1519,9 @@ impl Plan {
                 Inst::Load(d, a, i) => reg[d] = arrays[a].get(reg[i])?,
                 Inst::Length(d, a) => reg[d] = Number::I(arrays[a].buffer().len() as i64),
                 Inst::Math(d, f, x) => reg[d] = Number::F(f.eval(reg[x].real())),
-                Inst::Power(d, x, y) => reg[d] = Number::F(reg[x].real().powf(reg[y].real())),
+                Inst::Power(d, x, y) => {
+                    reg[d] = Number::F(crate::math::power(reg[x].real(), reg[y].real()))
+                }
                 Inst::Whole(d, x, nearest) => reg[d] = Number::I(whole(reg[x].real(), nearest)?),
                 Inst::Next(r) => reg[r] = Op::Add.eval(reg[r], Number::I(1))?,
                 Inst::Random(d, r) => {
@@ -1483,7 +1529,7 @@ impl Plan {
                         return None;
                     };
                     let mut state = state as u64;
-                    reg[d] = Number::F(math::random(&mut state));
+                    reg[d] = Number::F(crate::small::random(&mut state));
                     reg[r] = Number::I(state as i64)
                 }
                 Inst::Store(a, i, x) => {
@@ -1491,7 +1537,7 @@ impl Plan {
                     undo.push((a, reg[i], old));
                     arrays[a].set(reg[i], reg[x])
                 }
-                Inst::Call(..) => unreachable!("only functions call themselves"),
+                Inst::Call(..) | Inst::Deep(_) => unreachable!("only functions call themselves"),
             }
         }
         Some(End::Rounds)
@@ -1625,7 +1671,7 @@ impl Vm {
         over: Over,
         body: &Block,
     ) -> Option<Rc<jit::Site>> {
-        if self.jit.borrow().plain() {
+        if !self.jit.borrow().numbers() {
             return None;
         }
         let known = self.jit.borrow().known(id);

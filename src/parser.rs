@@ -564,7 +564,7 @@ impl Parser {
         } else {
             self.name()?
         };
-        Ok(Expr::Lit(Value::String(Rc::new(name))))
+        Ok(Expr::Lit(Value::String(name.into())))
     }
     fn pipe(&mut self, input: Expr) -> R<Expr> {
         let op = self.name()?;
@@ -628,7 +628,7 @@ impl Parser {
                 if !matches!(self.peek(), ">" | ">=" | "<" | "<=" | "==" | "!=") {
                     return Err("expected comparison after filter column".into());
                 }
-                args.push(Expr::Lit(Value::String(Rc::new(self.pop()))));
+                args.push(Expr::Lit(Value::String(self.pop().into())));
                 args.push(self.expr(0)?);
             }
             "mutate" => {
@@ -638,7 +638,7 @@ impl Parser {
                 if !matches!(self.peek(), "+" | "-" | "*" | "/" | "%") {
                     return Err("expected arithmetic operator".into());
                 }
-                args.push(Expr::Lit(Value::String(Rc::new(self.pop()))));
+                args.push(Expr::Lit(Value::String(self.pop().into())));
                 args.push(if self.peek().starts_with(name_start) {
                     self.column_name()?
                 } else {
@@ -656,14 +656,14 @@ impl Parser {
                     }
                     self.need("(")?;
                     let key = if fun == "count" {
-                        Expr::Lit(Value::String(Rc::new(String::new())))
+                        Expr::Lit(Value::String("".into()))
                     } else {
                         self.column_name()?
                     };
                     self.need(")")?;
                     fields.push(Expr::Array(vec![
                         alias,
-                        Expr::Lit(Value::String(Rc::new(fun))),
+                        Expr::Lit(Value::String(fun.into())),
                         key,
                     ]));
                     if !self.take(",") {
@@ -721,7 +721,7 @@ impl Parser {
         } else if self.peek().starts_with('"') {
             let mut raw = self.pop();
             raw.remove(0);
-            Expr::Lit(Value::String(Rc::new(raw)))
+            Expr::Lit(Value::String(raw.into()))
         } else if self.peek().starts_with(|c: char| c.is_ascii_digit()) {
             let raw = self.pop();
             if raw.contains(['.', 'e', 'E']) {
@@ -731,7 +731,9 @@ impl Parser {
             }
         } else if matches!(self.peek(), "true" | "false") {
             Expr::Lit(Value::Bool(self.pop() == "true"))
-        } else if let ("", Some((close, _))) = (self.peek(), self.unclosed()) {
+        } else if self.peek().is_empty()
+            && let Some((close, _)) = self.unclosed()
+        {
             // The file ended inside a bracket, e.g. after a trailing operator.
             self.need(close)?;
             unreachable!()
@@ -834,7 +836,7 @@ impl Expr {
 
 // Lower once so every execution mode uses the same conversions and ordering.
 fn interpolate(text: &str) -> R<Expr> {
-    let literal = |s| Expr::Lit(Value::String(Rc::new(s)));
+    let literal = |s: String| Expr::Lit(Value::String(s.into()));
     let mut pieces = Vec::new();
     let mut chars = text.chars().peekable();
     let mut buf = String::new();

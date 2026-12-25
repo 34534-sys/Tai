@@ -1,27 +1,45 @@
 mod autograd;
+mod bytes;
+mod cells;
+mod check;
+mod code;
+mod columns;
 mod compare;
+mod curves;
 mod data;
 mod editor;
 mod embed;
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+mod emit;
 mod fast;
 mod fmt;
 mod frame;
+mod groups;
+mod hot;
 mod html;
 mod ir;
 mod jit;
-mod loops;
 mod lsp;
 mod math;
 mod measure;
 mod metal;
 mod modules;
+mod moves;
 mod nn;
 mod parallel;
+mod pool;
+mod rust;
+mod small;
 mod sqlite;
+mod support;
 mod tensor;
 mod ui;
+mod uses;
 mod web;
+include!("letters.rs");
 include!("values.rs");
+include!("fields.rs");
+include!("structs.rs");
 include!("output.rs");
 mod compiler;
 mod files;
@@ -30,6 +48,13 @@ mod process;
 mod project;
 mod stats;
 mod text;
+#[cfg(not(test))]
+#[global_allocator]
+static MEMORY: pool::Pool = pool::Pool;
+// Counts what is in memory.
+#[cfg(test)]
+#[global_allocator]
+static MEMORY: hot::tests::memory::Counting = hot::tests::memory::Counting;
 use jit::Fast;
 use parser::*;
 use std::{
@@ -39,29 +64,42 @@ use std::{
 };
 /// The value of a variable, whether it can change, and the type its elements must have.
 type Binding = (Value, bool, Option<Rc<str>>);
-/// A struct type. Its values keep their fields in the order of the names.
+/// A struct type as the program declares it.
 struct Schema {
-    name: Rc<str>,
+    shape: &'static Shape,
     fields: Vec<(Rc<str>, String)>,
-    /// What to swap, in turn, to get from the order of the declaration to that order.
-    swaps: Vec<(usize, usize)>,
+    /// Where the value of each field is in a struct.
+    places: Vec<usize>,
 }
 impl Schema {
     fn new(name: &str, fields: &[(Rc<str>, String)]) -> Self {
-        let mut names: Vec<_> = fields.iter().map(|f| f.0.clone()).collect();
-        let mut swaps = vec![];
-        for i in 0..names.len() {
-            let least = (i..names.len()).min_by_key(|&j| &names[j]).unwrap_or(i);
-            if least != i {
-                names.swap(i, least);
-                swaps.push((i, least))
-            }
-        }
+        let mut names: Vec<_> = fields.iter().map(|f| &*f.0).collect();
+        names.sort_unstable();
+        let shape = Shape::find(name, &names);
+        let place = |f: &(Rc<str>, String)| shape.place(&f.0).expect("the name is there");
         Self {
-            name: shared(name),
+            shape,
+            places: fields.iter().map(place).collect(),
             fields: fields.to_vec(),
-            swaps,
         }
+    }
+}
+impl Shape {
+    /// The one with these names. Programs have few, so none of them is ever given up.
+    fn find(name: &str, fields: &[&str]) -> &'static Self {
+        static ALL: std::sync::Mutex<Vec<&Shape>> = std::sync::Mutex::new(vec![]);
+        let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(known) = all.iter().find(|s| s.name == name && s.fields == fields) {
+            return known;
+        }
+        let kept = |s: &str| &*Box::leak(Box::<str>::from(s));
+        let fields: Vec<_> = fields.iter().map(|f| kept(f)).collect();
+        let new = Box::leak(Box::new(Self {
+            name: kept(name),
+            fields: Vec::leak(fields),
+        }));
+        all.push(new);
+        new
     }
 }
 #[derive(Default)]
@@ -82,6 +120,9 @@ struct Vm {
     /// Where the innermost block starts.
     scope: usize,
     depth: usize,
+    /// Whether the program ends with its first error, so that nobody looks at the variables
+    /// after that.
+    ends: bool,
     // Inside attempt(...), a program reads the reason, so no place is added to it.
     attempts: usize,
     rng: u64,
@@ -90,16 +131,54 @@ struct Vm {
 // Finding what a name means takes many comparisons, so calls do it once per name.
 #[derive(Clone)]
 enum Callee {
-    Function(Rc<Function>),
-    /// Might become machine code.
-    Pure(Rc<fast::Pure>, Rc<Function>),
+    Function(Rc<hot::Own>),
+    /// Only works with numbers.
+    Pure(Rc<fast::Pure>, Rc<hot::Own>),
     Struct(Rc<Schema>),
+    /// Needs nothing but its arguments.
+    Direct(Direct),
     Data,
-    Text,
     Math,
-    Basic,
     /// Needs its arguments unevaluated, or their number or types, to be told apart.
     Other,
+}
+/// A built-in function that needs nothing but its arguments.
+fn direct(n: &str) -> Option<Direct> {
+    let data = data::direct(n).or_else(|| text::direct(n));
+    data.or_else(|| basic(n))
+}
+/// How code that calls a built-in function again and again gets there. Looking for the name
+/// each time would often take longer than the work.
+#[derive(Clone, Copy)]
+enum Way {
+    Direct(Direct),
+    /// The same for numbers and arrays. `Vm::builtin` takes everything else.
+    Plain(math::Plain),
+    /// In a module that needs nothing but the arguments.
+    Module(fn(&str, &[Value]) -> R<Value>),
+    Table,
+    /// `Vm::apply` finds it.
+    Unknown,
+}
+impl Way {
+    /// For a name that the program gives no meaning of its own.
+    fn to(n: &str) -> Self {
+        if let Some(f) = direct(n) {
+            Self::Direct(f)
+        } else if let Some(f) = math::plain(n) {
+            Self::Plain(f)
+        } else if sqlite::signature(n).is_some() {
+            Self::Module(sqlite::call)
+        } else if html::known(n) {
+            Self::Module(html::call)
+        } else if frame::signature(n).is_some() {
+            Self::Table
+        } else if stats::signature(n).is_some() && n != "predict" {
+            Self::Module(stats::call)
+        } else {
+            Self::Unknown
+        }
+    }
 }
 // Only fuse simple variable reads. Expressions with side effects use ordinary evaluation.
 fn column_read(args: &[Expr]) -> Option<(&str, &str)> {
@@ -267,19 +346,20 @@ impl Vm {
         } else if let Some(schema) = self.structs.get(n) {
             Callee::Struct(schema.clone())
         } else if data::signature(n).is_some() {
-            Callee::Data
+            data::direct(n).map_or(Callee::Data, Callee::Direct)
         } else if let Some(f) = self.functions.get(n) {
+            let own = Rc::new(hot::Own::new(n, f, self.jit.borrow().any_limit()));
             match self.pure.get(n) {
-                Some(pure) => Callee::Pure(pure.clone(), f.clone()),
-                None => Callee::Function(f.clone()),
+                Some(pure) => Callee::Pure(pure.clone(), own),
+                None => Callee::Function(own),
             }
         } else if frame::signature(n).is_some()
             || (0..=4).any(|argc| nn::signature(n, argc).is_some())
             || stats::signature(n).is_some()
         {
             Callee::Other
-        } else if text::signature(n).is_some() {
-            Callee::Text
+        } else if let Some(f) = text::direct(n) {
+            Callee::Direct(f)
         } else if files::signature(n).is_some()
             || process::signature(n).is_some()
             || metal::FUNCTIONS.contains(&n)
@@ -288,38 +368,38 @@ impl Vm {
         } else if math::BUILTINS.contains(&n) || math::TRAINING.contains(&n) {
             Callee::Math
         } else {
-            Callee::Basic
+            basic(n).map_or(Callee::Other, Callee::Direct)
         }
     }
     fn call(&mut self, n: &Word, args: &[Expr]) -> R<Value> {
         let callee = self.callee(n);
         match &callee {
-            Callee::Function(f) if f.0.len() == args.len() => match args {
-                [a] => {
-                    let a = self.eval(a)?;
-                    self.enter(f, [a])
-                }
-                [a, b] => {
-                    let v = [self.eval(a)?, self.eval(b)?];
-                    self.enter(f, v)
-                }
-                _ => {
-                    let v = self.values(args)?;
-                    self.enter(f, v)
-                }
-            },
-            Callee::Pure(pure, f) if f.0.len() == args.len() => match args {
+            Callee::Function(own) if own.f.0.len() == args.len() => match args {
                 [a] => {
                     let v = [self.eval(a)?];
-                    self.call_pure(pure, f, v)
+                    self.call_own(own, v)
                 }
                 [a, b] => {
                     let v = [self.eval(a)?, self.eval(b)?];
-                    self.call_pure(pure, f, v)
+                    self.call_own(own, v)
                 }
                 _ => {
                     let v = self.values(args)?;
-                    self.call_pure(pure, f, v)
+                    self.call_own(own, v)
+                }
+            },
+            Callee::Pure(pure, own) if own.f.0.len() == args.len() => match args {
+                [a] => {
+                    let v = [self.eval(a)?];
+                    self.call_pure(pure, own, v)
+                }
+                [a, b] => {
+                    let v = [self.eval(a)?, self.eval(b)?];
+                    self.call_pure(pure, own, v)
+                }
+                _ => {
+                    let v = self.values(args)?;
+                    self.call_pure(pure, own, v)
                 }
             },
             Callee::Struct(schema) => self.create(schema, args),
@@ -341,47 +421,64 @@ impl Vm {
             },
         }
     }
-    fn call_pure<V>(&mut self, pure: &fast::Pure, f: &Function, v: V) -> R<Value>
+    fn call_pure<V>(&mut self, pure: &fast::Pure, own: &hot::Own, v: V) -> R<Value>
     where
-        V: AsRef<[Value]> + IntoIterator<Item = Value>,
+        V: AsRef<[Value]> + AsMut<[Value]> + IntoIterator<Item = Value>,
     {
-        match self.compiled(pure, f, v.as_ref()) {
+        match self.compiled(pure, &own.f, v.as_ref()) {
             Some(x) => Ok(x),
-            None => self.enter(f, v),
+            // Code for numbers is the fastest, so it is worth waiting for.
+            None if pure.hopeful() => self.enter(&own.f, v),
+            None => self.call_own(own, v),
+        }
+    }
+    /// A function of the program, with arguments that are there already.
+    pub fn call_values(&mut self, n: &Word, v: &[Value]) -> R<Value> {
+        match self.callee(n) {
+            Callee::Function(own) => self.call_own(&own, v.to_vec()),
+            Callee::Pure(pure, own) => self.call_pure(&pure, &own, v.to_vec()),
+            _ => Err(format!("unknown function '{n}'")),
+        }
+    }
+    /// The same for a built-in function.
+    pub fn apply(&mut self, n: &Word, v: &[Value]) -> R<Value> {
+        match self.callee(n) {
+            Callee::Other => self.other(n, v),
+            callee => self.call_simple(&callee, n, v),
+        }
+    }
+    fn go(&mut self, way: Way, n: &Word, v: &[Value]) -> R<Value> {
+        match way {
+            Way::Direct(f) => f(v),
+            Way::Plain(f) => f(v).unwrap_or_else(|| self.builtin(n, v)),
+            Way::Module(f) => f(n, v),
+            Way::Table => frame::call(n, v, self.workers),
+            Way::Unknown => self.apply(n, v),
         }
     }
     fn call_simple(&mut self, callee: &Callee, n: &str, v: &[Value]) -> R<Value> {
         match callee {
+            Callee::Direct(f) => f(v),
             Callee::Data => data::call(n, v, &self.args),
-            Callee::Text => text::call(n, v),
-            Callee::Math => self.builtin(n, v),
-            _ => basic(n, v),
+            _ => self.builtin(n, v),
         }
     }
     #[inline(never)]
     fn create(&mut self, schema: &Schema, args: &[Expr]) -> R<Value> {
-        let mut fields = Vec::with_capacity(schema.fields.len());
         if args.len() != schema.fields.len() {
             self.values(args)?;
-            return Err(format!(
-                "{} expects {} fields",
-                schema.name,
-                schema.fields.len()
-            ));
+            let name = schema.shape.name;
+            return Err(format!("{name} expects {} fields", schema.fields.len()));
         }
-        for ((k, _), e) in schema.fields.iter().zip(args) {
-            fields.push((k.clone(), self.eval(e)?))
+        let mut new = Struct::new(schema.shape, []);
+        for (&place, e) in schema.places.iter().zip(args) {
+            let x = self.eval(e)?;
+            new.values_mut()[place] = x
         }
-        for ((_, t), (_, x)) in schema.fields.iter().zip(&fields) {
-            x.check(t)?
+        for (&place, (_, t)) in schema.places.iter().zip(&schema.fields) {
+            new.values()[place].check(t)?
         }
-        for &(i, j) in &schema.swaps {
-            fields.swap(i, j)
-        }
-        Ok(Value::Object(Rc::new((
-            schema.name.clone(),
-            Fields::sorted(fields),
-        ))))
+        Ok(Value::Struct(new))
     }
     fn enter(&mut self, f: &Function, args: impl IntoIterator<Item = Value>) -> R<Value> {
         if self.depth >= 128 {
@@ -465,44 +562,44 @@ impl Vm {
             && let Some((base, key)) = column_read(args)
             && let Value::Frame(df) = &self.lookup(base)?.0
         {
-            return if n == "sum" {
-                df.sum_column(key)
-            } else {
-                stats::mean_column(df, key)
-            };
+            return column_of(n, df, key);
         }
         let v = self.values(args)?;
+        self.other(n, &v)
+    }
+    /// A function that `meaning` could not tell apart, with its arguments.
+    fn other(&mut self, n: &str, v: &[Value]) -> R<Value> {
         if sqlite::signature(n).is_some() {
-            return sqlite::call(n, &v);
+            return sqlite::call(n, v);
         }
         if html::known(n) {
-            return html::call(n, &v);
+            return html::call(n, v);
         }
         if n == "csv_rows" || data::signature(n).is_some() {
-            return data::call(n, &v, &self.args);
+            return data::call(n, v, &self.args);
         }
         if !self.functions.contains_key(n) {
             if frame::signature(n).is_some() {
-                return frame::call(n, &v, self.workers);
+                return frame::call(n, v, self.workers);
             }
             if nn::signature(n, v.len()).is_some()
                 || (n == "predict" && matches!(v.first(), Some(Value::Model(_))))
             {
-                return nn::call(n, &v, self);
+                return nn::call(n, v, self);
             }
             if stats::signature(n).is_some() {
-                return stats::call(n, &v);
+                return stats::call(n, v);
             }
             if text::signature(n).is_some() {
-                return text::call(n, &v);
+                return text::call(n, v);
             }
             if files::signature(n).is_some() {
-                return files::call(n, &v);
+                return files::call(n, v);
             }
             if process::signature(n).is_some() {
-                return process::call(n, &v);
+                return process::call(n, v);
             }
-            return self.standard(n, &v);
+            return self.standard(n, v);
         }
 
         // `call` handles calls with the right number of arguments.
@@ -552,10 +649,10 @@ impl Vm {
         match s {
             Import(_) => return Err("import requires a file".into()),
             Struct(n, fields) => {
-                if compiler::reserved(n) {
-                    return Err(compiler::built_in(n));
+                if check::reserved(n) {
+                    return Err(check::built_in(n));
                 }
-                if compiler::built_in_type(n) {
+                if check::built_in_type(n) {
                     return Err(format!("'{n}' is a built-in type, choose another name"));
                 }
                 if self.functions.contains_key(n) || self.structs.contains_key(n) {
@@ -563,11 +660,11 @@ impl Vm {
                 }
                 self.structs
                     .insert(n.clone(), Rc::new(Schema::new(n, fields)));
-                self.callees.clear();
+                self.forget()
             }
             Def(n, f) => {
-                if compiler::reserved(n) {
-                    return Err(compiler::built_in(n));
+                if check::reserved(n) {
+                    return Err(check::built_in(n));
                 }
                 if self.structs.contains_key(n) || self.functions.contains_key(n) {
                     return Err(format!("duplicate function '{n}'"));
@@ -576,7 +673,7 @@ impl Vm {
                     self.pure.insert(n.clone(), Rc::new(pure));
                 }
                 self.functions.insert(n.clone(), Rc::new(f.clone()));
-                self.callees.clear();
+                self.forget()
             }
             Bind(n, m, t, e) => {
                 // Without `var` or a type this changes a variable that is already there.
@@ -610,6 +707,7 @@ impl Vm {
             Eval(e) => {
                 let x = self.eval(e)?;
                 if echo && x != Value::Unit {
+                    all_printed()?;
                     println!("{}", x.show())
                 }
             }
@@ -621,13 +719,17 @@ impl Vm {
             }
             While(id, c, b) => {
                 // Counts on from earlier runs of the same loop.
-                let mut rounds = self.jit.borrow().seen(*id);
+                let mut wait = self.jit.borrow().wait(*id);
+                let (mut rounds, mut copies) = (0, hot::Copies::new());
                 loop {
-                    if rounds == jit::ENOUGH {
-                        match self.fast_while(*id, c, b) {
-                            Fast::Done => break,
+                    let much = copies.much();
+                    if rounds == wait || much > 0 {
+                        self.jit.borrow_mut().copied(*id, much, b);
+                        match self.fast_while(*id, c, b, rounds) {
+                            Fast::Done => return Ok(Flow::Next),
                             Fast::Answer(x) => return Ok(Flow::Return(x)),
-                            Fast::From(_) => {}
+                            Fast::Failed(e) => return Err(e),
+                            Fast::From(more) => (rounds, wait) = (0, more),
                         }
                     }
                     if !self.boolean(c)? {
@@ -638,56 +740,69 @@ impl Vm {
                         Flow::Break => break,
                         done => return Ok(done),
                     }
-                    rounds = rounds.saturating_add(1);
+                    rounds += 1;
                 }
                 self.jit.borrow_mut().note(*id, rounds)
             }
             Each(id, n, source, b) => {
                 if let Some(path) = source.csv_path()? {
-                    for row in data::rows(self.eval(path)?)? {
-                        match self.round(n, row?, b)? {
-                            Flow::Next | Flow::Continue => {}
-                            Flow::Break => break,
-                            done => return Ok(done),
-                        }
-                    }
+                    let rows = data::rows(self.eval(path)?)?;
+                    return self.each_row(*id, n, rows, b);
                 } else {
                     let xs = match self.eval(source)? {
                         Value::Array(xs) => xs,
                         x => return Err(x.unexpected("Array")),
                     };
-                    let all = 0..xs.len() as i64;
-                    let from = match self.fast_loop(*id, n, all, ir::Over::Array(&xs), b) {
-                        Fast::Done => return Ok(Flow::Next),
-                        Fast::Answer(x) => return Ok(Flow::Return(x)),
-                        Fast::From(i) => i,
-                    };
-                    for x in xs.iter().skip(from as usize) {
-                        match self.round(n, x, b)? {
-                            Flow::Next | Flow::Continue => {}
-                            Flow::Break => break,
-                            done => return Ok(done),
-                        }
-                    }
+                    return self.rounds(*id, n, 0..xs.len() as i64, Some(&xs), b);
                 }
             }
             For(id, n, a, z, b) => {
                 let range = self.eval(a)?.int()?..self.eval(z)?.int()?;
-                let from = match self.fast_loop(*id, n, range.clone(), ir::Over::Range, b) {
-                    Fast::Done => return Ok(Flow::Next),
-                    Fast::Answer(x) => return Ok(Flow::Return(x)),
-                    Fast::From(i) => i,
-                };
-                for i in from..range.end {
-                    match self.round(n, Value::Int(i), b)? {
-                        Flow::Next | Flow::Continue => {}
-                        Flow::Break => break,
-                        done => return Ok(done),
-                    }
-                }
+                return self.rounds(*id, n, range, None, b);
             }
         }
         Ok(Flow::Next)
+    }
+    /// The rounds of a `for` loop, for numbers or the values of an array.
+    #[inline(never)]
+    fn rounds(
+        &mut self,
+        id: Loop,
+        n: &Rc<str>,
+        mut left: std::ops::Range<i64>,
+        source: Option<&Rc<Buffer>>,
+        b: &Block,
+    ) -> R<Flow> {
+        let mut copies = hot::Copies::new();
+        let mut fast = self.fast_loop(id, n, left.clone(), source, b);
+        loop {
+            match fast {
+                Fast::Done => return Ok(Flow::Next),
+                Fast::Answer(x) => return Ok(Flow::Return(x)),
+                Fast::Failed(e) => return Err(e),
+                Fast::From(i) => left.start = i,
+            }
+            let much = loop {
+                let Some(i) = left.next() else {
+                    return Ok(Flow::Next);
+                };
+                let x = match source {
+                    Some(xs) => xs.get(i as usize).unwrap(),
+                    None => Value::Int(i),
+                };
+                match self.round(n, x, b)? {
+                    Flow::Next | Flow::Continue => {}
+                    Flow::Break => return Ok(Flow::Next),
+                    done => return Ok(done),
+                }
+                let much = copies.much();
+                if much > 0 {
+                    break much;
+                }
+            };
+            self.jit.borrow_mut().copied(id, much, b);
+            fast = self.hot_loop(id, n, left.clone(), source, b)
+        }
     }
     /// Runs the body of a loop with a value for its variable.
     #[inline(always)]
@@ -698,7 +813,7 @@ impl Vm {
     }
     /// Makes a variable in the innermost block.
     fn bind(&mut self, n: &Word, mutable: bool, t: &str, e: &Expr, v: Value) -> R<()> {
-        let guard = if t.is_empty() && matches!(v, Value::Array(_) | Value::Object(_)) {
+        let guard = if t.is_empty() && matches!(v, Value::Array(_) | Value::Dict(_)) {
             match e {
                 Expr::Name(key) => self.read(key).and_then(|binding| binding.2.clone()),
                 Expr::Call(key, _) if key == "parallel_map" => Some(Rc::from("Array<Int>")),
@@ -770,6 +885,11 @@ impl Vm {
         *old = x;
         Ok(())
     }
+    /// Names may mean something else now.
+    fn forget(&mut self) {
+        self.callees.clear();
+        self.jit.borrow_mut().hot.clear()
+    }
     fn execute(&mut self, src: &str, echo: bool) -> R<()> {
         self.program(&parse(src)?, echo)
     }
@@ -778,9 +898,14 @@ impl Vm {
 fn run_block(block: &Block, args: Vec<String>, name: &str) -> R<()> {
     let mut vm = Vm {
         args,
+        ends: true,
         ..Vm::default()
     };
-    vm.program(block, false).map_err(|e| format!("{name}: {e}"))
+    let done = vm.program(block, false);
+    done.and(all_printed()).map_err(|e| format!("{name}: {e}"))
+}
+fn all_printed() -> R<()> {
+    printed().map_err(|e| e.to_string())
 }
 fn cli() -> R<()> {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -810,7 +935,10 @@ fn cli() -> R<()> {
             let block = compiler::load(&args[1])?;
             let mut times = vec![];
             for i in 0..10 {
-                let mut runner = Vm::default();
+                let mut runner = Vm {
+                    ends: true,
+                    ..Vm::default()
+                };
                 let start = std::time::Instant::now();
                 runner.program(&block, false)?;
                 if i > 0 {
@@ -846,7 +974,7 @@ fn cli() -> R<()> {
                 {
                     break;
                 }
-                if let Err(e) = vm.execute(&s, true) {
+                if let Err(e) = vm.execute(&s, true).and(all_printed()) {
                     eprintln!("error: {}", editor::render(&s, e))
                 }
             }
@@ -876,18 +1004,27 @@ fn main() {
     start()
 }
 fn start() {
+    pool::own();
     // A built program carries its sources; it never reads argv as `tai` commands.
     let result = jit::check().and_then(|()| match embed::load_self() {
         Some(Ok(files)) => embed::run(&files, std::env::args().skip(1).collect()),
         Some(Err(_)) => Err("embedded program is corrupt".into()),
         None => cli(),
     });
-    if let Err(e) = result {
+    if let Err(e) = result.and(all_printed()) {
         eprintln!("error: {e}");
         std::process::exit(1)
     }
 }
 
+/// `sum` or `mean` of a column.
+fn column_of(n: &str, df: &Frame, key: &str) -> R<Value> {
+    if n == "sum" {
+        df.sum_column(key)
+    } else {
+        stats::mean_column(df, key)
+    }
+}
 fn server_args<'a>(n: &str, args: &'a [Expr]) -> R<(&'a Expr, Option<&'a Expr>, &'a str)> {
     match (n, args) {
         ("serve", [port, Expr::Name(key)]) => Ok((port, None, key)),

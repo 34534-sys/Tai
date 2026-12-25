@@ -8,9 +8,10 @@ use std::{
 };
 /// Runs `tai` to the end and gives back its output and its peak memory in bytes.
 #[allow(clippy::zombie_processes, reason = "wait4 waits for it")]
-fn measure(args: &[&str], input: Vec<u8>) -> (String, i64) {
+fn measure(args: &[&str], jit: Option<&str>, input: Vec<u8>) -> (String, i64) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_tai"))
         .args(args)
+        .envs(jit.map(|mode| ("TAI_JIT", mode)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -39,10 +40,10 @@ fn measure(args: &[&str], input: Vec<u8>) -> (String, i64) {
     let unit = if cfg!(target_os = "macos") { 1 } else { 1024 };
     (out, usage.ru_maxrss as i64 * unit)
 }
-fn program(name: &str, src: &str) -> (String, i64) {
+fn program(name: &str, jit: Option<&str>, src: &str) -> (String, i64) {
     let path = std::env::temp_dir().join(format!("tai-peak-{name}-{}.tai", std::process::id()));
     fs::write(&path, src).unwrap();
-    let result = measure(&["run", path.to_str().unwrap()], vec![]);
+    let result = measure(&["run", path.to_str().unwrap()], jit, vec![]);
     fs::remove_file(path).unwrap();
     result
 }
@@ -50,7 +51,6 @@ const MB: i64 = 1 << 20;
 
 #[test]
 fn small_values_stay_small() {
-    let none = program("none", "").1;
     // Bytes for each of 100,000 values, with room for how systems round.
     for (name, value, most) in [
         ("int", "i", 40),
@@ -58,12 +58,17 @@ fn small_values_stay_small() {
         ("struct", "P(i, i)", 320),
         ("dict", "{\"id\": i, \"name\": \"a\", \"ok\": true}", 480),
     ] {
-        let src = format!(
-            "struct P {{ x: Int, y: Int }}\nvar xs = []\nfor i in 0..100000 {{ xs = push(xs, {value}) }}\nprint(len(xs))"
-        );
-        let (out, peak) = program(name, &src);
-        assert_eq!(out, "100000\n");
-        let each = (peak - none) / 100_000;
+        // The same loop with only the last value left, so that machine code for it counts for
+        // neither.
+        let run = |to: &str, count: &str| {
+            let src = format!(
+                "struct P {{ x: Int, y: Int }}\nvar xs = []\nfor i in 0..100000 {{ xs = push({to}, {value}) }}\nprint(len(xs))"
+            );
+            let (out, peak) = program(name, None, &src);
+            assert_eq!(out, count);
+            peak
+        };
+        let each = (run("xs", "100000\n") - run("[]", "1\n")) / 100_000;
         assert!(each < most, "{name}: {each} bytes");
     }
 }
@@ -96,13 +101,17 @@ fn repeated_work_takes_no_more() {
             "len(str(f(k)))",
         ),
     ] {
-        let run = |rounds: usize| {
-            let src =
-                format!("{setup}\nvar t = 0\nfor k in 0..{rounds} {{ t = t + {work} }}\nprint(t)");
-            program(&format!("{name}{rounds}"), &src).1
-        };
-        let (few, many) = (run(100), run(1000));
-        assert!(many - few < MB, "{name}: {few} then {many}");
+        // Machine code takes memory once, so both have all of it or none.
+        for jit in ["off", "always"] {
+            let run = |rounds: usize| {
+                let src = format!(
+                    "{setup}\nvar t = 0\nfor k in 0..{rounds} {{ t = t + {work} }}\nprint(t)"
+                );
+                program(&format!("{name}{rounds}"), Some(jit), &src).1
+            };
+            let (few, many) = (run(1000), run(5000));
+            assert!(many - few < MB, "{name}, {jit}: {few} then {many}")
+        }
     }
 }
 #[test]
@@ -134,7 +143,7 @@ fn editing_a_file_for_long_takes_no_more() {
             ));
         }
         send(r#"{"jsonrpc":"2.0","method":"exit"}"#.into());
-        let (out, peak) = measure(&["lsp"], input);
+        let (out, peak) = measure(&["lsp"], None, input);
         assert_eq!(out.matches("publishDiagnostics").count(), edits);
         peak
     };

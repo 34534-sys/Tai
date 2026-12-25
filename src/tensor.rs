@@ -46,8 +46,15 @@ fn parse(x: &Value, depth: usize, shape: &mut Vec<usize>, data: &mut Vec<f32>) -
         if shape.get(depth) != Some(&a.len()) {
             return Err("ragged tensor".into());
         }
-        for v in a.iter() {
-            parse(&v, depth + 1, shape, data)?
+        let last = shape.len() == depth + 1;
+        match a.as_ref() {
+            Buffer::Int(v) if last => data.extend(v.iter().map(|x| *x as f64 as f32)),
+            Buffer::Real(v) if last => data.extend(v.iter().map(|x| *x as f32)),
+            _ => {
+                for v in a.iter() {
+                    parse(&v, depth + 1, shape, data)?
+                }
+            }
         }
     } else {
         if depth != shape.len() {
@@ -71,6 +78,77 @@ fn broadcast(a: &[usize], b: &[usize]) -> R<Vec<usize>> {
     size(&out)?;
     Ok(out)
 }
+/// Changes every value of a list with the one beside it. Several cores share long lists.
+pub(super) fn each(dst: &mut [f32], src: &[f32], workers: usize, f: impl Fn(&mut f32, f32) + Sync) {
+    debug_assert_eq!(dst.len(), src.len());
+    let pass = |dst: &mut [f32], src: &[f32]| {
+        for (d, s) in dst.iter_mut().zip(src) {
+            f(d, *s)
+        }
+    };
+    let size = parallel::piece(dst.len(), workers);
+    if size >= dst.len() {
+        return pass(dst, src);
+    }
+    let parts = dst.chunks_mut(size).zip(src.chunks(size)).collect();
+    parallel::jobs(parts, |(d, s)| pass(d, s))
+}
+/// New rows of `width` values. Several cores share long lists.
+///
+/// SAFETY: `fill` gets the number of the first row and room for some, and writes every value.
+pub(super) unsafe fn rows(
+    count: usize,
+    width: usize,
+    workers: usize,
+    fill: impl Fn(usize, &mut [std::mem::MaybeUninit<f32>]) + Sync,
+) -> Vec<f32> {
+    let len = count * width;
+    let mut out = Vec::with_capacity(len);
+    let room = &mut out.spare_capacity_mut()[..len];
+    let size = parallel::piece(len, workers).next_multiple_of(width);
+    if size >= len {
+        fill(0, room)
+    } else {
+        let parts = room.chunks_mut(size).enumerate().collect();
+        parallel::jobs(parts, |(i, part)| fill(i * (size / width), part))
+    }
+    // SAFETY: there is room for them, and all were written.
+    unsafe { out.set_len(len) }
+    out
+}
+/// What `f` makes of every value of `x` and the one beside it in `y`, which starts again
+/// when it is shorter.
+fn pairs(x: &[f32], y: &[f32], workers: usize, f: impl Fn(f32, f32) -> f32 + Sync) -> Vec<f32> {
+    assert!(!y.is_empty() && x.len().is_multiple_of(y.len()));
+    let width = if x.len() == y.len() { 1 } else { y.len() };
+    // SAFETY: there are as many values of `x` as there is room, and at least as many of `y`
+    // as in a part of them.
+    unsafe {
+        rows(x.len() / width, width, workers, |first, out| {
+            let x = &x[first * width..][..out.len()];
+            let y = &y[first * width % y.len()..];
+            for (out, x) in out.chunks_mut(y.len()).zip(x.chunks(y.len())) {
+                for ((out, x), y) in out.iter_mut().zip(x).zip(y) {
+                    out.write(f(*x, *y));
+                }
+            }
+        })
+    }
+}
+/// The values of `b` times each value of `a`.
+pub(super) fn outer(a: &[f32], b: &[f32], workers: usize) -> Vec<f32> {
+    // SAFETY: every row has as many values as `b`.
+    unsafe {
+        rows(a.len(), b.len(), workers, |first, out| {
+            for (out, x) in out.chunks_exact_mut(b.len()).zip(&a[first..]) {
+                for (out, y) in out.iter_mut().zip(b) {
+                    // Like every sum, this starts at 0, which has no sign.
+                    out.write(x * y + 0.);
+                }
+            }
+        })
+    }
+}
 pub(super) fn index(mut i: usize, shape: &[usize], out: &[usize]) -> usize {
     if shape == out {
         return i;
@@ -85,27 +163,27 @@ pub(super) fn index(mut i: usize, shape: &[usize], out: &[usize]) -> usize {
     }
     p
 }
-// Dense backward products can read original matrices with a transposed stride.
-// Leave vector promotion, batch broadcasting and portable CPU loops to product().
-#[cfg(target_os = "macos")]
+/// The product of two matrices, one of them turned around without a copy of it. The backward
+/// pass needs these.
 pub(super) fn gradient_product(
     a: &Tensor,
     b: &Tensor,
     transpose: metal::Transpose,
     workers: usize,
-) -> R<Option<Vec<f32>>> {
+) -> R<Vec<f32>> {
+    let shape = "invalid gradient product shape";
     let ([ar, ac], [br, bc]) = (a.shape.as_slice(), b.shape.as_slice()) else {
-        return Ok(None);
+        return Err(shape.into());
     };
     let (m, k, q, n) = match transpose {
+        metal::Transpose::None => (*ar, *ac, *br, *bc),
         metal::Transpose::Left => (*ac, *ar, *br, *bc),
         metal::Transpose::Right => (*ar, *ac, *bc, *br),
-        metal::Transpose::None => return Ok(None),
     };
     if k != q || m.checked_mul(k) != Some(a.data.len()) || k.checked_mul(n) != Some(b.data.len()) {
-        return Err("invalid gradient product shape".into());
+        return Err(shape.into());
     }
-    let len = size(&[m, n])?;
+    size(&[m, n])?;
     if let Some(out) = metal::product(
         transpose,
         &a.data,
@@ -114,15 +192,34 @@ pub(super) fn gradient_product(
         [&[], &[], &[]],
         workers,
     )? {
-        return Ok(Some(out.into_vec()));
+        return Ok(out.into_vec());
     }
-    if workers == 0 && len.saturating_mul(k) >= 2_000_000 {
-        let mut out = vec![0.; len];
-        if accelerate(&a.data, &b.data, &mut out, k, n, transpose) {
-            return Ok(Some(out));
+    // A layer with few outputs costs more to go around its input than to multiply. Add up
+    // sample by sample, in the same order as the product would.
+    if transpose == metal::Transpose::Left
+        && n < 16
+        && !by_system(a.data.len().saturating_mul(n), workers)
+    {
+        let mut out = vec![0.; m * n];
+        for (row, d) in a.data.chunks_exact(m).zip(b.data.chunks_exact(n)) {
+            if let [d] = d {
+                each(&mut out, row, 1, |o, x| *o += x * d);
+                continue;
+            }
+            for (o, &x) in out.chunks_exact_mut(n).zip(row) {
+                for (o, &d) in o.iter_mut().zip(d) {
+                    *o += x * d
+                }
+            }
         }
+        return Ok(out);
     }
-    Ok(None)
+    Ok(math::product(&a.data, &b.data, k, n, transpose, workers))
+}
+/// Whether the library of the system does a product of so much work. It is faster than the
+/// loops here from some size on.
+pub(super) fn by_system(work: usize, workers: usize) -> bool {
+    cfg!(target_os = "macos") && workers == 0 && work >= 16_384
 }
 pub(super) fn product(a: &Tensor, b: &Tensor, workers: usize) -> R<Value> {
     let (al, bl) = (a.shape.len(), b.shape.len());
@@ -164,9 +261,16 @@ pub(super) fn product(a: &Tensor, b: &Tensor, workers: usize) -> R<Value> {
             data: Rc::new(data),
         })));
     }
-    let mut out = vec![0.; len];
     let (x, y) = (a.data.as_slice(), b.data.as_slice());
+    if len == m * n {
+        return Ok(make(
+            shape,
+            math::product(x, y, k, n, metal::Transpose::None, workers),
+        ));
+    }
+    let mut out = vec![0.; len];
     let jobs = parallel::limit(workers);
+    // The library of the system divides large products by itself.
     let system =
         cfg!(target_os = "macos") && workers == 0 && (m * n).saturating_mul(k) >= 2_000_000;
     let split =
@@ -180,33 +284,20 @@ pub(super) fn product(a: &Tensor, b: &Tensor, workers: usize) -> R<Value> {
                 let batch_id = base / (m * n) + j;
                 let l = index(batch_id, left, &batch) * m * k;
                 let r = index(batch_id, right, &batch) * k * n;
-                #[cfg(target_os = "macos")]
-                if system
-                    && accelerate(
-                        &x[l..l + m * k],
-                        &y[r..r + k * n],
-                        dst,
-                        k,
-                        n,
-                        metal::Transpose::None,
-                    )
-                {
-                    continue;
-                }
-                math::product(
+                dst.copy_from_slice(&math::product(
                     &x[l..l + m * k],
                     &y[r..r + k * n],
-                    dst,
                     k,
                     n,
+                    metal::Transpose::None,
                     if split { 1 } else { workers },
-                );
+                ));
             }
         },
     );
     Ok(make(shape, out))
 }
-pub fn binary(a: &Value, op: &str, b: &Value) -> R<Value> {
+pub fn binary(a: &Value, op: &str, b: &Value, workers: usize) -> R<Value> {
     if matches!(op, "==" | "!=") {
         return Ok(Value::Bool((a == b) == (op == "==")));
     }
@@ -227,23 +318,10 @@ pub fn binary(a: &Value, op: &str, b: &Value) -> R<Value> {
     }
     macro_rules! apply{
         ($op:tt)=>{{
-            if ls==rs {x.iter().zip(y).map(|(&a,&b)|a $op b).collect()}
-            else if x.len()==1 {y.iter().map(|&b|x[0] $op b).collect()}
-            else if y.len()==1 {x.iter().map(|&a|a $op y[0]).collect()}
-            else if ls.ends_with(rs) {
-                let mut values=Vec::with_capacity(len);
-                for row in x.chunks_exact(y.len()){
-                    values.extend(row.iter().zip(y).map(|(&a,&b)|a $op b));
-                }
-                values
-            }
-            else if rs.ends_with(ls) {
-                let mut values=Vec::with_capacity(len);
-                for row in y.chunks_exact(x.len()){
-                    values.extend(x.iter().zip(row).map(|(&a,&b)|a $op b));
-                }
-                values
-            }
+            if let [x]=*x { pairs(y,y,workers,|y,_|x $op y) }
+            else if let [y]=*y { pairs(x,x,workers,|x,_|x $op y) }
+            else if ls.ends_with(rs) { pairs(x,y,workers,|x,y|x $op y) }
+            else if rs.ends_with(ls) { pairs(y,x,workers,|y,x|x $op y) }
             else {(0..len).map(|i|x[index(i,ls,&shape)] $op y[index(i,rs,&shape)]).collect()}
         }}
     }
@@ -275,13 +353,15 @@ pub fn call(n: &str, v: &[Value], workers: usize) -> R<Value> {
             a.data.iter().map(|&x| x as f64).collect(),
         )))),
         ("sum", [T(a)]) => Ok(F64(a.data.iter().map(|&x| x as f64).sum())),
-        ("relu", [T(a)]) => Ok(make(
-            a.shape.clone(),
-            a.data
-                .iter()
-                .map(|&x| if x < 0. { 0. } else { x })
-                .collect(),
-        )),
+        ("relu", [T(a)]) => {
+            let data = pairs(
+                &a.data,
+                &a.data,
+                workers,
+                |x, _| if x < 0. { 0. } else { x },
+            );
+            Ok(make(a.shape.clone(), data))
+        }
         ("reshape", [T(a), Array(d)]) => {
             let shape = dims(d)?;
             if size(&shape)? != a.data.len() {
@@ -316,9 +396,15 @@ pub fn call(n: &str, v: &[Value], workers: usize) -> R<Value> {
             shape.swap(l - 2, l - 1);
             let mut data = vec![0.; a.data.len()];
             for (src, dst) in a.data.chunks_exact(m * n).zip(data.chunks_exact_mut(m * n)) {
-                for i in 0..m {
-                    for j in 0..n {
-                        dst[j * m + i] = src[i * n + j]
+                // Small squares keep both sides in the cache.
+                for (top, left) in (0..m)
+                    .step_by(32)
+                    .flat_map(|i| (0..n).step_by(32).map(move |j| (i, j)))
+                {
+                    for i in top..(top + 32).min(m) {
+                        for j in left..(left + 32).min(n) {
+                            dst[j * m + i] = src[i * n + j]
+                        }
                     }
                 }
             }
@@ -356,15 +442,15 @@ impl std::fmt::Display for Tensor {
 }
 
 // Resolve legacy LP64 CBLAS only for large matrix work, leaving small scripts lightweight.
+/// A product by the library of the system, or nothing when it cannot do that.
 #[cfg(target_os = "macos")]
-fn accelerate(
+pub(super) fn accelerate(
     a: &[f32],
     b: &[f32],
-    c: &mut [f32],
     k: usize,
     n: usize,
     transpose: metal::Transpose,
-) -> bool {
+) -> Option<Vec<f32>> {
     use std::{
         ffi::{c_char, c_void},
         sync::OnceLock,
@@ -390,39 +476,37 @@ fn accelerate(
         i32,
     );
     static GEMM: OnceLock<Option<Gemm>> = OnceLock::new();
-    // Keep the framework loaded for the lifetime of the cached function pointer.
-    let Some(gemm) = GEMM.get_or_init(|| unsafe {
-        let h = dlopen(
-            c"/System/Library/Frameworks/Accelerate.framework/Accelerate".as_ptr(),
-            5,
-        );
+    // Loading all of Accelerate takes some milliseconds and MB, and only this part is needed.
+    // It stays loaded for the lifetime of the cached function pointer.
+    const PLACES: [&std::ffi::CStr; 2] = [
+        c"/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib",
+        c"/System/Library/Frameworks/Accelerate.framework/Accelerate",
+    ];
+    let find = |path: &std::ffi::CStr| unsafe {
+        let h = dlopen(path.as_ptr(), 5);
         if h.is_null() {
             return None;
         }
         let p = dlsym(h, c"cblas_sgemm".as_ptr());
-        if p.is_null() {
-            None
-        } else {
-            Some(std::mem::transmute::<*mut c_void, Gemm>(p))
-        }
-    }) else {
-        return false;
+        (!p.is_null()).then(|| std::mem::transmute::<*mut c_void, Gemm>(p))
     };
+    let gemm = (*GEMM.get_or_init(|| PLACES.into_iter().find_map(find)))?;
     if k == 0
         || n == 0
         || !a.len().is_multiple_of(k)
         || k.checked_mul(n) != Some(b.len())
-        || (a.len() / k).checked_mul(n) != Some(c.len())
-        || [a.len(), b.len(), c.len()]
-            .into_iter()
-            .any(|x| x == 0 || x > MAX)
+        || [a.len(), b.len()].into_iter().any(|x| x == 0 || x > MAX)
     {
-        return false;
+        return None;
     }
-    let (m, k, n) = ((a.len() / k) as i32, k as i32, n as i32);
+    let m = a.len() / k;
+    let len = m.checked_mul(n).filter(|x| *x <= MAX)?;
+    let mut c = Vec::with_capacity(len);
+    let (m, k, n) = (m as i32, k as i32, n as i32);
     let ta = transpose == metal::Transpose::Left;
     let tb = transpose == metal::Transpose::Right;
-    // SAFETY: checked row-major lengths above, all sizes fit i32 and c is exclusive.
+    // SAFETY: checked row-major lengths above, all sizes fit i32, and c has room for the
+    // result, which is only written because its factor is 0.
     unsafe {
         gemm(
             101,
@@ -439,9 +523,10 @@ fn accelerate(
             0.,
             c.as_mut_ptr(),
             n,
-        )
+        );
+        c.set_len(len)
     }
-    true
+    Some(c)
 }
 #[cfg(test)]
 mod tests {
@@ -479,28 +564,23 @@ mod tests {
             panic!()
         };
         assert_eq!(auto.data, reference.data);
-        #[cfg(target_os = "macos")]
-        {
-            let transpose = |x: &Tensor| {
-                let [r, c] = x.shape[..] else { unreachable!() };
-                Tensor {
-                    shape: vec![c, r],
-                    data: Rc::new(
-                        (0..r * c)
-                            .map(|i| x.data[(i % r) * c + i / r])
-                            .collect::<Vec<_>>()
-                            .into(),
-                    ),
-                }
-            };
-            let left = gradient_product(&transpose(&a), &b, metal::Transpose::Left, 0)
-                .unwrap()
-                .unwrap();
-            let right = gradient_product(&a, &transpose(&b), metal::Transpose::Right, 0)
-                .unwrap()
-                .unwrap();
-            assert_eq!(left, reference.data.as_slice());
-            assert_eq!(right, reference.data.as_slice());
+        let transpose = |x: &Tensor| {
+            let [r, c] = x.shape[..] else { unreachable!() };
+            Tensor {
+                shape: vec![c, r],
+                data: Rc::new(
+                    (0..r * c)
+                        .map(|i| x.data[(i % r) * c + i / r])
+                        .collect::<Vec<_>>()
+                        .into(),
+                ),
+            }
+        };
+        for workers in [0, 1, 3] {
+            let left = gradient_product(&transpose(&a), &b, metal::Transpose::Left, workers);
+            let right = gradient_product(&a, &transpose(&b), metal::Transpose::Right, workers);
+            assert_eq!(left.unwrap(), reference.data.as_slice());
+            assert_eq!(right.unwrap(), reference.data.as_slice());
         }
     }
 }
