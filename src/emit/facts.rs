@@ -35,6 +35,14 @@ impl Limits {
     pub(super) fn has(self, x: i64) -> bool {
         (self.least..=self.most).contains(&x)
     }
+    /// 1 when no value is less than zero, and -1 when none is more.
+    pub(super) fn sign(self) -> Option<i64> {
+        match self {
+            Self { least: 0.., .. } => Some(1),
+            Self { most: ..=0, .. } => Some(-1),
+            _ => None,
+        }
+    }
     /// Of the answer of an operator, and whether there always is one.
     pub(super) fn of(op: Op, a: Self, b: Self) -> (Self, bool) {
         let size = |x: i64| i128::from(x).abs();
@@ -117,6 +125,9 @@ pub(super) struct Facts<'e> {
     there: Vec<(&'e Node, V)>,
     /// Expressions that give an array inside of another value.
     rows: Vec<(&'e Node, Row)>,
+    /// So many functions can be written out inside of each other before one of them may be too
+    /// deep.
+    deep: i64,
 }
 impl<'e> Facts<'e> {
     /// More numbers would only keep the compiler busy.
@@ -130,7 +141,21 @@ impl<'e> Facts<'e> {
             limits: vec![Limits::ALL; vars],
             there: vec![],
             rows: vec![],
+            deep: 0,
         }
+    }
+    /// What a function knows that is written out here, and has other variables.
+    pub(super) fn inside(&self, vars: usize) -> Self {
+        Self {
+            deep: self.deep,
+            ..Self::new(vars)
+        }
+    }
+    /// Whether a function in this many others is known not to be too deep. It is afterwards.
+    pub(super) fn goes_deeper(&mut self, level: i64) -> bool {
+        let known = level < self.deep;
+        self.deep = self.deep.max(level + 1);
+        known
     }
     pub(super) fn find(&self, x: &Node) -> Option<V> {
         let mut all = self.there.iter().rev();
@@ -186,6 +211,7 @@ impl<'e> Facts<'e> {
         for (mine, other) in self.limits.iter_mut().zip(&other.limits) {
             *mine = mine.join(*other)
         }
+        self.deep = self.deep.min(other.deep);
         self
     }
     pub(super) fn limits(&self, x: &Node) -> Limits {
@@ -418,6 +444,10 @@ impl<'e> Emit<'e, '_, '_> {
             }
             Kind::Const(Value::Bool(x)) => {
                 self.go(if *x { yes } else { no });
+                [self.facts.clone(), self.facts.clone()]
+            }
+            Kind::Call(u, args, checks) if self.plan.short[*u] && x.ty == Ty::Bool => {
+                self.branch_out(*u, args, checks, [yes, no]);
                 [self.facts.clone(), self.facts.clone()]
             }
             _ => {

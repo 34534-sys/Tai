@@ -28,6 +28,17 @@ pub(super) struct View {
     /// only have it for a while.
     again: bool,
 }
+impl View {
+    /// For somebody who does not change the array.
+    pub(super) fn only_seen(self) -> Self {
+        Self {
+            mine: None,
+            room: None,
+            again: false,
+            ..self
+        }
+    }
+}
 /// What memory says about an array.
 pub(super) struct Elements {
     pub(super) how: V,
@@ -53,17 +64,31 @@ pub(super) type Keeps = Vec<Vec<bool>>;
 /// What is in a loop counts this many times.
 const ROUNDS: u64 = 8;
 
-/// How often the unit uses each of its variables.
-pub(super) fn uses(unit: &Unit, keeps: &Keeps) -> Vec<Uses> {
+/// How often the unit uses each of its variables. `short` gives the same for the units that
+/// are written out in place of their calls.
+pub(super) fn uses<'u>(
+    unit: &Unit,
+    keeps: &Keeps,
+    short: impl Fn(usize) -> Option<&'u [Uses]>,
+) -> Vec<Uses> {
     let there = |(i, v): (usize, &Var)| Uses {
         news: u64::from(v.outer || i < unit.args.len()),
         ..Uses::default()
     };
     let mut all = unit.vars.iter().enumerate().map(there).collect();
-    count(&unit.body, 1, keeps, &mut all);
+    let others = Others {
+        keeps,
+        short: &short,
+    };
+    count(&unit.body, 1, &others, &mut all);
     all
 }
-fn count(steps: &[Step], times: u64, keeps: &Keeps, all: &mut Vec<Uses>) {
+/// What is known about the units that one calls.
+struct Others<'o, 'u> {
+    keeps: &'o Keeps,
+    short: &'o dyn Fn(usize) -> Option<&'u [Uses]>,
+}
+fn count(steps: &[Step], times: u64, others: &Others, all: &mut Vec<Uses>) {
     for (_, act) in steps {
         let inside = match act {
             Act::While(..) | Act::For(..) | Act::Each(..) | Act::Rows(..) => {
@@ -82,32 +107,38 @@ fn count(steps: &[Step], times: u64, keeps: &Keeps, all: &mut Vec<Uses>) {
         }
         let each = matches!(act, Act::While(..));
         for x in act.nodes() {
-            count_in(x, if each { inside } else { times }, keeps, all)
+            count_in(x, if each { inside } else { times }, others, all)
         }
         for b in act.blocks() {
-            count(b, inside, keeps, all)
+            count(b, inside, others, all)
         }
     }
 }
-fn count_in(x: &Node, times: u64, keeps: &Keeps, all: &mut Vec<Uses>) {
+fn count_in(x: &Node, times: u64, others: &Others, all: &mut Vec<Uses>) {
     match &x.kind {
         Kind::Var(v) => all[*v].lent += times,
         Kind::Element(p) if let Kind::Var(v) = p[0].kind => {
             all[v].reads += times;
-            count_in(&p[1], times, keeps, all)
+            count_in(&p[1], times, others, all)
         }
         // Only looks at it, or leaves the variable without its value.
         Kind::Length(x) | Kind::Take(x) if let Kind::Var(_) = x.kind => {}
         Kind::Call(u, args, _) => {
-            for (x, keeps_it) in args.iter().zip(&keeps[*u]) {
-                if *keeps_it || !matches!(x.kind, Kind::Var(_)) {
-                    count_in(x, times, keeps, all)
+            let inside = (others.short)(*u);
+            for (i, x) in args.iter().enumerate() {
+                match x.kind {
+                    Kind::Var(v) if !others.keeps[*u][i] => {
+                        if let Some(inside) = inside {
+                            all[v].reads += times.saturating_mul(inside[i].reads)
+                        }
+                    }
+                    _ => count_in(x, times, others, all),
                 }
             }
         }
         _ => {
             for x in x.children() {
-                count_in(x, times, keeps, all)
+                count_in(x, times, others, all)
             }
         }
     }
@@ -117,7 +148,7 @@ pub(super) fn keeps(units: &[&Unit]) -> Keeps {
     loop {
         let mut changed = false;
         for (u, unit) in units.iter().enumerate() {
-            let uses = uses(unit, &all);
+            let uses = uses(unit, &all, |_| None);
             for (keeps, uses) in all[u].iter_mut().zip(uses) {
                 changed |= !*keeps && uses.lent > 0;
                 *keeps |= uses.lent > 0

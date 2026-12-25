@@ -17,6 +17,7 @@ use crate::{
     },
     support::{self, Ctx, Layout, Outside, fault, stored, tag},
 };
+use calls::{Plan, Within};
 use cranelift_codegen::{
     inline::{Inline, InlineCommand},
     ir::{
@@ -35,6 +36,7 @@ use facts::{Facts, Limits};
 use rows::Inside;
 use std::{any::Any, borrow::Cow};
 
+mod calls;
 mod facts;
 mod loose;
 mod rows;
@@ -116,6 +118,8 @@ enum Got {
 enum Home {
     Nothing,
     Number(Variable),
+    /// It never gets another one.
+    Fixed(V),
     Value(Spot),
     /// The address of a value that something else owns.
     Lent(Variable),
@@ -141,6 +145,8 @@ enum What {
     Value(usize, Ty),
     /// The last file that was opened.
     Rows,
+    /// Nothing. Here begins the code of a unit in place of a call in this line.
+    Called(usize, usize),
     /// Nothing. An `attempt` goes on when something fails above this.
     Attempt,
 }
@@ -166,9 +172,9 @@ pub struct Emit<'e, 'b, 'p> {
     used: usize,
     most: usize,
     homes: Vec<Home>,
-    uses: Vec<views::Uses>,
+    uses: &'e [views::Uses],
     views: Vec<Option<views::View>>,
-    keeps: &'e views::Keeps,
+    plan: &'e Plan,
     facts: Facts<'e>,
     live: Option<usize>,
     lives: Vec<Live>,
@@ -179,13 +185,17 @@ pub struct Emit<'e, 'b, 'p> {
     /// Blocks that report an error, by the line, the error and the values to end.
     faults: Vec<(usize, i64, Option<usize>, Block)>,
     failed: Block,
+    /// How many calls there are around the function.
     depth: V,
+    /// How many functions around this place are written out in place of their calls.
+    level: i64,
+    within: Option<Within>,
     /// The numbers given to a loop.
     given: [V; 2],
     /// The variables around a loop.
     frame: Option<V>,
     /// Where an answer goes that is no number.
-    out: Option<V>,
+    out: Option<Spot>,
     /// A cell whose value went there already.
     gone: Option<usize>,
 }
@@ -238,16 +248,14 @@ impl Engine {
     pub fn program(&mut self, program: &Program, shared: &mut Shared) -> Option<*const u8> {
         let _writing = memory::Writing::start();
         let units: Vec<_> = program.units.iter().map(|u| &u.unit).collect();
-        let mut needed = vec![false; units.len()];
-        let mut open = vec![0];
-        while let Some(u) = open.pop() {
-            if !std::mem::replace(&mut needed[u], true) {
-                called(&units[u].body, &mut open)
-            }
-        }
+        let plan = Plan::new(&units);
+        // All others are in place of their calls.
+        let own = plan.order.iter().copied().filter(|u| !plan.short[*u]);
+        let own: Vec<_> = own.collect();
         let is_loop = units[0].name.is_empty();
         let mut ids = vec![None; units.len()];
-        for (u, unit) in units.iter().enumerate().filter(|(u, _)| needed[*u]) {
+        for &u in &own {
+            let unit = units[u];
             let sig = if is_loop && u == 0 {
                 self.outer_signature(4)?
             } else {
@@ -258,23 +266,22 @@ impl Engine {
             let module = self.module.as_mut()?;
             ids[u] = Some(module.declare_function(&name, Linkage::Local, &sig).ok()?)
         }
-        let keeps = views::keeps(&units);
         let mut bodies = vec![None; units.len()];
-        for (u, unit) in units.iter().enumerate().filter(|(u, _)| needed[*u]) {
+        for &u in &own {
             let is_loop = is_loop && u == 0;
             let sig = if is_loop {
                 self.outer_signature(4)?
             } else {
-                signature(unit)
+                signature(units[u])
             };
-            self.unit(program, unit, sig, (&ids, &keeps), shared, is_loop)?;
+            self.unit(program, u, sig, (&ids, &plan), shared, is_loop)?;
             bodies[u] = Some(self.body())
         }
         let known = ids.iter().zip(0..);
         let known: Known = known
             .filter_map(|(id, u)| Some(((*id)?.as_u32(), u)))
             .collect();
-        self.put_in(&units, &known, &mut bodies)?;
+        self.put_in(&own, &known, &mut bodies)?;
         // Many are not called any more.
         let mut open = vec![0];
         while let Some(u) = open.pop() {
@@ -301,9 +308,9 @@ impl Engine {
     fn unit(
         &mut self,
         program: &Program,
-        unit: &Unit,
+        u: usize,
         sig: Signature,
-        (ids, keeps): (&[Option<FuncId>], &views::Keeps),
+        (ids, plan): (&[Option<FuncId>], &Plan),
         shared: &mut Shared,
         is_loop: bool,
     ) -> Option<()> {
@@ -326,6 +333,7 @@ impl Engine {
         ));
         let params = b.block_params(entry).to_vec();
         let zero = b.ins().iconst(I64, 0);
+        let unit = &program.units[u].unit;
         let mut e = Emit {
             b,
             module,
@@ -340,9 +348,9 @@ impl Engine {
             used: 0,
             most: 0,
             homes: vec![Home::Nothing; unit.vars.len()],
-            uses: views::uses(unit, keeps),
+            uses: &plan.uses[u],
             views: vec![None; unit.vars.len()],
-            keeps,
+            plan,
             facts: Facts::new(unit.vars.len()),
             live: None,
             lives: vec![],
@@ -352,6 +360,8 @@ impl Engine {
             faults: vec![],
             failed,
             depth: zero,
+            level: 0,
+            within: None,
             given: [zero; 2],
             frame: None,
             out: None,
@@ -374,28 +384,16 @@ impl Engine {
     fn body(&mut self) -> Body {
         std::mem::replace(&mut self.context.func, Body::new())
     }
-    /// Puts short functions in place of their calls.
+    /// Puts more functions in place of their calls: short ones that call themselves, and those
+    /// that have only a few instructions in the end.
     fn put_in(
         &mut self,
-        units: &[&Unit],
+        units: &[usize],
         known: &Known,
         bodies: &mut [Option<Body>],
     ) -> Option<()> {
         // The ones that are called come first, so what is put in has no more to put in itself.
-        let mut order = vec![];
-        let mut seen = vec![false; units.len()];
-        let mut open = vec![(0, false)];
-        while let Some((u, done)) = open.pop() {
-            if done {
-                order.push(u)
-            } else if !std::mem::replace(&mut seen[u], true) {
-                open.push((u, true));
-                let mut next = vec![];
-                called(&units[u].body, &mut next);
-                open.extend(next.into_iter().map(|u| (u, false)))
-            }
-        }
-        for u in order {
+        for &u in units {
             let body = bodies[u].take()?;
             // One or two calls to itself are put in once, as in the plans for numbers.
             if Short::fits(&body)
@@ -692,6 +690,10 @@ impl<'e> Emit<'e, '_, '_> {
                     self.enter(b);
                     self.close_rows()
                 }
+                What::Called(line, u) => {
+                    self.enter(b);
+                    self.came_through(line, u)
+                }
                 // This block is there already.
                 What::Attempt => continue,
             }
@@ -922,6 +924,7 @@ impl<'e> Emit<'e, '_, '_> {
                 What::Value(cell, _) if self.gone == Some(cell) => {}
                 What::Value(cell, ty) => self.drop_value(Spot::Cell(cell), &ty),
                 What::Rows => self.close_rows(),
+                What::Called(..) => {}
                 What::Attempt => unreachable!("no statement ends in an attempt"),
             }
         }
@@ -1172,6 +1175,7 @@ impl<'e> Emit<'e, '_, '_> {
                 match self.homes[*v] {
                     Home::Nothing => Got::Nothing,
                     Home::Number(r) => Got::Number(self.b.use_var(r)),
+                    Home::Fixed(x) => Got::Number(x),
                     Home::Value(_) | Home::Lent(_) => Got::Lent(self.array(*v)),
                 }
             }
@@ -1413,7 +1417,7 @@ impl<'e> Emit<'e, '_, '_> {
                 let place = self.result(to);
                 let count = self.int(args.len() as i64);
                 let out = self.address(place.0);
-                let args = [self.ctx(), f, from, count, out, self.depth];
+                let args = [self.ctx(), f, from, count, out, self.deeper(0)];
                 let ok = self.ask(support::interpret as *const (), &args);
                 self.must(ok);
                 self.got(place, &x.ty)
@@ -1659,140 +1663,6 @@ impl<'e> Emit<'e, '_, '_> {
             None => Got::Lent(Spot::At(answer, 0)),
         }
     }
-    fn call_unit(
-        &mut self,
-        u: usize,
-        args: &'e [Node],
-        checks: &[Option<Rc<str>>],
-        to: Option<Spot>,
-    ) -> Got {
-        enum Passed {
-            Number(V),
-            /// The unit looks at it there.
-            Lent(Spot),
-            /// The unit takes it, from a cell of its own.
-            Own(usize),
-            Last(Source),
-            Shared(Spot),
-        }
-        let unit = &self.program.units[u].unit;
-        let mut passed = vec![];
-        for (i, (x, t)) in args.iter().zip(&unit.args).enumerate() {
-            passed.push(if register(t).is_some() && checks[i].is_none() {
-                Passed::Number(self.number(x))
-            } else if !self.keeps[u][i] {
-                // What it gives may be a part of this.
-                if let Kind::Var(v) = x.kind
-                    && counted(&unit.result)
-                {
-                    self.lend_rows(v)
-                }
-                Passed::Lent(self.seen(x))
-            } else if !unit.takes[i] {
-                Passed::Lent(self.value(x))
-            } else if let Kind::Take(place) = &x.kind {
-                Passed::Last(self.source(place))
-            } else {
-                match self.eval(x, None) {
-                    Got::Own(c) => Passed::Own(c),
-                    got => Passed::Shared(self.settle(got, &x.ty)),
-                }
-            })
-        }
-        let most = fast::DEEPEST as i64;
-        let deep = self
-            .b
-            .ins()
-            .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, self.depth, most);
-        self.fault_if(deep, fault::DEEP);
-        for (x, t) in passed.iter().zip(checks) {
-            let Some(t) = t else { continue };
-            match x {
-                Passed::Number(_) => {}
-                Passed::Lent(s) | Passed::Shared(s) => self.check(*s, t),
-                Passed::Own(c) => self.check(Spot::Cell(*c), t),
-                Passed::Last(from) => self.check(from.at, t),
-            }
-        }
-        // All arguments are there, so nobody needs their old places any more.
-        let mut words = vec![];
-        for ((x, a), t) in passed.into_iter().zip(args).zip(&unit.args) {
-            let new = match x {
-                Passed::Number(x) => {
-                    words.push(x);
-                    continue;
-                }
-                Passed::Lent(s) => {
-                    match register(t) {
-                        Some(r) => words.push(self.load(r, s, 8)),
-                        None if *t == Ty::Unit => {}
-                        None => words.push(self.address(s)),
-                    }
-                    continue;
-                }
-                // What is left in a variable must have its type.
-                Passed::Last(Source {
-                    at,
-                    around,
-                    real: None,
-                }) if around.is_empty() && (*t != Ty::Any || a.ty == Ty::Any) => {
-                    words.push(self.address(at));
-                    continue;
-                }
-                Passed::Own(c) => {
-                    self.disown(c);
-                    self.own(c, t);
-                    words.push(self.address(Spot::Cell(c)));
-                    continue;
-                }
-                Passed::Last(from) => self.take(&from, &a.ty),
-                Passed::Shared(s) => {
-                    let words = self.words(s, &a.ty);
-                    self.share(words, &a.ty);
-                    words
-                }
-            };
-            let c = self.cell();
-            self.write(new, Spot::Cell(c));
-            self.own(c, t);
-            words.push(self.address(Spot::Cell(c)))
-        }
-        let place = counted(&unit.result).then(|| self.result(to));
-        if let Some((s, _)) = place {
-            words.push(self.address(s))
-        }
-        words.push(self.b.ins().iadd_imm_s(self.depth, 1));
-        let id = self.ids[u].expect("the unit has a function");
-        let (module, b) = (&mut *self.module, &mut self.b);
-        let new = || module.declare_func_in_func(id, b.func);
-        let f = *self.called.entry(u).or_insert_with(new);
-        let call = self.b.ins().call(f, &words);
-        let results = self.b.inst_results(call).to_vec();
-        let (next, bad) = (self.block(), self.cold());
-        self.b.ins().brif(results[0], next, &[], bad, &[]);
-        self.enter(bad);
-        let name = &*unit.name;
-        let own = self.program.function(name).clone();
-        let own_at = std::ptr::from_ref(&*own).expose_provenance();
-        self.shared.kept.keep(own);
-        let args = [
-            self.ctx(),
-            self.int(self.line as i64),
-            self.int(own_at as i64),
-        ];
-        self.outside(support::passed as *const (), &args, None);
-        let end = self.end(self.live);
-        self.go(end);
-        self.enter(next);
-        match place {
-            Some(place) => self.got(place, &unit.result),
-            None if unit.result == Ty::Never => {
-                self.dead();
-                Got::Nothing
-            }
-            None => results.get(1).map_or(Got::Nothing, |&x| Got::Number(x)),
-        }
-    }
 
     // Values that nobody needs any more.
     /// Finds a value that will be taken away.
@@ -2009,7 +1879,11 @@ impl<'e> Emit<'e, '_, '_> {
                 _ => self.b.ins().imul(x, y),
             };
         }
-        let (v, over) = checked(&mut self.b, op, x, y, constant);
+        // Only the sign of the right side matters, and a sum has no sides.
+        let (v, over) = match (op, a.sign(), b.sign()) {
+            (Op::Add, Some(sign), None) => checked(&mut self.b, op, y, x, Some(sign)),
+            (_, _, sign) => checked(&mut self.b, op, x, y, sign),
+        };
         self.fault_unless(fits, fault::OVERFLOW, |_| over);
         v
     }
@@ -2115,26 +1989,16 @@ impl<'e> Emit<'e, '_, '_> {
         for (i, t) in self.unit.args.iter().enumerate() {
             self.homes[i] = match register(t) {
                 _ if *t == Ty::Unit => Home::Nothing,
-                Some(r) => {
-                    let var = self.b.declare_var(r);
-                    let x = params.next().expect("a parameter");
-                    self.b.def_var(var, x);
-                    Home::Number(var)
-                }
+                Some(_) => Home::Fixed(params.next().expect("a parameter")),
                 None => Home::Value(Spot::At(params.next().expect("a parameter"), 0)),
             };
             self.view(i)
         }
         if counted(&self.unit.result) {
-            self.out = params.next()
+            self.out = params.next().map(|p| Spot::At(p, 0))
         }
         self.depth = params.next().expect("the depth");
-        self.steps(&self.unit.body);
-        if self.open {
-            self.answer(Got::Nothing, &Ty::Unit)
-        } else {
-            self.b.ins().trap(TrapCode::unwrap_user(1));
-        }
+        self.function_body();
         self.enter(self.failed);
         self.back(0, None)
     }
@@ -2150,27 +2014,34 @@ impl<'e> Emit<'e, '_, '_> {
     }
     /// Leaves with an answer. Nothing goes on from here.
     fn answer(&mut self, got: Got, ty: &Ty) {
+        let own = self.within.and_then(|w| w.live);
         if self.frame.is_some() || counted(&self.unit.result) {
-            let out = Spot::At(self.out.expect("a place for the answer"), 0);
+            let out = self.out.expect("a place for the answer");
             match got {
                 Got::Number(v) => self.write_number(Some(v), ty, out),
                 Got::Nothing => self.write_number(None, ty, out),
                 // It is there already.
                 _ => {}
             }
-            self.drop_to(None);
+            self.drop_to(own);
             if self.frame.is_some() {
                 self.leave_loop(ANSWER)
+            } else if self.within.is_some() {
+                self.go_back(None)
             } else {
                 self.back(1, None)
             }
         } else {
-            self.drop_to(None);
+            self.drop_to(own);
             let x = match got {
                 Got::Number(v) => Some(v),
                 _ => None,
             };
-            self.back(1, x)
+            if self.within.is_some() {
+                self.go_back(x)
+            } else {
+                self.back(1, x)
+            }
         }
         self.closed()
     }
@@ -2196,8 +2067,8 @@ impl<'e> Emit<'e, '_, '_> {
             };
             self.view(*i)
         }
-        let out = (around.len() * CELL) as i64;
-        self.out = Some(self.b.ins().iadd_imm_s(frame, out));
+        let out = (around.len() * CELL) as i32;
+        self.out = Some(Spot::At(frame, out));
         self.steps(&self.unit.body);
         if self.open {
             self.leave_loop(DONE)
@@ -2282,7 +2153,7 @@ impl<'e> Emit<'e, '_, '_> {
                         }
                         self.facts.lose(*v)
                     }
-                    Home::Lent(_) => unreachable!("it cannot change"),
+                    Home::Lent(_) | Home::Fixed(_) => unreachable!("it cannot change"),
                 }
                 self.clear(mark)
             }
@@ -2336,6 +2207,7 @@ impl<'e> Emit<'e, '_, '_> {
                     home => {
                         let x = match home {
                             Home::Number(var) => Some(self.b.use_var(var)),
+                            Home::Fixed(x) => Some(x),
                             _ => None,
                         };
                         let to = Spot::Cell(self.cell());
@@ -2432,10 +2304,11 @@ impl<'e> Emit<'e, '_, '_> {
         // Numbers of a loop always go through memory.
         let there = self.frame.is_some() || counted(&self.unit.result);
         if there && counted(&x.ty) {
-            let out = Spot::At(self.out.expect("a place for the answer"), 0);
+            let out = self.out.expect("a place for the answer");
             if let Kind::Take(place) = &x.kind
                 && let Kind::Var(v) = place.kind
                 && let Spot::Cell(c) = self.variable(v)
+                && self.ends_here(c)
             {
                 // The variable ends here, so its value just goes on.
                 let words = self.words(Spot::Cell(c), &x.ty);
@@ -2448,7 +2321,7 @@ impl<'e> Emit<'e, '_, '_> {
                 self.answer(Got::Placed, &x.ty)
             }
             self.gone = None
-        } else {
+        } else if !self.give_way(x) {
             let got = self.eval(x, None);
             if self.open {
                 self.answer(got, &x.ty)

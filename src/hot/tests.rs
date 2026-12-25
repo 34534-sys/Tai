@@ -793,11 +793,27 @@ fn numbers_by_hand() {
         "var s = 0.0\nfor i in 1..40 {\n x = i * 0.5\n s = s + sqrt(x) * sqrt(x) + sin(x) * sin(x) + pow(x, 1.5) - pow(x, 1.5) / 2\n k = int(x)\n s = s + int(x) * k + round(x) - round(x) / 2 + abs(0 - x)\n}",
     ];
     for src in cases {
-        let error = src.split_once("// ").map_or("", |(_, e)| e);
-        let (all, made) = agree(src);
-        assert_eq!(all[0], error, "{src}");
-        assert!(made[0] > 0, "{src}")
+        by_hand(src)
     }
+}
+/// Runs a program whose error is in its last line, if it has one, and then the same in a loop:
+/// code knows nothing about the variables around it, and more about its own.
+fn by_hand(src: &str) {
+    let error = src.split_once("// ").map_or("", |(_, e)| e);
+    let (all, made) = agree(src);
+    assert_eq!(all[0], error, "{src}");
+    assert!(made[0] > 0, "{src}");
+    if ["fn ", "struct "].iter().any(|s| src.contains(s)) {
+        return;
+    }
+    let src = format!("for turn in 0..2 {{\n{src}\n}}");
+    let error = error.strip_prefix("line ").and_then(|e| e.split_once(':'));
+    let error = error.map_or(String::new(), |(line, what)| {
+        let line: usize = line.parse().expect("a line");
+        format!("line {}:{what}", line + 1)
+    });
+    let (all, _) = agree(&src);
+    assert_eq!(all[0], error, "{src}")
 }
 /// Loops over the elements of arrays that are in other arrays or in structs.
 #[test]
@@ -858,8 +874,81 @@ fn grids_by_hand() {
         "fn table(n) {\n var g = []\n for y in 0..n {\n  var row = []\n  for x in 0..n { row = push(row, 0.5) }\n  g = push(g, row)\n }\n for y in 1..n { for x in 1..n { g = set_at(g, y, set_at(g[y], x, g[y - 1][x] + g[y][x - 1] * 0.5)) } }\n return g\n}\nvar s = []\nfor i in 0..5 { s = push(s, table(i + 2)) }",
     ];
     for src in cases {
+        by_hand(&src.replace("GRID ", start))
+    }
+}
+/// Short functions, which are written out in place of their calls.
+#[test]
+fn calls_by_hand() {
+    // What fails has a line that says so.
+    let cases = [
+        // Numbers in and out, one inside of the other, and several ways to end.
+        "fn a(x) { return x * 2 + 1 }\nfn b(x, y) { return a(x) - a(y) * a(x + y) }\nvar s = 0\nfor i in 0..40 { s = (s + b(i, s % 7) + a(b(i, 1))) % 10007 }",
+        "fn sign(x) {\n if x < 0 { return 0 - 1 }\n if x == 0 { return 0 }\n return 1\n}\nvar s = 0\nfor i in 0..40 { s = s * 2 % 1000 + sign(i % 7 - 3) * sign(sign(i) - 1) }",
+        "fn mid(a, b, c) {\n var x = a\n var y = b\n if y < x {\n  x = b\n  y = a\n }\n if c < x { return x }\n if c > y { return y }\n return c\n}\nvar s = 0.0\nfor i in 0..40 { s = s + mid(i * 0.5, 10.0 - i, s) + mid(s, s, i * 1.0) }",
+        "fn half(x: Float64) -> Float64 = x / 2\nvar s = 1.0\nfor i in 0..40 { s = half(s) + half(half(i * 1.0)) }",
+        "fn nothing(x) { y = x + 1 }\nvar s = 0\nfor i in 0..40 {\n nothing(i)\n s = s + 1\n}",
+        "fn some(x) { if x > 3 { return x } }\nvar s = []\nfor i in 0..9 { s = push(s, some(i)) }",
+        // A variable has the same name inside and around, and changes there or here.
+        "fn f(x) {\n var i = x\n var s = 1\n i = i + s\n s = s * i\n return s - i + x\n}\nvar s = 0\nfor i in 0..40 {\n s = s + f(i) * f(s % 5)\n s = s % 999\n}",
+        // Only yes or no.
+        "fn odd(x) { return x % 2 == 1 }\nfn both(a, b) { return odd(a) && odd(b) }\nfn one(a, b) { return !both(a, b) && (odd(a) || odd(b)) }\nvar s = 0\nfor i in 0..40 {\n if both(i, i / 2) { s = s + 1 }\n if one(i, i / 3) || i == 4 { s = s + 100 } else { s = s - 1 }\n t = one(i, s)\n if t && !odd(i) { s = s * 2 }\n while !odd(s) && s > 9 { s = s / 2 }\n}",
+        "fn ok(x) {\n if x < 3 { return true }\n if x > 30 { return false }\n y = x * x % 7\n return y > 2\n}\nvar s = 0\nfor i in 0..40 {\n if ok(i) { s = s + i }\n if !ok(i + 1) && ok(i + 2) { s = s + 1000 }\n while ok(s) { s = s + 1 }\n}",
+        "fn has_it(t: String, c) {\n u = t + c\n if len(u) > 9 { return false }\n v = c + u\n return t == c || v == \"aba\" || len(v) > 5\n}\nvar t = \"b\"\nvar s = 0\nfor i in 0..40 {\n if has_it(t, \"a\") { s = s + 1 } else { t = t + \"b\" }\n if len(t) > 12 || has_it(str(i), t) { t = \"b\" }\n}",
+        "fn there(d, k) { return has(d, k) && d[k] > 2 }\nvar d = {\"a\": 1}\nvar s = 0\nfor i in 0..20 { if there(d, str(i % 5)) { s = s + d[str(i % 5)] } else { d = put(d, str(i % 5), i) } }",
+        "fn cut(a, b) { return a / b > 1 }\nvar s = 0\nfor i in 0..40 { if cut(100, 30 - i) { s = s + 1 } }\n// line 1: division by zero",
+        // Errors inside, in the arguments, and after the call.
+        "fn get(xs, i) { return xs[i] }\nxs = [1, 2, 3]\nvar s = 0\nfor i in 0..9 {\n s = s + get(xs, i)\n}\n// line 1: index out of bounds",
+        "fn get(xs, i) { return xs[i] }\nfn two(xs, i) {\n a = get(xs, i)\n return a + get(xs, i + 1)\n}\nxs = [1, 2, 3]\nvar s = 0\nfor i in 0..9 { s = s + two(xs, i) }\n// line 1: index out of bounds",
+        "fn get(xs, i) { return xs[i] }\nxs = [1, 2, 3]\nvar s = 0\nfor i in 0..9 {\n s = s +\n  get(xs, 6 / (2 - i) - 4)\n}\n// line 1: index out of bounds",
+        "fn f(a, b) { return a * b }\nvar s = 0\nfor i in 0..9 {\n s = s + f(i, 6 / (5 - i))\n}\n// line 4: division by zero",
+        "fn f(a, b) { return a * b }\nvar s = 0\nfor i in 0..9 {\n s = s + 7 / f(i - 4, 2)\n}\n// line 4: division by zero",
+        "fn f(x) { return 9223372036854775800 + x }\nvar s = 0\nfor i in 0..40 { s = f(i) }\n// line 1: integer overflow",
+        "fn f(t, i) {\n u = t + \"b\"\n v = [u, t]\n return len(v[i]) + len(t[i])\n}\nvar s = 0\nfor i in 0..9 { s = s + f(\"a\" + str(i), i) }\n// line 4: index out of bounds",
+        // The same, but the program goes on.
+        "fn f(x) { return 6 / x }\nfn g(x) {\n r = attempt(f(x) + f(x - 1))\n if r.ok { return r.value }\n return 0 - 1\n}\nvar s = []\nfor i in 0..5 {\n s = push(s, g(i))\n s = push(s, attempt(f(i)))\n s = push(s, attempt(f(f(i + 1) - 2)))\n}",
+        "fn f(t, x) {\n u = t + str(x)\n return u + str(6 / x)\n}\nvar s = []\nfor i in 0..5 {\n s = push(s, attempt(f(\"a\", i)))\n s = push(s, attempt(f(f(\"b\", 1), i % 2)))\n}",
+        // As deep as it goes, with short functions at each place on the way.
+        "fn last(x) { return x + 1 }\nfn far(x) { return last(x) * 2 }\nfn down(n) {\n if n == 0 { return far(1) }\n return down(n - 1) + last(n)\n}\nvar t = []\nfor i in 120..135 { t = push(t, attempt(down(i))) }",
+        "fn last(x) { return x + 1 }\nfn far(x) { return last(x) * 2 }\nfn down(n) {\n if n == 0 { return 0 }\n a = far(n)\n if n < 3 { return a + down(n - 1) }\n return down(n - 1) + last(n) + a\n}\nvar t = []\nfor i in 120..135 { t = push(t, attempt(down(i))) }",
+        "fn a(n) {\n if n == 0 { return 0 }\n return b(n - 1) + 1\n}\nfn b(n) {\n if n == 0 { return 1 }\n return a(n - 1) * 2 % 1000\n}\nvar t = []\nfor i in 120..135 { t = push(t, attempt(a(i) + b(i / 2))) }",
+        // Values with owners go in: lent, given away, or both.
+        "fn add(xs, x) { return push(xs, x) }\nvar xs = []\nvar old = xs\nfor i in 0..40 {\n xs = add(xs, i)\n if i % 9 == 4 { old = xs }\n}",
+        "fn swap(xs, i, j) {\n t = xs[i]\n ys = set_at(xs, i, xs[j])\n return set_at(ys, j, t)\n}\nvar xs = [\"a\", \"b\", \"c\", \"d\"]\nvar all = []\nfor i in 0..40 {\n xs = swap(xs, i % 4, i % 3)\n if i % 7 == 2 { all = push(all, xs) }\n}",
+        "fn both(a, b) { return push(a, len(b)) }\nvar xs = [1]\nfor i in 0..20 {\n xs = both(xs, xs)\n ys = both(xs, both(xs, xs))\n xs = both(ys, [i, i])\n}",
+        "fn same(a) { return a }\nfn first(a, b) { return a }\nvar xs = [[1], [2]]\nvar s = []\nfor i in 0..20 {\n s = push(s, same(xs[i % 2]))\n xs = set_at(xs, i % 2, first([i], s))\n s = same(same(s))\n}",
+        "fn pick(a, b, x) {\n if x > 2 { return a }\n if x < 1 { return a + b }\n return b\n}\nvar s = \"x\"\nfor i in 0..40 {\n s = pick(s, str(i), i % 5)\n s = pick(pick(\"a\", s, i % 4), \"c\" + s, i % 3)\n if len(s) > 20 { s = \"\" }\n}",
+        "fn late(xs, x) {\n ys = xs\n if x > 5 { return ys }\n zs = push(xs, x)\n if x > 3 { return zs }\n return push(zs, len(ys))\n}\nvar xs = [0]\nfor i in 0..40 {\n xs = late(xs, i % 8)\n if len(xs) > 9 { xs = [i] }\n}",
+        "fn keep(a, b) { return [a, b, a] }\nvar xs = [1, 2, 3]\nvar s = []\nfor i in 0..20 {\n s = keep(xs, xs)\n xs = set_at(xs, i % 3, s[1][0] + 1)\n}",
+        "fn name(i) {\n if i % 3 == 0 { return \"zero\" }\n if i % 3 == 1 { return \"one\" }\n return \"two\" + str(i)\n}\nvar d = {}\nfor i in 0..40 {\n k = name(i)\n if has(d, k) { d = put(d, k, d[k] + 1) } else { d = put(d, name(i), 1) }\n}",
+        // The array around the call has a view, and changes between two calls.
+        "fn cell(g, w, x, y) {\n if x < 0 || y < 0 || x >= w || y * w + x >= len(g) { return 0 }\n return g[y * w + x]\n}\nvar g = [1, 0, 1, 1, 0, 1, 0, 0, 1]\nvar s = 0\nfor i in 0..40 {\n x = i % 5 - 1\n y = i % 4 - 1\n s = s * 3 % 1000 + cell(g, 3, x, y) + cell(g, 3, y, x)\n g = set_at(g, i % 9, cell(g, 3, y, x) + 1 - g[(i + 1) % 9])\n s = s + cell(g, 3, x, y)\n if i % 11 == 3 { g = push(g, i) }\n s = s + cell(g, 3, i % 3, 3)\n if i % 13 == 5 { g = slice(g, 0, 9) }\n}",
+        "fn at_end(xs, k) { return xs[len(xs) - 1 - k] + xs[0] * xs[k] - xs[k] }\nvar xs = [0.5, 1.5, 2.5]\nvar old = xs\nfor i in 0..40 {\n xs = set_at(xs, i % 3, at_end(xs, i % 3) / 2)\n if i % 5 == 1 { old = xs }\n xs = push(xs, at_end(old, 1))\n if len(xs) > 8 { xs = slice(xs, 3, 8) }\n}",
+        "fn put_in(xs, i, x) {\n var ys = xs\n ys = set_at(ys, i, x)\n ys = set_at(ys, i + 1, x + ys[i])\n ys = push(ys, xs[i])\n return ys\n}\nvar xs = [1, 2, 3]\nvar old = xs\nfor i in 0..20 {\n xs = put_in(xs, i % 2, i)\n if i % 4 == 3 { old = xs }\n xs = put_in(put_in(xs, 0, old[1]), 1, len(old))\n}",
+        "fn both(a, b, i) { return a[i % len(a)] * b[i % len(b)] }\nxs = [1, 2, 3]\nys = [4, 5]\nvar s = 0\nfor x in xs { for i in 0..9 { s = s + both(xs, ys, i) * both(ys, xs, x) - both(ys, ys, i) } }",
+        "fn cell(g, y, x) { return g[y][x] }\nfn around(g, y, x) { return cell(g, y - 1, x) + cell(g, y + 1, x) - cell(g, y, x - 1) * cell(g, y, x + 1) }\nvar g = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 1, 2, 3], [4, 5, 6, 7]]\nfor turn in 0..3 { for y in 1..3 { for x in 1..3 { g = set_at(g, y, set_at(g[y], x, around(g, y, x) % 100)) } } }",
+        // Structs and Dicts.
+        "struct P { x: Float64, y: Float64 }\nfn plus(a, b) { return P(a.x + b.x, a.y + b.y) }\nfn times(a, k) { return P(a.x * k, a.y * k) }\nfn size(a) { return a.x * a.x + a.y * a.y }\nvar p = P(1.0, 2.0)\nvar s = 0.0\nfor i in 0..40 {\n p = plus(times(p, 0.5), P(i * 1.0, 1.0))\n if size(p) > 100.0 { p = times(plus(p, p), 0.1) }\n s = s + size(p)\n}",
+        "struct T { name: String, all: Array }\nfn more(t, x) { return T(t.name + str(x), push(t.all, x)) }\nfn new_name(t) { return t.name }\nvar t = T(\"a\", [])\nvar s = []\nfor i in 0..20 {\n t = more(t, i)\n s = push(s, new_name(t))\n if len(t.name) > 9 { t = T(new_name(more(t, 1))[0], []) }\n}",
+        "fn count(d, k) {\n if has(d, k) { return put(d, k, d[k] + 1) }\n return put(d, k, 1)\n}\nvar d = {}\nvar old = d\nfor i in 0..40 {\n d = count(d, str(i * i % 7))\n if i % 9 == 0 { old = d }\n}",
+        // Any values, and what a parameter must be.
+        "fn f(a, b) { return a + b }\nvar v = json_decode(\"[1, 2.5, 3]\")\nvar s = []\nfor i in 0..20 { s = push(s, f(v[i % 3], v[(i + 1) % 3])) }",
+        "fn f(a: Int, b) { return a * b }\nvar v = json_decode(\"[1, 2, 3, 2.5]\")\nvar s = 0\nfor i in 0..20 {\n s = s + f(v[i % 4], i)\n}\n// line 5: expected Int, got Float64",
+        "fn f(a: Array<Int>, i) {\n var b = a\n b = push(b, a[i])\n return b\n}\nvar v = json_decode(\"[[1, 2], [3], [4, 5, 6]]\")\nvar s = []\nfor i in 0..9 { s = push(s, f(v[i % 3], 0)) }",
+        "fn f(a) -> Int { return a }\nvar v = json_decode(\"[1, 2, 3, \\\"x\\\"]\")\nvar s = 0\nfor i in 0..20 { s = s + f(v[i % 4]) }\n// line 4: expected Int, got String",
+        // Loops inside, in the only call that there is.
+        "fn total(xs, n) {\n var t = 0\n for x in xs {\n  if x == 5 { continue }\n  if t > n { return t - x }\n  t = t + x\n }\n return 0 - t\n}\nvar s = 0\nfor i in 0..40 { s = s + total([i, 5, 7, s % 9], 11) }",
+        "fn find(xs, x) {\n var i = 0\n while i < len(xs) {\n  if xs[i] == x { return i }\n  i = i + 1\n }\n return 0 - 1\n}\nvar xs = [\"a\", \"b\"]\nfor i in 0..40 {\n k = str(i * 7 % 11)\n if find(xs, k) < 0 { xs = push(xs, k) } else { xs = push(xs, k + \"!\") }\n if len(xs) > 9 { break }\n}",
+        "fn rows(n, x) {\n var g = []\n for y in 0..n {\n  var row = []\n  for z in 0..n {\n   if z == x { break }\n   row = push(row, y * z)\n  }\n  if y == x + 1 { return push(g, row) }\n  g = push(g, row)\n }\n return g\n}\nvar all = []\nfor i in 0..20 { all = rows(4, i % 5) }",
+        "fn near(g, x, y) {\n var n = 0\n for a in 0 - 1..2 { for b in 0 - 1..2 {\n  if (a != 0 || b != 0) && y + a >= 0 && y + a < len(g) && x + b >= 0 && x + b < len(g[y + a]) { n = n + g[y + a][x + b] }\n } }\n return n\n}\nvar g = [[1, 0, 1], [0, 1, 1], [1, 0, 0]]\nfor turn in 0..4 {\n var next = []\n for y in 0..3 {\n  var row = []\n  for x in 0..3 { row = push(row, near(g, x, y) % 2) }\n  next = push(next, row)\n }\n g = next\n}",
+        "fn sorted(xs) {\n var ys = xs\n for i in 1..len(xs) {\n  var j = i\n  while j > 0 && ys[j - 1] > ys[j] {\n   t = ys[j]\n   ys = set_at(ys, j, ys[j - 1])\n   ys = set_at(ys, j - 1, t)\n   j = j - 1\n  }\n }\n return ys\n}\nvar xs = [5, 3, 8, 1]\nvar old = xs\nfor i in 0..20 {\n xs = sorted(push(xs, i * 7 % 10))\n if i % 6 == 2 { old = xs }\n if len(xs) > 9 { xs = slice(old, 1, 5) }\n}",
+        "fn deep(n) {\n for i in 0..n { for k in 0..n {\n  t = str(i) + str(k)\n  if 10 / (7 - i - k) > 10 { return t }\n } }\n return \"\"\n}\nvar s = \"\"\nfor i in 0..9 { s = s + deep(i) }\n// line 4: division by zero",
+        // More calls than are worth it.
+        "fn f(x, y) {\n if x > y { return x * 2 - y }\n if x == y { return x + y * 3 }\n return y - x\n}\nvar s = 0\nfor i in 0..20 {\n a = f(i, 1) + f(i, 2) + f(i, 3) + f(i, 4) + f(i, 5) + f(i, 6) + f(i, 7)\n b = f(1, i) + f(2, i) + f(3, i) + f(4, i) + f(5, i) + f(6, i) + f(7, i)\n c = f(a, b) + f(b, a) + f(a, a) + f(b, b) + f(f(a, 1), f(b, 1)) + f(f(1, a), b)\n s = f(s, c) % 1000 + f(c, s) % 1000 + f(s, s) % 10\n}",
+    ];
+    for src in cases {
         let error = src.split_once("// ").map_or("", |(_, e)| e);
-        let (all, made) = agree(&src.replace("GRID ", start));
+        let (all, made) = agree(src);
         assert_eq!(all[0], error, "{src}");
         assert!(made[0] > 0, "{src}")
     }
