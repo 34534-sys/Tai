@@ -1,4 +1,4 @@
-# Tai 0.2.1 • ไวยากรณ์หลัก
+# Tai 1.0.0-rc.1 • ไวยากรณ์หลัก
 
 บันทึกไฟล์ UTF-8 แล้วใช้ `tai example.tai` หรือ `tai check example.tai` เพื่อตรวจโดยไม่รัน ใช้ `tai fmt example.tai --write` จัดรูปแบบ
 
