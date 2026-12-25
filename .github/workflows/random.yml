@@ -21,12 +21,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build the tests
-        run: cargo test --locked --no-run --bins
+        shell: bash
+        run: |
+          cargo test --locked --no-run --bins --message-format=json > build.json
+          sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' build.json | tail -n 1 | sed 's/\\\\/\//g' > test-program.txt
+          cat test-program.txt
       - name: Compare new random programs with the interpreter
         shell: bash
         run: |
+          program=$(cat test-program.txt)
           for i in 0 1 2 3; do
-            TAI_SEED=$((500000 + i * 10000)) TAI_COUNT=10000 cargo test --locked --bins random_programs -- --nocapture > "out-$i.txt" 2>&1 &
+            TAI_SEED=$((540000 + i * 10000)) TAI_COUNT=10000 "$program" random_programs --nocapture > "out-$i.txt" 2>&1 &
           done
           wait
           tail -n 30 out-*.txt
