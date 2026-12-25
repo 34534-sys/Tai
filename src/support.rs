@@ -321,6 +321,37 @@ pub unsafe extern "C" fn push(list: Place, x: Place) {
         }
     }
 }
+/// Fails when registers do not say what is in memory: the address of the elements, and how many
+/// can be read, changed and added there.
+#[cfg(test)]
+pub unsafe extern "C" fn agrees(list: Given, data: usize, seen: usize, mine: usize, room: usize) {
+    // SAFETY: see the top.
+    let Value::Array(items) = (unsafe { &*list }) else {
+        unreachable!("not an array")
+    };
+    let (start, all, most, plain) = match items.as_ref() {
+        Buffer::Int(v) => (v.as_ptr().addr(), v.len(), v.capacity(), true),
+        Buffer::MaybeInt(v) => (v.as_ptr().addr(), v.len(), v.capacity(), false),
+        Buffer::Mixed(v) => (v.as_ptr().addr(), v.len(), v.capacity(), true),
+        Buffer::Bool(v) => (v.as_ptr().addr(), v.len(), v.capacity(), true),
+        Buffer::Real(v) => (v.as_ptr().addr(), v.len(), v.capacity(), true),
+        Buffer::MaybeReal(v) => (v.as_ptr().addr(), v.len(), v.capacity(), false),
+        _ => (0, 0, 0, false),
+    };
+    let alone = Rc::strong_count(items) == 1 && plain;
+    assert!(
+        seen == 0 || (data, seen) == (start, all),
+        "{seen} are read, {all} are there"
+    );
+    assert!(
+        mine == 0 || alone && (data, mine) == (start, all),
+        "{mine} of {all} change"
+    );
+    assert!(
+        room == 0 || alone && (data, room, seen) == (start, most, all),
+        "{room} of {most}"
+    )
+}
 /// Changes an element. Takes the value away if that works.
 pub unsafe extern "C" fn set(ctx: Context, list: Place, i: usize, x: Place, line: usize) -> usize {
     // SAFETY: see the top.

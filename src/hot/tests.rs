@@ -169,6 +169,7 @@ pub fn programs(random: std::ops::Range<u64>) -> Vec<String> {
         large_structs,
         functions_by_hand,
         moves_by_hand,
+        arrays_by_hand,
         any_values_by_hand,
     ] {
         test()
@@ -739,6 +740,112 @@ fn moves_by_hand() {
     }
 }
 /// Work on a large value takes no memory for copies of it.
+/// Loops that read and change arrays while others get them too, with elements of all kinds.
+#[test]
+fn arrays_by_hand() {
+    const KINDS: [[&str; 3]; 5] = [
+        ["1", "2", "3"],
+        ["0.5", "1.5", "-2.5"],
+        ["true", "false", "true"],
+        ["\"a\"", "\"b\"", "\"c\" + \"d\""],
+        ["[1]", "[2, 3]", "[]"],
+    ];
+    let cases = [
+        // Someone gets the array in each round, in some of them, or while it is changed.
+        (
+            "START var s = []\nfor i in 0..40 {\n s = push(s, xs)\n xs = set_at(xs, i % 3, xs[(i + 1) % 3])\n}",
+            "",
+        ),
+        (
+            "START var old = xs\nfor i in 0..40 {\n if i % 7 == 3 { old = xs }\n xs = set_at(xs, i % 3, B)\n xs = set_at(xs, (i + 1) % 3, xs[i % 2])\n}",
+            "",
+        ),
+        (
+            "START var s = []\nfor i in 0..40 {\n xs = push(xs, xs[i])\n if i % 5 == 0 { s = push(s, {\"a\": xs}) }\n if i % 6 == 0 { s = push(s, str(xs)) }\n xs = push(xs, A)\n}",
+            "",
+        ),
+        // Functions that keep it, and others that only look.
+        (
+            "START fn keep(a) { return [a, a] }\nfn deep(a) { return keep(a) }\nvar s = []\nfor i in 0..40 {\n k = deep(xs)\n xs = set_at(xs, i % 3, k[1][(i + 2) % 3])\n if i % 9 == 0 { s = push(s, k[0]) }\n}",
+            "",
+        ),
+        (
+            "START fn last(a, n) { return a[n - 1] }\nfn far(a) { return last(a, len(a)) }\nfor i in 0..40 {\n xs = push(xs, far(xs))\n xs = set_at(xs, i % len(xs), C)\n if len(xs) > 9 { xs = slice(xs, 4, 9) }\n}",
+            "",
+        ),
+        (
+            "START fn same(a) { return a }\nvar s = []\nfor i in 0..40 {\n ys = same(xs)\n xs = set_at(xs, i % 3, B)\n xs = push(xs, A)\n s = push(s, ys[i % 3])\n}",
+            "",
+        ),
+        (
+            "START fn swap(a, i, j) {\n t = a[i]\n b = set_at(a, i, a[j])\n return set_at(b, j, t)\n}\nvar s = []\nfor i in 0..40 {\n xs = swap(xs, i % 3, 1)\n xs = set_at(xs, 2, xs[0])\n if i % 8 == 0 { s = push(s, xs) }\n}",
+            "",
+        ),
+        // A function of its own with loops, called while somebody else has the array or not.
+        (
+            "START fn work(a, n) {\n var b = a\n for i in 0..n {\n  b = set_at(b, i % 3, b[(i + 1) % 3])\n  if i % 4 == 1 { b = push(b, a[i % 3]) }\n }\n return b\n}\nys = work(xs, 9)\nfor i in 0..5 {\n xs = work(xs, i)\n xs = work(slice(xs, 0, 3), 5)\n}",
+            "",
+        ),
+        // The loop goes through the array that changes.
+        (
+            "START for k in 0..4 { for x in xs {\n xs = set_at(xs, k % 3, x)\n if len(xs) < 20 { xs = push(xs, B) }\n} }",
+            "",
+        ),
+        // Two of them change places.
+        (
+            "START var ys = [C, B, A]\nfor i in 0..40 {\n t = xs\n xs = ys\n ys = t\n xs = set_at(xs, i % 3, ys[0])\n for k in 0..2 { ys = set_at(ys, k, xs[k + 1]) }\n}",
+            "",
+        ),
+        // Rows in a loop inside of another one.
+        (
+            "START var g = [xs, [B, B, B], xs]\nfor i in 0..12 {\n var row = g[i % 3]\n for k in 0..3 {\n  row = set_at(row, k, g[(i + 1) % 3][k])\n  if k == i { g = set_at(g, 0, row) }\n }\n row = push(row, row[1])\n g = set_at(g, i % 3, row)\n}",
+            "",
+        ),
+        // A new array each time, or the end of the old one.
+        (
+            "START var s = []\nfor i in 0..40 {\n if i % 10 == 0 {\n  s = push(s, xs)\n  xs = [B, C]\n }\n xs = push(xs, A)\n if i % 7 == 0 { xs = slice(xs, 1, len(xs)) }\n xs = set_at(xs, 1, xs[len(xs) - 1])\n}",
+            "",
+        ),
+        // It begins with nothing.
+        (
+            "var xs = []\nfor i in 0..40 {\n if i % 9 == 8 { xs = [] }\n xs = push(xs, B)\n xs = set_at(xs, len(xs) / 2, C)\n}",
+            "",
+        ),
+        // Errors after some changes. All that was done stays.
+        (
+            "START for i in 0..40 {\n xs = set_at(xs, i % 3, xs[i / 10])\n xs = set_at(xs, i % 2, C)\n}",
+            "line 3: index out of bounds",
+        ),
+        (
+            "START var j = 2\nwhile true {\n xs = push(xs, A)\n xs = set_at(xs, j, B)\n j = j - 1\n}",
+            "line 5: index out of bounds",
+        ),
+        (
+            "START fn bad(a, i) {\n b = set_at(a, 0, a[1])\n return b[i]\n}\nvar n = 0\nfor i in 0..40 {\n r = attempt(bad(xs, i % 5))\n if r.ok { xs = set_at(xs, i % 3, r.value) } else { n = n + 1 }\n}",
+            "",
+        ),
+        (
+            "START while len(xs) < 40 {\n xs = push(xs, B)\n if len(xs) % 6 == 0 { continue }\n k = xs\n if len(xs) == 39 { break }\n xs = set_at(xs, 0, k[1])\n}",
+            "",
+        ),
+        // Any values around these, which store them in another way.
+        (
+            "var xs = slice([A, B, C, 7, \"x\"], 0, 3)\nfor i in 0..40 {\n xs = set_at(xs, i % 3, xs[(i + 1) % 3])\n if i % 9 == 0 { xs = push(xs, A) }\n}",
+            "",
+        ),
+    ];
+    for (src, error) in cases {
+        for kind in KINDS {
+            let mut src = src.replace("START ", "var xs = [A, B, C]\n");
+            for (name, x) in ["A", "B", "C"].iter().zip(kind) {
+                src = src.replace(name, x)
+            }
+            let (all, made) = agree(&src);
+            assert_eq!(all[0], error, "{src}");
+            assert!(made[0] > 0, "{src}")
+        }
+    }
+}
 #[test]
 fn changes_need_no_copies() {
     let start = "struct S { items: Array<Int>, n: Int }\nfn many(n) {\n var xs = []\n for i in 0..n { xs = push(xs, i) }\n return xs\n}\n";
@@ -1561,7 +1668,8 @@ impl Writer {
     }
     fn statement(&mut self, deep: usize) {
         self.cost += self.rounds;
-        match self.next(22) {
+        match self.next(24) {
+            22.. if self.loops < 3 && self.rounds < 40 => self.work(),
             16.. => self.change(),
             0..3 => self.declare(2),
             3..7 => {
@@ -1654,6 +1762,55 @@ impl Writer {
                 self.line(&format!("str({e})"))
             }
         }
+    }
+    /// A loop that works on one array, while others get it too.
+    fn work(&mut self) {
+        let of = match self.next(5) {
+            0 => T::List(Box::new(self.plain_type())),
+            _ => self.plain_type(),
+        };
+        let list = T::List(Box::new(of.clone()));
+        let Some(n) = self.var(&list, true) else {
+            return self.declare_as(list, 1);
+        };
+        let (i, old, all) = (self.name(), self.name(), self.name());
+        let (x, count) = (self.leaf(&of), 4 + self.next(9));
+        self.cost += 4 * count * self.rounds;
+        // It never gets shorter than that.
+        self.line(&format!("while len({n}) < 3 {{ {n} = push({n}, {x}) }}"));
+        self.line(&format!("var {old} = {n}\nvar {all} = []"));
+        self.line(&format!("for {i} in 0..{count} {{"));
+        for _ in 0..2 + self.next(5) {
+            let [from, to] = [0; 2].map(|_| match self.next(60) {
+                0 => i.clone(),
+                x => format!("({i} * {} + {}) % len(#)", 1 + x % 3, x % 4),
+            });
+            let x = match self.next(8) {
+                0 | 1 => self.leaf(&of),
+                2 => format!("{old}[{i} % 3]"),
+                3 => format!("look(#, {i})"),
+                4 => format!("hold(#, {i})"),
+                _ => format!("#[{from}]"),
+            };
+            let (now, end) = (self.next(4), self.pick(&["break", "continue"]));
+            let line = match self.next(16) {
+                0..5 => format!("# = set_at(#, {to}, {x})"),
+                5..7 => format!("# = push(#, {x})"),
+                7 => format!("{old} = #"),
+                8 => format!("if {i} % 4 == {now} {{ {old} = # }}"),
+                9 => format!("{all} = push({all}, #)"),
+                10 => "for j in 0..len(#) { # = set_at(#, j, #[len(#) - 1 - j]) }".into(),
+                11 => format!("for x in # {{ # = set_at(#, {to}, x) }}"),
+                12 => "if len(#) > 4 { # = slice(#, 1, len(#)) }".into(),
+                13 => format!("# = turn(#, {i})"),
+                14 => format!("{old} = turn({old}, {i})"),
+                _ => format!("if {i} % 4 == {now} {{ {end} }}"),
+            };
+            self.line(&line.replace('#', &n))
+        }
+        self.line(&format!("if len({n}) > 9 {{ {n} = slice({n}, 2, 6) }}\n}}"));
+        self.vars.push((all, T::List(Box::new(list.clone())), true));
+        self.vars.push((old, list, true))
     }
     /// Changes a part of a value, or has a function change it.
     fn change(&mut self) {
@@ -2045,6 +2202,10 @@ impl Writer {
         self.line("struct P { a: Int, x: Float64, s: String }");
         self.line("struct B { xs: Array<Int>, d: Dict<Int>, s: String, n: Int }");
         self.line("fn abs_int(n: Int) -> Int { if n < 0 { return 0 - n }\n return n }");
+        // They look at an array, keep it for a while or change it.
+        self.line("fn look(a, i) { return a[i % len(a)] }");
+        self.line("fn hold(a, i) {\n if i % 3 == 0 { return look(a, i) }\n b = [a, a]\n return b[1][i % len(a)]\n}");
+        self.line("fn turn(a, i) { return set_at(a, 0, hold(a, i)) }");
         for _ in 0..self.next(4) {
             self.function()
         }
@@ -2052,7 +2213,10 @@ impl Writer {
             self.declare(1)
         }
         for _ in 0..1 + self.next(3) {
-            self.a_loop(2);
+            match self.next(4) {
+                0 => self.work(),
+                _ => self.a_loop(2),
+            }
             for _ in 0..self.next(3) {
                 self.statement(1)
             }

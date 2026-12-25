@@ -523,7 +523,7 @@ impl Emit<'_, '_, '_> {
     }
     /// How many characters, elements or names there are.
     pub(super) fn length(&mut self, x: &Node) -> V {
-        let s = self.value(x);
+        let s = self.seen(x);
         let at = self.shared.layout;
         if let Ty::List(_) = x.ty {
             let p = self.word(s);
@@ -718,18 +718,19 @@ impl Emit<'_, '_, '_> {
         }
     }
     /// `push`. Asks for the place of the array when the value is there. `ty` is the type that the
-    /// array has afterwards.
+    /// array has afterwards, and `var` the variable that has it.
     pub(super) fn push_to(
         &mut self,
         old: &Ty,
         x: &Node,
         ty: &Ty,
+        var: Option<usize>,
         place: impl FnOnce(&mut Self) -> Spot,
     ) {
         if *old != Ty::Any {
             let words = self.taken(x);
             let to = place(self);
-            return self.push(to, inner(ty), words);
+            return self.push(to, inner(ty), words, var);
         }
         // The value must end if this fails.
         let c = self.row([x].into_iter());
@@ -737,7 +738,7 @@ impl Emit<'_, '_, '_> {
         self.must_be(to, old, tag::LIST, fault::PUSH);
         self.give(c, [x].into_iter());
         let words = self.words(Spot::Cell(c), &x.ty);
-        self.push(to, inner(ty), words)
+        self.push(to, inner(ty), words, var)
     }
     /// The same for `set_at`.
     pub(super) fn set_in(
@@ -745,13 +746,14 @@ impl Emit<'_, '_, '_> {
         old: &Ty,
         [i, x]: [&Node; 2],
         ty: &Ty,
+        var: Option<usize>,
         place: impl FnOnce(&mut Self) -> Spot,
     ) {
         if *old != Ty::Any && i.ty == Ty::Int {
             let i = self.number(i);
             let words = self.taken(x);
             let to = place(self);
-            return self.set_at(to, inner(ty), i, words, &x.ty);
+            return self.set_at(to, inner(ty), i, (words, &x.ty), var);
         }
         let at = self.value(i);
         let c = self.row([x].into_iter());
@@ -760,7 +762,7 @@ impl Emit<'_, '_, '_> {
         self.must_be(at, &i.ty, tag::INT, fault::SET_AT);
         self.give(c, [x].into_iter());
         let (i, words) = (self.word(at), self.words(Spot::Cell(c), &x.ty));
-        self.set_at(to, inner(ty), i, words, &x.ty)
+        self.set_at(to, inner(ty), i, (words, &x.ty), var)
     }
     /// The same for `put`.
     pub(super) fn put_in(
