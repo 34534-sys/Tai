@@ -193,7 +193,7 @@ impl Types {
         ty
     }
     /// Whether a value has the type. False also when that takes a look at more than `left`
-    /// values inside it.
+    /// values inside it, and then nothing is left.
     pub fn fits(&self, v: &Value, ty: &Ty, left: &mut usize) -> bool {
         match (v, ty) {
             (_, Any)
@@ -208,7 +208,9 @@ impl Types {
                 (b, _) if b.len() == 0 => true,
                 (Buffer::MaybeInt(_), Int)
                 | (Buffer::MaybeReal(_), Real)
-                | (Buffer::MaybeCategories(..), Text) => Self::complete(b, left),
+                | (Buffer::MaybeCategories(..), Text) => {
+                    Self::enough(b.len(), left) && b.complete()
+                }
                 (Buffer::Mixed(v), t) => self.all_fit(v.iter(), t, left),
                 _ => false,
             },
@@ -225,11 +227,13 @@ impl Types {
         ty: &Ty,
         left: &mut usize,
     ) -> bool {
-        if values.len() > *left {
-            return false;
-        }
-        *left -= values.len();
-        values.all(|x| self.fits(x, ty, left))
+        Self::enough(values.len(), left) && values.all(|x| self.fits(x, ty, left))
+    }
+    /// Whether so many values may be looked at.
+    fn enough(count: usize, left: &mut usize) -> bool {
+        let rest = left.checked_sub(count);
+        *left = rest.unwrap_or(0);
+        rest.is_some()
     }
     /// The name that a value of this type has, unless it depends on the value.
     pub fn name(&self, ty: &Ty) -> Option<&str> {
