@@ -48,7 +48,7 @@ irm https://raw.githubusercontent.com/34534-sys/Tai/main/install.ps1 | iex
 - ทดลองโมเดลขนาดเล็กจากตารางตัวเลข
 - ส่งโปรแกรมให้คนอื่นเป็นไฟล์เดียว `tai build` สร้างไฟล์ที่รันได้โดยไม่ต้องติดตั้ง Tai
 
-งานตัวเลขในลูปเร็วกว่า Python 3.15 ราว 11 ถึง 30 เท่าบน Apple M5 ส่วนงานข้อความและ Dict ใกล้เคียงกัน ดู[วิธีวัดและตัวเลขทั้งหมด](https://github.com/34534-sys/Tai/blob/main/docs/progress/fast-programs.md)
+บน Apple M5 โปรแกรมแบบที่มือใหม่เขียน 23 ตัวเร็วกว่า Python 3.15 ราว 3 ถึง 41 เท่าเมื่อนับเวลาเริ่มโปรแกรมด้วย และอ่าน CSV 500,000 แถวใน 15 ms (pandas 168) ดู[วิธีวัด ตัวเลขทั้งหมด และงานที่ยังช้ากว่า](https://github.com/34534-sys/Tai/blob/main/docs/progress/1.0-speed-TH.md)
 
 ## ยังไม่เหมาะกับ
 
