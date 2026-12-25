@@ -876,6 +876,25 @@ pub fn grids() -> Vec<String> {
         "GRID for y in 0..5 { for x in 0..6 {\n var row = g[y]\n row = set_at(row, x, g[4 - y][x] + 1)\n g = set_at(g, y, row)\n s = s + g[y][x]\n if x % 2 == 0 { row = set_at(row, 0, 99) }\n} }",
         "GRID for row in g { for x in 0..6 {\n g = set_at(g, x % 5, set_at(g[x % 5], x, row[x] + g[x % 5][0]))\n s = s + row[x]\n} }",
         "GRID for y in 0..5 { for x in 0..6 {\n if x == 3 { continue }\n if x + y == 8 { break }\n g = set_at(g, y, set_at(g[y], x, 0))\n s = s + g[y][5 - x]\n} }",
+        // The loop changes what was known before it, or needs its own number to find the array.
+        "GRID for y in 0..5 {\n s = s + g[y][2]\n for x in 0..6 {\n  s = s * 3 % 1000 + g[y][2]\n  g = set_at(g, y, set_at(g[y], 2, s % 10 + x))\n }\n}",
+        "GRID for y in [0, 3, 1, 4, 3, 0] { for x in 0..6 { s = s * 3 % 1000 + g[y][x] } }",
+        "GRID for y in [0, 3, 1, 4, 3, 0] { for x in 0..6 {\n g = set_at(g, y, set_at(g[y], x, s % 7 + x))\n s = s * 3 % 1000 + g[y][x]\n} }",
+        // The array comes from another place than where the new one goes.
+        "GRID for y in 0..5 { for x in 0..6 {\n g = set_at(g, y, set_at(g[4 - y], x, s % 7 + x))\n s = s + g[y][x] * g[4 - y][5 - x]\n} }",
+        // The number of the array is too large, but what is left of it would be a good one.
+        "GRID k = 9223372036854775807\nfor y in 0..5 { for x in 0..3 { s = s + g[(k + y * 4) % 5][x] } }\n// line 9: integer overflow",
+        "GRID k = 9223372036854775807\nfor y in 0..5 { for x in 0..3 { if y != 1 && y != 2 && y != 3 && y != 4 { s = s + g[(k + y * 4) % 5][x] } } }",
+        // There is no such array, and nothing else can go wrong.
+        "GRID for y in 0..6 { for x in 0..6 { g = set_at(g, y, set_at(g[y], x, 1)) } }\n// line 8: index out of bounds",
+        "GRID for y in 0..6 { for x in 0..6 { g = set_at(g, 3 - y, set_at(g[3 - y], x, x)) } }\n// line 8: index out of bounds",
+        "var g = [[1.0, 2.0], [3.0, 4.0]]\nfor y in 0..3 { for x in 0..2 { g = set_at(g, y, set_at(g[y], x, 1.0 / (2.0 - y))) } }\n// line 2: index out of bounds",
+        "var g = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]\nfor y in 0..3 { for x in 0..2 { g = set_at(g, y, set_at(g[y], x, 1.0 / (2.0 - y))) } }\n// line 2: division by zero",
+        // More arrays than there are registers for, and somebody gets the first one.
+        "var g = []\nfor y in 0..10 { g = push(g, [y, y + 1, y + 2]) }\nvar all = []\nfor i in 0..20 {\n g = set_at(g, 0, set_at(g[0], i % 3, i))\n g = set_at(g, 1, set_at(g[1], i % 3, g[0][0]))\n g = set_at(g, 2, set_at(g[2], i % 3, g[1][1]))\n g = set_at(g, 3, set_at(g[3], i % 3, g[2][2]))\n g = set_at(g, 4, set_at(g[4], i % 3, g[3][0]))\n g = set_at(g, 5, set_at(g[5], i % 3, g[4][1]))\n g = set_at(g, 6, set_at(g[6], i % 3, g[5][2]))\n g = set_at(g, 7, set_at(g[7], i % 3, g[6][0]))\n g = set_at(g, 8, set_at(g[8], i % 3, g[7][1]))\n g = set_at(g, 9, set_at(g[9], i % 3, g[8][2]))\n if i % 2 == 0 { all = push(all, g[0]) }\n}",
+        // The arrays store their numbers in other ways.
+        "fn mix(a: Array<Int>, b: Array<Int>, c: Array<Int>) {\n var g = [a, b, c]\n for y in 0..3 { for x in 0..3 { g = set_at(g, y, set_at(g[y], x, g[2 - y][x] * 2 + g[y][2 - x])) } }\n return g\n}\ngaps = json_decode(\"[1, 2, null]\")\nvar s = []\nfor i in 0..5 { s = push(s, mix(set_at(gaps, 2, i), [i, 2, 3], set_at(json_decode(\"[4, 5, true]\"), 2, 6))) }",
+        "fn mix(a: Array<Float64>, b: Array<Float64>) {\n var g = [a, b]\n for y in 0..2 { for x in 0..3 { g = set_at(g, y, set_at(g[y], x, g[1 - y][x] * 0.5 + g[y][2 - x])) } }\n return g\n}\ngaps = json_decode(\"[1.5, 2.5, null]\")\nvar s = []\nfor i in 0..5 { s = push(s, mix(set_at(gaps, 2, i * 0.5), [i * 1.0, 2.5, 3.5])) }",
         // Functions that look at it, keep a part of it or change it.
         "GRID fn cell(g, y, x) { return g[y][x] }\nfor y in 0..5 { for x in 0..6 { g = set_at(g, y, set_at(g[y], x, cell(g, 4 - y, x) + g[y][x])) } }",
         "GRID fn part(g, y) { return g[y] }\nvar all = []\nfor y in 0..5 { for x in 0..6 {\n row = part(g, y)\n g = set_at(g, y, set_at(g[y], x, row[5 - x] + 1))\n if x == 2 { all = push(all, row) }\n s = s + row[x]\n} }",
@@ -956,6 +975,19 @@ pub fn calls() -> Vec<String> {
         "fn near(g, x, y) {\n var n = 0\n for a in 0 - 1..2 { for b in 0 - 1..2 {\n  if (a != 0 || b != 0) && y + a >= 0 && y + a < len(g) && x + b >= 0 && x + b < len(g[y + a]) { n = n + g[y + a][x + b] }\n } }\n return n\n}\nvar g = [[1, 0, 1], [0, 1, 1], [1, 0, 0]]\nfor turn in 0..4 {\n var next = []\n for y in 0..3 {\n  var row = []\n  for x in 0..3 { row = push(row, near(g, x, y) % 2) }\n  next = push(next, row)\n }\n g = next\n}",
         "fn sorted(xs) {\n var ys = xs\n for i in 1..len(xs) {\n  var j = i\n  while j > 0 && ys[j - 1] > ys[j] {\n   t = ys[j]\n   ys = set_at(ys, j, ys[j - 1])\n   ys = set_at(ys, j - 1, t)\n   j = j - 1\n  }\n }\n return ys\n}\nvar xs = [5, 3, 8, 1]\nvar old = xs\nfor i in 0..20 {\n xs = sorted(push(xs, i * 7 % 10))\n if i % 6 == 2 { old = xs }\n if len(xs) > 9 { xs = slice(old, 1, 5) }\n}",
         "fn deep(n) {\n for i in 0..n { for k in 0..n {\n  t = str(i) + str(k)\n  if 10 / (7 - i - k) > 10 { return t }\n } }\n return \"\"\n}\nvar s = \"\"\nfor i in 0..9 { s = s + deep(i) }\n// line 4: division by zero",
+        // Numbers that a function outside of the loop makes smaller or larger.
+        "var x = 0\nvar s = 0\nfor i in 0..40 {\n s = s + x\n x = i * 3 - 1\n}",
+        "var x = 0\nvar s = 0\nfor i in 0..40 {\n s = s - x\n x = x - i\n if s > 500 { x = 20 - i }\n}",
+        // Functions with code of their own that are called in one that is written out.
+        "fn down(n) {\n if n == 0 { return 0 }\n return down(n - 1) + 1\n}\nfn short(n) { return down(n) + 1 }\nfn more(n) { return short(n) * 2 }\nvar t = []\nfor i in 120..135 { t = push(t, attempt(more(i))) }",
+        // The way to the second call may go past the first one or not.
+        "fn last(x) { return x + 1 }\nfn down(n, k) {\n var s = 0\n if n % 2 == k { s = last(n) }\n s = s + last(n)\n if n == 0 { return s }\n return down(n - 1, k) + s % 10\n}\nvar t = []\nfor i in 120..135 {\n t = push(t, attempt(down(i, 0)))\n t = push(t, attempt(down(i, 1)))\n}",
+        // The function gives its argument back, as it is or with something new.
+        "fn some(xs, x) {\n if x % 3 == 0 { return push(xs, x) }\n return xs\n}\nvar xs = []\nvar old = xs\nfor i in 0..40 {\n xs = some(xs, i)\n if i % 9 == 4 { old = xs }\n}",
+        "fn some(xs, x) {\n var ys = xs\n if x % 3 == 0 { ys = push(ys, x) }\n if x % 5 == 0 { return xs }\n return ys\n}\nvar xs = []\nvar all = []\nfor i in 0..40 {\n xs = some(some(xs, i), i + 1)\n all = push(all, some(xs, i))\n if len(xs) > 9 { xs = [] }\n}",
+        // A parameter that says more, or less, about the array than the variable.
+        "fn get(a: Array, i) { return a[i] }\nfn first(a: Array<Int>) { return a[0] + len(a) }\nxs = [1, 2, 3]\nv = json_decode(\"[4, 5, 6]\")\nvar s = 0\nfor i in 0..40 { s = (s * 3 + get(xs, i % 3) * get(v, i % 3) + first(xs) - first(v)) % 1000 }",
+        "fn get(a: Array, i) { return a[i] }\nvar xs = []\nvar s = []\nfor i in 0..20 {\n if len(xs) > 0 { s = push(s, get(xs, i % len(xs))) }\n xs = push(xs, i * 0.5)\n}",
         // More calls than are worth it.
         "fn f(x, y) {\n if x > y { return x * 2 - y }\n if x == y { return x + y * 3 }\n return y - x\n}\nvar s = 0\nfor i in 0..20 {\n a = f(i, 1) + f(i, 2) + f(i, 3) + f(i, 4) + f(i, 5) + f(i, 6) + f(i, 7)\n b = f(1, i) + f(2, i) + f(3, i) + f(4, i) + f(5, i) + f(6, i) + f(7, i)\n c = f(a, b) + f(b, a) + f(a, a) + f(b, b) + f(f(a, 1), f(b, 1)) + f(f(1, a), b)\n s = f(s, c) % 1000 + f(c, s) % 1000 + f(s, s) % 10\n}",
     ];
