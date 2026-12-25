@@ -372,4 +372,18 @@ fn packages_name_the_language_they_need() {
     d.write("tools/tai.toml", &tools.replace(line, "tai = \"99.0\""));
     let out = d.run("app", &["run"], false);
     assert!(out.contains("tools needs Tai 99.0 or newer"), "{out}");
+    // Limits that this version does not know must not look as if they worked.
+    let limits = "\n[permissions]\nread = [\"data\"]\n";
+    d.write("tools/tai.toml", &format!("{tools}{limits}"));
+    let out = d.run("app", &["run"], false);
+    assert!(out.contains("[permissions] needs a newer Tai"), "{out}");
+    d.write("tools/tai.toml", &tools);
+    d.write(
+        "app/tai.toml",
+        &format!("{}{limits}", d.get("app/tai.toml")),
+    );
+    for command in ["run", "check", "test", "build", "lock"] {
+        let out = d.run("app", &[command], false);
+        assert!(out.contains("[permissions] needs a newer Tai"), "{out}");
+    }
 }

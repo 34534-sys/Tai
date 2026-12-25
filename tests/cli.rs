@@ -23,7 +23,7 @@ fn demo() {
     assert!(o.status.success());
     assert_eq!(
         String::from_utf8(o.stdout).unwrap(),
-        "สวัสดี Norapol\nผลรวม = 60\n"
+        "สวัสดี Tai\nผลรวม = 60\n"
     );
 }
 fn repl(src: &str) -> (String, String) {
@@ -104,6 +104,23 @@ if 1 > 2 { print(double("a")) }
         assert!(!dir.join("made.txt").exists(), "{command} wrote a file");
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn arguments_of_a_program() {
+    let file = std::env::temp_dir().join(format!("tai-args-{}.tai", std::process::id()));
+    std::fs::write(&file, "print(args())").unwrap();
+    let file = file.to_str().unwrap();
+    for (given, seen) in [
+        (vec!["run", file, "--", "a", "-b"], "[a, -b]\n"),
+        (vec!["run", file, "a", "--", "b"], "[a, --, b]\n"),
+        (vec!["run", file, "--", "--", "b"], "[--, b]\n"),
+        (vec!["run", file, "--"], "[]\n"),
+        (vec![file, "--", "b"], "[--, b]\n"),
+    ] {
+        let o = tai().args(&given).output().unwrap();
+        assert_eq!(String::from_utf8(o.stdout).unwrap(), seen, "{given:?}");
+    }
+    std::fs::remove_file(file).unwrap()
 }
 #[test]
 fn file_error() {

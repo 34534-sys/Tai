@@ -167,6 +167,16 @@ impl Manifest {
         {
             return Err(err(&path, "version must be major.minor.patch"));
         }
+        // Nobody may believe that limits work which this version does not know.
+        if doc.get("permissions").is_some() {
+            return Err(err(
+                &path,
+                format!(
+                    "[permissions] needs a newer Tai, this is Tai {}",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            ));
+        }
         if let Some(item) = doc.get("package").and_then(|p| p.get("tai")) {
             let needs = item
                 .as_str()

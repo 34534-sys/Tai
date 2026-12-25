@@ -137,7 +137,7 @@ fn exit(status: ExitStatus) -> String {
 impl Entry {
     fn run(&mut self, exe: &std::path::Path, args: &[String], warmup: bool) -> R<Option<f64>> {
         let mut command = Command::new(exe);
-        command.arg("run").arg(&self.name).args(args);
+        command.arg("run").arg(&self.name).arg("--").args(args);
         let done = measure::run(&mut command, read_score, read_tail)
             .map_err(|e| format!("{}: {e}", self.name))?;
         let score = match (done.status.success(), done.out) {

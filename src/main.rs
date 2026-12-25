@@ -915,6 +915,10 @@ fn cli() -> R<()> {
     if args.as_slice() == ["lsp"] {
         return lsp::serve();
     }
+    // What comes after `--` is for the program. Without a file the project does the same.
+    if args.len() > 2 && args[0] == "run" && !args[1].starts_with('-') && args[2] == "--" {
+        args.remove(2);
+    }
     if args
         .first()
         .is_some_and(|s| !s.starts_with('-') && s.ends_with(".tai"))

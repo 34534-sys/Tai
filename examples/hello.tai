@@ -1,5 +1,5 @@
 // เปลี่ยนชื่อแล้วลองรันอีกครั้ง
-name = "Norapol"
+name = "Tai"
 print("สวัสดี " + name)
 
 numbers = [10, 20, 30]
