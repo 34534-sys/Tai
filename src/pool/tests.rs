@@ -161,9 +161,12 @@ fn blocks_keep_what_is_in_them() {
 fn other_threads_use_the_system_and_give_back() {
     with_pool(|| {
         let blocks = || (0..500).map(|i| Block::new(40, 8, i as u8));
+        // Other tests may have left many free blocks of this size.
+        let left: Vec<_> = blocks().chain(blocks()).collect();
         let first: Vec<_> = blocks().collect();
-        let places: BTreeSet<_> = first.iter().map(|x| x.at.addr()).collect();
+        let mut places: BTreeSet<_> = first.iter().map(|x| x.at.addr()).collect();
         assert!(places.iter().all(|&x| inside(x)));
+        left.into_iter().for_each(Block::free);
         let theirs = std::thread::scope(|s| {
             let work = || {
                 assert!(!own() && lists().is_none());
@@ -174,10 +177,15 @@ fn other_threads_use_the_system_and_give_back() {
         });
         assert!(theirs.iter().all(|x| !inside(x.at.addr())));
         theirs.into_iter().for_each(Block::free);
-        // What was left of the last piece comes first.
-        let again: Vec<_> = (0..600).map(|i| Block::new(40, 8, i as u8)).collect();
-        let now: BTreeSet<_> = again.iter().map(|x| x.at.addr()).collect();
-        assert!(places.is_subset(&now));
+        // Free blocks come first, then those from the other thread, then new memory.
+        let mut again = Vec::with_capacity(1000);
+        let cut = CUT.load(Relaxed);
+        while !places.is_empty() {
+            let block = Block::new(40, 8, 1);
+            places.remove(&block.at.addr());
+            again.push(block);
+            assert_eq!(CUT.load(Relaxed), cut, "{} never came back", places.len());
+        }
         again.into_iter().for_each(Block::free)
     })
 }
