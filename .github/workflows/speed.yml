@@ -1,0 +1,38 @@
+name: speed
+on:
+  push:
+    branches: [ci/speed]
+permissions:
+  contents: read
+jobs:
+  speed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Build both versions
+        shell: bash
+        run: |
+          pip install --quiet numpy pandas
+          cargo build --release --locked
+          mkdir bin
+          cp target/release/tai* bin/
+          git worktree add old "$(cat bench/old.txt)"
+          (cd old && cargo build --release --locked)
+      - name: Measure
+        shell: bash
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          ext=""; [ "$RUNNER_OS" = Windows ] && ext=.exe
+          python bench/run.py "old/target/release/tai$ext" "bin/tai$ext"

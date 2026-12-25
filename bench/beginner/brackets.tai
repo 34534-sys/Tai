@@ -1,0 +1,20 @@
+fn balanced(text: String) -> Bool {
+    pairs = {")": "(", "]": "[", "}": "{"}
+    var stack = []
+    for i in 0..len(text) {
+        c = text[i]
+        if c == "(" || c == "[" || c == "{" { stack = push(stack, c) }
+        else if has(pairs, c) {
+            if len(stack) == 0 { return false }
+            if stack[len(stack) - 1] != pairs[c] { return false }
+            stack = slice(stack, 0, len(stack) - 1)
+        }
+    }
+    return len(stack) == 0
+}
+var good = 0
+for i in 0..4000 {
+    if balanced("{[(a + b) * (c - d)] / {x: [1, 2, (3)]}}") { good += 1 }
+    if balanced("{[(a + b) * (c - d]) / {x: [1, 2, (3)]}}") { good += 1 }
+}
+print(good)

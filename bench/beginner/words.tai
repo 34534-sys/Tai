@@ -1,0 +1,8 @@
+text = "the quick brown fox jumps over the lazy dog and the cat sat on the mat"
+var counts = {}
+for round in 0..20000 {
+    for w in split(text, " ") {
+        if has(counts, w) { counts = put(counts, w, counts[w] + 1) } else { counts = put(counts, w, 1) }
+    }
+}
+print(counts)

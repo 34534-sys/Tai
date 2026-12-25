@@ -1,0 +1,23 @@
+fn make(n: Int, k: Int) {
+    var m = []
+    for i in 0..n {
+        var row = []
+        for j in 0..n { row = push(row, f64((i * k + j) % 7)) }
+        m = push(m, row)
+    }
+    return m
+}
+n = 80
+a = make(n, 3)
+b = make(n, 5)
+var c = []
+for i in 0..n {
+    var row = []
+    for j in 0..n {
+        var s = 0.0
+        for k in 0..n { s += a[i][k] * b[k][j] }
+        row = push(row, s)
+    }
+    c = push(c, row)
+}
+print(c[0][0], c[40][40], c[79][79])

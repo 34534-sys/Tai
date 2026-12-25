@@ -1,0 +1,13 @@
+struct Point { name: String, x: Float64, y: Float64 }
+var points = []
+for i in 0..600 { points = push(points, Point("p" + str(i), f64(i * 37 % 1009), f64(i * 91 % 997))) }
+fn between(a: Point, b: Point) -> Float64 = sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+var best = 1000000.0
+var pair = ""
+for i in 0..len(points) {
+    for j in i + 1..len(points) {
+        d = between(points[i], points[j])
+        if d < best { best = d; pair = points[i].name + " " + points[j].name }
+    }
+}
+print(pair, fixed(best, 6))

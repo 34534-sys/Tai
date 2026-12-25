@@ -1,0 +1,15 @@
+var seen = {}
+var longest = 0
+var start = 0
+for i in 1..30000 {
+    var n = i
+    var steps = 0
+    while n != 1 {
+        if n < i { steps += seen[str(n)]; break }
+        if n % 2 == 0 { n = n / 2 } else { n = 3 * n + 1 }
+        steps += 1
+    }
+    seen = put(seen, str(i), steps)
+    if steps > longest { longest = steps; start = i }
+}
+print(start, longest)

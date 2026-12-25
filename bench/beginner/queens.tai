@@ -1,0 +1,16 @@
+fn safe(cols: Array<Int>, row: Int, col: Int) -> Bool {
+    for r in 0..row {
+        c = cols[r]
+        if c == col || abs(c - col) == row - r { return false }
+    }
+    return true
+}
+fn place(cols: Array<Int>, row: Int, n: Int) -> Int {
+    if row == n { return 1 }
+    var found = 0
+    for col in 0..n {
+        if safe(cols, row, col) { found += place(set_at(cols, row, col), row + 1, n) }
+    }
+    return found
+}
+print(place([0, 0, 0, 0, 0, 0, 0, 0], 0, 8))

@@ -1,0 +1,16 @@
+var xs = []
+var seed = 7
+for i in 0..1500 {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    xs = push(xs, seed % 100000)
+}
+for i in 0..len(xs) {
+    for j in 0..len(xs) - 1 - i {
+        if xs[j] > xs[j + 1] {
+            t = xs[j]
+            xs = set_at(xs, j, xs[j + 1])
+            xs = set_at(xs, j + 1, t)
+        }
+    }
+}
+print(xs[0], xs[749], xs[1499])

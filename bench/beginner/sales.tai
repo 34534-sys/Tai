@@ -1,0 +1,10 @@
+var lines = []
+cities = ["bangkok", "chiang mai", "phuket", "khon kaen"]
+for i in 0..40000 { lines = push(lines, cities[i % 4] + "," + str(i % 97) + "," + str(f64(i % 50) + 0.5)) }
+var total = {}
+for line in lines {
+    parts = split(line, ",")
+    money = parse_int(parts[1]) * parse_float(parts[2])
+    if has(total, parts[0]) { total = put(total, parts[0], total[parts[0]] + money) } else { total = put(total, parts[0], money) }
+}
+for city in cities { print(city, fixed(total[city], 2)) }

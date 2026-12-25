@@ -1,0 +1,13 @@
+letters = "abcdefghijklmnopqrstuvwxyz"
+var shift = {}
+for i in 0..26 { shift = put(shift, letters[i], letters[(i + 3) % 26]) }
+text = "the quick brown fox jumps over the lazy dog"
+var out = ""
+for round in 0..3000 {
+    out = ""
+    for i in 0..len(text) {
+        c = text[i]
+        if has(shift, c) { out += shift[c] } else { out += c }
+    }
+}
+print(out)

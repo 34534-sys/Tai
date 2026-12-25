@@ -1,0 +1,19 @@
+n = 64
+var board = []
+for i in 0..n * n { if i * 7 % 11 < 4 { board = push(board, 1) } else { board = push(board, 0) } }
+for step in 0..50 {
+    var next = []
+    for y in 0..n {
+        for x in 0..n {
+            var around = 0
+            for dy in 0..3 {
+                for dx in 0..3 {
+                    if dx != 1 || dy != 1 { around += board[(y + dy + n - 1) % n * n + (x + dx + n - 1) % n] }
+                }
+            }
+            if around == 3 || (around == 2 && board[y * n + x] == 1) { next = push(next, 1) } else { next = push(next, 0) }
+        }
+    }
+    board = next
+}
+print(sum(board))

@@ -1,0 +1,33 @@
+var xs = []
+var ys = []
+for i in 0..3000 {
+    xs = push(xs, f64(i * 37 % 101) / 10.0)
+    ys = push(ys, f64(i * 53 % 97) / 10.0)
+}
+var cx = [1.0, 5.0, 9.0, 3.0]
+var cy = [1.0, 5.0, 2.0, 8.0]
+for round in 0..20 {
+    var sx = [0.0, 0.0, 0.0, 0.0]
+    var sy = [0.0, 0.0, 0.0, 0.0]
+    var count = [0, 0, 0, 0]
+    for i in 0..len(xs) {
+        var best = 0
+        var near = 1000000.0
+        for c in 0..4 {
+            dx = xs[i] - cx[c]
+            dy = ys[i] - cy[c]
+            d = dx * dx + dy * dy
+            if d < near { near = d; best = c }
+        }
+        sx = set_at(sx, best, sx[best] + xs[i])
+        sy = set_at(sy, best, sy[best] + ys[i])
+        count = set_at(count, best, count[best] + 1)
+    }
+    for c in 0..4 {
+        if count[c] > 0 {
+            cx = set_at(cx, c, sx[c] / count[c])
+            cy = set_at(cy, c, sy[c] / count[c])
+        }
+    }
+}
+print(fixed(cx[0], 6), fixed(cy[3], 6))

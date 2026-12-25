@@ -1,0 +1,11 @@
+struct Account { owner: String, balance: Float64 }
+fn deposit(a: Account, x: Float64) -> Account { return Account(a.owner, a.balance + x) }
+fn interest(a: Account, rate: Float64) -> Account = Account(a.owner, a.balance * (1.0 + rate))
+var total = 0.0
+for i in 0..100000 {
+    var a = Account("somchai", 100.0)
+    a = deposit(a, f64(i))
+    a = interest(a, 0.05)
+    if a.balance > 1000.0 { total += a.balance }
+}
+print(total)

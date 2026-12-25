@@ -1,0 +1,23 @@
+n = 20000
+var next = []
+for i in 0..n { next = push(next, [(i * 7 + 1) % n, (i * 13 + 5) % n, (i + 1) % n]) }
+var total = 0.0
+for source in 0..5 {
+    var dist = []
+    for i in 0..n { dist = push(dist, 0 - 1) }
+    dist = set_at(dist, source, 0)
+    var queue = [source]
+    var head = 0
+    while head < len(queue) {
+        node = queue[head]
+        head += 1
+        for to in next[node] {
+            if dist[to] < 0 {
+                dist = set_at(dist, to, dist[node] + 1)
+                queue = push(queue, to)
+            }
+        }
+    }
+    total += sum(dist)
+}
+print(total)

@@ -1,0 +1,21 @@
+var xs = []
+var ys = []
+for i in 0..1000 {
+    x = f64(i) / 1000.0
+    xs = push(xs, x)
+    ys = push(ys, 3.0 * x + 2.0)
+}
+var w = 0.0
+var b = 0.0
+for epoch in 0..300 {
+    var gw = 0.0
+    var gb = 0.0
+    for i in 0..len(xs) {
+        error = w * xs[i] + b - ys[i]
+        gw += error * xs[i]
+        gb += error
+    }
+    w -= 0.5 * gw / len(xs)
+    b -= 0.5 * gb / len(xs)
+}
+print(fixed(w, 6), fixed(b, 6))

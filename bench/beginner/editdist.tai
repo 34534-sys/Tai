@@ -1,0 +1,22 @@
+fn distance(a: String, b: String) -> Int {
+    n = len(b)
+    var row = []
+    for j in 0..n + 1 { row = push(row, j) }
+    for i in 0..len(a) {
+        var before = row[0]
+        row = set_at(row, 0, i + 1)
+        for j in 0..n {
+            old = row[j + 1]
+            var best = before
+            if a[i] != b[j] { best = before + 1 }
+            if row[j] + 1 < best { best = row[j] + 1 }
+            if old + 1 < best { best = old + 1 }
+            row = set_at(row, j + 1, best)
+            before = old
+        }
+    }
+    return row[n]
+}
+var total = 0
+for k in 0..400 { total += distance("the quick brown fox jumps", "a lazy dog slept over there") }
+print(total)

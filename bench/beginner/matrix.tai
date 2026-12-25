@@ -1,0 +1,16 @@
+n = 100
+var a = []
+var b = []
+for i in 0..n * n {
+    a = push(a, f64(i % 7))
+    b = push(b, f64(i % 5))
+}
+var c = []
+for i in 0..n {
+    for j in 0..n {
+        var s = 0.0
+        for k in 0..n { s += a[i * n + k] * b[k * n + j] }
+        c = push(c, s)
+    }
+}
+print(c[0], c[5050], c[9999])

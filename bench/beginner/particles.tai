@@ -1,0 +1,15 @@
+struct Particle { x: Float64, y: Float64, vx: Float64, vy: Float64 }
+var all = []
+for i in 0..500 { all = push(all, Particle(f64(i), 0.0, 1.0, f64(i % 10))) }
+for step in 0..200 {
+    for i in 0..len(all) {
+        p = all[i]
+        var vy = p.vy - 0.1
+        var y = p.y + vy * 0.1
+        if y < 0.0 { y = 0.0; vy = 0.0 - vy * 0.9 }
+        all = set_at(all, i, Particle(p.x + p.vx * 0.1, y, p.vx, vy))
+    }
+}
+var total = 0.0
+for p in all { total += p.x + p.y }
+print(fixed(total, 6))

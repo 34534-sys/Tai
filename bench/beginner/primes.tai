@@ -1,0 +1,12 @@
+var count = 0
+for n in 2..100000 {
+    var i = 2
+    var ok = true
+    while i * i <= n {
+        if n % i == 0 { ok = false
+            break }
+        i += 1
+    }
+    if ok { count += 1 }
+}
+print(count)

@@ -1,0 +1,13 @@
+var people = []
+for i in 0..20000 { people = push(people, {"name": "p" + str(i), "age": i % 80, "city": "c" + str(i % 10), "score": f64(i % 100)}) }
+var sums = {}
+var old = 0
+for p in people {
+    if p["age"] >= 60 { old += 1 }
+    c = p["city"]
+    if has(sums, c) { sums = put(sums, c, sums[c] + p["score"]) } else { sums = put(sums, c, p["score"]) }
+}
+var best = ""
+var top = 0.0
+for p in people { if p.score > top { top = p.score; best = p.name } }
+print(old, sums["c3"], best)
