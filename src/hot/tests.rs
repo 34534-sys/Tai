@@ -890,6 +890,12 @@ pub fn grids() -> Vec<String> {
         "GRID for y in 0..6 { for x in 0..6 { g = set_at(g, 3 - y, set_at(g[3 - y], x, x)) } }\n// line 8: index out of bounds",
         "var g = [[1.0, 2.0], [3.0, 4.0]]\nfor y in 0..3 { for x in 0..2 { g = set_at(g, y, set_at(g[y], x, 1.0 / (2.0 - y))) } }\n// line 2: index out of bounds",
         "var g = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]\nfor y in 0..3 { for x in 0..2 { g = set_at(g, y, set_at(g[y], x, 1.0 / (2.0 - y))) } }\n// line 2: division by zero",
+        // Both the array and what comes after it are wrong.
+        "GRID k = 9223372036854775807\nfor y in 5..6 { for x in 1..3 { s = s + g[y][k + x] } }\n// line 9: index out of bounds",
+        "GRID k = 9223372036854775807\nfor y in 5..6 { for x in 1..3 { g = set_at(g, y, set_at(g[y], (k + x) % 6, 1)) } }\n// line 9: index out of bounds",
+        "GRID k = 9223372036854775807\nfor y in 5..6 { for x in 1..3 { g = set_at(g, y, set_at(g[y], k + x, 1)) } }\n// line 9: index out of bounds",
+        "GRID k = 9223372036854775807\nfor y in 4..5 { for x in 1..3 { g = set_at(g, y, set_at(g[y], 0, k + x)) } }\n// line 9: integer overflow",
+        "GRID for i in 0..6 {\n y = (i * 2) % 6 + 1\n g = set_at(g, y, set_at(g[y], 0, 6 / (5 - y)))\n}\n// line 10: index out of bounds",
         // More arrays than there are registers for, and somebody gets the first one.
         "var g = []\nfor y in 0..10 { g = push(g, [y, y + 1, y + 2]) }\nvar all = []\nfor i in 0..20 {\n g = set_at(g, 0, set_at(g[0], i % 3, i))\n g = set_at(g, 1, set_at(g[1], i % 3, g[0][0]))\n g = set_at(g, 2, set_at(g[2], i % 3, g[1][1]))\n g = set_at(g, 3, set_at(g[3], i % 3, g[2][2]))\n g = set_at(g, 4, set_at(g[4], i % 3, g[3][0]))\n g = set_at(g, 5, set_at(g[5], i % 3, g[4][1]))\n g = set_at(g, 6, set_at(g[6], i % 3, g[5][2]))\n g = set_at(g, 7, set_at(g[7], i % 3, g[6][0]))\n g = set_at(g, 8, set_at(g[8], i % 3, g[7][1]))\n g = set_at(g, 9, set_at(g[9], i % 3, g[8][2]))\n if i % 2 == 0 { all = push(all, g[0]) }\n}",
         // The arrays store their numbers in other ways.
@@ -988,6 +994,10 @@ pub fn calls() -> Vec<String> {
         // A parameter that says more, or less, about the array than the variable.
         "fn get(a: Array, i) { return a[i] }\nfn first(a: Array<Int>) { return a[0] + len(a) }\nxs = [1, 2, 3]\nv = json_decode(\"[4, 5, 6]\")\nvar s = 0\nfor i in 0..40 { s = (s * 3 + get(xs, i % 3) * get(v, i % 3) + first(xs) - first(v)) % 1000 }",
         "fn get(a: Array, i) { return a[i] }\nvar xs = []\nvar s = []\nfor i in 0..20 {\n if len(xs) > 0 { s = push(s, get(xs, i % len(xs))) }\n xs = push(xs, i * 0.5)\n}",
+        // The same in functions, where the first value is known and nobody else has the array.
+        "fn f(n) {\n var x = 0\n var s = 0\n for i in 0..n {\n  s = s + x\n  x = i * 3 - 1\n }\n return s\n}\nvar t = []\nfor i in 0..20 { t = push(t, f(i)) }",
+        "fn f(n) {\n var x = 5\n var s = 0\n for i in 0..n {\n  s = s * 2 % 1000 + x * 3\n  x = 50 - x\n  if x > 40 { x = x - i }\n }\n return s\n}\nvar t = []\nfor i in 0..20 { t = push(t, f(i)) }",
+        "fn some(xs, x) {\n if x % 3 == 0 { return push(xs, x) }\n return xs\n}\nfn all(n) {\n var xs = []\n var old = xs\n for i in 0..n {\n  xs = some(xs, i)\n  if i % 9 == 4 { old = xs }\n }\n return [xs, old]\n}\nvar t = []\nfor i in 0..20 { t = push(t, all(i)) }",
         // More calls than are worth it.
         "fn f(x, y) {\n if x > y { return x * 2 - y }\n if x == y { return x + y * 3 }\n return y - x\n}\nvar s = 0\nfor i in 0..20 {\n a = f(i, 1) + f(i, 2) + f(i, 3) + f(i, 4) + f(i, 5) + f(i, 6) + f(i, 7)\n b = f(1, i) + f(2, i) + f(3, i) + f(4, i) + f(5, i) + f(6, i) + f(7, i)\n c = f(a, b) + f(b, a) + f(a, a) + f(b, b) + f(f(a, 1), f(b, 1)) + f(f(1, a), b)\n s = f(s, c) % 1000 + f(c, s) % 1000 + f(s, s) % 10\n}",
     ];
