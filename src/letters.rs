@@ -58,11 +58,11 @@ mod short {
         // SAFETY: as promised.
         unsafe {
             if count >= 4 {
-                let ends = [0, count - 4].map(|at| u64::from(read::<u32>(from, at)));
-                ends[0] | ends[1] << 32
+                let (first, last) = (read::<u32>(from, 0), read::<u32>(from, count - 4));
+                u64::from(first) | u64::from(last) << 32
             } else if count > 0 {
-                let some = [0, count / 2, count - 1].map(|at| u64::from(*from.add(at)));
-                some[0] | some[1] << 8 | some[2] << 16
+                let (first, last) = (*from, *from.add(count - 1));
+                u64::from(first) | u64::from(*from.add(count / 2)) << 8 | u64::from(last) << 16
             } else {
                 0
             }

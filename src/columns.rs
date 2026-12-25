@@ -205,13 +205,13 @@ fn choose<T: Sync>(
             let marks = marks(r.len(), wanted, workers, |at| {
                 values[at].iter().map(&compare)
             })?;
-            Some(found(&marks, workers, |i| r.start + i, true))
+            Some(found(&marks, workers, rows))
         }
         Rows::Ids(v) => {
             let marks = marks(v.len(), wanted, workers, |at| {
                 v[at].iter().map(|i| compare(&values[*i]))
             })?;
-            Some(found(&marks, workers, |i| v[i], false))
+            Some(found(&marks, workers, rows))
         }
     }
 }
@@ -248,8 +248,20 @@ fn marks<I: Iterator<Item = Compared>>(
     });
     (!odd.into_inner()).then_some(marks)
 }
-/// The rows of all bits. `span` says that they are next to each other when the bits are.
-fn found(marks: &[u64], workers: usize, row: impl Fn(usize) -> usize + Sync, span: bool) -> RowMap {
+/// Those of the rows that have their bit.
+fn found(marks: &[u64], workers: usize, rows: &Rows) -> RowMap {
+    match rows {
+        Rows::Span(r) => numbers(marks, workers, |i| r.start + i, true),
+        Rows::Ids(v) => numbers(marks, workers, |i| v[i], false),
+    }
+}
+/// `span` says that rows are next to each other when their bits are.
+fn numbers(
+    marks: &[u64],
+    workers: usize,
+    row: impl Fn(usize) -> usize + Sync,
+    span: bool,
+) -> RowMap {
     let ones = |marks: &[u64]| marks.iter().map(|m| m.count_ones() as usize).sum::<usize>();
     let count = ones(marks);
     let Some(first) = marks.iter().position(|m| *m != 0) else {

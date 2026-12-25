@@ -956,11 +956,11 @@ pub mod engine {
         undo: Vec<[Variable; 2]>,
         stopped: Option<Block>,
     }
-    /// A sum, difference or product, and whether it does not fit. `constant` is `y` when
-    /// known. A comparison goes right into a branch, unlike the answer of `sadd_overflow`,
-    /// which Cranelift puts into a register first.
-    pub fn checked(b: &mut FunctionBuilder, op: Op, x: V, y: V, constant: Option<i64>) -> (V, V) {
-        match (op, constant) {
+    /// A sum, difference or product, and whether it does not fit. `sign` is `y`, or any number
+    /// on the same side of zero, when that is known. A comparison goes right into a branch,
+    /// unlike the answer of `sadd_overflow`, which Cranelift puts into a register first.
+    pub fn checked(b: &mut FunctionBuilder, op: Op, x: V, y: V, sign: Option<i64>) -> (V, V) {
+        match (op, sign) {
             (Op::Mul, _) if cfg!(target_arch = "aarch64") => {
                 let (low, high) = (b.ins().imul(x, y), b.ins().smulhi(x, y));
                 let sign = b.ins().sshr_imm_u(low, 63);
@@ -1235,7 +1235,7 @@ pub mod engine {
                         (d, self.b.ins().fcvt_to_sint_sat(I64, x))
                     }
                     Inst::Random(d, r) => {
-                        // The steps of `math::random`.
+                        // The steps of `small::random`.
                         let mix = |body: &mut Self, z: V, by: i64| {
                             let half = body.b.ins().ushr_imm_u(z, by);
                             body.b.ins().bxor(z, half)

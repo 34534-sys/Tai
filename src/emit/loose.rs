@@ -23,13 +23,6 @@ pub(super) struct Part {
 // A comparison gives the kind of a number.
 const _: () = assert!(tag::INT == 0 && tag::REAL == 1);
 
-/// The type of what is in an array or Dict of this type.
-pub(super) fn inner(ty: &Ty) -> &Ty {
-    match ty {
-        Ty::List(t) | Ty::Dict(t) => t,
-        _ => &Ty::Any,
-    }
-}
 /// The text of a constant.
 pub(super) fn text(x: &Node) -> Option<&Str> {
     match &x.kind {
@@ -39,10 +32,10 @@ pub(super) fn text(x: &Node) -> Option<&Str> {
 }
 
 // Operators.
-impl Emit<'_, '_, '_> {
+impl<'e> Emit<'e, '_, '_> {
     /// Texts of the program with more bytes are not part of the code.
     const WRITTEN_OUT: usize = 32;
-    fn side(&mut self, x: &Node) -> Side {
+    fn side(&mut self, x: &'e Node) -> Side {
         match (self.eval(x, None), &x.ty) {
             (Got::Number(v), Ty::Int) => Side::Int(v),
             (Got::Number(v), Ty::Real) => Side::Real(v),
@@ -153,7 +146,7 @@ impl Emit<'_, '_, '_> {
         })
     }
     /// Two Ints. Goes to `other` when there is no answer.
-    fn any_ints(&mut self, op: Op, sides: &[Side; 2], right: &Node, other: Block) -> V {
+    fn any_ints(&mut self, op: Op, sides: &[Side; 2], right: &'e Node, other: Block) -> V {
         let constant = match right.kind {
             Kind::Const(Value::Int(c)) => Some(c),
             _ => None,
@@ -215,7 +208,7 @@ impl Emit<'_, '_, '_> {
         self.must(ok)
     }
     /// An operator for two values of any type.
-    pub(super) fn any_calc(&mut self, op: Op, p: &[Node; 2], to: Option<Spot>) -> Got {
+    pub(super) fn any_calc(&mut self, op: Op, p: &'e [Node; 2], to: Option<Spot>) -> Got {
         let sides = [self.side(&p[0]), self.side(&p[1])];
         let place = self.result(to);
         let (ints, reals) = (self.block(), self.block());
@@ -241,7 +234,7 @@ impl Emit<'_, '_, '_> {
         self.got(place, &Ty::Any)
     }
     /// The same when the program only goes on with an Int, or with a Float.
-    pub(super) fn number_calc(&mut self, op: Op, p: &[Node; 2], t: &Rc<str>, ty: &Ty) -> V {
+    pub(super) fn number_calc(&mut self, op: Op, p: &'e [Node; 2], t: &Rc<str>, ty: &Ty) -> V {
         let sides = [self.side(&p[0]), self.side(&p[1])];
         let (good, slow, done) = (self.block(), self.cold(), self.block());
         let r = register(ty).expect("a number");
@@ -270,7 +263,7 @@ impl Emit<'_, '_, '_> {
         answer
     }
     /// A comparison of two values of any type.
-    pub(super) fn any_test(&mut self, test: Test, p: &[Node; 2]) -> V {
+    pub(super) fn any_test(&mut self, test: Test, p: &'e [Node; 2]) -> V {
         let sides = [self.side(&p[0]), self.side(&p[1])];
         let known = p.iter().find_map(text);
         let done = self.block();
@@ -396,7 +389,7 @@ impl Emit<'_, '_, '_> {
 }
 
 // Parts of values.
-impl Emit<'_, '_, '_> {
+impl<'e> Emit<'e, '_, '_> {
     fn site(&mut self, name: &str, as_field: bool) -> V {
         let site = Site::new(name, self.line, as_field);
         let site = self.shared.kept.keep(site);
@@ -478,7 +471,7 @@ impl Emit<'_, '_, '_> {
         Spot::At(at, 0)
     }
     /// Whether a name is in a Dict.
-    pub(super) fn any_has(&mut self, p: &[Node; 2]) -> V {
+    pub(super) fn any_has(&mut self, p: &'e [Node; 2]) -> V {
         let args = [self.value(&p[0]), self.value(&p[1])];
         let (slow, done) = (self.block(), self.block());
         let answer = self.b.append_block_param(done, I8);
@@ -522,8 +515,8 @@ impl Emit<'_, '_, '_> {
         answer
     }
     /// How many characters, elements or names there are.
-    pub(super) fn length(&mut self, x: &Node) -> V {
-        let s = self.value(x);
+    pub(super) fn length(&mut self, x: &'e Node) -> V {
+        let s = self.seen(x);
         let at = self.shared.layout;
         if let Ty::List(_) = x.ty {
             let p = self.word(s);
@@ -632,7 +625,7 @@ impl Emit<'_, '_, '_> {
     }
     /// Part of a value of any type. A new value, like a column of a table, stays in a cell
     /// until the end of the statement.
-    pub(super) fn any_part(&mut self, a: Spot, ty: &Ty, key: &Node, as_field: bool) -> Part {
+    pub(super) fn any_part(&mut self, a: Spot, ty: &Ty, key: &'e Node, as_field: bool) -> Part {
         let slow = self.block();
         let (done, part) = self.part();
         let own = self.cell();
@@ -708,7 +701,7 @@ impl Emit<'_, '_, '_> {
 }
 
 // Changes.
-impl Emit<'_, '_, '_> {
+impl<'e> Emit<'e, '_, '_> {
     /// Fails if a value of any type is not of this kind.
     pub(super) fn must_be(&mut self, s: Spot, ty: &Ty, kind: i64, what: i64) {
         if *ty == Ty::Any {
@@ -718,18 +711,19 @@ impl Emit<'_, '_, '_> {
         }
     }
     /// `push`. Asks for the place of the array when the value is there. `ty` is the type that the
-    /// array has afterwards.
+    /// array has afterwards, and `var` the variable that has it.
     pub(super) fn push_to(
         &mut self,
         old: &Ty,
-        x: &Node,
+        x: &'e Node,
         ty: &Ty,
+        var: Option<usize>,
         place: impl FnOnce(&mut Self) -> Spot,
     ) {
         if *old != Ty::Any {
             let words = self.taken(x);
             let to = place(self);
-            return self.push(to, inner(ty), words);
+            return self.push(to, inner(ty), words, var);
         }
         // The value must end if this fails.
         let c = self.row([x].into_iter());
@@ -737,21 +731,22 @@ impl Emit<'_, '_, '_> {
         self.must_be(to, old, tag::LIST, fault::PUSH);
         self.give(c, [x].into_iter());
         let words = self.words(Spot::Cell(c), &x.ty);
-        self.push(to, inner(ty), words)
+        self.push(to, inner(ty), words, var)
     }
     /// The same for `set_at`.
     pub(super) fn set_in(
         &mut self,
         old: &Ty,
-        [i, x]: [&Node; 2],
+        [i, x]: [&'e Node; 2],
         ty: &Ty,
+        var: Option<usize>,
         place: impl FnOnce(&mut Self) -> Spot,
     ) {
         if *old != Ty::Any && i.ty == Ty::Int {
             let i = self.number(i);
             let words = self.taken(x);
             let to = place(self);
-            return self.set_at(to, inner(ty), i, words, &x.ty);
+            return self.set_at(to, inner(ty), i, (words, &x.ty), var);
         }
         let at = self.value(i);
         let c = self.row([x].into_iter());
@@ -760,13 +755,13 @@ impl Emit<'_, '_, '_> {
         self.must_be(at, &i.ty, tag::INT, fault::SET_AT);
         self.give(c, [x].into_iter());
         let (i, words) = (self.word(at), self.words(Spot::Cell(c), &x.ty));
-        self.set_at(to, inner(ty), i, words, &x.ty)
+        self.set_at(to, inner(ty), i, (words, &x.ty), var)
     }
     /// The same for `put`.
     pub(super) fn put_in(
         &mut self,
         old: &Ty,
-        [key, x]: [&Node; 2],
+        [key, x]: [&'e Node; 2],
         place: impl FnOnce(&mut Self) -> Spot,
     ) {
         let name = text(key);
@@ -855,7 +850,7 @@ impl Emit<'_, '_, '_> {
         self.enter(done)
     }
     /// Gives a variable of any type a value, which must have the same type as the old one.
-    pub(super) fn assign_any(&mut self, to: Spot, x: &Node) {
+    pub(super) fn assign_any(&mut self, to: Spot, x: &'e Node) {
         let c = self.row([x].into_iter());
         let new = Spot::Cell(c);
         let (old, kind) = (self.tag(to), self.tag(new));

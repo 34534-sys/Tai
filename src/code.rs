@@ -193,7 +193,7 @@ impl Types {
         ty
     }
     /// Whether a value has the type. False also when that takes a look at more than `left`
-    /// values inside it.
+    /// values inside it, and then nothing is left.
     pub fn fits(&self, v: &Value, ty: &Ty, left: &mut usize) -> bool {
         match (v, ty) {
             (_, Any)
@@ -208,7 +208,9 @@ impl Types {
                 (b, _) if b.len() == 0 => true,
                 (Buffer::MaybeInt(_), Int)
                 | (Buffer::MaybeReal(_), Real)
-                | (Buffer::MaybeCategories(..), Text) => Self::complete(b, left),
+                | (Buffer::MaybeCategories(..), Text) => {
+                    Self::enough(b.len(), left) && b.complete()
+                }
                 (Buffer::Mixed(v), t) => self.all_fit(v.iter(), t, left),
                 _ => false,
             },
@@ -225,11 +227,13 @@ impl Types {
         ty: &Ty,
         left: &mut usize,
     ) -> bool {
-        if values.len() > *left {
-            return false;
-        }
-        *left -= values.len();
-        values.all(|x| self.fits(x, ty, left))
+        Self::enough(values.len(), left) && values.all(|x| self.fits(x, ty, left))
+    }
+    /// Whether so many values may be looked at.
+    fn enough(count: usize, left: &mut usize) -> bool {
+        let rest = left.checked_sub(count);
+        *left = rest.unwrap_or(0);
+        rest.is_some()
     }
     /// The name that a value of this type has, unless it depends on the value.
     pub fn name(&self, ty: &Ty) -> Option<&str> {
@@ -309,6 +313,8 @@ pub enum Kind {
     Letter(Pair),
     /// Whether a name is in a Dict. Both may be any value.
     Has(Pair),
+    /// Whether it is `na()`.
+    IsMissing(Box<Node>),
     /// A name in a Dict, and whether the program wrote it as a field.
     Lookup(Pair, bool),
     /// A field of a struct, by its number in the declaration.
@@ -1236,6 +1242,10 @@ fn built_in(n: &Rc<str>, mut args: Vec<Node>) -> Node {
         ("str", [Text]) => return args.remove(0),
         ("str", [_]) => return node(Text, Kind::Join(args)),
         ("random", []) => return node(Real, Kind::Random),
+        ("na", []) => return constant(Value::Missing),
+        ("is_na", [Int | Real | Bool | Text | List(_) | Dict(_) | Any]) => {
+            return node(Bool, Kind::IsMissing(Box::new(args.remove(0))));
+        }
         ("has", [Dict(_) | Any, Text | Any]) => {
             let k = args.remove(1);
             return node(Bool, Kind::Has(pair(args.remove(0), k)));
@@ -1284,7 +1294,7 @@ fn answer_of(n: &str, args: &[Ty]) -> Ty {
             _,
         ) => Real,
         ("sum", [List(_)]) => Real,
-        ("contains" | "starts_with" | "ends_with" | "has", _) => Bool,
+        ("contains" | "starts_with" | "ends_with" | "has" | "is_na", _) => Bool,
         (
             "read_text" | "trim" | "upper" | "lower" | "str" | "json_encode" | "join"
             | "csv_encode" | "replace" | "fixed" | "device" | "last_backend" | "await_text",
@@ -1315,6 +1325,7 @@ macro_rules! inside {
             Kind::Float(x)
             | Kind::Not(x)
             | Kind::Length(x)
+            | Kind::IsMissing(x)
             | Kind::Field(x, _)
             | Kind::Math(_, x)
             | Kind::Whole(x, _)

@@ -1529,7 +1529,7 @@ impl Plan {
                         return None;
                     };
                     let mut state = state as u64;
-                    reg[d] = Number::F(math::random(&mut state));
+                    reg[d] = Number::F(crate::small::random(&mut state));
                     reg[r] = Number::I(state as i64)
                 }
                 Inst::Store(a, i, x) => {

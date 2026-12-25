@@ -64,7 +64,7 @@ print(total) // 14
 - ทำงานบน CPU แบบ ARM และ x86 รุ่น 64 บิต ถ้าระบบไม่ยอมให้สร้างโค้ดระหว่างรัน Tai ใช้ตัวรันเดิม
 - `TAI_JIT=off` ปิดความสามารถนี้ และ `TAI_JIT=always` แปลงทันทีโดยไม่รอให้คุ้ม ใช้เทียบผลหรือหาสาเหตุเมื่อสงสัยว่าผลผิด
 - ผู้ที่ลงนามโปรแกรมบน Mac แบบ hardened runtime ต้องใส่สิทธิ์ `com.apple.security.cs.allow-jit` จึงจะได้ความเร็วนี้ ถ้าไม่ใส่โปรแกรมยังทำงานถูกต้อง
-- `tai build --native --release` เร็วกว่าอีกเล็กน้อยในงานส่วนใหญ่ เพราะปรับโค้ดทั้งโปรแกรมตั้งแต่ตอนสร้าง เหมาะกับโปรแกรมที่เขียนเสร็จแล้วและรันบ่อย
+- `tai build --native` เร็วกว่า `tai run` ในงานส่วนใหญ่ เพราะปรับโค้ดทั้งโปรแกรมตั้งแต่ตอนสร้าง ใส่ `--release` เพื่อปรับมากขึ้น ซึ่งเห็นผลชัดที่สุดกับการฝึกโมเดล แต่ใช้เวลาสร้างนานกว่า เหมาะกับโปรแกรมที่เขียนเสร็จแล้วและรันบ่อย
 
 ## ระบบที่รองรับ
 
@@ -82,7 +82,7 @@ print(total) // 14
 - `app_data_dir`: macOS ใช้ ~/Library/Application Support, Linux ใช้ $XDG_DATA_HOME หรือ ~/.local/share, Windows ใช้ %APPDATA%
 - `tai build` แบบ Native ของโปรแกรมที่ใช้ SQLite หรือ window ทำได้เฉพาะ macOS ในตอนนี้ และ `--app` ใช้ได้เฉพาะ macOS
 
-ตรวจฝั่งนักพัฒนา: `bash scripts/check_targets.sh` ตรวจชนิดสำหรับ Linux และ Windows จากเครื่องไหนก็ได้ `cargo test --test examples` เทียบผลตัวอย่างกับ tests/golden (สร้างใหม่ด้วย `TAI_BLESS=1`) และ CI (.github/workflows/ci.yml) รัน fmt, clippy -D warnings และ test ครบทั้งสามระบบเมื่อเปิดใช้ GitHub Actions ของบัญชีแล้ว (ตอนนี้ยังปิดอยู่)
+ตรวจฝั่งนักพัฒนา: `bash scripts/check_targets.sh` ตรวจชนิดสำหรับ Linux และ Windows จากเครื่องไหนก็ได้ `cargo test --test examples` เทียบผลตัวอย่างกับ tests/golden (สร้างใหม่ด้วย `TAI_BLESS=1`) และ CI (.github/workflows/ci.yml) รัน fmt, clippy -D warnings และ test บน Linux และ Windows งาน macOS ยังไม่เคยได้เครื่องจาก GitHub จึงตรวจบน Mac ของผู้พัฒนา
 
 ## เทียบ pipeline ด้วย tai compare
 

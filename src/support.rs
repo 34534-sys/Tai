@@ -36,6 +36,7 @@ pub mod tag {
     pub const REAL: i64 = 1;
     pub const BOOL: i64 = 2;
     pub const UNIT: i64 = 4;
+    pub const MISSING: i64 = 5;
     /// From here on a value is the address of a block with its number of owners in front.
     pub const TEXT: i64 = 6;
     pub const LIST: i64 = 7;
@@ -124,6 +125,7 @@ impl Layout {
             (Value::F64(1.), tag::REAL),
             (Value::Bool(true), tag::BOOL),
             (Value::Unit, tag::UNIT),
+            (Value::Missing, tag::MISSING),
             (Value::String("".into()), tag::TEXT),
             (Value::Array(other.clone()), tag::LIST),
             (Value::Dict(dict.clone()), tag::DICT),
@@ -321,6 +323,62 @@ pub unsafe extern "C" fn push(list: Place, x: Place) {
         }
     }
 }
+/// Fails when registers do not say what is in memory: the address of the elements, and how many
+/// can be read, changed and added there.
+#[cfg(test)]
+pub unsafe extern "C" fn agrees(list: Given, data: usize, seen: usize, mine: usize, room: usize) {
+    // SAFETY: see the top.
+    let Value::Array(items) = (unsafe { &*list }) else {
+        unreachable!("not an array")
+    };
+    let (start, all, most, plain) = match items.as_ref() {
+        Buffer::Int(v) => (v.as_ptr().addr(), v.len(), v.capacity(), true),
+        Buffer::MaybeInt(v) => (v.as_ptr().addr(), v.len(), v.capacity(), false),
+        Buffer::Mixed(v) => (v.as_ptr().addr(), v.len(), v.capacity(), true),
+        Buffer::Bool(v) => (v.as_ptr().addr(), v.len(), v.capacity(), true),
+        Buffer::Real(v) => (v.as_ptr().addr(), v.len(), v.capacity(), true),
+        Buffer::MaybeReal(v) => (v.as_ptr().addr(), v.len(), v.capacity(), false),
+        _ => (0, 0, 0, false),
+    };
+    let alone = Rc::strong_count(items) == 1 && plain;
+    assert!(
+        seen == 0 || (data, seen) == (start, all),
+        "{seen} are read, {all} are there"
+    );
+    assert!(
+        mine == 0 || alone && (data, mine) == (start, all),
+        "{mine} of {all} change"
+    );
+    assert!(
+        room == 0 || alone && (data, room, seen) == (start, most, all),
+        "{room} of {most}"
+    )
+}
+/// The same for an array inside of another value, with what was known about it and what a new
+/// look at it says.
+#[cfg(test)]
+pub extern "C" fn row_agrees(
+    data: usize,
+    new_data: usize,
+    seen: usize,
+    new_seen: usize,
+    mine: usize,
+    new_mine: usize,
+) {
+    assert!(
+        seen == 0 || (data, seen) == (new_data, new_seen),
+        "{seen} are read, {new_seen} are there"
+    );
+    assert!(
+        mine == 0 || (data, mine) == (new_data, new_mine),
+        "{mine} of {new_mine} change"
+    )
+}
+/// Fails when a number is not what the code took it for.
+#[cfg(test)]
+pub extern "C" fn alike(known: u64, new: u64) {
+    assert_eq!(known, new, "the code knew something else")
+}
 /// Changes an element. Takes the value away if that works.
 pub unsafe extern "C" fn set(ctx: Context, list: Place, i: usize, x: Place, line: usize) -> usize {
     // SAFETY: see the top.
@@ -333,6 +391,29 @@ pub unsafe extern "C" fn set(ctx: Context, list: Place, i: usize, x: Place, line
         }
         Buffer::write(items, Some(i), &x.read());
         1
+    }
+}
+/// The same for an element of the array at `i` in the array.
+pub unsafe extern "C" fn set_inside(
+    ctx: Context,
+    list: Place,
+    i: usize,
+    at: usize,
+    x: Place,
+    line: usize,
+) -> usize {
+    // SAFETY: see the top.
+    unsafe {
+        let Value::Array(items) = &mut *list else {
+            unreachable!("not an array")
+        };
+        if i >= items.len() {
+            return (*ctx).fail(line, fault::ALL[fault::BOUNDS as usize].into());
+        }
+        let Buffer::Mixed(rows) = Rc::make_mut(items) else {
+            unreachable!("not an array of arrays")
+        };
+        set(ctx, &raw mut rows[i], at, x, line)
     }
 }
 /// Gives a name in the Dict of a variable a value, which is taken away.

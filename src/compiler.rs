@@ -21,6 +21,8 @@ pub struct Needs {
     pub web: Cell<bool>,
     pub data: Cell<bool>,
     pub args: Cell<bool>,
+    /// Tables or AI, with much more code than all the rest.
+    pub large: Cell<bool>,
 }
 impl Needs {
     /// Code for a call of a built-in function, which gives an `R<Value>`. `args` is code for
@@ -47,9 +49,11 @@ impl Needs {
         }
         let predict = n == "predict";
         if nn::signature(n, count).is_some() || predict && model == Some(true) {
+            self.large.set(true);
             return format!("nn::call({n:?},{args},vm)");
         }
         if predict && model.is_none() {
+            self.large.set(true);
             self.stats.set(true);
             // What the slice holds stays until the end of the `match`.
             return format!(
@@ -66,6 +70,7 @@ impl Needs {
             return format!("html::call({n:?},{args})");
         }
         if frame::signature(n).is_some() {
+            self.large.set(true);
             self.frame.set(true);
             self.data.set(true);
             return format!("frame::call({n:?},{args},vm.workers)");
@@ -88,10 +93,12 @@ impl Needs {
             "put" | "push" | "set_at" => format!("changed({n:?},{args})"),
             "len" => format!("length({args})"),
             "has" => format!("has({args})"),
-            n if math::BUILTINS.contains(&n) || math::TRAINING.contains(&n) => {
-                format!("vm.builtin({n:?},{args})")
+            n => {
+                self.large.set(true);
+                let known = math::BUILTINS.contains(&n) || math::TRAINING.contains(&n);
+                let f = if known { "builtin" } else { "standard" };
+                format!("vm.{f}({n:?},{args})")
             }
-            _ => format!("vm.standard({n:?},{args})"),
         }
     }
 }
@@ -123,7 +130,15 @@ fn ui_source() -> String {
     }
     code
 }
-fn source(block: &Block) -> R<(String, Runtime)> {
+/// A program for rustc.
+struct Native {
+    code: String,
+    runtime: Runtime,
+    /// See `Needs`.
+    large: bool,
+    release: bool,
+}
+fn source(block: &Block, release: bool) -> R<Native> {
     check::program(block)?;
     let (mut functions, mut structs) = (ir::Functions::new(), code::Structs::new());
     for (_, s) in block {
@@ -182,6 +197,7 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
     for (name, used, text) in [
         ("pool", true, include_str!("pool.rs")),
         ("t", true, &types),
+        ("small", true, include_str!("small.rs")),
         ("frame", tables, include_str!("frame.rs")),
         ("cells", tables, include_str!("cells.rs")),
         ("groups", tables, include_str!("groups.rs")),
@@ -223,7 +239,12 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
          if let Err(e)=done.and(printed().map_err(|e|e.to_string())){{\
          eprintln!(\"error: {{e}}\");std::process::exit(1)}}}}\n"
     );
-    Ok((code, runtime))
+    Ok(Native {
+        code,
+        runtime,
+        large: needs.large.get(),
+        release,
+    })
 }
 /// Reads a program and checks all of it, so a mistake shows before any line has run.
 pub fn load(file: &str) -> R<Block> {
@@ -261,13 +282,9 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
     }
     let job = if native {
         let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
-        let (code, runtime) =
-            source(&block).map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
-        Job::Native {
-            code,
-            runtime,
-            release,
-        }
+        let native =
+            source(&block, release).map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+        Job::Native(native)
     } else {
         let files = modules::sources(file).map_err(|e| editor::explain(file, e))?;
         // The runtime would only meet these errors when the program runs.
@@ -359,11 +376,7 @@ fn uses_window(block: &Block) -> bool {
     calls(block, &["window", "window_test"])
 }
 enum Job {
-    Native {
-        code: String,
-        runtime: Runtime,
-        release: bool,
-    },
+    Native(Native),
     Embed {
         // Read once, so the cache key and the output come from the same runtime.
         runtime: Vec<u8>,
@@ -374,7 +387,7 @@ enum Job {
 impl Job {
     fn window(&self) -> bool {
         match self {
-            Job::Native { runtime, .. } => *runtime == Runtime::Ui,
+            Job::Native(native) => native.runtime == Runtime::Ui,
             Job::Embed { window, .. } => *window,
         }
     }
@@ -384,21 +397,17 @@ impl Job {
         let mut hash = Sha256::new();
         hash.update(env!("CARGO_PKG_VERSION"));
         match self {
-            Job::Native {
-                code,
-                runtime: _runtime,
-                release,
-            } => {
+            Job::Native(native) => {
                 hash.update("native");
-                hash.update([*release as u8]);
+                hash.update([native.release as u8]);
                 hash.update(compiler_identity()?);
-                hash.update(code.as_bytes());
+                hash.update(native.code.as_bytes());
                 #[cfg(target_os = "macos")]
-                if *_runtime != Runtime::Scalar {
+                if native.runtime != Runtime::Scalar {
                     hash.update(METAL_OBJECT);
                 }
                 #[cfg(target_os = "macos")]
-                if *_runtime == Runtime::Ui {
+                if native.runtime == Runtime::Ui {
                     hash.update(UI_OBJECT);
                 }
             }
@@ -416,11 +425,7 @@ impl Job {
     fn produce(self, tmp: &std::path::Path) -> R<PathBuf> {
         let binary = tmp.join("program");
         match self {
-            Job::Native {
-                code,
-                runtime,
-                release,
-            } => compile(&code, &binary, tmp, release, runtime)?,
+            Job::Native(native) => native.compile(&binary, tmp)?,
             Job::Embed {
                 runtime, payload, ..
             } => {
@@ -445,68 +450,68 @@ fn runtime() -> R<Vec<u8>> {
         .and_then(fs::read)
         .map_err(|e| format!("cannot read the tai runtime: {e}"))
 }
-fn compile(
-    code: &str,
-    binary: &std::path::Path,
-    _tmp: &std::path::Path,
-    release: bool,
-    _runtime: Runtime,
-) -> R<()> {
-    let mut command = Command::new("rustc");
-    #[cfg(target_os = "macos")]
-    if _runtime != Runtime::Scalar {
-        if _runtime == Runtime::Ui {
-            let object = _tmp.join("tai-ui.o");
-            fs::write(&object, UI_OBJECT).map_err(|e| e.to_string())?;
+impl Native {
+    /// How rustc makes the program faster. It works on several parts of one at a time.
+    fn speed(&self) -> &'static [&'static str] {
+        match (self.release, self.large) {
+            // The parts stay apart, which saves much time and costs little speed.
+            (false, _) => &["-Copt-level=2", "-Ccodegen-units=16", "-Clto=off"],
+            (true, false) => &["-Copt-level=3", "-Ccodegen-units=1"],
+            // Takes half the time of a single part. What needs time in such a program is in
+            // the runtime, and that gets no slower.
+            (true, true) => &["-Copt-level=3", "-Ccodegen-units=8"],
+        }
+    }
+    fn compile(&self, binary: &std::path::Path, _tmp: &std::path::Path) -> R<()> {
+        let mut command = Command::new("rustc");
+        #[cfg(target_os = "macos")]
+        if self.runtime != Runtime::Scalar {
+            if self.runtime == Runtime::Ui {
+                let object = _tmp.join("tai-ui.o");
+                fs::write(&object, UI_OBJECT).map_err(|e| e.to_string())?;
+                command
+                    .arg("-C")
+                    .arg(format!("link-arg={}", object.display()));
+            }
+            let object = _tmp.join("tai-metal.o");
+            fs::write(&object, METAL_OBJECT).map_err(|e| e.to_string())?;
             command
+                .arg("-lobjc")
                 .arg("-C")
                 .arg(format!("link-arg={}", object.display()));
         }
-        let object = _tmp.join("tai-metal.o");
-        fs::write(&object, METAL_OBJECT).map_err(|e| e.to_string())?;
-        command
-            .arg("-lobjc")
-            .arg("-C")
-            .arg(format!("link-arg={}", object.display()));
+        // Reserve extra stack for nested calls in generated Windows binaries.
+        #[cfg(windows)]
+        command.arg(if cfg!(target_env = "msvc") {
+            "-Clink-arg=/STACK:8388608"
+        } else {
+            "-Clink-arg=-Wl,--stack,8388608"
+        });
+        // The tests of Tai also check what the runtime takes for granted.
+        if cfg!(debug_assertions) && !self.release {
+            command.arg("-Cdebug-assertions=on");
+        }
+        let mut child = command
+            .args([
+                "--edition=2024",
+                "--crate-name=tai_app",
+                "-Cpanic=abort",
+                "-Cstrip=symbols",
+            ])
+            .args(self.speed())
+            .args(["-", "-o"])
+            .arg(binary)
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("rustc required for native build: {e}"))?;
+        let written = child.stdin.take().unwrap().write_all(self.code.as_bytes());
+        let status = child.wait().map_err(|e| e.to_string())?;
+        written.map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err("native build failed".into());
+        }
+        Ok(())
     }
-    // Reserve extra stack for nested calls in generated Windows binaries.
-    #[cfg(windows)]
-    command.arg(if cfg!(target_env = "msvc") {
-        "-Clink-arg=/STACK:8388608"
-    } else {
-        "-Clink-arg=-Wl,--stack,8388608"
-    });
-    let mut child = command
-        .args([
-            "--edition=2024",
-            "--crate-name=tai_app",
-            "-Cpanic=abort",
-            "-Cstrip=symbols",
-            if release {
-                "-Copt-level=3"
-            } else {
-                "-Copt-level=0"
-            },
-            // Both see more of the program at once, which takes little longer.
-            if release {
-                "-Ccodegen-units=1"
-            } else {
-                "-Ccodegen-units=16"
-            },
-            "-",
-            "-o",
-        ])
-        .arg(binary)
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("rustc required for native build: {e}"))?;
-    let written = child.stdin.take().unwrap().write_all(code.as_bytes());
-    let status = child.wait().map_err(|e| e.to_string())?;
-    written.map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err("native build failed".into());
-    }
-    Ok(())
 }
 
 #[cfg(target_os = "macos")]

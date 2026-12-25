@@ -10,6 +10,7 @@ use std::{
     cell::{Cell, RefCell},
     mem::MaybeUninit,
     ops::Range,
+    time::Instant,
 };
 
 /// (variables around the loop and a place for its answer, first round, end, depth) -> DONE,
@@ -22,6 +23,8 @@ type CallEntry = unsafe extern "C" fn(*mut Value, *mut Value, i64) -> i64;
 /// Nodes of the program after which code is worth making. The interpreter takes about half as
 /// long for them, because most programs that come this far go on for longer.
 pub const HOT: u64 = 20_000;
+/// Values in arrays that may always be looked at to find their types.
+const FEW: u64 = 64;
 /// Rounds taken for a loop inside, whose number is not known.
 const ROUNDS: u64 = 32;
 /// Of one loop or function, for values of other types. One more takes any elements.
@@ -68,6 +71,8 @@ struct Warm<F> {
     limit: Cell<Option<u64>>,
     /// How often the code was looked for.
     asked: Cell<u32>,
+    /// The nanoseconds that it took the last time when finding the types was much work.
+    took: Cell<u64>,
     /// How many calls of the function the interpreter is in, and all copies up to the last
     /// time that they were counted for it.
     inside: Cell<(u32, u64)>,
@@ -78,6 +83,8 @@ struct LoopForm {
     around: Vec<(Word, Ty)>,
     code: LoopEntry,
 }
+/// The code of a loop, and who wants to know how long it takes, if anybody does.
+type Found = (Rc<LoopForm>, Option<Rc<Warm<LoopForm>>>);
 struct CallForm {
     /// The types of the arguments, and whether the program says them.
     args: Vec<(Ty, bool)>,
@@ -107,6 +114,7 @@ impl<F> Warm<F> {
             work: Cell::new(0),
             limit: Cell::new(limit),
             asked: Cell::new(0),
+            took: Cell::new(0),
             inside: Cell::default(),
             forms: RefCell::default(),
         }
@@ -148,13 +156,40 @@ impl<F> Warm<F> {
         }
     }
     /// How many values in arrays may be looked at to find their types: about as many as the
-    /// rounds to come will use. The first few times it may be more.
+    /// rounds to come will use, or as take less time than the code took before. The first few
+    /// times it may be more.
     fn most(&self, rounds: u64) -> usize {
         let asked = self.asked.get();
         self.asked.set(asked.saturating_add(1));
-        let most = if asked < 8 { 1 << 18 } else { 64 };
-        usize::try_from(rounds.saturating_mul(8)).map_or(usize::MAX, |n| n.max(most))
+        let most = match asked {
+            0..8 => 1 << 18,
+            _ => (self.took.get() / 2).max(FEW),
+        };
+        usize::try_from(rounds.saturating_mul(8).max(most)).unwrap_or(usize::MAX)
     }
+    /// Finds out how long the code takes.
+    fn timed<T>(&self, run: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let answer = run();
+        let took = u64::try_from(start.elapsed().as_nanos());
+        self.took.set(took.unwrap_or(u64::MAX));
+        answer
+    }
+}
+/// The first code that fits, and whether it was much work to find that out.
+fn first<F>(
+    forms: &[Rc<F>],
+    most: usize,
+    fits: impl Fn(&F, &mut usize) -> bool,
+) -> Option<(Rc<F>, bool)> {
+    let mut looked = 0;
+    let form = forms.iter().find(|form| {
+        let mut left = most;
+        let good = fits(form, &mut left);
+        looked = looked.max(most - left);
+        good
+    });
+    Some((form?.clone(), looked >= FEW as usize))
 }
 impl Hot {
     /// Forgets the code, because names may mean something else now.
@@ -291,7 +326,7 @@ impl Vm {
         through: Through,
         rounds: u64,
         body: &Block,
-    ) -> Result<Rc<LoopForm>, i64> {
+    ) -> Result<Found, i64> {
         let mut jit = self.jit.borrow_mut();
         let limit = jit.loop_limit();
         let warm = jit.hot.warm(id, || weight(body), limit);
@@ -304,8 +339,8 @@ impl Vm {
             _ => None,
         };
         let most = warm.most(rounds);
-        if let Some(form) = self.known_loop(&warm, list, most) {
-            return Ok(form);
+        if let Some((form, much)) = self.known_loop(&warm, list, most) {
+            return Ok((form, much.then_some(warm)));
         }
         let count = warm.forms.borrow().len();
         if count > MOST_FORMS {
@@ -320,7 +355,7 @@ impl Vm {
             Some(form) => {
                 let form = Rc::new(form);
                 warm.forms.borrow_mut().push(form.clone());
-                Ok(form)
+                Ok((form, Some(warm)))
             }
             None => {
                 warm.limit.set(None);
@@ -334,20 +369,17 @@ impl Vm {
         warm: &Warm<LoopForm>,
         list: Option<&Value>,
         most: usize,
-    ) -> Option<Rc<LoopForm>> {
-        let forms = warm.forms.borrow();
+    ) -> Option<(Rc<LoopForm>, bool)> {
         let jit = self.jit.borrow();
-        let fits = |form: &&Rc<LoopForm>| {
-            let mut left = most;
+        first(&warm.forms.borrow(), most, |form, left| {
             form.around.iter().all(|(n, ty)| {
                 let x = match list {
                     Some(x) if **n == *SOURCE => Some(x),
                     _ => self.find(n).map(|at| &self.stack[at].1.0),
                 };
-                x.is_some_and(|x| jit.hot.types.fits(x, ty, &mut left))
+                x.is_some_and(|x| jit.hot.types.fits(x, ty, left))
             })
-        };
-        forms.iter().find(fits).cloned()
+        })
     }
     fn new_loop(&self, through: Through, body: &Block, look: Look) -> Option<LoopForm> {
         let mut jit = self.jit.borrow_mut();
@@ -368,7 +400,8 @@ impl Vm {
         let code = unsafe { std::mem::transmute::<*const u8, LoopEntry>(code) };
         Some(LoopForm { around, code })
     }
-    fn run_loop(&mut self, form: &LoopForm, list: Option<Value>, range: Range<i64>) -> Fast {
+    fn run_loop(&mut self, found: &Found, list: Option<Value>, range: Range<i64>) -> Fast {
+        let (form, warm) = found;
         let is_list = |n: &Word| list.is_some() && **n == *SOURCE;
         let mut frame = Vec::with_capacity(form.around.len() + 1);
         for (n, _) in &form.around {
@@ -385,7 +418,11 @@ impl Vm {
         let ctx = self.context();
         // SAFETY: the values have the types for which the code was made, and there is room
         // for the answer. The engine that owns the code lives in this Vm.
-        let status = unsafe { (form.code)(frame.as_mut_ptr(), range.start, range.end, depth) };
+        let mut run = || unsafe { (form.code)(frame.as_mut_ptr(), range.start, range.end, depth) };
+        let status = match warm {
+            Some(warm) => warm.timed(run),
+            None => run(),
+        };
         let answer = frame.pop().unwrap_or(Value::Unit);
         for ((n, _), x) in form.around.iter().zip(frame) {
             if !is_list(n) {
@@ -432,13 +469,17 @@ impl Vm {
         if self.depth >= fast::DEEPEST || f.0.iter().zip(&*args).any(wrong) {
             return None;
         }
-        let form = self.call_form(own, args)?;
+        let (form, much) = self.call_form(own, args)?;
         let mut answer = MaybeUninit::uninit();
         let depth = self.depth as i64 + 1;
         let ctx = self.context();
         // SAFETY: the arguments have the types for which the code was made. The engine that
         // owns the code lives in this Vm.
-        let status = unsafe { (form.code)(args.as_mut_ptr(), answer.as_mut_ptr(), depth) };
+        let mut run = || unsafe { (form.code)(args.as_mut_ptr(), answer.as_mut_ptr(), depth) };
+        let status = match much {
+            true => own.warm.timed(run),
+            false => run(),
+        };
         if status == 0 {
             let e = failure(ctx);
             return Some(Err(self.placed(e, |e| f.annotate(e))));
@@ -452,19 +493,17 @@ impl Vm {
         }
         Some(Ok(answer))
     }
-    fn call_form(&self, own: &Own, args: &[Value]) -> Option<Rc<CallForm>> {
+    /// The code for these arguments, and whether it was much work to find out that it is good.
+    fn call_form(&self, own: &Own, args: &[Value]) -> Option<(Rc<CallForm>, bool)> {
         let most = own.warm.most(0);
         let mut forms = own.warm.forms.borrow_mut();
         let mut jit = self.jit.borrow_mut();
-        let fits = |form: &&Rc<CallForm>| {
-            let mut left = most;
-            form.args
-                .iter()
-                .zip(args)
-                .all(|((ty, said), x)| *said || jit.hot.types.fits(x, ty, &mut left))
-        };
-        if let Some(form) = forms.iter().find(fits) {
-            return Some(form.clone());
+        let known = first(&forms, most, |form, left| {
+            let mut all = form.args.iter().zip(args);
+            all.all(|((ty, said), x)| *said || jit.hot.types.fits(x, ty, left))
+        });
+        if known.is_some() {
+            return known;
         }
         if forms.len() > MOST_FORMS {
             return None;
@@ -480,7 +519,7 @@ impl Vm {
             return None;
         };
         forms.push(form.clone());
-        Some(form)
+        Some((form, true))
     }
     fn new_call(&self, jit: &mut Jit, own: &Own, args: &[Value], look: Look) -> Option<CallForm> {
         let Jit { engine, hot, .. } = jit;

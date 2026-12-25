@@ -70,7 +70,254 @@ macro_rules! arrays {
             write(l, Some(i as usize), Value::$value(x));
             Ok(())
         }
+        impl Number for $inner {
+            #[inline(always)]
+            fn all(l: &Buffer) -> Option<&Vec<Self>> {
+                match l {
+                    Buffer::$kind(v) => Some(v),
+                    _ => None,
+                }
+            }
+            #[inline(always)]
+            fn all_mut(l: &mut Buffer) -> Option<&mut Vec<Self>> {
+                match l {
+                    Buffer::$kind(v) => Some(v),
+                    _ => None,
+                }
+            }
+            fn at(l: &Buffer, i: i64) -> Q<Self> {
+                $at(l, i)
+            }
+            fn set(l: &mut Rc<Buffer>, i: i64, x: Self) -> Q<()> {
+                $set(l, i, x)
+            }
+            fn push(l: &mut Rc<Buffer>, x: Self) {
+                $push(l, x)
+            }
+        }
     )*};
+}
+/// Numbers that arrays have one after another, and what to do for each kind of them.
+pub trait Number: Copy {
+    fn all(l: &Buffer) -> Option<&Vec<Self>>;
+    fn all_mut(l: &mut Buffer) -> Option<&mut Vec<Self>>;
+    fn at(l: &Buffer, i: i64) -> Q<Self>;
+    fn set(l: &mut Rc<Buffer>, i: i64, x: Self) -> Q<()>;
+    fn push(l: &mut Rc<Buffer>, x: Self);
+}
+/// Where the elements of the array in a variable are, and how many of them can be read,
+/// changed and added there. Code that uses a variable often has them at hand this way, and
+/// need not look into the array each time.
+///
+/// Zeros are always right, because then the code looks at the array itself. So whoever may
+/// give the array one owner more puts zeros there, and whoever may put another array in its
+/// place looks at that one. Reading stays good all the time: nobody changes an array that has
+/// several owners.
+pub struct View<T> {
+    data: *mut T,
+    seen: usize,
+    mine: usize,
+    room: usize,
+}
+impl<T: Number> View<T> {
+    const NONE: Self = Self {
+        data: std::ptr::null_mut(),
+        seen: 0,
+        mine: 0,
+        room: 0,
+    };
+    /// For somebody who does not change the array.
+    #[inline(always)]
+    pub fn seen(l: &Buffer) -> Self {
+        match T::all(l) {
+            Some(v) => Self {
+                data: v.as_ptr().cast_mut(),
+                seen: v.len(),
+                ..Self::NONE
+            },
+            None => Self::NONE,
+        }
+    }
+    #[inline(always)]
+    pub fn of(l: &mut Rc<Buffer>) -> Self {
+        match Rc::get_mut(l).and_then(T::all_mut) {
+            Some(v) => Self {
+                data: v.as_mut_ptr(),
+                seen: v.len(),
+                mine: v.len(),
+                room: v.capacity(),
+            },
+            None => Self::seen(l),
+        }
+    }
+    /// Somebody gets the array and may keep it.
+    #[inline(always)]
+    pub fn lend(&mut self) {
+        (self.mine, self.room) = (0, 0)
+    }
+    #[inline(always)]
+    fn agrees(&self, l: &Rc<Buffer>) {
+        debug_assert!([self.seen, self.mine, self.room] == [0; 3] || {
+            let v = T::all(l).expect("a view of numbers");
+            let alone = Rc::strong_count(l) == 1;
+            (self.data.cast_const(), self.seen) == (v.as_ptr(), v.len())
+                && (self.mine == 0 || alone && self.mine == v.len())
+                && (self.room == 0 || alone && self.room == v.capacity())
+        })
+    }
+    #[inline(always)]
+    pub fn len(&self, l: &Rc<Buffer>) -> i64 {
+        self.agrees(l);
+        (if self.seen == 0 { l.len() } else { self.seen }) as i64
+    }
+    #[inline(always)]
+    pub fn at(&self, l: &Rc<Buffer>, i: i64) -> Q<T> {
+        #[cold]
+        #[inline(never)]
+        fn other<T: Number>(l: &Rc<Buffer>, i: i64) -> Q<T> {
+            T::at(l, i)
+        }
+        self.agrees(l);
+        if (i as usize) < self.seen {
+            // SAFETY: so many elements are there, as long as the variable has this array.
+            return Ok(unsafe { *self.data.add(i as usize) });
+        }
+        other(l, i)
+    }
+    #[inline(always)]
+    pub fn set(&mut self, l: &mut Rc<Buffer>, i: i64, x: T) -> Q<()> {
+        #[cold]
+        #[inline(never)]
+        fn other<T: Number>(l: &mut Rc<Buffer>, i: i64, x: T) -> Q<View<T>> {
+            T::set(l, i, x)?;
+            Ok(View::of(l))
+        }
+        self.agrees(l);
+        if (i as usize) < self.mine {
+            // SAFETY: the same, and nobody else has it.
+            unsafe { *self.data.add(i as usize) = x };
+            return Ok(());
+        }
+        *self = other(l, i, x)?;
+        Ok(())
+    }
+    #[inline(always)]
+    pub fn push(&mut self, l: &mut Rc<Buffer>, x: T) {
+        #[cold]
+        #[inline(never)]
+        fn other<T: Number>(l: &mut Rc<Buffer>, x: T) -> View<T> {
+            T::push(l, x);
+            View::of(l)
+        }
+        self.agrees(l);
+        if self.seen < self.room {
+            // SAFETY: nobody else has the array of these numbers, and it has room.
+            unsafe {
+                self.data.add(self.seen).write(x);
+                self.seen += 1;
+                self.mine = self.seen;
+                let all = Rc::get_mut(l).and_then(T::all_mut).unwrap_unchecked();
+                all.set_len(self.seen)
+            }
+            return;
+        }
+        *self = other(l, x)
+    }
+
+    /// Of an array inside of something else, if it is there.
+    #[inline(always)]
+    pub fn row(l: Option<&Rc<Buffer>>) -> Self {
+        match l {
+            Some(l) => Self::seen(l),
+            None => Self::NONE,
+        }
+    }
+    /// The same for somebody who changes the array at `i`. Nobody else may have the one around
+    /// it either.
+    #[inline(always)]
+    pub fn row_mut(l: &mut Rc<Buffer>, i: Option<i64>) -> Self {
+        let Some(i) = i else {
+            return Self::NONE;
+        };
+        match inside(l, i) {
+            Some(l) => Self::of(l),
+            None => Self::row(if_there(l, i).and_then(if_list)),
+        }
+    }
+    #[inline(always)]
+    pub fn is_none(&self) -> bool {
+        self.seen == 0
+    }
+    pub fn is_like(&self, now: Self) -> bool {
+        (self.data, self.seen) == (now.data, now.seen) && [0, now.mine].contains(&self.mine)
+    }
+    #[inline(always)]
+    pub fn near(&self, i: i64) -> Option<T> {
+        // SAFETY: so many elements are there, as long as the array stays where it is.
+        ((i as usize) < self.seen).then(|| unsafe { *self.data.add(i as usize) })
+    }
+    /// Changes an element. False: this has to happen another way.
+    #[inline(always)]
+    pub fn put(&mut self, i: i64, x: T) -> bool {
+        let there = (i as usize) < self.mine;
+        if there {
+            // SAFETY: the same, and nobody else has it.
+            unsafe { *self.data.add(i as usize) = x }
+        }
+        there
+    }
+}
+#[cold]
+#[inline(never)]
+pub fn far<T: Number>(l: &Rc<Buffer>, i: i64) -> Q<T> {
+    T::at(l, i)
+}
+#[inline(always)]
+pub fn if_there(l: &Buffer, i: i64) -> Option<&Value> {
+    match l {
+        Buffer::Mixed(v) => v.get(i as usize),
+        _ => None,
+    }
+}
+#[inline(always)]
+pub fn if_list(x: &Value) -> Option<&Rc<Buffer>> {
+    match x {
+        Value::Array(l) => Some(l),
+        _ => None,
+    }
+}
+#[inline(always)]
+pub fn if_record(x: &Value) -> Option<&Struct> {
+    match x {
+        Value::Struct(s) => Some(s),
+        _ => None,
+    }
+}
+/// The array at a place in another one that nobody else has.
+#[inline(always)]
+fn inside(l: &mut Rc<Buffer>, i: i64) -> Option<&mut Rc<Buffer>> {
+    let Some(Buffer::Mixed(v)) = Rc::get_mut(l) else {
+        return None;
+    };
+    match v.get_mut(i as usize) {
+        Some(Value::Array(l)) => Some(l),
+        _ => None,
+    }
+}
+/// Changes element `at` of the array at `i`. False: this has to happen another way.
+#[inline(always)]
+pub fn put_inside<T: Number>(l: &mut Rc<Buffer>, i: i64, at: i64, x: T) -> bool {
+    let all = inside(l, i).and_then(Rc::get_mut).and_then(T::all_mut);
+    let old = all.and_then(|v| v.get_mut(at as usize));
+    old.map(|old| *old = x).is_some()
+}
+#[cold]
+#[inline(never)]
+pub fn set_inside<T: Number>(l: &mut Rc<Buffer>, i: i64, at: i64, x: T) -> Q<()> {
+    let mut row = to_list(Spot::in_list(l, i)?.take());
+    let done = T::set(&mut row, at, x);
+    set(l, i, Value::Array(row))?;
+    done
 }
 arrays! {
     Int Int int int_at ints push_int set_int i64;
