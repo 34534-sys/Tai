@@ -16,6 +16,8 @@ mod emit;
 mod fast;
 mod fmt;
 mod frame;
+#[cfg(test)]
+mod fuzz;
 mod groups;
 mod hot;
 mod html;
