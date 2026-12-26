@@ -20,6 +20,7 @@ mod fast;
 mod fmt;
 mod formula;
 mod frame;
+mod front;
 #[cfg(test)]
 mod fuzz;
 mod groups;

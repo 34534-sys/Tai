@@ -25,6 +25,15 @@ fn format_is_stable_and_preserves_invalid_input() {
         fs::read_to_string(&path).unwrap(),
         "x = \"ไทย😀\"  // hello\r\n"
     );
+    // The one that is written in Tai.
+    fs::write(&path, "x=[1,-2]//a").unwrap();
+    let ours = Command::new(env!("CARGO_BIN_EXE_tai"))
+        .arg("fmt")
+        .arg(&path)
+        .env("TAI_FRONT", "tai")
+        .output()
+        .unwrap();
+    assert_eq!(ours.stdout, "x = [1, -2]  //a\n".as_bytes());
     fs::write(&path, "x=(").unwrap();
     assert!(!fmt("--write").status.success());
     assert_eq!(fs::read_to_string(&path).unwrap(), "x=(");

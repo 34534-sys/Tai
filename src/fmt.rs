@@ -34,6 +34,10 @@ pub fn spans<'a>(line: &'a str, tokens: &[(usize, String)]) -> R<Vec<(usize, &'a
 }
 pub fn format(src: &str, indent: &str) -> R<String> {
     parse(src)?;
+    arrange(src, indent)
+}
+/// The same for words that need not be a program.
+pub fn arrange(src: &str, indent: &str) -> R<String> {
     let tokens = lex(src)?;
     let mut pos = 0;
     let mut levels = vec![0usize];
@@ -148,6 +152,10 @@ pub fn command(args: &[String]) -> R<()> {
     };
     let path = Path::new(file);
     let src = fs::read_to_string(path).map_err(|e| format!("{file}: {}", reason(&e)))?;
+    let format = match front::wanted() {
+        true => front::format,
+        false => format,
+    };
     let out = format(&src, "    ").map_err(|e| format!("{file}: {e}"))?;
     match mode {
         "--check" if out != src => return Err(format!("{file} needs formatting")),

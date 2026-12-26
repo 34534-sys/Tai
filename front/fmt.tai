@@ -1,0 +1,100 @@
+// ตัวจัดรูปแบบของ Tai เปลี่ยนเฉพาะช่องว่าง คำและคอมเมนต์คงเดิม
+import letters
+import lex
+
+struct Formatted { text: String, error: String }
+
+fn is_one_of(word: String, all: Array<String>) -> Bool {
+    for x in all { if x == word { return true } }
+    return false
+}
+fn starts_name(word: String, first: Int, ranges: Array<Int>) -> Bool = word != "" && is_start(first, ranges)
+
+// ลบที่อยู่หลังคำเหล่านี้คือเครื่องหมายลบของค่า ไม่ใช่การลบ
+fn before_unary() -> Array<String> {
+    return ["", "(", "[", ",", "=", "+=", "-=", "*=", "/=", "return", ":", "+", "-", "*", "@", "/", "%", ">", "<", ">=", "<=", "==", "!=", "..", "in"]
+}
+fn spaces(count: Int, indent: Array<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    for i in 0..count { for c in indent { out = push(out, c) } }
+    return out
+}
+
+fn format_program(src: String, indent: String) -> Formatted {
+    all = codes(src)
+    t = lex(all)
+    if t.error != "" { return Formatted("", t.error) }
+    var ranges: Array<Int> = []
+    for c in all { if c > 127 && !is_thai(c) && len(ranges) == 0 { ranges = letter_ranges() } }
+    signs = before_unary()
+    one = codes(indent)
+    var newline = [10]
+    if contains(src, "\r\n") { newline = [13, 10] }
+    // จำนวนวงเล็บที่เปิดค้าง แต่ละตัวจำระดับของบรรทัดที่มันเปิด
+    var levels: Array<Int> = [0]
+    var out: Array<Int> = []
+    var at = 0
+    var line = 0
+    var start = 0
+    last = len(t.texts) - 1
+    while start < len(all) {
+        line += 1
+        next = line_end(all, start)
+        stop = without_return(all, start, next)
+        first = at
+        while at < last && t.lines[at] == line { at += 1 }
+        var close = 0
+        while first + close < at && is_one_of(t.texts[first + close], ["}", "]", ")"]) { close += 1 }
+        var level = levels[max(len(levels) - close - 1, 0)]
+        if first < at && t.texts[first] == "|>" { level += 1 }
+        var blank = true
+        for i in start..stop { if !is_space(all[i]) { blank = false } }
+        if !blank { for c in spaces(level, one) { out = push(out, c) } }
+        var prev = ""
+        // ตัวแรกของคำก่อนหน้า
+        var head = 0
+        var unary = false
+        var generic = false
+        var end = start
+        for i in first..at {
+            // ข้อความใช้แบบที่เขียนไว้ จึงดูแค่ตัวแรกว่าเป็น "
+            quoted = all[t.from[i]] == 34
+            var word = t.texts[i]
+            if quoted { word = "\"" }
+            open_type = word == "<" && (prev == "Array" || prev == "Dict")
+            named = starts_name(prev, head, ranges)
+            var tight = prev == "" || prev == "f" && quoted || unary || open_type
+            tight = tight || is_one_of(prev, ["(", "[", ".", "..", "!"]) || is_one_of(word, [")", "]", ",", ";", ":", ".", ".."])
+            tight = tight || word == "[" && (prev == "]" || prev == ")" || named && !is_one_of(prev, ["return", "in", "if", "while"]))
+            tight = tight || word == "(" && named && !is_one_of(prev, ["return", "if", "while", "in"])
+            tight = tight || prev == "{" && word == "}" || generic && (prev == "<" || word == ">")
+            if !tight { out = push(out, 32) }
+            for k in t.from[i]..t.to[i] { out = push(out, all[k]) }
+            if open_type { generic = true }
+            if word == ">" || word == ">=" { generic = false }
+            unary = word == "-" && is_one_of(prev, signs)
+            if word == "(" || word == "[" || word == "{" { levels = push(levels, level + 1) }
+            if (word == ")" || word == "]" || word == "}") && len(levels) > 1 { levels = slice(levels, 0, len(levels) - 1) }
+            end = t.to[i]
+            prev = word
+            head = all[t.from[i]]
+        }
+        // ที่เหลือคือคอมเมนต์
+        while end < stop && is_space(all[end]) { end += 1 }
+        var tail = stop
+        while tail > end && is_space(all[tail - 1]) { tail -= 1 }
+        if tail > end {
+            if prev != "" {
+                out = push(out, 32)
+                out = push(out, 32)
+            }
+            for k in end..tail { out = push(out, all[k]) }
+        }
+        for c in newline { out = push(out, c) }
+        start = next + 1
+    }
+    again = lex(out)
+    if again.error != "" { return Formatted("", again.error) }
+    if again.texts != t.texts || again.lines != t.lines { return Formatted("", "formatting would change the program") }
+    return Formatted(from_codes(out), "")
+}

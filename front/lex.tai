@@ -1,0 +1,134 @@
+// ตัวแยกคำของ Tai คำที่ i อยู่บรรทัด lines[i] ตั้งแต่ตัวอักษรที่ from[i] ถึงก่อน to[i] ของทั้งไฟล์
+// texts คือคำหลังแปลง \n และ \" แล้ว ข้อความมีเครื่องหมาย " นำหน้า คำสุดท้ายว่างเสมอ
+import letters
+
+struct Lexed { lines: Array<Int>, texts: Array<String>, from: Array<Int>, to: Array<Int>, error: String }
+
+fn no_words(error: String) -> Lexed = Lexed([], [], [], [], error)
+
+fn is_digit(c: Int) -> Bool = c >= 48 && c <= 57
+fn is_hex(c: Int) -> Bool = is_digit(c) || c >= 65 && c <= 70 || c >= 97 && c <= 102
+
+// เครื่องหมายสองตัวที่นับเป็นคำเดียว
+fn is_pair(a: Int, b: Int) -> Bool {
+    // + - * / < > = ! ตามด้วย =
+    if b == 61 { return a == 43 || a == 45 || a == 42 || a == 47 || a == 60 || a == 62 || a == 61 || a == 33 }
+    // -> |> .. && ||
+    if b == 62 { return a == 45 || a == 124 }
+    return a == b && (a == 46 || a == 38 || a == 124)
+}
+
+// ที่จบของตัวเลขที่เริ่มตรง start ลบหนึ่งคือเลขฐานสิบหกหรือสองที่เขียนผิด
+fn number_end(all: Array<Int>, start: Int, stop: Int, ranges: Array<Int>) -> Int {
+    var i = start + 1
+    if all[start] == 48 && i < stop && (all[i] == 120 || all[i] == 98) {
+        hex = all[i] == 120
+        i += 1
+        while i < stop && (hex && is_hex(all[i]) || !hex && (all[i] == 48 || all[i] == 49)) { i += 1 }
+        if i == start + 2 || i < stop && is_part(all[i], ranges) { return -1 }
+        return i
+    }
+    while i < stop && is_digit(all[i]) { i += 1 }
+    if i + 1 < stop && all[i] == 46 && is_digit(all[i + 1]) {
+        i += 1
+        while i < stop && is_digit(all[i]) { i += 1 }
+    }
+    if i < stop && (all[i] == 101 || all[i] == 69) {
+        i += 1
+        if i < stop && (all[i] == 43 || all[i] == 45) { i += 1 }
+        while i < stop && is_digit(all[i]) { i += 1 }
+    }
+    return i
+}
+// ที่จบของข้อความที่เริ่มตรง start ลบหนึ่งคือไม่มี " ปิด ลบสองคือ \ ที่ไม่รู้จัก
+fn text_end(all: Array<Int>, start: Int, stop: Int) -> Int {
+    var i = start + 1
+    while i < stop {
+        c = all[i]
+        if c == 34 { return i + 1 }
+        if c == 92 {
+            i += 1
+            if i == stop { return -2 }
+            x = all[i]
+            if x != 110 && x != 114 && x != 116 && x != 34 && x != 92 { return -2 }
+        }
+        i += 1
+    }
+    return -1
+}
+fn text_value(all: Array<Int>, start: Int, end: Int) -> String {
+    var out: Array<Int> = [34]
+    var i = start + 1
+    while i < end - 1 {
+        var c = all[i]
+        if c == 92 {
+            i += 1
+            c = all[i]
+            if c == 110 { c = 10 } else if c == 114 { c = 13 } else if c == 116 { c = 9 }
+        }
+        out = push(out, c)
+        i += 1
+    }
+    return from_codes(out)
+}
+// ที่จบของบรรทัดที่เริ่มตรง start ไม่รวม \n
+fn line_end(all: Array<Int>, start: Int) -> Int {
+    var i = start
+    while i < len(all) && all[i] != 10 { i += 1 }
+    return i
+}
+// \r ตัวเดียวก่อน \n ไม่นับเป็นส่วนของบรรทัด
+fn without_return(all: Array<Int>, start: Int, end: Int) -> Int {
+    if end < len(all) && end > start && all[end - 1] == 13 { return end - 1 }
+    return end
+}
+
+fn lex(all: Array<Int>) -> Lexed {
+    var lines: Array<Int> = []
+    var texts: Array<String> = []
+    var from: Array<Int> = []
+    var to: Array<Int> = []
+    var ranges: Array<Int> = []
+    for c in all { if c > 127 && !is_thai(c) && len(ranges) == 0 { ranges = letter_ranges() } }
+    var line = 0
+    var start = 0
+    while start < len(all) {
+        line += 1
+        next = line_end(all, start)
+        stop = without_return(all, start, next)
+        var i = start
+        while i < stop {
+            c = all[i]
+            if is_space(c) {
+                i += 1
+            } else if c == 35 || c == 47 && i + 1 < stop && all[i + 1] == 47 {
+                i = stop
+            } else {
+                var end = i + 1
+                if is_start(c, ranges) {
+                    while end < stop && is_part(all[end], ranges) { end += 1 }
+                } else if is_digit(c) {
+                    end = number_end(all, i, stop, ranges)
+                    if end < 0 { return no_words(f"line {line}: expected digits like 0xff or 0b101") }
+                } else if c == 34 {
+                    end = text_end(all, i, stop)
+                    if end == -1 { return no_words(f"line {line}: unclosed string") }
+                    if end == -2 { return no_words(f"line {line}: invalid escape") }
+                } else if end < stop && is_pair(c, all[end]) {
+                    end += 1
+                }
+                if c == 34 { texts = push(texts, text_value(all, i, end)) } else { texts = push(texts, from_codes(slice(all, i, end))) }
+                lines = push(lines, line)
+                from = push(from, i)
+                to = push(to, end)
+                i = end
+            }
+        }
+        start = next + 1
+    }
+    lines = push(lines, max(line, 1))
+    texts = push(texts, "")
+    from = push(from, len(all))
+    to = push(to, len(all))
+    return Lexed(lines, texts, from, to, "")
+}
