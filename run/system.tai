@@ -11,6 +11,7 @@
 
 //   512 ตัวล็อกของที่พัก, 520 ส่งแล้วถึงไหน, 528 บรรทัดที่จบแล้วถึงไหน, 536 มีเธรดที่ส่งให้, 544 เลขข้อผิดพลาดของการพิมพ์
 //   552 จำนวนบรรทัดที่ส่งทีละบรรทัดแล้ว, 560 set_workers, 568 งานอ่านไฟล์ที่ยังไม่มีใครรับ, 576 เธรดที่ส่งให้
+//   600 บรรทัดในไฟล์หลักที่เรียกโมดูลที่ผิด
 //   584 ที่ถัดไปของ CSV, 592 ข้อความผิดของ CSV
 
 // ที่ว่างสำหรับ count ไบต์ ซึ่งไม่เกิน 512
@@ -115,14 +116,25 @@ fn code_of_words(t: Int) -> Int {
     text_drop(last)
     return code
 }
+fn say_line(line: Int) {
+    from = scratch()
+    write_all(2, from, write_whole(from, line) - from)
+    say_text(": ")
+}
 fn explain(what: Int, line: Int) {
     table = memory_here(0) + cell_at(40)
     details = memory_here(0) + word_at(table + 16)
     more = cell_at(48)
     say(table)
-    from = scratch()
-    write_all(2, from, write_whole(from, line) - from)
-    say_text(": ")
+    // บรรทัดในไฟล์หลัก แล้วจึงชื่อและบรรทัดของโมดูล
+    files = memory_here(0) + word_at(table + 40)
+    var module = 0
+    for i in 0..word_at(files) { if word_at(files + 8 + i * 24) <= line { module = files + 8 + i * 24 } }
+    if module == 0 { say_line(line) } else {
+        say_line(cell_at(600))
+        say(module + 8)
+        say_line(line - word_at(module) + 1)
+    }
     if what < 32 { say(details + what * 48) } else {
         say_text("expected ")
         wanted = (what - 32) / 10
@@ -162,6 +174,7 @@ fn attempt_wrong() -> Int {
     what = cell_at(0) - 1
     more = cell_at(48)
     details = memory_here(0) + word_at(memory_here(0) + cell_at(40) + 16)
+    put_cell(600, 0)
     var t = 0
     if what < 32 {
         from = memory_here(0) + word_at(details + what * 48)
@@ -186,5 +199,10 @@ fn text_before(t: Int, part: Int) -> Int {
     return text_until(t, t + 32 + at)
 }
 // ที่ผิดในฟังก์ชันที่ไม่มีบรรทัดของโปรแกรมเป็นของบรรทัดที่เรียก
+// โปรแกรมหลายไฟล์: line คือบรรทัดในไฟล์หลัก ซึ่งมี last บรรทัด เลขที่เกินนั้นเป็นของโมดูล
+fn fault_from(line: Int, last: Int) {
+    fault_at(line)
+    if cell_at(56) > last && cell_at(600) == 0 { put_cell(600, line) }
+}
 fn fault_at(line: Int) { if cell_at(56) == 0 { put_cell(56, line) } }
 fn attempt_result(error: Int, ok: Int, tag: Int, x: Int) -> Int = dict_put(dict_put(dict_put(dict_new(3), "error", 4, error), "ok", 1, ok), "value", tag, x)

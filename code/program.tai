@@ -32,6 +32,24 @@ fn routines(start: Dict, steps: Array, mark: String) -> Dict {
 }
 // มีการเรียกชื่อ attempt ที่ใดที่หนึ่ง
 fn has_attempt(x) -> Bool = contains(str(x), "attempt")
+// ไฟล์ของโปรแกรม ไฟล์หลักอยู่แรก ทุกไฟล์ต่อกันเป็นข้อความเดียว firsts คือบรรทัดแรกของแต่ละไฟล์ในนั้น
+struct Files { names: Array<String>, firsts: Array<Int>, lines: Array<String>, owners: Array<Int> }
+fn file_of(f: Files, line: Int) -> Int {
+    var out = 0
+    for i, first in f.firsts { if first <= line { out = i } }
+    return out
+}
+fn line_in_file(f: Files, line: Int) -> Int = line - f.firsts[file_of(f, line)] + 1
+// บรรทัดของทุกคำสั่งในไฟล์ที่ต่อท้าย by บรรทัด
+fn moved_lines(body: Array, by: Int) -> Array {
+    var out: Array = []
+    for one in body {
+        var blocks: Array = []
+        for x in step_blocks(one.step) { blocks = push(blocks, moved_lines(x, by)) }
+        out = push(out, Line(one.line + by, with_step(one.step, step_values(one.step), blocks)))
+    }
+    return out
+}
 fn no_lines(body: Array) -> Array {
     var out: Array = []
     for one in body {
@@ -224,7 +242,7 @@ fn place_in(words: Array<String>, x: String) -> Int {
     return len(words)
 }
 // ตารางข้อความผิดตามที่ explain ใน run/system.tai อ่าน เริ่มที่ระยะ start
-fn tables(name: String, lines: Array<String>, marks: Array<Int>, words: Array<String>, start: Int) -> Array<Int> {
+fn tables(files: Files, marks: Array<Int>, words: Array<String>, start: Int) -> Array<Int> {
     var seen: Dict<Int> = {}
     var places: Array<Int> = []
     var i = 0
@@ -233,16 +251,18 @@ fn tables(name: String, lines: Array<String>, marks: Array<Int>, words: Array<St
         seen[str(marks[i])] = 1
         i += 2
     }
+    lines = files.lines
     helps = helps_of(lines, marks)
     all = details()
-    first = start + 40
+    first = start + 48
     second = first + len(all) * 48
     third = second + 8 + (len(places) + len(words)) * 24
-    after = third + 8 + len(helps) * 32
+    fourth = third + 8 + len(helps) * 32
+    after = fourth + 8 + (len(files.names) - 1) * 24
     var numbers: Array<Int> = []
     var texts: Array<Int> = []
-    before = to_bytes(f"error: {name}: line ")
-    numbers = [after, len(before), first, second, third]
+    before = to_bytes(f"error: {files.names[0]}: line ")
+    numbers = [after, len(before), first, second, third, fourth]
     for x in before { texts = push(texts, x) }
     for what, detail in all { for part in [detail, code_text(what), ""] {
         bytes = to_bytes(part)
@@ -253,12 +273,12 @@ fn tables(name: String, lines: Array<String>, marks: Array<Int>, words: Array<St
     // ชื่อที่ผิดมีที่ของตัวเอง: บรรทัดกับที่ของข้อความผิด
     for x in words {
         part = split(x, " ")
-        bytes = to_bytes(word_place(parse_int(part[1]), lines[parse_int(part[1]) - 1], part[3]))
+        bytes = to_bytes(word_place(line_in_file(files, parse_int(part[1])), lines[parse_int(part[1]) - 1], part[3]))
         numbers = push(push(push(numbers, parse_int(part[2]) * 4294967296 + parse_int(part[1])), after + len(texts)), len(bytes))
         for y in bytes { texts = push(texts, y) }
     }
     for line in places {
-        bytes = to_bytes(place_text(line, lines[line - 1]))
+        bytes = to_bytes(place_text(line_in_file(files, line), lines[line - 1]))
         numbers = push(push(push(numbers, line), after + len(texts)), len(bytes))
         for x in bytes { texts = push(texts, x) }
     }
@@ -266,6 +286,12 @@ fn tables(name: String, lines: Array<String>, marks: Array<Int>, words: Array<St
     for h in helps {
         bytes = to_bytes(h.text)
         numbers = push(push(push(push(numbers, h.line), h.what), after + len(texts)), len(bytes))
+        for x in bytes { texts = push(texts, x) }
+    }
+    numbers = push(numbers, len(files.names) - 1)
+    for i in 1..max(1, len(files.names)) {
+        bytes = to_bytes(files.names[i] + ": line ")
+        numbers = push(push(push(numbers, files.firsts[i]), after + len(texts)), len(bytes))
         for x in bytes { texts = push(texts, x) }
     }
     return all_bytes([eights(numbers), texts])
@@ -306,7 +332,7 @@ fn machine_code(cpu: Int, body: Body, done: Ordered) -> Machine {
 }
 // steps คือโปรแกรมที่ตรวจแล้ว runner คือคำสั่งของทุกไฟล์ในโฟลเดอร์ run guard เป็น 1 คือโหมดเฝ้า
 // limited คือโปรแกรมมี [permissions] ซึ่ง rules บอกทุกข้อตามที่ run/allow.tai อธิบาย
-fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, runner: Array, source: String, name: String) -> Built {
+fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, runner: Array, files: Files) -> Built {
     var all = routines(routines({}, runner, "@"), steps, "")
     for n in keys(all) { if !starts_with(n, "%") && !starts_with(n, "?") {
         f: Routine = all[n]
@@ -324,7 +350,14 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, ru
     } }
     if has_attempt(steps) { all["?attempt"] = 1 }
     used = used_in(Used({}, { "1": 1, "2": 1 }), steps)
-    lines = split(source, "\n")
+    lines = files.lines
+    if len(files.names) > 1 {
+        all["?last"] = files.firsts[1] - 1
+        for i, one in steps { if files.owners[i] > 0 { match one.step {
+            Define(n, _, _, _, _, _) { all["?module " + n] = 1 }
+            else {}
+        } } }
+    }
     all["?values"] = used.taken
     if len(used.taken) > 0 {
         for one in steps { match one.step {
@@ -408,8 +441,8 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, ru
     var words: Array<String> = []
     for x in keys(shared.known) { if starts_with(x, from_codes([2]) + "word ") { words = push(words, x) } }
     for k, x in low_bytes(table, 8) { data[40 + k] = x }
-    for x in tables(name, lines, shared.marks, words, table) { data = push(data, x) }
-    return Built(mac_program(Program(cpu, code, entry, data, 0, [], system_names(cpu, shared.system), links), name), "")
+    for x in tables(files, shared.marks, words, table) { data = push(data, x) }
+    return Built(mac_program(Program(cpu, code, entry, data, 0, [], system_names(cpu, shared.system), links), files.names[0]), "")
 }
 // บน x86-64 ฟังก์ชันเหล่านี้ที่ชื่อสั้นเป็นรุ่นเก่า ซึ่งวางข้อมูลต่างกัน
 fn system_names(cpu: Int, all: Array<String>) -> Array<String> {

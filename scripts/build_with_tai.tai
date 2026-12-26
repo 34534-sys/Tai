@@ -39,26 +39,81 @@ fn rules_text(file: String) -> String {
     }
     return out
 }
+// ทุกไฟล์ของโปรแกรม steps เรียงโดยโมดูลมาก่อนผู้ที่ import มัน names คือชื่อใน import แรกของแต่ละไฟล์
+struct Gathered { files: Files, steps: Array, names: Array<String>, imports: Array, targets: Array, next: Int, error: String }
+fn gathered(path: String) -> Gathered {
+    empty = Gathered(Files([file_name(path)], [1], [], []), [], [""], [[]], [[]], 0, "")
+    return with_file(empty, slice(path, 0, len(path) - len(file_name(path))), path, 0, [])
+}
+fn not_gathered(g: Gathered, error: String) -> Gathered = Gathered(g.files, g.steps, g.names, g.imports, g.targets, g.next, error)
+fn with_file(start: Gathered, folder: String, path: String, at: Int, above: Array<String>) -> Gathered {
+    source = read_text(path)
+    read = read_file(source, start.next)
+    if read.error != "" {
+        if at == 0 { return not_gathered(start, read.error) }
+        return not_gathered(start, f"{file_name(path)}: {read.error}")
+    }
+    f = start.files
+    first = len(f.lines) + 1
+    var firsts = f.firsts
+    firsts[at] = first
+    var together = f.lines
+    for x in split(source, "\n") { together = push(together, x) }
+    var all = Gathered(Files(f.names, firsts, together, f.owners), start.steps, start.names, start.imports, start.targets, read.next, "")
+    for one in moved_lines(read.steps, first - 1) {
+        match one.step {
+            Import(n) {
+                // แพ็กเกจต้องหาจาก tai.toml ซึ่งเป็นงานของคำสั่ง tai
+                file = f"{folder}{n}.tai"
+                if !exists(file) { return not_gathered(all, f"line {one.line - first + 1}: import {n} is not a file next to the program, which does not work in the runner written in Tai yet") }
+                if file == path || contains(above, file) { return not_gathered(all, "cyclic or too deep import: " + file) }
+                var there = -1
+                for i, x in all.files.names { if i > 0 && x == n + ".tai" { there = i } }
+                if there < 0 {
+                    there = len(all.files.names)
+                    g = all.files
+                    more = Files(push(g.names, n + ".tai"), push(g.firsts, 0), g.lines, g.owners)
+                    all = with_file(Gathered(more, all.steps, push(all.names, n), push(all.imports, []), push(all.targets, []), all.next, ""), folder, file, there, push(above, path))
+                    if all.error != "" { return all }
+                }
+                if !contains(all.imports[at], n) {
+                    all = Gathered(all.files, all.steps, all.names, set_at(all.imports, at, push(all.imports[at], n)), set_at(all.targets, at, push(all.targets[at], there)), all.next, "")
+                }
+            }
+            else {
+                g = all.files
+                own = Files(g.names, g.firsts, g.lines, push(g.owners, at))
+                all = Gathered(own, push(all.steps, one), all.names, all.imports, all.targets, all.next, "")
+            }
+        }
+    }
+    return all
+}
+// "line N" ของข้อความที่ต่อกัน เป็นชื่อไฟล์กับบรรทัดในไฟล์นั้น
+fn in_file(files: Files, error: String) -> String {
+    if !starts_with(error, "line ") { return error }
+    parts = split(slice(error, 5, len(error)), ":")
+    got = attempt(parse_int(parts[0]))
+    if !got.ok { return error }
+    at = file_of(files, got.value)
+    if at == 0 { return error }
+    return f"{files.names[at]}: line {line_in_file(files, got.value)}:" + join(slice(parts, 1, len(parts)), ":")
+}
 fn build_with_tai(cpu: Int, guard: Int, runner: Array, path: String, out: String) -> String {
     limited = exists(path + ".rules")
     var rules = ""
     if limited { rules = rules_text(path + ".rules") } else if has_permissions(path) { return f"this program has [permissions] in tai.toml, they must be in {path}.rules" }
-    source = read_text(path)
-    read = read_file(source, 0)
-    if read.error != "" { return read.error }
-    var owners: Array<Int> = []
+    got = gathered(path)
+    if got.error != "" { return got.error }
     var modules: Array<Bool> = []
-    for x in read.steps {
-        owners = push(owners, 0)
-        modules = push(modules, false)
-    }
-    settled = link_program(read.steps, owners, [""], [[]], [[]])
-    if settled.error != "" { return settled.error }
+    for x in got.files.owners { modules = push(modules, x > 0) }
+    settled = link_program(got.steps, got.files.owners, got.names, got.imports, got.targets)
+    if settled.error != "" { return in_file(got.files, settled.error) }
     checked = check_program(settled.steps, modules, false)
-    if checked.error != "" { return checked.error }
-    done = mac_file(cpu, guard, limited, rules, settled.steps, runner, source, file_name(path))
+    if checked.error != "" { return in_file(got.files, checked.error) }
+    done = mac_file(cpu, guard, limited, rules, settled.steps, runner, got.files)
     if done.error == "" { overwrite_bytes(out, done.bytes) }
-    return done.error
+    return in_file(got.files, done.error)
 }
 asked = args()
 the_runner = runner_of(asked[0])

@@ -1203,13 +1203,22 @@ fn own_call_of(w: Around, b: Body, start: String, args: Array) -> Got {
         wrong = way.v
         c = way.b
     }
-    if inside && c.line > 0 {
+    // ไฟล์หลักจำบรรทัดที่เรียกโมดูลไว้ด้วย
+    var last = 0
+    if has(w.all, "?last") { last = w.all["?last"] }
+    crossing = last > 0 && c.line <= last && (inside || has(w.all, "?module " + start))
+    if (inside || crossing) && c.line > 0 {
         // ที่ผิดข้างในไม่มีบรรทัด จึงเป็นของบรรทัดนี้
         there = next_label(c)
         next = To(there + 1, [])
         c = start(branch(label(label(marked(c, -1).b, [], 1), [], 0), v + len(results), To(there, []), next), To(there, []))
         line = whole(c, c.line)
-        c = start(jump(low_call(w, line.b, "@fault_at", [line.v]).b, To(wrong, [])), next)
+        var noted = line.b
+        if crossing {
+            end = whole(noted, last)
+            noted = low_call(w, end.b, "@fault_from", [line.v, end.v]).b
+        } else { noted = low_call(w, noted, "@fault_at", [line.v]).b }
+        c = start(jump(noted, To(wrong, [])), next)
     } else {
         next = To(next_label(c), [])
         c = start(branch(label(c, [], 0), v + len(results), To(wrong, []), next), next)
@@ -1659,7 +1668,33 @@ fn with_hidden(w: Around, before: Body, h: Hidden, x: Expr) -> Got {
     for one in h.all { c = dropped(w, c, Got(c, one.v, one.type, one.own, one.tag, one.parts)) }
     return Got(c, got.v, got.type, got.own, got.tag, got.parts)
 }
+// ชื่อที่เป็นทั้งตัวแปรและฟังก์ชัน: ค่าของตัวแปรถ้ามันเป็นฟังก์ชัน ไม่อย่างนั้นคือฟังก์ชันชื่อนั้น
+fn either(w: Around, b: Body, of: Expr, name: String, args: Array) -> Got {
+    f = evaluate(w, b, of)
+    if is_fn(f.type) { return applied(w, b, of, "", args) }
+    if f.type != "" { return evaluate(w, b, Invoke(name, args)) }
+    slot = len(b.now)
+    wide = with_now(f.b, push(push(b.now, 0), 0), push(push(b.kinds, ""), "#"))
+    nine = whole(wide, 9)
+    test = compare(nine.b, f.tag, nine.v, 0)
+    first = next_label(test.b)
+    after = To(first + 2, [slot, slot + 1])
+    var c = label(label(label(test.b, [], 0), [], 0), [slot, slot + 1], 0)
+    c = start(branch(c, test.v, To(first, []), To(first + 1, [])), To(first, []))
+    now = c.now
+    one = in_either(w, c, applied(still(w), c, of, "", args), slot, after)
+    two = in_either(w, one, evaluate(still(w), start(with_now(one, now, wide.kinds), To(first + 1, [])), Invoke(name, args)), slot, after)
+    if two.error != "" { return plain(two, -1, "") }
+    c = start(with_now(two, now, wide.kinds), after)
+    return Got(with_now(c, slice(c.now, 0, slot), b.kinds), c.now[slot], "", true, c.now[slot + 1], [])
+}
+fn in_either(w: Around, b: Body, x: Got, slot: Int, after: To) -> Body {
+    if x.b.error != "" || x.b.at < 0 { return x.b }
+    got = boxed(w, kept(w, x))
+    return jump(set_slot(set_slot(got.b, slot, got.v), slot + 1, got.tag), after)
+}
 fn applied(w: Around, b: Body, of: Expr, name: String, args: Array) -> Got {
+    if name != "" && (has(w.all, name) || is_built_in(name)) { return either(w, b, of, name, args) }
     var f = evaluate(w, b, of)
     var c = wait(f.b, f)
     var all: Array = []
@@ -1674,7 +1709,6 @@ fn applied(w: Around, b: Body, of: Expr, name: String, args: Array) -> Got {
         } else { all = push(all, Kept(got.v, got.type, got.own, got.tag, got.parts)) }
     }
     if !is_fn(f.type) {
-        if name != "" && (has(w.all, name) || is_built_in(name)) { return no_value(c, f"'{name}', which is a variable and a function,") }
         f = boxed(w, Got(c, f.v, f.type, f.own, f.tag, f.parts))
         if name == "" { f = as_type(w, f, "fn") } else {
             nine = whole(f.b, 9)

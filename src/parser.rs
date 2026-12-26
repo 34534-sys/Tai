@@ -1579,6 +1579,14 @@ impl Function {
             let rest = error.strip_prefix("line ").and_then(|x| x.split_once(": "));
             return rest.map_or(error.clone(), |x| x.1.to_owned());
         }
+        // A mistake that already has its place in a module: the line of this call is in a module
+        // too, and the main file is named next.
+        if self.3.is_some() && error.contains("\n  ") {
+            let rest = error.strip_prefix("line ").and_then(|x| x.split_once(": "));
+            if let Some((_, rest)) = rest.filter(|x| x.0.bytes().all(|b| b.is_ascii_digit())) {
+                return rest.to_owned();
+            }
+        }
         if let Some(src) = &self.3
             && !error.contains("\n  ")
             && error.contains("line ")
