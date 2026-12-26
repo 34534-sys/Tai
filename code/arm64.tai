@@ -1,0 +1,202 @@
+// คำสั่งของ CPU แบบ ARM64 คำสั่งละหนึ่งจำนวน 32 บิต
+// รีจิสเตอร์เป็นเลข 0 ถึง 31 โดย 31 คือศูนย์หรือ sp แล้วแต่คำสั่ง
+// wide คือ 1 เมื่อใช้ทั้ง 64 บิต และ 0 เมื่อใช้ 32 บิต
+// ผู้เรียกต้องรู้ว่าค่าลงในคำสั่งได้ ถามก่อนด้วยฟังก์ชันที่ชื่อขึ้นต้นด้วย fits_
+
+// เงื่อนไข: 0 เท่า 1 ไม่เท่า 2 ไม่น้อยกว่า(ไม่มีเครื่องหมาย) 3 น้อยกว่า(ไม่มีเครื่องหมาย) 4 ลบ 5 ไม่ลบ 6 ล้น 7 ไม่ล้น
+//   8 มากกว่า(ไม่มีเครื่องหมาย) 9 ไม่มากกว่า(ไม่มีเครื่องหมาย) 10 ไม่น้อยกว่า 11 น้อยกว่า 12 มากกว่า 13 ไม่มากกว่า
+fn opposite(condition: Int) -> Int = bit_xor(condition, 1)
+
+fn three(base: Int, d: Int, n: Int, m: Int) -> Int = base + m * 65536 + n * 32 + d
+fn sized(base: Int, wide: Int) -> Int = base + wide * 2147483648
+
+// ---- จำนวนเต็ม ----
+// m ถูกเลื่อนซ้าย by บิตก่อน
+fn a_add(wide: Int, d: Int, n: Int, m: Int, by: Int) -> Int = three(sized(0x0b000000, wide), d, n, m) + by * 1024
+fn a_adds(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x2b000000, wide), d, n, m)
+fn a_sub(wide: Int, d: Int, n: Int, m: Int, by: Int) -> Int = three(sized(0x4b000000, wide), d, n, m) + by * 1024
+fn a_subs(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x6b000000, wide), d, n, m)
+fn a_cmp(wide: Int, n: Int, m: Int) -> Int = a_subs(wide, 31, n, m)
+// เทียบ n กับ m ที่เลื่อนขวาแบบมีเครื่องหมาย by บิต ใช้ดูว่าผลคูณล้นหรือไม่
+fn a_cmp_sign(n: Int, m: Int, by: Int) -> Int = three(0xeb800000, 31, n, m) + by * 1024
+fn a_and(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x0a000000, wide), d, n, m)
+fn a_orr(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x2a000000, wide), d, n, m)
+fn a_eor(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x4a000000, wide), d, n, m)
+fn a_tst(wide: Int, n: Int, m: Int) -> Int = three(sized(0x6a000000, wide), 31, n, m)
+fn a_mov(wide: Int, d: Int, m: Int) -> Int = a_orr(wide, d, 31, m)
+// a + n * m และ a - n * m
+fn a_madd(wide: Int, d: Int, n: Int, m: Int, a: Int) -> Int = three(sized(0x1b000000, wide), d, n, m) + a * 1024
+fn a_msub(wide: Int, d: Int, n: Int, m: Int, a: Int) -> Int = three(sized(0x1b008000, wide), d, n, m) + a * 1024
+fn a_mul(wide: Int, d: Int, n: Int, m: Int) -> Int = a_madd(wide, d, n, m, 31)
+fn a_smulh(d: Int, n: Int, m: Int) -> Int = three(0x9b407c00, d, n, m)
+fn a_sdiv(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x1ac00c00, wide), d, n, m)
+fn a_udiv(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x1ac00800, wide), d, n, m)
+fn a_lslv(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x1ac02000, wide), d, n, m)
+fn a_lsrv(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x1ac02400, wide), d, n, m)
+fn a_asrv(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x1ac02800, wide), d, n, m)
+fn bits_of(wide: Int) -> Int = 32 + wide * 32
+// บิตที่ from ถึง to ไปอยู่ล่างสุดของ d หรือวนไปด้านบนเมื่อ from มากกว่า to
+fn a_ubfm(wide: Int, d: Int, n: Int, from: Int, to: Int) -> Int = 0x53000000 + wide * 0x80400000 + from * 65536 + to * 1024 + n * 32 + d
+fn a_sbfm(wide: Int, d: Int, n: Int, from: Int, to: Int) -> Int = 0x13000000 + wide * 0x80400000 + from * 65536 + to * 1024 + n * 32 + d
+fn a_lsl(wide: Int, d: Int, n: Int, by: Int) -> Int = a_ubfm(wide, d, n, (bits_of(wide) - by) % bits_of(wide), bits_of(wide) - 1 - by)
+fn a_lsr(wide: Int, d: Int, n: Int, by: Int) -> Int = a_ubfm(wide, d, n, by, bits_of(wide) - 1)
+fn a_asr(wide: Int, d: Int, n: Int, by: Int) -> Int = a_sbfm(wide, d, n, by, bits_of(wide) - 1)
+fn a_uxtb(d: Int, n: Int) -> Int = a_ubfm(0, d, n, 0, 7)
+fn a_sxtw(d: Int, n: Int) -> Int = a_sbfm(1, d, n, 0, 31)
+// d = n เมื่อเงื่อนไขจริง ไม่อย่างนั้น d = m
+fn a_csel(wide: Int, d: Int, n: Int, m: Int, condition: Int) -> Int = three(sized(0x1a800000, wide), d, n, m) + condition * 4096
+fn a_cset(d: Int, condition: Int) -> Int = 0x1a9f07e0 + opposite(condition) * 4096 + d
+
+// ---- ค่าคงที่ ----
+// 0 ถึง 4095 หรือจำนวนนั้นคูณ 4096
+fn fits_add(x: Int) -> Bool = x >= 0 && (x < 4096 || x < 16777216 && x % 4096 == 0)
+fn add_bits(x: Int) -> Int {
+    if x < 4096 { return x * 1024 }
+    return 0x400000 + x / 4096 * 1024
+}
+// ในสี่คำสั่งนี้ n ที่ 31 คือ sp และ d ที่ 31 คือ sp เฉพาะแบบที่ไม่ตั้งเงื่อนไข
+fn a_add_by(wide: Int, d: Int, n: Int, x: Int) -> Int = sized(0x11000000, wide) + add_bits(x) + n * 32 + d
+fn a_adds_by(wide: Int, d: Int, n: Int, x: Int) -> Int = sized(0x31000000, wide) + add_bits(x) + n * 32 + d
+fn a_sub_by(wide: Int, d: Int, n: Int, x: Int) -> Int = sized(0x51000000, wide) + add_bits(x) + n * 32 + d
+fn a_subs_by(wide: Int, d: Int, n: Int, x: Int) -> Int = sized(0x71000000, wide) + add_bits(x) + n * 32 + d
+
+// ค่าคงที่ของ and, orr และ eor คือกลุ่มบิตหนึ่งที่ติดกัน หมุนแล้วซ้ำจนเต็ม 64 บิต
+// ให้เลขที่ใส่ในคำสั่ง หรือ -1 เมื่อค่านี้ใส่ไม่ได้
+fn mask_bits(x: Int) -> Int {
+    if x == 0 || x == -1 { return -1 }
+    // ช่วงที่สั้นที่สุดที่ซ้ำ
+    var size = 64
+    var going = true
+    while going && size > 2 {
+        half = size / 2
+        low = shift_left(1, half) - 1
+        if bit_and(x, low) == bit_and(shift_right(x, half), low) { size = half } else { going = false }
+    }
+    var all = -1
+    if size < 64 { all = shift_left(1, size) - 1 }
+    one = bit_and(x, all)
+    var ones = 0
+    // จำนวนครั้งที่บิตต่างจากตัวก่อนหน้าเมื่อวนครบรอบ ต้องเป็นสองพอดี
+    var changes = 0
+    var first = 0
+    for i in 0..size {
+        this = bit_and(shift_right(one, i), 1)
+        before = bit_and(shift_right(one, (i + size - 1) % size), 1)
+        ones += this
+        if this != before {
+            changes += 1
+            if this == 1 { first = i }
+        }
+    }
+    if changes != 2 { return -1 }
+    turned = (size - first) % size
+    if size == 64 { return 4096 + turned * 64 + ones - 1 }
+    return turned * 64 + bit_and(bit_not(size * 2 - 1), 63) + ones - 1
+}
+fn a_and_by(d: Int, n: Int, mask: Int) -> Int = 0x92000000 + mask * 1024 + n * 32 + d
+fn a_orr_by(d: Int, n: Int, mask: Int) -> Int = 0xb2000000 + mask * 1024 + n * 32 + d
+fn a_eor_by(d: Int, n: Int, mask: Int) -> Int = 0xd2000000 + mask * 1024 + n * 32 + d
+fn a_tst_by(n: Int, mask: Int) -> Int = 0xf2000000 + mask * 1024 + n * 32 + 31
+
+// x อยู่ใน 0 ถึง 65535 และ part คือส่วนที่ 0 ถึง 3 ของรีจิสเตอร์
+fn a_movz(d: Int, x: Int, part: Int) -> Int = 0xd2800000 + part * 2097152 + x * 32 + d
+fn a_movn(d: Int, x: Int, part: Int) -> Int = 0x92800000 + part * 2097152 + x * 32 + d
+fn a_movk(d: Int, x: Int, part: Int) -> Int = 0xf2800000 + part * 2097152 + x * 32 + d
+// คำสั่งที่ใส่ค่า x ลงใน d ให้น้อยที่สุด
+fn a_constant(d: Int, x: Int) -> Array<Int> {
+    var zeros = 0
+    var ones = 0
+    for i in 0..4 {
+        part = bit_and(shift_right(x, i * 16), 65535)
+        if part == 0 { zeros += 1 }
+        if part == 65535 { ones += 1 }
+    }
+    if zeros < 3 && ones < 3 {
+        mask = mask_bits(x)
+        if mask >= 0 { return [a_orr_by(d, 31, mask)] }
+    }
+    var skip = 0
+    if ones > zeros { skip = 65535 }
+    var out: Array<Int> = []
+    for i in 0..4 {
+        part = bit_and(shift_right(x, i * 16), 65535)
+        if part != skip {
+            if len(out) > 0 { out = push(out, a_movk(d, part, i)) } else if skip == 0 { out = push(out, a_movz(d, part, i)) } else { out = push(out, a_movn(d, 65535 - part, i)) }
+        }
+    }
+    if len(out) == 0 {
+        if skip == 0 { return [a_movz(d, 0, 0)] }
+        return [a_movn(d, 0, 0)]
+    }
+    return out
+}
+
+// ---- กระโดด ----
+// far คือระยะจากคำสั่งนี้ นับเป็นคำสั่ง
+fn a_b(far: Int) -> Int = 0x14000000 + bit_and(far, 0x3ffffff)
+fn a_bl(far: Int) -> Int = 0x94000000 + bit_and(far, 0x3ffffff)
+fn a_b_if(condition: Int, far: Int) -> Int = 0x54000000 + bit_and(far, 0x7ffff) * 32 + condition
+fn a_cbz(wide: Int, n: Int, far: Int) -> Int = sized(0x34000000, wide) + bit_and(far, 0x7ffff) * 32 + n
+fn a_cbnz(wide: Int, n: Int, far: Int) -> Int = sized(0x35000000, wide) + bit_and(far, 0x7ffff) * 32 + n
+fn a_blr(n: Int) -> Int = 0xd63f0000 + n * 32
+fn a_ret() -> Int = 0xd65f03c0
+fn a_brk() -> Int = 0xd4200000
+
+// ---- หน่วยความจำ ----
+// kind: 0 หนึ่งไบต์ 1 สองไบต์ 2 สี่ไบต์ 3 แปดไบต์ 4 ทศนิยมแปดไบต์ อ่านแล้วบิตที่เหลือเป็นศูนย์
+fn memory_base(kind: Int) -> Int {
+    if kind == 4 { return 0xfd000000 }
+    return 0x39000000 + kind * 1073741824
+}
+fn bytes_of(kind: Int) -> Int {
+    if kind == 4 { return 8 }
+    return shift_left(1, kind)
+}
+// at เป็นจำนวนไบต์จาก n แบบคูณขนาดของค่า
+fn fits_near(kind: Int, at: Int) -> Bool = at >= 0 && at % bytes_of(kind) == 0 && at / bytes_of(kind) < 4096
+// ส่วนแบบนี้ไปได้แค่ -256 ถึง 255 แต่ไม่ต้องลงตัว
+fn fits_any(at: Int) -> Bool = at >= -256 && at < 256
+fn a_ldr(kind: Int, d: Int, n: Int, at: Int) -> Int = memory_base(kind) + 0x400000 + at / bytes_of(kind) * 1024 + n * 32 + d
+fn a_str(kind: Int, d: Int, n: Int, at: Int) -> Int = memory_base(kind) + at / bytes_of(kind) * 1024 + n * 32 + d
+fn a_ldur(kind: Int, d: Int, n: Int, at: Int) -> Int = memory_base(kind) - 0x1000000 + 0x400000 + bit_and(at, 511) * 4096 + n * 32 + d
+fn a_stur(kind: Int, d: Int, n: Int, at: Int) -> Int = memory_base(kind) - 0x1000000 + bit_and(at, 511) * 4096 + n * 32 + d
+// ที่ n + m หรือ n + m * ขนาดของค่า เมื่อ times เป็น 1
+fn a_ldr_at(kind: Int, d: Int, n: Int, m: Int, times: Int) -> Int = three(memory_base(kind) - 0x1000000 + 0x606800, d, n, m) + times * 4096
+fn a_str_at(kind: Int, d: Int, n: Int, m: Int, times: Int) -> Int = three(memory_base(kind) - 0x1000000 + 0x206800, d, n, m) + times * 4096
+fn a_ldar(d: Int, n: Int) -> Int = 0xc8dffc00 + n * 32 + d
+// คู่ของค่าแปดไบต์ real เป็น 1 เมื่อเป็นทศนิยม at อยู่ใน -512 ถึง 504 และหาร 8 ลงตัว
+fn pair_of(base: Int, real: Int, a: Int, b: Int, n: Int, at: Int) -> Int = base - real * 0x3c000000 + bit_and(at / 8, 127) * 32768 + b * 1024 + n * 32 + a
+fn a_stp(real: Int, a: Int, b: Int, n: Int, at: Int) -> Int = pair_of(0xa9000000, real, a, b, n, at)
+fn a_ldp(real: Int, a: Int, b: Int, n: Int, at: Int) -> Int = pair_of(0xa9400000, real, a, b, n, at)
+// เปลี่ยน n เป็น n + at ก่อนเขียน และหลังอ่าน
+fn a_stp_down(real: Int, a: Int, b: Int, n: Int, at: Int) -> Int = pair_of(0xa9800000, real, a, b, n, at)
+fn a_ldp_up(real: Int, a: Int, b: Int, n: Int, at: Int) -> Int = pair_of(0xa8c00000, real, a, b, n, at)
+
+// ---- ทศนิยม ----
+fn a_fadd(d: Int, n: Int, m: Int) -> Int = three(0x1e602800, d, n, m)
+fn a_fsub(d: Int, n: Int, m: Int) -> Int = three(0x1e603800, d, n, m)
+fn a_fmul(d: Int, n: Int, m: Int) -> Int = three(0x1e600800, d, n, m)
+fn a_fdiv(d: Int, n: Int, m: Int) -> Int = three(0x1e601800, d, n, m)
+fn a_fmov(d: Int, n: Int) -> Int = 0x1e604000 + n * 32 + d
+fn a_fabs(d: Int, n: Int) -> Int = 0x1e60c000 + n * 32 + d
+fn a_fneg(d: Int, n: Int) -> Int = 0x1e614000 + n * 32 + d
+fn a_fsqrt(d: Int, n: Int) -> Int = 0x1e61c000 + n * 32 + d
+fn a_fcmp(n: Int, m: Int) -> Int = 0x1e602000 + m * 65536 + n * 32
+fn a_fcmp_zero(n: Int) -> Int = 0x1e602008 + n * 32
+fn a_fcsel(d: Int, n: Int, m: Int, condition: Int) -> Int = three(0x1e600c00, d, n, m) + condition * 4096
+// บิตเดิม ไม่แปลงค่า
+fn a_fmov_from(d: Int, n: Int) -> Int = 0x9e670000 + n * 32 + d
+fn a_fmov_to(d: Int, n: Int) -> Int = 0x9e660000 + n * 32 + d
+fn a_scvtf(d: Int, n: Int) -> Int = 0x9e620000 + n * 32 + d
+fn a_ucvtf(d: Int, n: Int) -> Int = 0x9e630000 + n * 32 + d
+// ค่าที่ใหญ่ไปได้ค่าสุดขอบ และ NaN ได้ศูนย์
+fn a_fcvtzs(d: Int, n: Int) -> Int = 0x9e780000 + n * 32 + d
+// บิตของทศนิยมที่ใส่ในคำสั่งได้ให้เลข 0 ถึง 255 นอกนั้นให้ -1
+fn real_bits(x: Int) -> Int {
+    if bit_and(x, 0xffffffffffff) != 0 { return -1 }
+    top = bit_and(shift_right(x, 48), 65535)
+    middle = bit_and(shift_right(top, 6), 511)
+    if middle != 256 && middle != 255 { return -1 }
+    return bit_and(shift_right(top, 8), 128) + bit_and(middle, 1) * 64 + bit_and(top, 63)
+}
+fn a_fmov_by(d: Int, bits: Int) -> Int = 0x1e601000 + bits * 8192 + d

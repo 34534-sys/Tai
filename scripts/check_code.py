@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Compares the CPU instructions that code/*.tai writes with those of clang.
+
+    python3 scripts/check_code.py path/to/tai [seed]
+"""
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CONDITIONS = "eq ne hs lo mi pl vs vc hi ls ge lt gt le".split()
+TIMES = 40
+
+
+def number(x):
+    """An Int as Tai writes it. The least one has no literal."""
+    return "-9223372036854775807 - 1" if x == -(2**63) else str(x)
+
+
+def section(path):
+    """The bytes of the first section named __text of a Mach-O object."""
+    data = path.read_bytes()
+    count, at = struct.unpack_from("<I", data, 16)[0], 32
+    for _ in range(count):
+        kind, size = struct.unpack_from("<2I", data, at)
+        if kind == 0x19:
+            for i in range(struct.unpack_from("<I", data, at + 64)[0]):
+                one = at + 72 + 80 * i
+                if data[one : one + 16].rstrip(b"\0") == b"__text":
+                    length, start = struct.unpack_from("<QI", data, one + 40)
+                    return data[start : start + length]
+        at += size
+    raise SystemExit("no __text in the object")
+
+
+def arm64(pick):
+    """Pairs of a call in Tai and what an assembler calls the same instruction."""
+    out = []
+
+    def x(wide, n, zero="zr"):
+        if n == 31:
+            return ("x" if wide else "w") + zero if zero == "zr" else ("sp" if wide else "wsp")
+        return f"{'x' if wide else 'w'}{n}"
+
+    def add(call, text):
+        out.append((call, text))
+
+    for _ in range(TIMES):
+        w = pick.randrange(2)
+        size = 32 + 32 * w
+        d, n, m, a = (pick.randrange(32) for _ in range(4))
+        e, f = pick.sample(range(31), 2)
+        X = [x(w, i) for i in (d, n, m, a)]
+        W = [x(1, i) for i in (d, n, m, a)]
+        by = pick.randrange(size)
+        c = pick.randrange(14)
+        for name in ("add", "sub"):
+            add(f"a_{name}({w}, {d}, {n}, {m}, {by})", f"{name} {X[0]}, {X[1]}, {X[2]}, lsl #{by}")
+            add(f"a_{name}s({w}, {d}, {n}, {m})", f"{name}s {X[0]}, {X[1]}, {X[2]}")
+            k = pick.choice([pick.randrange(4096), pick.randrange(4096) * 4096])
+            add(f"a_{name}_by({w}, {d}, {n}, {k})", f"{name} {x(w, d, 'sp')}, {x(w, n, 'sp')}, #{k}")
+            add(f"a_{name}s_by({w}, {d}, {n}, {k})", f"{name}s {X[0]}, {x(w, n, 'sp')}, #{k}")
+        add(f"a_cmp({w}, {n}, {m})", f"cmp {X[1]}, {X[2]}")
+        far = pick.randrange(64)
+        add(f"a_cmp_sign({n}, {m}, {far})", f"cmp {W[1]}, {W[2]}, asr #{far}")
+        for name in ("and", "orr", "eor", "mul", "sdiv", "udiv"):
+            add(f"a_{name}({w}, {d}, {n}, {m})", f"{name} {X[0]}, {X[1]}, {X[2]}")
+        add(f"a_tst({w}, {n}, {m})", f"tst {X[1]}, {X[2]}")
+        add(f"a_mov({w}, {d}, {m})", f"mov {X[0]}, {X[2]}")
+        for name in ("madd", "msub"):
+            add(f"a_{name}({w}, {d}, {n}, {m}, {a})", f"{name} {', '.join(X)}")
+        add(f"a_smulh({d}, {n}, {m})", f"smulh {W[0]}, {W[1]}, {W[2]}")
+        for name in ("lsl", "lsr", "asr"):
+            add(f"a_{name}v({w}, {d}, {n}, {m})", f"{name} {X[0]}, {X[1]}, {X[2]}")
+            add(f"a_{name}({w}, {d}, {n}, {by})", f"{name} {X[0]}, {X[1]}, #{by}")
+        add(f"a_uxtb({d}, {n})", f"uxtb {x(0, d)}, {x(0, n)}")
+        add(f"a_sxtw({d}, {n})", f"sxtw {W[0]}, {x(0, n)}")
+        add(f"a_csel({w}, {d}, {n}, {m}, {c})", f"csel {X[0]}, {X[1]}, {X[2]}, {CONDITIONS[c]}")
+        add(f"a_cset({e}, {c})", f"cset w{e}, {CONDITIONS[c]}")
+        # A run of ones, turned and said again.
+        part = pick.choice([2, 4, 8, 16, 32, 64])
+        ones, turn = pick.randrange(1, part), pick.randrange(part)
+        run = (1 << ones) - 1
+        run = (run >> turn | run << (part - turn)) & ((1 << part) - 1)
+        mask = sum(run << i for i in range(0, 64, part))
+        signed = number(mask - (1 << 64) if mask >> 63 else mask)
+        for name in ("and", "orr", "eor"):
+            add(f"a_{name}_by({d}, {n}, mask_bits({signed}))", f"{name} {x(1, d, 'sp')}, {W[1]}, #{mask:#x}")
+        add(f"a_tst_by({n}, mask_bits({signed}))", f"tst {W[1]}, #{mask:#x}")
+        k, part = pick.randrange(65536), pick.randrange(4)
+        for name in ("movz", "movn", "movk"):
+            add(f"a_{name}({d}, {k}, {part})", f"{name} {W[0]}, #{k}, lsl #{part * 16}")
+        for name, limit in (("b", 1 << 25), ("bl", 1 << 25)):
+            to = pick.randrange(-limit, limit)
+            add(f"a_{name}({to})", f"{name} .{to * 4:+d}")
+        to = pick.randrange(-(1 << 18), 1 << 18)
+        add(f"a_b_if({c}, {to})", f"b.{CONDITIONS[c]} .{to * 4:+d}")
+        for name in ("cbz", "cbnz"):
+            add(f"a_{name}({w}, {n}, {to})", f"{name} {X[1]}, .{to * 4:+d}")
+        add(f"a_blr({e})", f"blr x{e}")
+        base = x(1, n, "sp")
+        for kind, end in enumerate(["b", "h", "", "", ""]):
+            v = f"d{d}" if kind == 4 else x(kind == 3, d)
+            step = 8 if kind == 4 else 1 << kind
+            near, any_, times = pick.randrange(4096) * step, pick.randrange(-256, 256), pick.randrange(2)
+            shift = {1: 0, 2: 1, 4: 2, 8: 3}[step] * times
+            for name in ("ldr", "str"):
+                add(f"a_{name}({kind}, {d}, {n}, {near})", f"{name}{end} {v}, [{base}, #{near}]")
+                add(f"a_{name[:2]}ur({kind}, {d}, {n}, {any_})",
+                    f"{name[:2]}ur{end} {v}, [{base}, #{any_}]")
+                # For one byte, a shift by 0 is another instruction, and never needed.
+                if kind or not times:
+                    more = f", lsl #{shift}" if times else ""
+                    add(f"a_{name}_at({kind}, {d}, {n}, {m}, {times})", f"{name}{end} {v}, [{base}, {W[2]}{more}]")
+        add(f"a_ldar({d}, {n})", f"ldar {W[0]}, [{base}]")
+        at = pick.randrange(-64, 64) * 8
+        # The CPU does not allow the address to be one of the two when it changes.
+        far = pick.choice([i for i in range(31) if i not in (e, f)])
+        for real, r in ((0, "x"), (1, "d")):
+            for name, end in (("stp", ""), ("ldp", ""), ("stp_down", "!"), ("ldp_up", "up")):
+                where = f"[x{far}], #{at}" if end == "up" else f"[x{far}, #{at}]{end}"
+                add(f"a_{name}({real}, {e}, {f}, {far}, {at})", f"{name[:3]} {r}{e}, {r}{f}, {where}")
+        D = [f"d{i}" for i in (d, n, m)]
+        for name in ("fadd", "fsub", "fmul", "fdiv"):
+            add(f"a_{name}({d}, {n}, {m})", f"{name} {', '.join(D)}")
+        for name in ("fmov", "fabs", "fneg", "fsqrt"):
+            add(f"a_{name}({d}, {n})", f"{name} {D[0]}, {D[1]}")
+        add(f"a_fcmp({n}, {m})", f"fcmp {D[1]}, {D[2]}")
+        add(f"a_fcmp_zero({n})", f"fcmp {D[1]}, #0.0")
+        add(f"a_fcsel({d}, {n}, {m}, {c})", f"fcsel {', '.join(D)}, {CONDITIONS[c]}")
+        add(f"a_fmov_from({d}, {n})", f"fmov {D[0]}, {W[1]}")
+        add(f"a_fmov_to({d}, {n})", f"fmov {W[0]}, {D[1]}")
+        for name in ("scvtf", "ucvtf"):
+            add(f"a_{name}({d}, {n})", f"{name} {D[0]}, {W[1]}")
+        add(f"a_fcvtzs({d}, {n})", f"fcvtzs {W[0]}, {D[1]}")
+        real = pick.choice([-1, 1]) * (16 + pick.randrange(16)) / 16 * 2.0 ** pick.randrange(-3, 5)
+        bits = struct.unpack("<q", struct.pack("<d", real))[0]
+        add(f"a_fmov_by({d}, real_bits({number(bits)}))", f"fmov {D[0]}, #{real}")
+    add("a_ret()", "ret")
+    add("a_brk()", "brk #0")
+    return out
+
+
+def constants(pick):
+    """Numbers for `a_constant`, which chooses the instructions itself. They are run."""
+    edges = [0, 1, -1, 65535, 65536, -65536, 2**63 - 1, -(2**63), 0x5555555555555555, 0xFFFF0000FFFF]
+    some = [pick.getrandbits(64) - 2**63 >> pick.randrange(64) for _ in range(300)]
+    parts = [sum(pick.choice([0, 65535, pick.randrange(65536)]) << 16 * i for i in range(4)) for _ in range(300)]
+    return edges + some + [p - 2**64 if p >> 63 else p for p in parts]
+
+
+def told(tai, folder, calls):
+    """What the calls give, one answer to a line."""
+    # A loop takes one line of a list at a time, so no function is too long.
+    lines = ["import arm64"] + [f"print({c})" for c in calls]
+    (folder / "ask.tai").write_text("\n".join(lines) + "\n")
+    done = subprocess.run([tai, "run", str(folder / "ask.tai")], capture_output=True, text=True)
+    if done.returncode:
+        raise SystemExit(done.stderr[-2000:])
+    return done.stdout.splitlines()
+
+
+def assembled(folder, text):
+    (folder / "x.s").write_text(text)
+    clang = ["clang", "-arch", "arm64", "-c", str(folder / "x.s"), "-o", str(folder / "x.o")]
+    subprocess.run(clang, check=True)
+    return section(folder / "x.o")
+
+
+def main():
+    tai = str(Path(sys.argv[1]).resolve())
+    seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    pick = random.Random(seed)
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        shutil.copy(ROOT / "code/arm64.tai", folder)
+        pairs = arm64(pick)
+        got = [int(x) for x in told(tai, folder, [c for c, _ in pairs])]
+        code = assembled(folder, "\n".join(t for _, t in pairs) + "\n")
+        want = struct.unpack(f"<{len(code) // 4}I", code)
+        assert len(want) == len(got), (len(want), len(got))
+        bad = [(c, t, g, w) for (c, t), g, w in zip(pairs, got, want) if g != w]
+        for call, text, g, w in bad[:20]:
+            print(f"{call}: {g & 0xFFFFFFFF:#010x}, but clang makes {w:#010x} of {text}")
+        kinds = {c.split("(")[0] for c, _ in pairs}
+        written = {
+            line[3:].split("(")[0]
+            for line in (ROOT / "code/arm64.tai").read_text().splitlines()
+            if line.startswith("fn a_")
+        }
+        missing = written - kinds - {"a_constant", "a_ubfm", "a_sbfm"}
+        if missing:
+            print("not looked at:", ", ".join(sorted(missing)))
+
+        # Constants run on the CPU: each function gives one, and C compares.
+        numbers = constants(pick)
+        words = [eval(x) for x in told(tai, folder, [f"a_constant(0, {number(n)})" for n in numbers])]
+        text = ".globl _all, _want\n.data\n.p2align 3\n_want:\n"
+        text += "".join(f".quad {n & (1 << 64) - 1}\n" for n in numbers) + "_all:\n"
+        text += "".join(f".quad f{i}\n" for i in range(len(numbers))) + ".text\n.p2align 2\n"
+        for i, all_ in enumerate(words):
+            text += f"f{i}:\n" + "".join(f".long {w}\n" for w in all_) + "ret\n"
+        (folder / "c.s").write_text(text)
+        (folder / "c.c").write_text(
+            "#include <stdio.h>\nextern long (*all[])(void), want[];\nint main(void) {\n"
+            f"  int bad = 0;\n  for (int i = 0; i < {len(numbers)}; i++)\n"
+            '    if (all[i]() != want[i]) bad++, printf("constant %ld\\n", want[i]);\n  return bad > 0;\n}\n'
+        )
+        subprocess.run(["clang", "-arch", "arm64", "c.s", "c.c", "-o", "c"], cwd=folder, check=True)
+        wrong = subprocess.run([str(folder / "c")]).returncode
+        most = max(len(w) for w in words)
+    print(f"seed {seed}: {len(pairs) - len(bad)} of {len(pairs)} instructions of {len(kinds)} kinds are the same,")
+    print(f"{len(numbers)} constants of at most {most} instructions {'are wrong' if wrong else 'are right'}")
+    sys.exit(bool(bad or missing or wrong))
+
+
+if __name__ == "__main__":
+    main()
