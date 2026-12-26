@@ -1,0 +1,257 @@
+// ชนิดของค่า และสิ่งที่ฟังก์ชันในตัวรับกับให้ ตรงกับครึ่งแรกของ src/check.rs
+//
+// ชนิดคือข้อความที่โปรแกรมจะเขียน ว่างคือรู้เมื่อรันเท่านั้น และข้อความที่ขึ้นต้นด้วย ! คือ
+// ข้อผิดพลาด ไม่มีชนิดใดขึ้นต้นแบบนั้น
+
+struct Takes { types: Array<String>, result: String }
+
+fn is_bad(t: String) -> Bool = starts_with(t, "!")
+fn base_of(t: String) -> String {
+    if !contains(t, "<") { return t }
+    return split(t, "<")[0]
+}
+// ชนิดของสมาชิกใน Array หรือ Dict
+fn inner_of(t: String) -> String {
+    if !contains(t, "<") { return "" }
+    var out = after_first(split(t, "<"), "<")
+    while ends_with(out, ">") { out = without_last(out) }
+    return out
+}
+fn is_number(t: String) -> Bool = t == "Int" || t == "Float64" || t == "Float32"
+// ข้อผิดพลาดเมื่อใช้ชนิด t ในที่ที่ต้องการ wanted หรือว่าง
+fn misfit(t: String, wanted: String) -> String {
+    if t == "" || wanted == "" || t == wanted { return "" }
+    if enum_of(wanted) == t { return "" }
+    if base_of(t) == base_of(wanted) && (!contains(t, "<") || !contains(wanted, "<")) { return "" }
+    if wanted == "number" && is_number(t) { return "" }
+    return f"!expected {wanted}, got {t}"
+}
+fn operator_type(op: String, t: String, u: String) -> String {
+    if op == "&&" || op == "||" {
+        e = misfit(t, "Bool")
+        if e != "" { return e }
+        e2 = misfit(u, "Bool")
+        if e2 != "" { return e2 }
+        return "Bool"
+    }
+    compares = is_test(op)
+    if t == "Int" && u == "Int" {
+        if compares { return "Bool" }
+        return "Int"
+    }
+    if op == "==" || op == "!=" { return "Bool" }
+    if t == "Tensor" || u == "Tensor" {
+        if compares || op == "%" { return "!invalid tensor operator" }
+        if t != "Tensor" {
+            e = misfit(t, "number")
+            if e != "" { return e }
+        }
+        if u != "Tensor" {
+            e = misfit(u, "number")
+            if e != "" { return e }
+        }
+        return "Tensor"
+    }
+    if t == "" || u == "" {
+        if compares { return "Bool" }
+        return ""
+    }
+    // การต่อข้อความต้องมีข้อความทั้งสองข้าง
+    text = op == "+" && (t == "String" || u == "String")
+    var wanted = "number"
+    if text { wanted = "String" }
+    e = misfit(t, wanted)
+    if e != "" { return e }
+    e2 = misfit(u, wanted)
+    if e2 != "" { return e2 }
+    if compares { return "Bool" }
+    if text { return "String" }
+    if t == "Float64" || u == "Float64" { return "Float64" }
+    return "Float32"
+}
+
+// ชื่อกับจำนวนค่า → Takes จากตารางใน builtins.tai
+fn signatures() -> Dict {
+    var out: Dict = {}
+    for line in split(built_in_table(), " ") {
+        all = split(line, "/")
+        takes = split(all[2], ":")
+        var types: Array<String> = []
+        if takes[0] != "0" { types = split(takes[1], ",") }
+        out[f"{all[0]}/{all[1]}"] = Takes(types, all[3])
+    }
+    return out
+}
+fn is_table_join(n: String) -> Bool = in_words(n, " inner_join left_join semi_join anti_join ")
+fn is_deferred(n: String) -> Bool = is_table_join(n) || in_words(n, " select filter mutate group_by drop_na fill_na ")
+
+// ชนิดที่ฟังก์ชันในตัวให้
+fn built_in_type(table: Dict, n: String, args: Array<String>) -> String {
+    count = len(args)
+    if n == "[]=" && count == 3 { return changed_type(args[0], args[1]) }
+    if starts_with(n, "$") {
+        if n == "$value" { return "" }
+        if count > 0 {
+            base = base_of(args[0])
+            if n == "$pairs" && count == 1 {
+                if base == "Array" || base == "" { return "Array" }
+                if base == "Dict" { return "Array<String>" }
+                return f"!expected Array, got {base}"
+            }
+            if n == "$key" {
+                if base == "Array" { return "Int" }
+                if base == "Dict" { return "String" }
+                return ""
+            }
+        }
+    }
+    if n == "print" { return "Unit" }
+    var signature = Takes([], "")
+    if n == "predict" && count > 0 && (args[0] == "Model" || args[0] == "") {
+        if args[0] == "" { signature = Takes(["", ""], "") } else { signature = Takes(["Model", ""], "Tensor") }
+    } else {
+        if has(table, f"{n}/{count}") { signature = table[f"{n}/{count}"] } else {
+            if !has(table, f"{n}/*") { return f"!unknown function '{n}'" }
+            signature = table[f"{n}/*"]
+        }
+        if n == "matmul" {
+            if contains(args, "Tensor") { signature = Takes(["Tensor", "Tensor"], "Tensor") } else {
+                var nothing = true
+                for t in args { if t != "" { nothing = false } }
+                if nothing { signature = Takes(["", ""], "") }
+            }
+        }
+    }
+    // เงื่อนไขหรือการคำนวณที่มีตัวดำเนินการมากกว่าหนึ่งตัวเป็น Array เดียว
+    if n == "filter" && count == 2 && base_of(args[1]) == "Array" || n == "mutate" && count == 3 && base_of(args[2]) == "Array" {
+        if args[0] == "CsvScan" || args[0] == "" { return args[0] }
+        e = misfit(args[0], "DataFrame")
+        if e != "" { return e }
+        return "DataFrame"
+    }
+    if count != len(signature.types) { return f"!{n} expects {len(signature.types)} arguments" }
+    if count == 0 { return signature.result }
+    base = base_of(args[0])
+    if base != "" {
+        if (n == "int" || n == "round" || n == "fixed") && !is_number(base) { return f"!{n} expects a number, got {base}" }
+        if n == "slice" && base != "String" && base != "Array" { return f"!slice expects String or Array, got {base}" }
+    }
+    scan = args[0] == "CsvScan"
+    deferred = is_deferred(n)
+    for i in 0..count {
+        free = i == 0 && scan && (deferred || n == "summarize")
+        several = (i == 1 && (n == "group_by" || n == "arrange") || i == 2 && is_table_join(n)) && base_of(args[i]) == "Array"
+        if !free && !several {
+            e = misfit(args[i], signature.types[i])
+            if e != "" { return e }
+        }
+    }
+    if args[0] != "" {
+        if n == "parameter" && !is_number(base) && base != "Tensor" && base != "Array" { return "!parameter expects a number, array or Tensor" }
+        if n == "has" && (base == "String" || base == "Array") { return f"!has cannot accept {base}" }
+        if n == "sum" && base != "Array" && base != "Matrix" && base != "Tensor" { return "!sum expects Array, Matrix or Tensor" }
+        if (n == "len" || n == "has") && in_words(base, " Int Float32 Float64 Bool Unit ReadTask Database Secret Matrix Tensor Model Layer CsvScan ") {
+            return f"!{n} cannot accept {base}"
+        }
+    }
+    if n == "contains" {
+        if base == "String" {
+            e = misfit(args[1], "String")
+            if e != "" { return e }
+        } else {
+            if base != "" && base != "Array" { return f"!contains expects String or Array, got {base}" }
+        }
+    }
+    // ตัวมากสุดของจำนวนเต็มก็เป็นจำนวนเต็ม
+    if (n == "max" || n == "min") && count > 1 {
+        var same = true
+        for t in args { if t != args[0] { same = false } }
+        if same {
+            if in_words(args[0], " Int Float64 String Bool ") { return args[0] }
+            return ""
+        }
+    }
+    if deferred && scan { return "CsvScan" }
+    if deferred && args[0] == "" { return "" }
+    return signature.result
+}
+// ชนิดของ Array หรือ Dict หลัง xs[i] = v
+fn changed_type(all: String, place: String) -> String {
+    base = base_of(all)
+    if base == "Array" {
+        if place == "Int" || place == "" { return "Array" }
+        return f"!a place in an Array is an Int, got {place}"
+    }
+    if base == "Dict" {
+        if place == "String" || place == "" { return "Dict" }
+        return f"!a name in a Dict is a String, got {place}"
+    }
+    if base == "" { return "" }
+    if base == "String" { return "!the letters of a String do not change, make a new String" }
+    return f"![ ] = changes an Array or Dict, got {base}"
+}
+
+// ชนิดของตัวเลขที่ฟังก์ชันสำหรับ parallel_map คำนวณ หรือว่างถ้าทำไม่ได้
+struct Plain { type: String, size: Int }
+fn plain_type(kinds: Dict<String>, x: Expr, before: Int) -> Plain {
+    size = before + 1
+    if size > 4000 { return Plain("", size) }
+    match x {
+        Whole { return Plain("Int", size) }
+        Real { return Plain("Float64", size) }
+        Truth { return Plain("Bool", size) }
+        Variable(n, _, _) {
+            if has(kinds, n) { return Plain(base_of(kinds[n]), size) }
+            return Plain("", size)
+        }
+        Both(op, a, b) {
+            if is_test(op) || op == "&&" || op == "||" { return Plain("", size) }
+            left = plain_type(kinds, a, size)
+            if left.type == "" || left.type == "Bool" { return Plain("", left.size) }
+            right = plain_type(kinds, b, left.size)
+            if right.type != left.type { return Plain("", right.size) }
+            return right
+        }
+        else { return Plain("", size) }
+    }
+}
+// ค่าใน kinds ลงท้ายด้วย < เมื่อเปลี่ยนตัวแปรได้
+fn is_mapper(s: Step) -> Bool {
+    match s {
+        Define(_, params, types, _, result, body) {
+            if len(params) != 1 || len(body) == 0 { return false }
+            if types[0] != "" && types[0] != "Int" || result != "" && result != "Int" { return false }
+            var kinds: Dict<String> = {}
+            kinds[params[0]] = "Int"
+            var size = 0
+            for i in 0..len(body) {
+                match body[i].step {
+                    Give(x) {
+                        if i + 1 < len(body) { return false }
+                        return plain_type(kinds, x, size).type == "Int"
+                    }
+                    Put(n, _, changes, type, x) {
+                        got = plain_type(kinds, x, size)
+                        size = got.size
+                        if got.type == "" || type != "" && type != got.type { return false }
+                        if !changes && type == "" && has(kinds, n) {
+                            if kinds[n] != got.type + "<" { return false }
+                        } else {
+                            if has(kinds, n) { return false }
+                            if changes { kinds[n] = got.type + "<" } else { kinds[n] = got.type }
+                        }
+                    }
+                    Change(n, x) {
+                        got = plain_type(kinds, x, size)
+                        size = got.size
+                        if got.type == "" || !has(kinds, n) { return false }
+                        if kinds[n] != got.type + "<" { return false }
+                    }
+                    else { return false }
+                }
+            }
+            return false
+        }
+        else { return false }
+    }
+}

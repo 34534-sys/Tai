@@ -1,0 +1,1111 @@
+// สิ่งที่ผิดในโปรแกรมก่อนรัน: ชื่อ ชนิด และจำนวนค่า ตรงกับ src/check.rs และ src/check/sql.rs
+// ชนิดและข้อผิดพลาดเป็นข้อความ ดู types.tai
+
+// สิ่งที่รู้เกี่ยวกับโปรแกรม
+struct World {
+    // ฟังก์ชันและ struct → Takes
+    defs: Dict,
+    // struct → Fields
+    shapes: Dict,
+    // enum → ชื่อเต็มของแบบทั้งหมด
+    enums: Dict,
+    // จำนวนค่าที่ต้องส่ง ของฟังก์ชันที่ตัวท้ายมีค่าอยู่แล้ว
+    least: Dict<Int>,
+    // ฟังก์ชันที่มีนิพจน์เดียวและไม่เรียกอะไร → Define
+    formulas: Dict,
+    mappers: Dict<Bool>,
+    // ฟังก์ชันไม่บอกชนิดที่ให้ Int เมื่อได้ Int
+    whole: Dict<Bool>,
+    table: Dict,
+    has_sql: Bool
+}
+struct Fields { keys: Array<String>, types: Array<String> }
+// ints: Array ของจำนวนเต็มเสมอ depth: บล็อกที่สร้าง place: ที่ใน Notes.open
+struct Var { type: String, changes: Bool, ints: Bool, depth: Int, place: Int }
+// inside: ฟังก์ชันของโมดูลที่ต้องบอกชื่อไฟล์ หรือ -1
+struct Note { line: Int, text: String, inside: Int }
+struct Notes {
+    line: Int,
+    all: Array,
+    sql: Array,
+    // "ชื่อ/ที่" ของพารามิเตอร์ที่กลายเป็นคำสั่ง SQL
+    takes: Dict<Bool>,
+    // ฟังก์ชันที่ให้ข้อความซึ่งมีค่าแบบนั้นอยู่
+    gives: Dict<Bool>,
+    // ตัวแปรอาจมาจากข้างนอก หรือถูกต่อกับค่าแบบนั้น
+    open: Array<Bool>,
+    joined: Array<Bool>,
+    // ฟังก์ชันที่กำลังตรวจ
+    now: String,
+    params: Array<String>
+}
+struct Flow { vars: Dict, notes: Notes, error: String }
+
+fn error_text(t: String) -> String = join(slice(split(t, "!"), 1, len(split(t, "!"))), "!")
+fn same_values(args: Array, count: Int) -> Bool = len(args) == count
+fn text_of(x: Expr) -> String {
+    match x {
+        Words(s) { return s }
+        else { return "" }
+    }
+}
+fn is_words(x: Expr) -> Bool {
+    match x {
+        Words { return true }
+        else { return false }
+    }
+}
+fn has_type(k: World, t: String) -> Bool = has(k.shapes, t) || has(k.enums, t)
+fn invalid(k: World, t: String) -> String {
+    if contains(t, "<") { return invalid(k, inner_of(t)) }
+    if t == "" || is_built_in_type(t) || t == "Secret" || has_type(k, t) { return "" }
+    return f"!unknown type {t}"
+}
+// ชื่อของฟังก์ชันที่เป็นค่า หรือว่าง
+fn value_name(x: Expr) -> String {
+    match x {
+        Global(n) { return n }
+        Closure(n, _) { return n }
+        else { return "" }
+    }
+}
+fn type_of(k: World, vars: Dict, x: Expr) -> String {
+    match x {
+        Whole { return "Int" }
+        Real { return "Float64" }
+        Words { return "String" }
+        Truth { return "Bool" }
+        Variable(n, _, _) {
+            if has(vars, n) { return vars[n].type }
+            return "!" + unknown_variable(n)
+        }
+        Opposite(a) {
+            t = type_of(k, vars, a)
+            if is_bad(t) { return t }
+            e = misfit(t, "Bool")
+            if e != "" { return e }
+            return "Bool"
+        }
+        Items(all) {
+            for one in all {
+                t = type_of(k, vars, one)
+                if is_bad(t) { return t }
+            }
+            return "Array"
+        }
+        Object(keys, values) {
+            var seen: Dict<Bool> = {}
+            for i in 0..len(keys) {
+                if has(seen, keys[i]) { return f"!duplicate key {keys[i]}" }
+                seen[keys[i]] = true
+                t = type_of(k, vars, values[i])
+                if is_bad(t) { return t }
+            }
+            return "Dict"
+        }
+        Field(a, key) { return field_type(k, type_of(k, vars, a), key) }
+        Place(a, i) { return place_type(k, vars, a, type_of(k, vars, a), i) }
+        Global(n) { return function_type(k, vars, n) }
+        Closure(n, takes) {
+            for one in takes {
+                t = type_of(k, vars, one)
+                if is_bad(t) { return t }
+            }
+            return function_type(k, vars, n)
+        }
+        Apply(f, n, args) {
+            t = type_of(k, vars, f)
+            if is_bad(t) { return t }
+            if t != "" && t != "fn" && n != "" { return call_type(k, vars, n, args) }
+            e = misfit(t, "fn")
+            if e != "" { return e }
+            for one in args {
+                u = type_of(k, vars, one)
+                if is_bad(u) { return u }
+            }
+            return ""
+        }
+        Labelled(key, _) { return f"!'{key}' has no place here" }
+        Both(op, a, b) {
+            t = type_of(k, vars, a)
+            if is_bad(t) { return t }
+            u = type_of(k, vars, b)
+            if is_bad(u) { return u }
+            return operator_type(op, t, u)
+        }
+        Invoke(n, args) { return call_type(k, vars, n, args) }
+        else { return "" }
+    }
+}
+fn field_type(k: World, t: String, key: String) -> String {
+    if is_bad(t) { return t }
+    if t == "" || t == "DataFrame" || base_of(t) == "Dict" { return inner_of(t) }
+    if has(k.enums, t) { return f"!{t} is an enum, so ask for its case with match before you read {key}" }
+    if has(k.shapes, t) {
+        shape: Fields = k.shapes[t]
+        for i in 0..len(shape.keys) { if shape.keys[i] == key { return shape.types[i] } }
+    }
+    return f"!{t} has no field {key}"
+}
+fn place_type(k: World, vars: Dict, a: Expr, t: String, i: Expr) -> String {
+    if is_bad(t) { return t }
+    u = type_of(k, vars, i)
+    if is_bad(u) { return u }
+    n = name_of(a)
+    if n != "" && has(vars, n) {
+        if vars[n].ints {
+            e = misfit(u, "Int")
+            if e != "" { return e }
+            return "Int"
+        }
+    }
+    base = base_of(t)
+    var e = ""
+    if base == "Array" || base == "String" { e = misfit(u, "Int") } else {
+        if base == "DataFrame" && u == "Int" { return "!expected the name of a column, got Int" }
+        if base == "Dict" || base == "DataFrame" || has(k.shapes, t) { e = misfit(u, "String") } else {
+            if base != "" { return f"!cannot index {t}" }
+        }
+    }
+    if e != "" { return e }
+    if t == "String" { return t }
+    return inner_of(t)
+}
+fn function_type(k: World, vars: Dict, n: String) -> String {
+    if has(vars, n) { return vars[n].type }
+    if has(k.defs, n) { return "fn" }
+    if n == "fail" || !is_built_in(n) { return "!" + unknown_variable(n) }
+    if only_called(n) { return f"!{n} is no value, write a function that calls it, e.g. fn(x) = {n}(x)" }
+    return "fn"
+}
+// ฟังก์ชันที่ไม่มี (...) ในที่ที่ต้องการผลของมัน
+fn wants_result(vars: Dict, x: Expr) -> String {
+    n = value_name(x)
+    if n == "" || contains(n, "#") || has(vars, n) { return "" }
+    return "!" + unknown_variable(n)
+}
+fn bad_handler(k: World, key: String, what: String, input: String) -> String {
+    if !has(k.defs, key) { return f"!unknown function '{key}'" }
+    f: Takes = k.defs[key]
+    var fine = !has(k.shapes, key) && len(f.types) == 1 && (f.result == "Dict" || f.result == "")
+    if fine { fine = f.types[0] == "Dict" || f.types[0] == "" }
+    if fine { return "" }
+    return f"!{what} handler must be fn {key}({input}: Dict) -> Dict"
+}
+fn fitting(k: World, vars: Dict, x: Expr, wanted: String) -> String {
+    t = type_of(k, vars, x)
+    if is_bad(t) { return t }
+    return misfit(t, wanted)
+}
+// สิ่งที่โปรแกรมบอกเกี่ยวกับสมาชิกต้องจริงกับสมาชิกที่เขียนไว้
+fn bad_elements(k: World, vars: Dict, x: Expr, wanted: String) -> String {
+    inner = inner_of(wanted)
+    if inner == "" { return "" }
+    for one in literal_items(x) {
+        e = fitting(k, vars, one, inner)
+        if e != "" { return e }
+    }
+    return ""
+}
+fn literal_items(x: Expr) -> Array {
+    match x {
+        Items(all) { return all }
+        Object(_, all) { return all }
+        else { return [] }
+    }
+}
+fn case_type(k: World, vars: Dict, n: String, args: Array) -> String {
+    t = type_of(k, vars, args[0])
+    if is_bad(t) { return t }
+    var cases: Array<String> = []
+    for i in 1..len(args) { if is_words(args[i]) { cases = push(cases, text_of(args[i])) } }
+    if n == "$part" {
+        if has(k.shapes, t) {
+            shape: Fields = k.shapes[t]
+            for i in 0..len(shape.keys) { if shape.keys[i] == cases[0] { return shape.types[i] } }
+        }
+        return ""
+    }
+    of = enum_of(cases[0])
+    for x in cases {
+        own = enum_of(x)
+        if own != of { return f"!{shown_name(x)} is a case of {own}, not of {of}" }
+    }
+    e = misfit(t, of)
+    if e != "" { return e }
+    if n == "$is" { return "Bool" }
+    var missing: Array<String> = []
+    if has(k.enums, of) { for x in k.enums[of] { if !contains(cases, x) { missing = push(missing, shown_name(x)) } } }
+    if len(missing) == 0 { return "Unit" }
+    listed = join(missing, ", ")
+    return f"!match leaves out {listed}"
+}
+// ตัวแปรที่ sum(df.x) อ่าน หรือว่าง
+fn column_of(args: Array) -> String {
+    if len(args) != 1 { return "" }
+    x: Expr = args[0]
+    match x {
+        Field(a, _) { return name_of(a) }
+        Place(a, key) { if is_words(key) { return name_of(a) } }
+        else {}
+    }
+    return ""
+}
+fn is_column(k: World, vars: Dict, n: String, args: Array) -> Bool {
+    if n != "sum" && n != "mean" || has(k.defs, n) { return false }
+    base = column_of(args)
+    if base == "" || !has(vars, base) { return false }
+    return vars[base].type == "DataFrame"
+}
+// window และ serve: ค่าอื่นนอกจากฟังก์ชัน หรือว่างถ้าเขียนไม่ถูก
+fn before_handler(n: String, args: Array) -> Array {
+    var count = 2
+    if n == "window_test" || n == "serve_n" { count = 3 }
+    if !same_values(args, count) || name_of(args[len(args) - 1]) == "" { return [] }
+    return slice(args, 0, count - 1)
+}
+fn special_type(k: World, vars: Dict, n: String, args: Array) -> String {
+    if n == "parallel_map" {
+        if len(args) != 3 { return "!expected parallel_map(start, end, function)" }
+        key = name_of(args[2])
+        if key == "" { return "!expected parallel_map(start, end, function)" }
+        if !has(k.mappers, key) { return "!parallel_map requires a pure arithmetic Int -> Int function" }
+        t = type_of(k, vars, args[0])
+        if is_bad(t) { return t }
+        u = type_of(k, vars, args[1])
+        if is_bad(u) { return u }
+        e = misfit(t, "Int")
+        if e != "" { return e }
+        e2 = misfit(u, "Int")
+        if e2 != "" { return e2 }
+        return "Array<Int>"
+    }
+    window = n == "window" || n == "window_test"
+    before = before_handler(n, args)
+    if len(before) == 0 {
+        if window { return "!expected window(config, handler) or window_test(config, events, handler)" }
+        return "!expected serve(port, handler) or serve_n(port, count, handler)"
+    }
+    key = name_of(args[len(args) - 1])
+    var wanted = ["Int", "Int"]
+    var result = "Unit"
+    var e = ""
+    if window {
+        wanted = ["Dict", "Array"]
+        result = "Dict"
+        e = bad_handler(k, key, "window", "event")
+    } else { e = bad_handler(k, key, "HTTP", "req") }
+    if e != "" { return e }
+    for i in 0..len(before) {
+        e = fitting(k, vars, before[i], wanted[i])
+        if e != "" { return e }
+    }
+    return result
+}
+fn is_question(n: String) -> Bool = n == "$is" || n == "$part" || n == "$missed"
+fn call_type(k: World, vars: Dict, n: String, args: Array) -> String {
+    if starts_with(n, "$") && is_question(n) { return case_type(k, vars, n, args) }
+    if knows_by_name(n) { return special_type(k, vars, n, args) }
+    if is_column(k, vars, n, args) { return "Float64" }
+    own = has(k.defs, n)
+    if !own && (n == "print" || n == "str" || n == "sequential") {
+        for x in args {
+            e = wants_result(vars, x)
+            if e != "" { return e }
+            match x {
+                Items(all) {
+                    for one in all {
+                        e2 = wants_result(vars, one)
+                        if e2 != "" { return e2 }
+                    }
+                }
+                else {}
+            }
+        }
+    }
+    var types: Array<String> = []
+    for x in args {
+        t = type_of(k, vars, x)
+        if is_bad(t) { return t }
+        types = push(types, t)
+    }
+    if own { return own_call(k, vars, n, args, types) }
+    type = built_in_type(k.table, n, types)
+    if is_bad(type) { return type }
+    if type == "Secret" && has_type(k, type) { return f"!{n} gives a Secret, but the program has its own type with this name" }
+    var gives = 0
+    if n == "map" || n == "filter" || n == "sort_by" { gives = 1 }
+    if n == "reduce" { gives = 2 }
+    if gives > 0 && len(args) > 0 {
+        e = wrong_count(k, vars, n, args[len(args) - 1], gives)
+        if e != "" { return e }
+    }
+    if n == "slice" { return base_of(types[0]) }
+    if n == "attempt" { return "Dict" }
+    if n == "$value" { return inner_of(types[0]) }
+    if type == "Array" && (n == "filter" || n == "sort_by" || n == "$pairs") { if base_of(types[0]) == "Array" { return types[0] } }
+    return type
+}
+// ฟังก์ชันที่เป็นค่าต้องรับได้เท่าจำนวนที่ n ส่งให้
+fn wrong_count(k: World, vars: Dict, n: String, f: Expr, gives: Int) -> String {
+    name = value_name(f)
+    if name == "" || has(vars, name) || !has(k.defs, name) { return "" }
+    var taken = 0
+    match f {
+        Closure(_, all) { taken = len(all) }
+        else {}
+    }
+    all = len(k.defs[name].types)
+    var least = all
+    if has(k.least, name) { least = k.least[name] }
+    if gives >= least - taken && gives <= all - taken { return "" }
+    return f"!{shown_name(name)} expects {all - taken} arguments, and {n} gives it {gives}"
+}
+fn own_call(k: World, vars: Dict, n: String, args: Array, types: Array<String>) -> String {
+    f: Takes = k.defs[n]
+    if len(args) != len(f.types) { return f"!{shown_name(n)} expects {len(f.types)} arguments" }
+    for i in 0..len(args) {
+        e = bad_elements(k, vars, args[i], f.types[i])
+        if e != "" { return e }
+        e2 = misfit(types[i], f.types[i])
+        if e2 != "" { return e2 }
+    }
+    if has(k.shapes, n) {
+        of = enum_of(n)
+        if of != "" { return of }
+        return n
+    }
+    var found = ""
+    if has(k.formulas, n) {
+        found = formula_type(k, k.formulas[n], types)
+        if is_bad(found) { return f"!in {n}: {error_text(found)}" }
+    }
+    if has(k.whole, n) {
+        var all = true
+        for t in types { if t != "Int" { all = false } }
+        if all { return "Int" }
+    }
+    if f.result == "" { return found }
+    return f.result
+}
+fn formula_type(k: World, s: Step, actual: Array<String>) -> String {
+    match s {
+        Define(_, params, types, _, result, body) {
+            var vars: Dict = {}
+            for i in 0..len(params) {
+                if has(vars, params[i]) { return f"!duplicate variable '{params[i]}'" }
+                var t = types[i]
+                if t == "" { t = actual[i] }
+                vars[params[i]] = Var(t, false, false, 0, 0)
+            }
+            t = type_of(k, vars, given_back(body[0].step))
+            if is_bad(t) { return t }
+            e = misfit(t, result)
+            if e != "" { return e }
+            return t
+        }
+        else { return "" }
+    }
+}
+fn given_back(s: Step) -> Expr {
+    match s {
+        Give(x) { return x }
+        else { return Nothing }
+    }
+}
+
+// ---- ข้อสังเกต: ถูกต้อง แต่น่าจะไม่ใช่สิ่งที่ต้องการ ----
+
+fn with_notes(s: Notes, all: Array, sql: Array) -> Notes = Notes(s.line, all, sql, s.takes, s.gives, s.open, s.joined, s.now, s.params)
+fn on_line(s: Notes, line: Int) -> Notes = Notes(line, s.all, s.sql, s.takes, s.gives, s.open, s.joined, s.now, s.params)
+fn is_noted(all: Array, line: Int, text: String) -> Bool {
+    for x in all { if x.line == line && x.inside < 0 && x.text == text { return true } }
+    return false
+}
+// ใช้ดูว่าต้องเดินหาไหม ส่วนใหญ่ไม่ต้อง
+fn divides(x: Expr) -> Bool {
+    match x {
+        Whole, Real, Words, Truth, Variable, Global { return false }
+        Both(op, a, b) { return op == "/" || divides(a) || divides(b) }
+        else {
+            for one in parts(x) { if divides(one) { return true } }
+            return false
+        }
+    }
+}
+// สิ่งที่ต้องจำจากค่า x หลังรู้ว่าชนิดถูกต้อง
+fn look(k: World, vars: Dict, s: Notes, x: Expr) -> Notes {
+    if k.has_sql || divides(x) { return look_at(k, vars, s, x) }
+    return s
+}
+fn look_all(k: World, vars: Dict, start: Notes, all: Array) -> Notes {
+    var s = start
+    for x in all { s = look_at(k, vars, s, x) }
+    return s
+}
+fn look_elements(k: World, vars: Dict, s: Notes, x: Expr, wanted: String) -> Notes {
+    if inner_of(wanted) == "" { return s }
+    var out = s
+    for one in literal_items(x) { out = look(k, vars, out, one) }
+    return out
+}
+fn look_at(k: World, vars: Dict, start: Notes, x: Expr) -> Notes {
+    match x {
+        Whole, Real, Words, Truth, Variable, Global { return start }
+        Both(op, a, b) {
+            var s = look_at(k, vars, look_at(k, vars, start, a), b)
+            if is_test(op) || op == "&&" || op == "||" || !divides(a) && !divides(b) { return s }
+            t = type_of(k, vars, a)
+            u = type_of(k, vars, b)
+            if t == "Int" && (u == "Float32" || u == "Float64") { s = keeps_fraction(s, a) }
+            if u == "Int" && (t == "Float32" || t == "Float64") { s = keeps_fraction(s, b) }
+            return s
+        }
+        Apply(f, n, args) {
+            s = look_at(k, vars, start, f)
+            t = type_of(k, vars, f)
+            if t != "" && t != "fn" && n != "" { return look_call(k, vars, s, n, args) }
+            return look_all(k, vars, s, args)
+        }
+        Invoke(n, args) { return look_call(k, vars, start, n, args) }
+        else { return look_all(k, vars, start, parts(x)) }
+    }
+}
+fn look_call(k: World, vars: Dict, start: Notes, n: String, args: Array) -> Notes {
+    if is_question(n) { return look_at(k, vars, start, args[0]) }
+    if knows_by_name(n) { return look_all(k, vars, start, slice(args, 0, len(args) - 1)) }
+    if is_column(k, vars, n, args) { return start }
+    var s = look_all(k, vars, sql_call(k, vars, start, n, args), args)
+    if has(k.defs, n) {
+        f: Takes = k.defs[n]
+        for i in 0..len(args) { s = look_elements(k, vars, s, args[i], f.types[i]) }
+        return s
+    }
+    if n == "sqrt" { return keeps_fraction(s, args[0]) }
+    if n == "fixed" { if !is_zero(args[1]) { return keeps_fraction(s, args[0]) } }
+    return s
+}
+fn is_zero(x: Expr) -> Bool {
+    match x {
+        Whole(n) { return n == 0 }
+        else { return false }
+    }
+}
+fn keeps_fraction(s: Notes, x: Expr) -> Notes {
+    note = lost_fraction(x)
+    if note == "" { return s }
+    text = at_line(s.line, note)
+    if is_noted(s.all, s.line, text) { return s }
+    return with_notes(s, push(s.all, Note(s.line, text, -1)), s.sql)
+}
+// ชื่อหรือจำนวน เมื่อเขียนซ้ำในข้อความได้
+fn short_value(x: Expr) -> String {
+    match x {
+        Variable(n, _, _) { return n }
+        Whole(n) { return str(n) }
+        else { return "..." }
+    }
+}
+fn lost_fraction(x: Expr) -> String {
+    match x {
+        Both(op, a, b) {
+            if op != "/" { return "" }
+            match b {
+                Whole(y) {
+                    match a {
+                        Whole(z) {
+                            if y == 0 || y == -1 { return "" }
+                            if z % y == 0 { return "" }
+                        }
+                        else {}
+                    }
+                    return f"Int / Int drops the fraction, to keep it write {short_value(a)} / {y}.0"
+                }
+                else { return f"Int / Int drops the fraction, to keep it write {short_value(a)} / f64({short_value(b)})" }
+            }
+        }
+        else { return "" }
+    }
+}
+// คำสั่งอย่าง sort(xs) ซึ่งไม่เปลี่ยนอะไร
+fn unused(k: World, s: Notes, x: Expr) -> Notes {
+    match x {
+        Invoke(n, args) {
+            new = in_words(n, " sort push put set_at slice upper lower trim replace ")
+            table = is_deferred(n) || n == "arrange" || n == "head" || n == "summarize"
+            if !new && !table || has(k.defs, n) { return s }
+            var name = ""
+            if len(args) > 0 { name = name_of(args[0]) }
+            var note = f"nothing uses the result of {n}, give it a name or print it"
+            if name != "" {
+                if table { note = f"{n} gives a new table and leaves {name} as it is, write {name} = {name} |> {n}(...)" } else {
+                    if len(args) == 1 { note = f"{n} gives a new value and leaves {name} as it is, write {name} = {n}({name})" } else { note = f"{n} gives a new value and leaves {name} as it is, write {name} = {n}({name}, ...)" }
+                }
+            }
+            return with_notes(s, push(s.all, Note(s.line, at_line(s.line, note), -1)), s.sql)
+        }
+        else { return s }
+    }
+}
+
+// ---- ค่าที่กลายเป็นส่วนหนึ่งของคำสั่ง SQL ดู src/check/sql.rs ----
+
+fn makes_text(k: World, n: String) -> Bool = in_words(n, " str join replace trim upper lower slice ") && !has(k.defs, n)
+fn any_open(k: World, vars: Dict, s: Notes, all: Array) -> Bool {
+    for x in all { if is_open(k, vars, s, x) { return true } }
+    return false
+}
+// อาจมาจากนอกโปรแกรม อย่างน้อยบางส่วน
+fn is_open(k: World, vars: Dict, s: Notes, x: Expr) -> Bool {
+    match x {
+        Whole, Real, Words, Truth, Opposite { return false }
+        Variable(n, _, _) {
+            if !has(vars, n) { return true }
+            v: Var = vars[n]
+            return s.open[v.place] && !is_number(v.type) && v.type != "Bool"
+        }
+        Items(all) { return any_open(k, vars, s, all) }
+        Both(op, a, b) {
+            if is_test(op) || op == "&&" || op == "||" { return false }
+            return is_open(k, vars, s, a) || is_open(k, vars, s, b)
+        }
+        Invoke(n, args) {
+            if makes_text(k, n) { return any_open(k, vars, s, args) }
+            if has(k.defs, n) { return true }
+            return !in_words(n, " len int parse_int parse_float nrow ncol clock_ms ")
+        }
+        else { return true }
+    }
+}
+// ถูกต่อกับส่วนที่มาจากข้างนอก
+fn is_joined(k: World, vars: Dict, s: Notes, x: Expr) -> Bool {
+    match x {
+        Variable(n, _, _) {
+            if !has(vars, n) { return false }
+            return s.joined[vars[n].place]
+        }
+        Both(op, _, _) { return op == "+" && is_open(k, vars, s, x) }
+        Invoke(n, args) {
+            if makes_text(k, n) {
+                if (n == "join" || n == "replace") && is_open(k, vars, s, x) { return true }
+                for one in args { if is_joined(k, vars, s, one) { return true } }
+                return false
+            }
+            return has(s.gives, n)
+        }
+        else { return false }
+    }
+}
+fn follow(k: World, vars: Dict, s: Notes, place: Int, x: Expr, first: Bool) -> Notes {
+    if !k.has_sql { return s }
+    var open = s.open
+    open[place] = is_open(k, vars, s, x) || !first && open[place]
+    next = Notes(s.line, s.all, s.sql, s.takes, s.gives, open, s.joined, s.now, s.params)
+    var joined = s.joined
+    joined[place] = is_joined(k, vars, next, x) || !first && joined[place]
+    return Notes(s.line, s.all, s.sql, s.takes, s.gives, open, joined, s.now, s.params)
+}
+fn sql_call(k: World, vars: Dict, start: Notes, n: String, args: Array) -> Notes {
+    if !k.has_sql { return start }
+    statement = n == "db_execute" || n == "db_many" || n == "db_query" || n == "db_frame"
+    var s = start
+    for i in 0..len(args) {
+        if statement && i == 1 || !statement && has(start.takes, f"{n}/{i}") {
+            if is_joined(k, vars, s, args[i]) {
+                text = at_line(s.line, "a value becomes part of this SQL statement and could change what it does, write ? in the statement and put the value in the list after it")
+                if !is_noted(s.sql, s.line, text) { s = with_notes(s, s.all, push(s.sql, Note(s.line, text, -1))) }
+            } else {
+                name = name_of(args[i])
+                if name != "" && s.now != "" {
+                    var at = -1
+                    for p in 0..len(s.params) { if at < 0 && s.params[p] == name { at = p } }
+                    if at >= 0 { s = Notes(s.line, s.all, s.sql, put(s.takes, f"{s.now}/{at}", true), s.gives, s.open, s.joined, s.now, s.params) }
+                }
+            }
+        }
+    }
+    return s
+}
+fn gives_joined(k: World, vars: Dict, s: Notes, x: Expr) -> Notes {
+    if !k.has_sql || s.now == "" { return s }
+    if !is_joined(k, vars, s, x) { return s }
+    return Notes(s.line, s.all, s.sql, s.takes, put(s.gives, s.now, true), s.open, s.joined, s.now, s.params)
+}
+
+// ---- คำสั่ง ----
+
+fn stopped(vars: Dict, s: Notes, e: String) -> Flow = Flow(vars, s, e)
+fn declare(k: World, vars: Dict, s: Notes, n: String, v: Var, open: Bool) -> Flow {
+    if has(vars, n) { if vars[n].depth == v.depth { return Flow(vars, s, f"!duplicate variable '{n}'") } }
+    if !k.has_sql { return Flow(put(vars, n, v), s, "") }
+    new = Var(v.type, v.changes, v.ints, v.depth, len(s.open))
+    return Flow(put(vars, n, new), Notes(s.line, s.all, s.sql, s.takes, s.gives, push(s.open, open), push(s.joined, false), s.now, s.params), "")
+}
+// ตรวจบล็อก ผลมีตัวแปรที่บล็อกสร้างด้วย result คือชนิดของ return หรือ "!" นอกฟังก์ชัน
+fn check_block(k: World, vars: Dict, s: Notes, body: Array, depth: Int, result: String) -> Flow {
+    var now = Flow(vars, s, "")
+    for one in body {
+        now = check_step(k, now.vars, on_line(now.notes, one.line), one.step, depth, result)
+        if now.error != "" { return Flow(vars, now.notes, "!" + at_line(one.line, error_text(now.error))) }
+    }
+    return now
+}
+// บล็อกที่มีตัวแปรของตัวเอง
+fn nested(k: World, vars: Dict, s: Notes, body: Array, depth: Int, result: String) -> Flow {
+    got = check_block(k, vars, s, body, depth + 1, result)
+    return Flow(vars, got.notes, got.error)
+}
+fn check_step(k: World, vars: Dict, s: Notes, step: Step, depth: Int, result: String) -> Flow {
+    match step {
+        Import { return stopped(vars, s, "!unresolved import") }
+        Stop, Next { return Flow(vars, s, "") }
+        Put(n, own, changes, type, x) {
+            e = invalid(k, type)
+            if e != "" { return stopped(vars, s, e) }
+            if !changes && type == "" && !own && has(vars, n) { return assign(k, vars, s, n, x) }
+            t = type_of(k, vars, x)
+            if is_bad(t) { return stopped(vars, s, t) }
+            e2 = misfit(t, type)
+            if e2 != "" { return stopped(vars, s, e2) }
+            e3 = bad_elements(k, vars, x, type)
+            if e3 != "" { return stopped(vars, s, e3) }
+            seen = look_elements(k, vars, look(k, vars, s, x), x, type)
+            var kind = type
+            if type == "" { kind = t }
+            made = declare(k, vars, seen, n, Var(kind, changes, !changes && is_ints(x), depth, 0), true)
+            if made.error != "" { return made }
+            return Flow(made.vars, follow(k, made.vars, made.notes, made.vars[n].place, x, true), "")
+        }
+        Change(n, x) { return assign(k, vars, s, n, x) }
+        Do(x) {
+            e = wants_result(vars, x)
+            if e != "" { return stopped(vars, s, e) }
+            t = type_of(k, vars, x)
+            if is_bad(t) { return stopped(vars, s, t) }
+            return Flow(vars, unused(k, look(k, vars, s, x), x), "")
+        }
+        Give(x) {
+            if is_bad(result) { return stopped(vars, s, "!return outside function") }
+            e = fitting(k, vars, x, result)
+            if e != "" { return stopped(vars, s, e) }
+            seen = gives_joined(k, vars, look(k, vars, s, x), x)
+            e2 = bad_elements(k, vars, x, result)
+            if e2 != "" { return stopped(vars, seen, e2) }
+            return Flow(vars, look_elements(k, vars, seen, x, result), "")
+        }
+        Choose(test, yes, no) {
+            e = fitting(k, vars, test, "Bool")
+            if e != "" { return stopped(vars, s, e) }
+            first = nested(k, vars, look(k, vars, s, test), yes, depth, result)
+            if first.error != "" { return first }
+            return nested(k, vars, first.notes, no, depth, result)
+        }
+        Repeat(test, body) {
+            e = fitting(k, vars, test, "Bool")
+            if e != "" { return stopped(vars, s, e) }
+            return nested(k, vars, look(k, vars, s, test), body, depth, result)
+        }
+        Each(item, source, body) {
+            var from = source
+            var type = "Array<String>"
+            match source {
+                Invoke(n, args) {
+                    if n == "csv_rows" {
+                        if len(args) != 1 { return stopped(vars, s, "!csv_rows expects one path") }
+                        from = args[0]
+                        e = fitting(k, vars, from, "String")
+                        if e != "" { return stopped(vars, s, e) }
+                    } else { type = "" }
+                }
+                else { type = "" }
+            }
+            if type == "" {
+                t = type_of(k, vars, source)
+                if is_bad(t) { return stopped(vars, s, t) }
+                e = misfit(t, "Array")
+                if e != "" { return stopped(vars, s, e) }
+                type = inner_of(t)
+            }
+            seen = look(k, vars, s, from)
+            made = declare(k, vars, seen, item, Var(type, false, false, depth + 1, 0), !k.has_sql || is_open(k, vars, seen, source))
+            got = check_block(k, made.vars, made.notes, body, depth + 1, result)
+            return Flow(vars, got.notes, got.error)
+        }
+        Count(n, from, to, body) {
+            t = type_of(k, vars, from)
+            if is_bad(t) { return stopped(vars, s, t) }
+            u = type_of(k, vars, to)
+            if is_bad(u) { return stopped(vars, s, u) }
+            e = misfit(t, "Int")
+            if e != "" { return stopped(vars, s, e) }
+            e2 = misfit(u, "Int")
+            if e2 != "" { return stopped(vars, s, e2) }
+            seen = look(k, vars, look(k, vars, s, from), to)
+            made = declare(k, vars, seen, n, Var("Int", false, false, depth + 1, 0), false)
+            got = check_block(k, made.vars, made.notes, body, depth + 1, result)
+            return Flow(vars, got.notes, got.error)
+        }
+        else { return Flow(vars, s, "") }
+    }
+}
+fn is_ints(x: Expr) -> Bool {
+    match x {
+        Items(all) {
+            for one in all { if !is_whole_number(one) { return false } }
+            return len(all) > 0
+        }
+        else { return false }
+    }
+}
+fn is_whole_number(x: Expr) -> Bool {
+    match x {
+        Whole { return true }
+        else { return false }
+    }
+}
+// ค่าใหม่ใน push(xs, v) และคำสั่งแบบเดียวกันที่เปลี่ยน n
+fn update_value(x: Expr, n: String) -> Array {
+    match x {
+        Invoke(f, args) {
+            if (f == "put" || f == "push" || f == "set_at" || f == "[]=") && len(args) > 1 {
+                if name_of(args[0]) == n { return [args[len(args) - 1]] }
+            }
+        }
+        else {}
+    }
+    return []
+}
+fn assign(k: World, vars: Dict, s: Notes, n: String, x: Expr) -> Flow {
+    if !has(vars, n) { return stopped(vars, s, f"!unknown variable {n}") }
+    v: Var = vars[n]
+    if !v.changes { return stopped(vars, s, f"!'{n}' is immutable, declare with var") }
+    e = fitting(k, vars, x, v.type)
+    if e != "" { return stopped(vars, s, e) }
+    var seen = follow(k, vars, look(k, vars, s, x), v.place, x, false)
+    e2 = bad_elements(k, vars, x, v.type)
+    if e2 != "" { return stopped(vars, seen, e2) }
+    seen = look_elements(k, vars, seen, x, v.type)
+    inner = inner_of(v.type)
+    if inner != "" {
+        for one in update_value(x, n) {
+            e3 = fitting(k, vars, one, inner)
+            if e3 != "" { return stopped(vars, seen, e3) }
+            seen = look(k, vars, seen, one)
+        }
+    }
+    return Flow(vars, seen, "")
+}
+
+// ---- ฟังก์ชัน ----
+
+fn always_returns(body: Array) -> Bool {
+    for one in body {
+        match one.step {
+            Give { return true }
+            Do(x) {
+                match x {
+                    Invoke(n, _) { if n == "$missed" { return true } }
+                    else {}
+                }
+            }
+            Choose(test, yes, no) {
+                var sure = false
+                match test {
+                    Truth(x) { sure = x }
+                    else {}
+                }
+                if always_returns(yes) && (sure || always_returns(no)) { return true }
+            }
+            else {}
+        }
+    }
+    return false
+}
+fn int_value(name: String, x: Expr) -> Bool {
+    match x {
+        Whole, Variable { return true }
+        Invoke(n, args) {
+            if n != name { return false }
+            for one in args { if !int_value(name, one) { return false } }
+            return true
+        }
+        Both(op, a, b) { return !is_test(op) && op != "&&" && op != "||" && int_value(name, a) && int_value(name, b) }
+        else { return false }
+    }
+}
+// ทั้งหมดเป็นเรื่องของจำนวนเต็มเมื่อได้จำนวนเต็ม
+fn only_ints(name: String, body: Array) -> Bool {
+    for one in body {
+        match one.step {
+            Give(x) { if !int_value(name, x) { return false } }
+            Choose(test, yes, no) {
+                match test {
+                    Both(op, a, b) { if !is_test(op) || !int_value(name, a) || !int_value(name, b) { return false } }
+                    else { return false }
+                }
+                if !only_ints(name, yes) || !only_ints(name, no) { return false }
+            }
+            else { return false }
+        }
+    }
+    return true
+}
+fn is_formula(x: Expr) -> Bool {
+    match x {
+        Whole, Real, Words, Truth, Variable { return true }
+        Both(_, a, b) { return is_formula(a) && is_formula(b) }
+        Opposite(a) { return is_formula(a) }
+        else { return false }
+    }
+}
+// ชื่อที่ถูกเรียกหรือใช้เป็นค่า ตามลำดับ
+fn called_in(x: Expr, start: Array) -> Array {
+    match x {
+        Whole, Real, Words, Truth, Variable { return start }
+        Global(n) { return push(start, n) }
+        else {}
+    }
+    var out = start
+    match x {
+        Invoke(n, _) { out = push(out, n) }
+        Closure(n, _) { out = push(out, n) }
+        Apply(_, n, _) { if n != "" { out = push(out, n) } }
+        else {}
+    }
+    for one in parts(x) { out = called_in(one, out) }
+    return out
+}
+fn called_by(body: Array, start: Array) -> Array {
+    var out = start
+    for one in body {
+        if !is_define(one.step) { for x in step_values(one.step) { out = called_in(x, out) } }
+        for b in step_blocks(one.step) { out = called_by(b, out) }
+    }
+    return out
+}
+struct Function { params: Array<String>, types: Array<String>, given: Array, result: String, body: Array }
+fn function_of(s: Step) -> Function {
+    match s {
+        Define(_, params, types, given, result, body) { return Function(params, types, given, result, body) }
+        else { return Function([], [], [], "", []) }
+    }
+}
+// wrapped: ข้อผิดพลาดอยู่ในเนื้อของฟังก์ชัน จึงบอกชื่อไฟล์ของมันด้วย
+struct Defined { notes: Notes, error: String, wrapped: Bool }
+fn check_function(k: World, start: Notes, n: String, f: Function, ints: Bool, inside: Int) -> Defined {
+    var types = f.types
+    var result = f.result
+    if ints {
+        result = "Int"
+        types = []
+        for x in f.types { types = push(types, "Int") }
+    }
+    e = invalid(k, result)
+    if e != "" { return Defined(start, e, false) }
+    var s = start
+    // จากตัวท้าย
+    for i in 0..len(f.given) {
+        x = f.given[len(f.given) - 1 - i]
+        at = len(f.params) - 1 - i
+        t = type_of(k, {}, x)
+        if is_bad(t) { return Defined(s, t, false) }
+        e2 = misfit(t, f.types[at])
+        if e2 != "" { return Defined(s, f"!the value for '{f.params[at]}': {error_text(e2)}", false) }
+        s = look(k, {}, s, x)
+        e3 = bad_elements(k, {}, x, f.types[at])
+        if e3 != "" { return Defined(s, e3, false) }
+        s = look_elements(k, {}, s, x, f.types[at])
+    }
+    var vars: Dict = {}
+    s = Notes(s.line, s.all, s.sql, s.takes, s.gives, s.open, s.joined, n, f.params)
+    for i in 0..len(f.params) {
+        e4 = invalid(k, types[i])
+        if e4 != "" { return Defined(s, e4, false) }
+        made = declare(k, vars, s, f.params[i], Var(types[i], false, false, 0, 0), true)
+        if made.error != "" { return Defined(s, made.error, false) }
+        vars = made.vars
+        s = made.notes
+    }
+    first = len(s.all)
+    first_sql = len(s.sql)
+    got = check_block(k, vars, s, f.body, 0, result)
+    s = Notes(got.notes.line, got.notes.all, got.notes.sql, got.notes.takes, got.notes.gives, [], [], "", [])
+    if got.error != "" { return Defined(s, got.error, true) }
+    if inside >= 0 { s = with_notes(s, placed_in(s.all, first, inside), placed_in(s.sql, first_sql, inside)) }
+    if result != "" && result != "Unit" && !always_returns(f.body) {
+        return Defined(s, f"!{shown_name(n)} may finish without returning {result}", false)
+    }
+    return Defined(s, "", false)
+}
+fn placed_in(start: Array, first: Int, inside: Int) -> Array {
+    var all = start
+    for i in first..len(all) { all[i] = Note(all[i].line, all[i].text, inside) }
+    return all
+}
+// ผู้ถูกเรียกมาก่อนผู้เรียก และฟังก์ชันของ parallel_map มาก่อนทั้งหมด
+fn callees_first(steps: Array, functions: Dict<Int>, mappers: Dict<Bool>) -> Array<Int> {
+    var roots: Array<Int> = []
+    var others: Array<Int> = []
+    for i in 0..len(steps) {
+        n = defines(steps[i].step)
+        if n != "" && has(functions, n) {
+            if functions[n] == i { if has(mappers, n) { roots = push(roots, i) } else { others = push(others, i) } }
+        }
+    }
+    for i in others { roots = push(roots, i) }
+    var seen: Array<Bool> = []
+    for x in steps { seen = push(seen, false) }
+    var order: Array<Int> = []
+    for root in roots {
+        if !seen[root] {
+            seen[root] = true
+            // กองของฟังก์ชัน ผู้ที่มันเรียก และตัวถัดไปที่จะดู
+            var stack: Array<Int> = [root]
+            var callees: Array = [callees_of(steps[root].step, functions)]
+            var places: Array<Int> = [0]
+            while len(stack) > 0 {
+                top = len(stack) - 1
+                rest: Array = callees[top]
+                if places[top] < len(rest) {
+                    next: Int = rest[places[top]]
+                    places[top] = places[top] + 1
+                    if !seen[next] {
+                        seen[next] = true
+                        stack = push(stack, next)
+                        callees = push(callees, callees_of(steps[next].step, functions))
+                        places = push(places, 0)
+                    }
+                } else {
+                    order = push(order, stack[top])
+                    stack = slice(stack, 0, top)
+                    callees = slice(callees, 0, top)
+                    places = slice(places, 0, top)
+                }
+            }
+        }
+    }
+    return order
+}
+fn callees_of(s: Step, functions: Dict<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    for n in called_by(function_of(s).body, []) { if has(functions, n) { out = push(out, functions[n]) } }
+    return out
+}
+fn uses_sql(steps: Array) -> Bool {
+    for n in called_by(steps, []) { if starts_with(n, "db_") { return true } }
+    return false
+}
+
+// ---- ทั้งโปรแกรม ----
+
+// ข้อผิดพลาดแรกตามลำดับในโปรแกรม at คือบรรทัดของคำสั่งเมื่อ inside เป็นลำดับของฟังก์ชันในโมดูล
+struct Checked { error: String, line: Int, inside: Int, notes: Array }
+fn mistake(error: String, line: Int) -> Checked = Checked(at_line(line, error_text(error)), line, -1, [])
+
+// from_module บอกว่าคำสั่งไหนมาจากโมดูล strict: คำสั่ง SQL ที่ค่าเปลี่ยนได้เป็นข้อผิดพลาด
+fn check_program(steps: Array, from_module: Array<Bool>, strict: Bool) -> Checked {
+    var defs: Dict = {}
+    var shapes: Dict = {}
+    var enums: Dict = {}
+    var least: Dict<Int> = {}
+    var mappers: Dict<Bool> = {}
+    var functions: Dict<Int> = {}
+    for i in 0..len(steps) {
+        line = steps[i].line
+        match steps[i].step {
+            Shape(n, fields, types) {
+                if is_reserved(n) { return mistake(f"!'{n}' is a built-in function, choose another name", line) }
+                if has(defs, n) { return mistake(f"!duplicate struct '{n}'", line) }
+                if is_built_in_type(n) || has(shapes, n) || has(enums, n) { return mistake(f"!'{n}' is a built-in type, choose another name", line) }
+                shapes[n] = Fields(fields, types)
+                of = enum_of(n)
+                if of != "" { enums[of] = push(if_has(enums, of), n) }
+                defs[n] = Takes(types, n)
+            }
+            Define(n, params, types, given, result, _) {
+                if is_reserved(n) { return mistake(f"!'{n}' is a built-in function, choose another name", line) }
+                if has(defs, n) { return mistake(f"!duplicate function '{n}'", line) }
+                functions[n] = i
+                if len(given) > 0 { least[n] = len(params) - len(given) }
+                if is_mapper(steps[i].step) { mappers[n] = true }
+                defs[n] = Takes(types, result)
+            }
+            else {}
+        }
+    }
+    has_sql = uses_sql(steps)
+    table = signatures()
+    var formulas: Dict = {}
+    var whole: Dict<Bool> = {}
+    var failed: Array<String> = []
+    var wrapped: Array<Bool> = []
+    for one in steps {
+        var e = ""
+        match one.step {
+            Shape(_, _, types) {
+                k = World(defs, shapes, enums, least, {}, mappers, {}, table, false)
+                for t in types { if e == "" { e = invalid(k, t) } }
+            }
+            else {}
+        }
+        failed = push(failed, e)
+        wrapped = push(wrapped, false)
+    }
+    var s = Notes(0, [], [], {}, {}, [], [], "", [])
+    for i in callees_first(steps, functions, mappers) {
+        n = defines(steps[i].step)
+        f = function_of(steps[i].step)
+        var inside = -1
+        if from_module[i] { inside = i }
+        var got = check_function(World(defs, shapes, enums, least, formulas, mappers, whole, table, has_sql), s, n, f, false, inside)
+        var typed = f.result != ""
+        var ints = f.result == "" || f.result == "Int"
+        for t in f.types {
+            if t == "" { typed = false }
+            if t != "" && t != "Int" { ints = false }
+        }
+        if got.error == "" && !typed && ints && always_returns(f.body) {
+            if has(mappers, n) || only_ints(n, f.body) {
+                var takes: Array<String> = []
+                for t in f.types { takes = push(takes, "Int") }
+                general = defs[n]
+                defs[n] = Takes(takes, "Int")
+                got = check_function(World(defs, shapes, enums, least, formulas, mappers, whole, table, has_sql), got.notes, n, f, true, inside)
+                if got.error == "" {
+                    defs[n] = general
+                    whole[n] = true
+                }
+            }
+        }
+        s = got.notes
+        if got.error != "" {
+            failed[i] = got.error
+            wrapped[i] = got.wrapped
+        } else {
+            if !typed && len(f.body) == 1 {
+                match f.body[0].step {
+                    Give(x) { if is_formula(x) { formulas[n] = steps[i].step } }
+                    else {}
+                }
+            }
+        }
+    }
+    k = World(defs, shapes, enums, least, formulas, mappers, whole, table, has_sql)
+    var now = Flow({}, s, "")
+    for i in 0..len(steps) {
+        one: Line = steps[i]
+        if failed[i] != "" {
+            if wrapped[i] && from_module[i] { return Checked(error_text(failed[i]), one.line, i, []) }
+            return mistake(failed[i], one.line)
+        }
+        if defines(one.step) == "" {
+            now = check_step(k, now.vars, on_line(now.notes, one.line), one.step, 0, "!")
+            if now.error != "" { return mistake(now.error, one.line) }
+        }
+    }
+    sql = sort_by(now.notes.sql, fn(x) = x.line)
+    if strict && len(sql) > 0 { return Checked(sql[0].text, sql[0].line, sql[0].inside, []) }
+    var all = sql
+    for x in now.notes.all { all = push(all, x) }
+    return Checked("", 0, -1, sort_by(all, fn(x) = x.line))
+}

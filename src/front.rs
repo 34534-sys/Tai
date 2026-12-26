@@ -3,7 +3,7 @@
 use super::*;
 use std::cell::RefCell;
 
-const FILES: [(&str, &str); 10] = [
+const FILES: [(&str, &str); 12] = [
     ("letters.tai", include_str!("../front/letters.tai")),
     ("lex.tai", include_str!("../front/lex.tai")),
     ("fmt.tai", include_str!("../front/fmt.tai")),
@@ -14,6 +14,8 @@ const FILES: [(&str, &str); 10] = [
     ("builtins.tai", include_str!("../front/builtins.tai")),
     ("names.tai", include_str!("../front/names.tai")),
     ("arguments.tai", include_str!("../front/arguments.tai")),
+    ("types.tai", include_str!("../front/types.tai")),
+    ("check.tai", include_str!("../front/check.tai")),
 ];
 thread_local! {
     static OPEN: RefCell<Option<Vm>> = const { RefCell::new(None) };
@@ -29,6 +31,12 @@ fn call(name: &str, args: &[Value]) -> R<Value> {
             let block = embed::block(&files)?;
             check::program(&block)?;
             let mut vm = Vm::default();
+            // Without optimization Cranelift takes longer than all of the front end. With
+            // `TAI_JIT=always` the tests use it anyway.
+            #[cfg(test)]
+            if cfg!(debug_assertions) && std::env::var_os("TAI_JIT").is_none() {
+                vm.jit = jit::Jit::for_any_values(jit::Mode::Off, u64::MAX).into()
+            }
             vm.program(&block, false)?;
             *open = Some(vm)
         }
@@ -68,13 +76,12 @@ pub fn read(src: &str) -> R<Block> {
         e => Err(e.to_owned()),
     }
 }
-/// The files of a program as one, with every name and argument in its place. The same as
-/// `embed::block`, and for one file as `names::one_file`.
+/// What `link_program` in Tai gives.
 #[cfg(test)]
-fn link(files: &[(String, String)], imports: &[names::File]) -> R<Block> {
+fn linked(files: &[(String, String)], imports: &[names::File]) -> R<Value> {
     let list = |all: Vec<Value>| Value::Array(Rc::new(all.into()));
     let texts = |all: &mut dyn Iterator<Item = &str>| list(all.map(text).collect());
-    let done = call(
+    call(
         "link_program",
         &[
             texts(&mut files.iter().map(|x| x.1.as_str())),
@@ -92,7 +99,13 @@ fn link(files: &[(String, String)], imports: &[names::File]) -> R<Block> {
                     .collect(),
             ),
         ],
-    )?;
+    )
+}
+/// The files of a program as one, with every name and argument in its place. The same as
+/// `embed::block`, and for one file as `names::one_file`.
+#[cfg(test)]
+fn link(files: &[(String, String)], imports: &[names::File]) -> R<Block> {
+    let done = linked(files, imports)?;
     let done = Part::of(&done)?;
     let last = files.len() - 1;
     let name = &files[last].0;
@@ -136,6 +149,43 @@ fn link(files: &[(String, String)], imports: &[names::File]) -> R<Block> {
         }
     };
     Err(whole(at_line(&(done.int("line")? as usize), e)))
+}
+/// What is wrong with a program and what is likely not what somebody wants. The same as
+/// `check::notes` for what `link` gives, if it gives something.
+#[cfg(test)]
+fn examine(files: &[(String, String)], imports: &[names::File], strict: bool) -> R<Vec<String>> {
+    let linked = linked(files, imports)?;
+    let linked = Part::of(&linked)?;
+    let owners = linked.all("owners")?;
+    let last = files.len() - 1;
+    let owner = |at: i64| match owners.get(at as usize) {
+        Some(Value::Int(x)) if (*x as usize) < last => Some(*x as usize),
+        _ => None,
+    };
+    let modules = (0..owners.len()).map(|at| Value::Bool(owner(at as i64).is_some()));
+    let modules = Value::Array(Rc::new(modules.collect::<Vec<_>>().into()));
+    let steps = Value::Array(Rc::new(linked.all("steps")?.into()));
+    let done = call("check_program", &[steps, modules, Value::Bool(strict)])?;
+    let done = Part::of(&done)?;
+    // The file of the function that it is about, if that is a module.
+    let placed = |x: &Part, e: &str| -> R<String> {
+        let source = owner(x.int("inside")?).map(|at| {
+            let (name, text) = files[at].clone();
+            Rc::new(parser::ModuleSource { name, text })
+        });
+        let f = Function(vec![], String::new(), vec![], source, vec![]);
+        Ok(f.annotate(e.to_owned()))
+    };
+    let e = done.text("error")?;
+    if !e.is_empty() {
+        let line = done.int("line")? as usize;
+        return Err(at_line(&line, placed(&done, e)?));
+    }
+    let note = |x: &Value| {
+        let x = Part::of(x)?;
+        placed(&x, x.text("text")?)
+    };
+    done.all("notes")?.iter().map(note).collect()
 }
 /// A struct or a case that the program in Tai made.
 struct Part<'a>(&'a str, &'a Struct);
@@ -338,6 +388,7 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::{fs, path::Path};
 
     /// The kind of every character outside ASCII and Thai, as `letters.tai` holds it: how far
@@ -665,7 +716,10 @@ mod tests {
             fs::write(path, new).unwrap();
             return;
         }
-        assert!(fs::read_to_string(path).unwrap() == new, "run it with TAI_BLESS=1");
+        assert!(
+            fs::read_to_string(path).unwrap() == new,
+            "run it with TAI_BLESS=1"
+        );
         for n in all.iter().map(String::as_str).chain(["other", "fn", "Int"]) {
             for (name, theirs) in [
                 ("is_built_in", check::is_built_in(n)),
@@ -676,7 +730,11 @@ mod tests {
                 assert!(matches!(ours, Value::Bool(x) if x == theirs), "{name} {n}")
             }
         }
-        for n in check::TYPES.iter().copied().chain(["", "Secret", "Other", "nt"]) {
+        for n in check::TYPES
+            .iter()
+            .copied()
+            .chain(["", "Secret", "Other", "nt"])
+        {
             let ours = call("is_built_in_type", &[text(n)]).unwrap();
             let theirs = check::built_in_type(n);
             assert!(matches!(ours, Value::Bool(x) if x == theirs), "{n}")
@@ -691,6 +749,67 @@ mod tests {
             }
         };
         same(place, link(files, imports), theirs)
+    }
+    /// The same mistake or the same notes, if Rust can put the files together.
+    fn same_check(place: &str, files: &[(String, String)], imports: &[names::File]) {
+        let block = match files {
+            [(_, src)] => names::one_file(src),
+            _ => {
+                let all = (files.to_vec(), imports.to_vec());
+                embed::block(&embed::with_rules(embed::Options::default(), None, all))
+            }
+        };
+        let Ok(block) = block else { return };
+        for strict in [false, true] {
+            let ours = examine(files, imports, strict);
+            let theirs = check::notes(&block, strict);
+            if ours != theirs {
+                panic!("{place}\nstrict: {strict}\nTai:  {ours:?}\nRust: {theirs:?}")
+            }
+            if theirs.is_err() {
+                COUNT[1].fetch_add(1, Ordering::Relaxed);
+                break;
+            }
+            COUNT[0].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    /// Threads of tests have little room for calls, and those of a debug build take a lot.
+    fn deep(test: fn()) {
+        let thread = std::thread::Builder::new().stack_size(256 << 20);
+        thread.spawn(test).unwrap().join().unwrap()
+    }
+    static COUNT: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+    fn counted() {
+        let [fine, wrong] = COUNT.each_ref().map(|x| x.load(Ordering::Relaxed));
+        println!("{fine} times no mistake, {wrong} times one")
+    }
+    fn one_check(place: &str, src: &str) {
+        let files = [(String::new(), src.to_owned())];
+        same_check(place, &files, &[names::File::default()])
+    }
+    #[test]
+    fn programs_have_the_same_mistakes() {
+        deep(every_program)
+    }
+    fn every_program() {
+        for (name, src) in all() {
+            one_check(&name, &src);
+            if name.ends_with(".tai")
+                && let Ok((files, imports)) = modules::sources(&name)
+                && files.len() > 1
+                && !files.iter().any(|x| x.0.starts_with('['))
+            {
+                same_check(&name, &files, &imports)
+            }
+        }
+        counted()
+    }
+    #[test]
+    fn broken_programs_have_the_same_mistakes() {
+        deep(|| {
+            broken(&[&WORDS[..], &NAMES, &TYPES].concat(), 2000, 600, one_check);
+            counted()
+        })
     }
     fn one(place: &str, src: &str) {
         let files = [(String::new(), src.to_owned())];
@@ -776,9 +895,578 @@ mod tests {
                 files.push((format!("f{i}.tai"), src));
                 imports.push(file)
             }
-            same_link(&format!("round {round} {files:?}"), &files, &imports)
+            let place = format!("round {round} {files:?}");
+            same_link(&place, &files, &imports);
+            same_check(&place, &files, &imports)
         }
     }
+    /// Programs that the parser takes, of functions, types and statements that fit or do not.
+    struct Made {
+        seed: u64,
+        built_in: Vec<String>,
+        /// One of so many values does not fit, or 0 for none.
+        odd: usize,
+        /// The number of the last new variable.
+        fresh: usize,
+    }
+    impl Made {
+        fn next(&mut self, n: usize) -> usize {
+            self.seed = self
+                .seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.seed >> 33) as usize % n
+        }
+        fn one(&mut self, all: &[&str]) -> String {
+            all[self.next(all.len())].to_owned()
+        }
+        fn ty(&mut self) -> String {
+            match self.next(12) {
+                0..4 => String::new(),
+                4 => format!(
+                    "Array<{}>",
+                    self.one(&["Int", "String", "Shape", "Item", "Nope"])
+                ),
+                5 => format!(
+                    "Dict<{}>",
+                    self.one(&["Int", "Float64", "Item", "Array<Int>"])
+                ),
+                _ => self.one(&[
+                    "Int",
+                    "Int",
+                    "Float64",
+                    "String",
+                    "Bool",
+                    "Array",
+                    "Dict",
+                    "Item",
+                    "Shape",
+                    "Unit",
+                    "DataFrame",
+                    "Tensor",
+                    "fn",
+                    "Nope",
+                    "Secret",
+                    "Float32",
+                    "Model",
+                ]),
+            }
+        }
+        fn typed(&mut self, before: &str) -> String {
+            match self.ty() {
+                t if t.is_empty() => t,
+                t => format!("{before}{t}"),
+            }
+        }
+        fn name(&mut self) -> String {
+            self.one(&["a", "b", "c", "d", "xs", "db"])
+        }
+        fn list(&mut self, deep: usize, count: usize) -> String {
+            let all: Vec<_> = (0..count).map(|_| self.value(deep)).collect();
+            all.join(", ")
+        }
+        fn value(&mut self, deep: usize) -> String {
+            if deep == 0 || self.next(4) == 0 {
+                return match self.next(14) {
+                    0..7 => self.name(),
+                    7..9 => self.next(4).to_string(),
+                    9 => "1.5".into(),
+                    10 => "\"text\"".into(),
+                    11 => self.one(&["true", "false"]),
+                    12 => self.one(&["[1, 2]", "[]", "{}", "[1.5]", "[\"a\"]", "{\"k\": 1}"]),
+                    _ => self.one(&["Empty", "f", "g", "sort", "len", "print", "fail"]),
+                };
+            }
+            let deep = deep - 1;
+            match self.next(30) {
+                0..7 => {
+                    let op = self.one(&[
+                        "+", "-", "*", "/", "/", "%", "==", "<", ">=", "!=", "&&", "||",
+                    ]);
+                    format!("({} {op} {})", self.value(deep), self.value(deep))
+                }
+                7 => format!("!{}", self.name()),
+                8..10 => {
+                    let count = self.next(4);
+                    format!("[{}]", self.list(deep, count))
+                }
+                10 => format!(
+                    "{{\"{}\": {}, \"{}\": 2}}",
+                    self.one(&["k", "n"]),
+                    self.value(deep),
+                    self.one(&["k", "m"])
+                ),
+                11..13 => format!("{}[{}]", self.name(), self.value(deep)),
+                13..15 => format!("{}.{}", self.name(), self.one(&["size", "name", "k", "r"])),
+                15..20 => {
+                    let (n, count) = [
+                        ("f", 1),
+                        ("g", 2),
+                        ("h", 1),
+                        ("Item", 2),
+                        ("Circle", 1),
+                        ("a", 1),
+                        ("Shape.Square", 1),
+                        ("f", 2),
+                        ("g", 1),
+                    ][self.next(9)];
+                    format!("{n}({})", self.list(deep, count))
+                }
+                20 => {
+                    let n = self.one(&["map", "filter", "sort_by"]);
+                    let f = match self.next(4) {
+                        0 => self.one(&["f", "g", "h", "len", "a"]),
+                        1 => format!("fn(p, q) = {}", self.value(deep)),
+                        _ => format!("fn(p) = {} + p", self.value(deep)),
+                    };
+                    format!("{n}({}, {f})", self.value(deep))
+                }
+                21 => format!("reduce({}, 0, fn(p, q) = p + q)", self.value(deep)),
+                22 => {
+                    let f = self.one(&["f", "g", "h", "a"]);
+                    format!("parallel_map({}, {}, {f})", self.value(deep), self.next(9))
+                }
+                23 => {
+                    let n = self.one(&["db_execute", "db_query", "h"]);
+                    let start = self.one(&["\"q \" + ", "str(1) + ", "", "f\"{a} \" + "]);
+                    format!("{n}(db, {start}{}, [])", self.value(deep))
+                }
+                24 => format!("sum({}.{})", self.name(), self.name()),
+                25 => format!("fixed({}, {})", self.value(deep), self.next(3)),
+                26 => {
+                    let n = self.one(&["str", "upper", "sqrt", "len", "slice", "join", "f64"]);
+                    let count = 1 + self.next(3);
+                    format!("{n}({})", self.list(deep, count))
+                }
+                _ => {
+                    let at = self.next(self.built_in.len());
+                    let n = self.built_in[at].clone();
+                    let count = self.next(5);
+                    format!("{n}({})", self.list(deep, count))
+                }
+            }
+        }
+        /// Whether to write something that likely does not fit.
+        fn odd(&mut self) -> bool {
+            self.odd > 0 && self.next(self.odd) == 0
+        }
+        /// A value of this type, for the variables that every block has.
+        fn fit(&mut self, t: &str, deep: usize) -> String {
+            if self.odd() {
+                return self.value(deep.min(2));
+            }
+            let simple = deep == 0 || self.next(4) == 0;
+            let deep = deep.saturating_sub(1);
+            let kind = self.next(10);
+            match t {
+                "Int" if simple => self.one(&["a", "m", "1", "2", "7", "0", "len(xs)"]),
+                "Float64" if simple => self.one(&["b", "n", "1.5", "0.25"]),
+                "String" if simple => self.one(&["c", "s", "\"text\"", "\"q\"", "str(a)"]),
+                "Bool" if simple => self.one(&["true", "false", "a > 1", "b < 2.0"]),
+                "Array<Int>" if simple => self.one(&["xs", "ys", "[1, 2]", "[a, m]"]),
+                "Int" => match kind {
+                    0..3 => {
+                        let op = self.one(&["+", "-", "*", "/", "%"]);
+                        format!("({} {op} {})", self.fit(t, deep), self.fit(t, deep))
+                    }
+                    3 => format!("len({})", self.fit("String", deep)),
+                    4 => format!("xs[{}]", self.fit(t, deep)),
+                    5 => format!("round({})", self.fit("Float64", deep)),
+                    6 => format!("f({})", self.fit(t, deep)),
+                    7 => format!("max({}, {})", self.fit(t, deep), self.fit(t, deep)),
+                    8 => format!(
+                        "reduce({}, 0, fn(p, q) = p + q)",
+                        self.fit("Array<Int>", deep)
+                    ),
+                    _ => format!("f(f({}))", self.fit(t, deep)),
+                },
+                "Float64" => match kind {
+                    0..4 => {
+                        let op = self.one(&["+", "-", "*", "/"]);
+                        let other = self.one(&["Int", "Float64"]);
+                        let (x, y) = (self.fit(&other, deep), self.fit(t, deep));
+                        match self.next(2) {
+                            0 => format!("({x} {op} {y})"),
+                            _ => format!("({y} {op} {x})"),
+                        }
+                    }
+                    4 => format!("sqrt({})", self.fit("Int", deep)),
+                    5 => format!("f64({})", self.fit("Int", deep)),
+                    6 => format!("(1 / {} * b)", self.fit("Int", deep)),
+                    7 => {
+                        let x = self.one(&["a / m", "f(a) / m", "f(2) / 3", "xs[0] / f(m)"]);
+                        format!("({x} + {})", self.fit(t, deep))
+                    }
+                    8 => format!("mean({})", self.fit("Array<Int>", deep)),
+                    _ => format!("abs({})", self.fit(t, deep)),
+                },
+                "String" => match kind {
+                    0..3 => format!("({} + {})", self.fit(t, deep), self.fit(t, deep)),
+                    3 if self.odd() => format!("upper(f({}))", self.fit("Int", 0)),
+                    3 => format!("upper({})", self.fit(t, deep)),
+                    4 => format!("fixed({}, {})", self.fit("Int", deep), self.next(3)),
+                    5 => format!("join([{}, \"b\"], \", \")", self.fit(t, deep)),
+                    6 => format!("replace({}, \"a\", c)", self.fit(t, deep)),
+                    7 => format!("slice({}, 0, 1)", self.fit(t, deep)),
+                    8 => format!("str({})", self.fit("Float64", deep)),
+                    _ => format!("w({})", self.fit(t, deep)),
+                },
+                "Bool" => match kind {
+                    0..5 => {
+                        let other = self.one(&["Int", "Float64", "String"]);
+                        let op = match other.as_str() {
+                            "String" => self.one(&["==", "!="]),
+                            _ => self.one(&["==", "!=", "<", ">=", ">"]),
+                        };
+                        format!(
+                            "({} {op} {})",
+                            self.fit(&other, deep),
+                            self.fit(&other, deep)
+                        )
+                    }
+                    5 => format!("!{}", self.one(&["true", "contains(xs, 1)"])),
+                    6 => format!("contains({}, \"a\")", self.fit("String", deep)),
+                    _ => {
+                        let op = self.one(&["&&", "||"]);
+                        format!("({} {op} {})", self.fit(t, deep), self.fit(t, deep))
+                    }
+                },
+                "Array<Int>" => match kind {
+                    0..3 => format!(
+                        "map({}, fn(p) = p + {})",
+                        self.fit(t, deep),
+                        self.fit("Int", 0)
+                    ),
+                    3 => format!("map({}, f)", self.fit(t, deep)),
+                    4 => format!(
+                        "filter({}, fn(p) = p > {})",
+                        self.fit(t, deep),
+                        self.fit("Int", 0)
+                    ),
+                    5 => format!("sort({})", self.fit(t, deep)),
+                    6 => format!("push({}, {})", self.fit(t, deep), self.fit("Int", deep)),
+                    7 if self.next(9) == 0 => {
+                        format!("parallel_map(0, {}, f)", self.fit("Int", deep))
+                    }
+                    8 => format!(
+                        "sort_by({}, fn(p) = {} - p)",
+                        self.fit(t, deep),
+                        self.fit("Int", 0)
+                    ),
+                    _ => format!("[{}, {}]", self.fit("Int", deep), self.fit("Int", deep)),
+                },
+                "Item" => format!(
+                    "Item({}, {})",
+                    self.fit("Int", deep),
+                    self.fit("String", deep)
+                ),
+                "Shape" => match kind {
+                    0..4 => format!("Circle({})", self.fit("Float64", deep)),
+                    4..7 => format!("Shape.Square({})", self.fit("Int", deep)),
+                    _ => "Empty".into(),
+                },
+                _ => self.value(deep.min(2)),
+            }
+        }
+        fn a_type(&mut self) -> String {
+            self.one(&[
+                "Int",
+                "Int",
+                "Float64",
+                "String",
+                "Bool",
+                "Array<Int>",
+                "Item",
+                "Shape",
+            ])
+        }
+        /// The type of what a block may change.
+        fn changed(&mut self) -> (&'static str, &'static str) {
+            [
+                ("m", "Int"),
+                ("n", "Float64"),
+                ("s", "String"),
+                ("ys", "Array<Int>"),
+            ][self.next(4)]
+        }
+        fn block(&mut self, out: &mut String, place: usize, inside: &str) {
+            for _ in 0..1 + self.next(if place > 1 { 2 } else { 4 }) {
+                self.statement(out, place, inside)
+            }
+        }
+        fn statement(&mut self, out: &mut String, place: usize, inside: &str) {
+            let start = "    ".repeat(place);
+            let deep = 1 + self.next(3);
+            let kind = self.next(if place > 2 { 14 } else { 24 });
+            *out += &start;
+            match kind {
+                0..5 => {
+                    let t = self.a_type();
+                    let x = self.fit(&t, deep);
+                    let written = match self.next(3) {
+                        0 if self.odd() => self.typed(": "),
+                        0 => format!(": {t}"),
+                        _ => String::new(),
+                    };
+                    let var = self.one(&["", "", "var "]);
+                    let name = match self.odd() {
+                        true => self.name(),
+                        false => {
+                            self.fresh += 1;
+                            format!("v{}", self.fresh)
+                        }
+                    };
+                    *out += &format!("{var}{name}{written} = {x}\n")
+                }
+                5..7 => {
+                    let (n, t) = self.changed();
+                    *out += &format!("{n} = {}\n", self.fit(t, deep))
+                }
+                7 => *out += &format!("ys = push(ys, {})\n", self.fit("Int", deep)),
+                8 => {
+                    let at = self.fit("Int", 1);
+                    *out += &format!("ys[{at}] = {}\n", self.fit("Int", deep))
+                }
+                9 => {
+                    let f = self.one(&["print", "sort", "push", "f", "select", "upper", "replace"]);
+                    *out += &match f.as_str() {
+                        "push" => "push(ys, 1)\n".into(),
+                        "select" => "select(read_csv(c), [\"a\"])\n".into(),
+                        "replace" => "replace(c, \"a\", \"b\")\n".into(),
+                        "upper" => "upper(c)\n".into(),
+                        "f" => "f(a)\n".into(),
+                        _ => format!("{f}(xs)\n"),
+                    }
+                }
+                10 | 11 if inside != "!" => {
+                    let t = match inside {
+                        "" => self.a_type(),
+                        t => t.to_owned(),
+                    };
+                    *out += &format!("return {}\n", self.fit(&t, deep))
+                }
+                12 | 13 => {
+                    let n = self.one(&["db_execute", "db_query", "sql", "sql"]);
+                    let x = self.fit("String", deep);
+                    *out += &match n.as_str() {
+                        "sql" => format!("sql(db, {x})\n"),
+                        _ => format!("print({n}(db, {x}, []))\n"),
+                    }
+                }
+                10 | 11 => {
+                    let t = self.a_type();
+                    *out += &format!("print({})\n", self.fit(&t, deep))
+                }
+                kind => {
+                    self.fresh += 1;
+                    let n = format!("v{}", self.fresh);
+                    *out += &match kind {
+                        14..18 => format!("if {} {{\n", self.fit("Bool", deep)),
+                        18 => format!("while {} {{\n", self.fit("Bool", deep)),
+                        19 => format!("for {n} in {} {{\n", self.fit("Array<Int>", deep)),
+                        20 => format!("for {n} in 0..{} {{\n", self.fit("Int", deep)),
+                        _ => format!("match {} {{\n", self.fit("Shape", 1)),
+                    };
+                    if kind > 20 {
+                        let all = [format!("Circle(r{n})"), "Square".into(), "Empty".into()];
+                        let missing = if self.odd() { self.next(3) } else { 3 };
+                        for (_, x) in all.iter().enumerate().filter(|x| x.0 != missing) {
+                            *out += &format!("{start}    {x} {{\n");
+                            self.block(out, place + 2, inside);
+                            *out += &format!("{start}    }}\n")
+                        }
+                    } else {
+                        self.block(out, place + 1, inside)
+                    }
+                    *out += &start;
+                    if (14..18).contains(&kind) && self.next(2) == 0 {
+                        *out += "} else {\n";
+                        self.block(out, place + 1, inside);
+                        *out += &start
+                    }
+                    *out += "}\n"
+                }
+            }
+        }
+        fn variables(&mut self, place: usize) -> String {
+            let start = "    ".repeat(place);
+            let first = "var m = 1\nvar n = 2.5\nvar s = \"s\"\nvar ys = [1, 2]\nxs = [3]\n";
+            let mut out: String = first.lines().map(|x| format!("{start}{x}\n")).collect();
+            if place == 0 {
+                out += "a = 5\nb = 1.5\nc = args()[0]\ndb = db_open(c)\nd = {\"size\": 1}\n"
+            }
+            out
+        }
+        fn program(&mut self) -> String {
+            self.fresh = 0;
+            self.odd = [0, 15, 40, 120][self.next(4)];
+            let mut out = String::new();
+            let one = |x: &mut Self, usual: &str| match x.odd() {
+                true => x.one(&["Nope", "Array<Nope>", "Shape", "Item", "Tensor"]),
+                false => usual.to_owned(),
+            };
+            out += &format!(
+                "struct Item {{ size: {}, name: {} }}\n",
+                one(self, "Int"),
+                one(self, "String")
+            );
+            out += &format!(
+                "enum Shape {{ Circle(r: {}), Square(s: Int), Empty }}\n",
+                one(self, "Float64")
+            );
+            let all = [
+                ("a", "Int"),
+                ("b", "Float64"),
+                ("c", "String"),
+                ("db", "Database"),
+            ];
+            for (n, params, gives) in [
+                ("f", &all[..1], "Int"),
+                ("w", &all[2..3], "String"),
+                ("sql", &[all[3], all[2]], ""),
+                ("g", &all[..], ""),
+            ] {
+                let given = n == "f" && self.next(3) == 0;
+                let params: Vec<_> = params
+                    .iter()
+                    .map(|(x, t)| {
+                        let written = match self.next(2) {
+                            _ if self.odd() => self.typed(": "),
+                            0 => format!(": {t}"),
+                            _ => String::new(),
+                        };
+                        let value = if given {
+                            format!(" = {}", self.fit("Int", 0))
+                        } else {
+                            String::new()
+                        };
+                        let value = value
+                            .replace("a", "1")
+                            .replace("m", "2")
+                            .replace("len(xs)", "3");
+                        format!("{x}{written}{value}")
+                    })
+                    .collect();
+                let result = match self.next(2) {
+                    _ if self.odd() => self.typed(" -> "),
+                    0 if !gives.is_empty() => format!(" -> {gives}"),
+                    _ => String::new(),
+                };
+                out += &format!("fn {n}({}){result}", params.join(", "));
+                let short = match n {
+                    "f" => self.one(&[
+                        "a + 1",
+                        "a * a",
+                        "a / 2",
+                        "a * 2.0",
+                        "f(a - 1) + 1",
+                        "a + str(1)",
+                        "a",
+                        "",
+                        "",
+                        "",
+                    ]),
+                    "w" => self.one(&["c", "c + \"!\"", "upper(c)", "\"q\"", "", ""]),
+                    _ => String::new(),
+                };
+                if !short.is_empty() {
+                    out += &format!(" = {short}\n");
+                    continue;
+                }
+                out += " {\n";
+                if n == "f" && self.next(4) > 0 {
+                    // Something of whole numbers only.
+                    out += match self.next(3) {
+                        0 => "    if a < 2 { return a }\n    return f(a - 1) + f(a - 2)\n}\n",
+                        1 => "    var m = a\n    m = m * 2\n    return m + 1\n}\n",
+                        _ => "    if a < 2 { return 1 } else { return a * 2 }\n}\n",
+                    };
+                    continue;
+                }
+                out += &self.variables(1);
+                if n != "sql" && n != "g" {
+                    out += "    db = db_open(\"x\")\n    a = 1\n    b = 2.0\n    c = \"c\"\n"
+                        .replace(
+                            if n == "f" {
+                                "    a = 1\n"
+                            } else {
+                                "    c = \"c\"\n"
+                            },
+                            "",
+                        )
+                        .as_str()
+                } else if n == "sql" {
+                    out += "    a = 1\n    b = 2.0\n"
+                }
+                self.block(&mut out, 1, gives);
+                if n == "sql" {
+                    out += "    db_execute(db, c, [])\n"
+                } else if !self.odd() {
+                    let t = if gives.is_empty() {
+                        self.a_type()
+                    } else {
+                        gives.to_owned()
+                    };
+                    out += &format!("    return {}\n", self.fit(&t, 2))
+                }
+                out += "}\n"
+            }
+            out += &self.variables(0);
+            self.block(&mut out, 0, "!");
+            self.block(&mut out, 0, "!");
+            out
+        }
+    }
+    #[test]
+    fn made_programs_have_the_same_mistakes() {
+        deep(|| {
+            let number = |name| std::env::var(name).ok().and_then(|x| x.parse::<u64>().ok());
+            let built_in = quoted().into_iter().filter(|n| check::is_built_in(n));
+            let mut made = Made {
+                seed: number("TAI_SEED").unwrap_or(1),
+                built_in: built_in.collect(),
+                odd: 0,
+                fresh: 0,
+            };
+            for round in 0..number("TAI_COUNT").unwrap_or(150) {
+                let src = made.program();
+                one_check(&format!("round {round}: {src}"), &src)
+            }
+            counted()
+        })
+    }
+    const TYPES: [&str; 30] = [
+        "Int",
+        "Float64",
+        "String",
+        "Bool",
+        "Array<Int>",
+        "Dict<String>",
+        "Unit",
+        "1",
+        "2.5",
+        "true",
+        "\"a\"",
+        "[1, 2]",
+        "{a: 1}",
+        "return 1\n",
+        "return\n",
+        "x = 1\n",
+        "var x = 1\n",
+        "x = x + 1\n",
+        "len(x)",
+        "x[0]",
+        "x.a",
+        "sort(x)\n",
+        "fixed(1 / 2, 2)",
+        "1 / 2 * 2.5",
+        "db_execute(db, \"a\" + x, [])\n",
+        "fn g(x) = x + 1\n",
+        "g(1.5)",
+        "g(\"a\")",
+        "map([1], fn(a, b) = a)",
+        "parallel_map(0, 3, g)",
+    ];
     const NAMES: [&str; 14] = [
         "enum F { A, B(x: Int) }\n",
         "enum G { A(y: Int, z: Int) }\n",
