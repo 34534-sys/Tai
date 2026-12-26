@@ -1251,7 +1251,10 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
                     code = low_call(w, c, "@value_real", [x.tag, x.v])
                     real = from_cells(fault_code(code.b, code.v), false)
                     got = opened(real.b, real, "Float64")
-                } else { return no_value(c, f"{n} of a value whose type is known when it runs") }
+                } else { 
+                    if start.type != "" { return no_value(c, f"{n} of {start.type}") }
+                    return no_value(c, f"{n} of a value whose type is known when it runs")
+                }
                 c = got.b
                 all[i] = Kept(got.v, got.type, false, -1, [])
             }
