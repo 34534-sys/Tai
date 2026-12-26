@@ -13,6 +13,8 @@ print((t |> filter(is_na(x) || y > 2)).y)
 print((t |> filter(y != 0 && 10 / y > 4)).y)
 // Names of the program, also as a list with one item for each row.
 limit = 2
+print((t |> filter(!is_na(limit) && x > 1)).x)
+print((t |> filter(is_na(limit) || x > 2)).x)
 marks = [true, false, true, true]
 print((t |> filter(x >= limit)).x)
 print((t |> filter(x > 1 && marks)).x)
