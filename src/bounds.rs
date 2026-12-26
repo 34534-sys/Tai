@@ -77,5 +77,5 @@ fn end(why: String) -> ! {
     });
     let _ = wait.recv_timeout(Duration::from_millis(200));
     // `eprintln!` would wait for a program that prints an error just now.
-    measure::give_up(&format!("error: {why}\n"))
+    measure::give_up(&format!("{}\n", crate::speak::error(&why)))
 }

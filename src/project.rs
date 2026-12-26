@@ -578,7 +578,7 @@ fn tests() -> R<()> {
             Ok(()) => println!("ok {}", f.display()),
             Err(e) => {
                 bad += 1;
-                eprintln!("FAILED {}: {e}", f.display())
+                eprintln!("FAILED {}: {}", f.display(), speak::message(&e))
             }
         }
     }

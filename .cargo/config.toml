@@ -1,0 +1,3 @@
+# Tests compare the English text of errors, on every computer.
+[env]
+TAI_LANG = "en"

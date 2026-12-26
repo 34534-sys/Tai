@@ -154,3 +154,35 @@ fn following_the_help_text_repairs_the_program() {
         passed(&case, tai().arg("run").arg(&case).output().unwrap());
     }
 }
+
+#[test]
+fn errors_speak_thai_and_programs_do_not_change() {
+    let dir = std::env::temp_dir().join(format!("tai-thai-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let (file, exe) = (dir.join("a.tai"), dir.join("a.exe"));
+    fs::write(&file, "print(attempt(1 / 0).error)\nprint([1][5])\n").unwrap();
+    let mut build = tai();
+    build.arg("build").arg(&file).arg("-o").arg(&exe);
+    passed(&file, build.output().unwrap());
+    for (set, value, thai) in [
+        ("TAI_LANG", "th", true),
+        ("TAI_LANG", "en", false),
+        ("LANG", "th_TH.UTF-8", true),
+        ("LANG", "en_US.UTF-8", false),
+    ] {
+        let mut run = tai();
+        run.arg("run").arg(&file);
+        for mut c in [run, command(&exe)] {
+            for n in ["TAI_LANG", "LC_ALL", "LC_MESSAGES", "LANG"] {
+                c.env_remove(n);
+            }
+            let out = c.env(set, value).output().unwrap();
+            assert_eq!(clean(&out.stdout), "division by zero\n");
+            let err = clean(&out.stderr);
+            assert_eq!(err.starts_with("ข้อผิดพลาด: "), thai, "{err}");
+            assert_eq!(err.contains("บรรทัด 2: ไม่มีข้อมูลที่ตำแหน่งนี้"), thai, "{err}");
+            assert_eq!(err.contains("line 2: index out of bounds"), !thai, "{err}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

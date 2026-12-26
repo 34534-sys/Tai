@@ -68,8 +68,7 @@ impl Shape {
     fn list(&self) -> String {
         match self.names.as_slice() {
             [] => "none".into(),
-            [one] => one.to_string(),
-            [all @ .., last] => format!("{} and {last}", all.join(", ")),
+            all => all.join(", "),
         }
     }
 }

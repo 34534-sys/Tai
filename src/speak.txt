@@ -1,0 +1,497 @@
+unknown variable '…' — did you mean '…'?
+  ไม่รู้จักชื่อ '…1' — หมายถึง '…2' หรือเปล่า
+unknown function '…' — did you mean '…'?
+  ไม่รู้จักฟังก์ชัน '…1' — หมายถึง '…2' หรือเปล่า
+unknown variable '…'
+  ไม่รู้จักชื่อ '…'
+unknown variable …
+  ไม่รู้จักชื่อ …
+unknown function '…'
+  ไม่รู้จักฟังก์ชัน '…'
+unknown type …
+  ไม่มีชนิดข้อมูลชื่อ …
+unknown order '…', use "thai"
+  ไม่มีลำดับชื่อ '…' ใช้ได้แค่ "thai"
+unknown command '…', see all of them with tai --help
+  ไม่มีคำสั่ง '…' ดูทั้งหมดได้ด้วย tai --help
+unknown option …
+  ไม่มีตัวเลือก …
+unknown aggregation '…', use count, sum, mean, min or max
+  ไม่รู้จักวิธีสรุป '…' ใช้ได้แค่ count, sum, mean, min หรือ max
+'…' needs a value too, because the parameter before it has one
+  '…' ต้องมีค่าเริ่มต้นด้วย เพราะพารามิเตอร์ก่อนหน้ามีแล้ว
+'…' is a reserved word, choose another name
+  '…' เป็นคำของภาษา ตั้งชื่ออื่น
+'…' is a built-in function, choose another name
+  '…' เป็นฟังก์ชันที่มากับภาษา ตั้งชื่ออื่น
+'…' is a built-in type, choose another name
+  '…' เป็นชนิดข้อมูลที่มากับภาษา ตั้งชื่ออื่น
+'…' is outside of this function, which cannot change it
+  '…' อยู่นอกฟังก์ชันนี้ ฟังก์ชันจึงแก้ไม่ได้
+'…' has a value already
+  '…' มีค่าแล้ว ใส่ซ้ำไม่ได้
+'…' has no place here
+  ใส่ '…' ตรงนี้ไม่ได้
+'…' is immutable, declare with var
+  '…' แก้ค่าไม่ได้ ถ้าต้องการแก้ให้ประกาศด้วย var
+… is not the code of a character
+  … ไม่ใช่รหัสของตัวอักษร
+… handler must be fn …
+  ฟังก์ชันของ …1 ต้องเป็นแบบ fn …2
+… has no parameter '…', it has …
+  …1 ไม่มีพารามิเตอร์ '…2' มีแค่ …3
+a byte must be 0 to 255, got …
+  ไบต์ต้องเป็น 0 ถึง 255 แต่ได้ …
+a name in a Dict is a String, got …
+  ชื่อใน Dict ต้องเป็น String แต่ได้ …
+a place in an Array is an Int, got …
+  ตำแหน่งใน Array ต้องเป็น Int แต่ได้ …
+a shift must be 0 to 63 places
+  เลื่อนบิตได้ 0 ถึง 63 ตำแหน่ง
+a value without a name comes after '… ='
+  ค่าที่ไม่มีชื่อต้องอยู่ก่อน '… ='
+an Int has room for 0x7fffffffffffffff at most
+  Int เก็บได้มากที่สุด 0x7fffffffffffffff
+… needs a value for '…'
+  …1 ต้องได้ค่าของ '…2' ด้วย
+… outside a loop
+  ใช้ … นอกลูปไม่ได้
+return outside function
+  ใช้ return นอกฟังก์ชันไม่ได้
+column '…' has … in the first table and … in the second
+  คอลัมน์ '…1' เป็น …2 ในตารางแรก แต่เป็น …3 ในตารางที่สอง
+… expects … to … arguments
+  …1 รับ …2 ถึง …3 ค่า
+… expects … arguments, and … gives it …
+  …1 รับ …2 ค่า แต่ …3 ส่งให้ …4 ค่า
+… expects … arguments, got …
+  …1 ต้องได้ค่าเป็น …2 แต่ได้ …3
+… expects … arguments
+  …1 รับ …2 ค่า
+… expects … fields
+  …1 ต้องมี …2 ค่า
+… expects a number, got …
+  …1 ต้องได้ตัวเลข แต่ได้ …2
+… expects String or Array, got …
+  …1 ต้องได้ String หรือ Array แต่ได้ …2
+… expects an Array or at least two values, got …
+  …1 ต้องได้ Array หรือค่าอย่างน้อยสองค่า แต่ได้ …2
+fixed expects 0 to 15 digits
+  fixed ใช้ทศนิยมได้ 0 ถึง 15 ตำแหน่ง
+hex expects 1 to 16 digits, got …
+  hex ใช้ได้ 1 ถึง 16 หลัก แต่ได้ …
+model expects … input columns, got …
+  โมเดลต้องได้ …1 คอลัมน์ แต่ได้ …2
+…: already exists
+  …: มีอยู่แล้ว
+…: is a folder
+  …: เป็นโฟลเดอร์
+…: not a folder
+  …: ไม่ใช่โฟลเดอร์
+…: not a regular file
+  …: ไม่ใช่ไฟล์ธรรมดา
+…: permission denied
+  …: ไม่ได้รับอนุญาต
+…: no such file or folder
+  …: ไม่มีไฟล์หรือโฟลเดอร์นี้
+…: program not found
+  …: หาโปรแกรมนี้ไม่พบ
+… needs a path, got an empty String
+  …1 ต้องได้ที่อยู่ไฟล์ แต่ได้ String ว่าง
+division by zero
+  หารด้วยศูนย์ไม่ได้
+integer overflow
+  จำนวนเต็มใหญ่เกินที่ Int เก็บได้
+call depth exceeded
+  ฟังก์ชันเรียกกันซ้อนลึกเกินไป
+duplicate function '…'
+  มีฟังก์ชันชื่อ '…' แล้ว
+duplicate variable '…'
+  มีตัวแปรชื่อ '…' ตรงนี้แล้ว
+duplicate struct '…'
+  มี struct ชื่อ '…' แล้ว
+duplicate parameter
+  ชื่อพารามิเตอร์ซ้ำกัน
+duplicate field
+  ชื่อช่องข้อมูลซ้ำกัน
+duplicate key …
+  มีชื่อ … ใน Dict นี้แล้ว
+expected '…', opened at line …, found ''
+  ต้องมี '…1' ปิดสิ่งที่เปิดไว้ที่บรรทัด …2 แต่โปรแกรมจบก่อน
+expected '…', opened at line …, found '…'
+  ต้องมี '…1' ปิดสิ่งที่เปิดไว้ที่บรรทัด …2 แต่พบ '…3'
+expected '…', found ''
+  ต้องมี '…' แต่บรรทัดจบก่อน
+expected '…', found '…'
+  ต้องมี '…1' แต่พบ '…2'
+expected newline or ';'
+  หนึ่งบรรทัดมีได้หนึ่งคำสั่ง
+expected identifier
+  ตรงนี้ต้องเป็นชื่อหรือค่า
+expected string key
+  ชื่อใน Dict ต้องเป็นข้อความในเครื่องหมายคำพูด
+expected a finite number
+  ต้องเป็นตัวเลขที่มีขอบเขต
+expected finite Float64
+  ข้อความนี้ไม่ใช่ตัวเลข
+expected a value after '+', found '+'
+  หลัง '+' ต้องเป็นค่า แต่พบ '+'
+expected comparison after filter column
+  filter ต้องมีการเปรียบเทียบหลังชื่อคอลัมน์
+expected digits like 0xff or 0b101
+  ต้องเป็นเลขแบบ 0xff หรือ 0b101
+expected the name of a column, got …
+  ต้องเป็นชื่อคอลัมน์ แต่ได้ …
+expected number, got …
+  ต้องเป็นตัวเลข แต่ได้ …
+expected fn, got …
+  ต้องเป็นฟังก์ชัน แต่ได้ …
+expected … values, one for each row, got …
+  ต้องมี …1 ค่า แถวละหนึ่งค่า แต่ได้ …2
+expected …, got …
+  ต้องเป็น …1 แต่ได้ …2
+… is a variable, so its function takes only values, no names
+  …1 เป็นตัวแปร ฟังก์ชันในตัวแปรรับค่าตามลำดับเท่านั้น ใส่ชื่อไม่ได้
+a function in a value takes only values, no names
+  ฟังก์ชันที่เป็นค่ารับค่าตามลำดับเท่านั้น ใส่ชื่อไม่ได้
+index out of bounds
+  ไม่มีข้อมูลที่ตำแหน่งนี้
+input: there is nothing more to read
+  input: ไม่มีข้อมูลให้อ่านแล้ว
+invalid Int
+  ข้อความนี้ไม่ใช่จำนวนเต็ม
+invalid escape
+  ใช้ \ กับตัวอักษรนี้ไม่ได้
+invalid arguments to …
+  ใช้ … กับค่าแบบนี้ไม่ได้
+invalid hexadecimal number
+  ข้อความนี้ไม่ใช่เลขฐานสิบหก
+invalid placeholder in formatted string
+  ส่วนใน { } ของข้อความ f"..." ไม่ถูกต้อง
+unclosed placeholder in formatted string
+  ข้อความ f"..." มี { ที่ยังไม่ปิดด้วย }
+unexpected '}' in formatted string
+  ข้อความ f"..." มี } ที่ไม่มี { เปิด
+unexpected '}'
+  มี } ที่ไม่มี { เปิด
+unclosed string
+  ข้อความยังไม่ปิดด้วยเครื่องหมายคำพูด
+invalid training option '…'
+  train ไม่มีตัวเลือกชื่อ '…'
+duplicate training option '…'
+  ใส่ตัวเลือก '…' ซ้ำ
+length mismatch in '…': it has … values, '…' has …
+  คอลัมน์ยาวไม่เท่ากัน '…1' มี …2 ค่า แต่ '…3' มี …4 ค่า
+… of an empty Array
+  หา … ของ Array ว่างไม่ได้
+missing column '…', the table has …
+  ไม่มีคอลัมน์ '…1' ตารางนี้มี …2
+missing column '…'
+  ไม่มีคอลัมน์ '…'
+missing key …
+  ไม่มีชื่อ … ใน Dict
+missing field …
+  ไม่มีช่องข้อมูล …
+… has no field …
+  …1 ไม่มีช่องข้อมูล …2
+module '…' not found
+  หาโมดูล '…' ไม่พบ
+modules accept definitions and imports only
+  ไฟล์ที่ถูก import มีได้แค่ import ฟังก์ชัน และ struct
+no text in UTF-8, look at byte …
+  ไบต์เหล่านี้ไม่ใช่ข้อความ UTF-8 ดูที่ไบต์ลำดับ …
+numbers have no '…', write for … in 0..3 { ... }
+  ช่วงตัวเลขไม่มี '…1' ให้เขียน for …2 in 0..3 { ... }
+replace needs text to look for, got an empty String
+  replace ต้องได้ข้อความที่จะหา แต่ได้ String ว่าง
+slice out of bounds, got … to … for length …
+  ตัดส่วนเกินขอบเขต ขอ …1 ถึง …2 แต่ยาวแค่ …3
+… cannot compare … with …
+  …1 เปรียบเทียบ …2 กับ …3 ไม่ได้
+… cannot compare …
+  …1 เปรียบเทียบ …2 ไม่ได้
+… cannot accept …
+  …1 ใช้กับ …2 ไม่ได้
+cannot index …
+  ใช้ [ ] กับ … ไม่ได้
+the letters of a String do not change, make a new String
+  แก้ตัวอักษรใน String ไม่ได้ ให้สร้าง String ใหม่
+[ ] = changes an Array or Dict, got …
+  [ ] = ใช้แก้ Array หรือ Dict แต่ได้ …
+the value for '…' must be a constant, such as 10, "text" or []
+  ค่าเริ่มต้นของ '…' ต้องเป็นค่าคงที่ เช่น 10, "text" หรือ []
+the value for '…': expected …, got …
+  ค่าเริ่มต้นของ '…1' ต้องเป็น …2 แต่ได้ …3
+… is no value, write a function that calls it, e.g. …
+  …1 ใช้เป็นค่าไม่ได้ ให้เขียนฟังก์ชันที่เรียกมัน เช่น …2
+… may finish without returning …
+  …1 อาจจบโดยไม่ได้ return …2
+assertion failed: … != …
+  ตรวจแล้วไม่ตรงกัน: …1 != …2
+assertion failed
+  ตรวจแล้วไม่เป็นจริง
+join expects strings
+  join ต้องได้รายการของข้อความ
+JSON cannot encode …
+  ทำ … เป็น JSON ไม่ได้
+expression too long, split it into variables
+  สูตรยาวเกินไป แบ่งเป็นหลายตัวแปร
+syntax nesting exceeds 64 levels
+  โค้ดซ้อนกันเกิน 64 ชั้น
+imports must be top level
+  import ต้องอยู่นอกสุดของไฟล์
+functions must be top level
+  ฟังก์ชันที่มีชื่อต้องอยู่นอกสุดของไฟล์
+structs must be top level
+  struct ต้องอยู่นอกสุดของไฟล์
+parallel_map requires a pure arithmetic Int -> Int function
+  parallel_map ใช้ได้กับฟังก์ชันที่คำนวณ Int เป็น Int อย่างเดียว
+missing value (NA), use fill_na or drop_na first
+  มีค่าที่หายไป (NA) ให้ใช้ fill_na หรือ drop_na ก่อน
+a value is missing, use fill_na or drop_na first
+  มีค่าที่หายไป ให้ใช้ fill_na หรือ drop_na ก่อน
+the value at index … is missing, use fill_na or drop_na first
+  ค่าที่ตำแหน่ง … หายไป ให้ใช้ fill_na หรือ drop_na ก่อน
+expected a CSV header, the file is empty
+  ไฟล์ CSV ว่าง ต้องมีบรรทัดชื่อคอลัมน์
+stopped after … s, see --max-time
+  หยุดเพราะครบ … วินาที ดู --max-time
+needs more than … MB of memory, see --max-memory
+  ใช้หน่วยความจำเกิน … MB ดู --max-memory
+no tai.toml found, use tai new NAME or specify a source file
+  ไม่พบ tai.toml ใช้ tai new ชื่อโปรเจกต์ หรือระบุไฟล์ที่จะรัน
+port … is in use by another program, choose another one
+  โปรแกรมอื่นใช้พอร์ต … อยู่ เลือกพอร์ตอื่น
+…: no permission to …, `…` under [permissions] in tai.toml does not allow it
+  …1: ไม่มีสิทธิ์ …2 เพราะ `…3` ใน [permissions] ของ tai.toml ไม่อนุญาต
+--native cannot use functions as values yet, build it without --native
+  --native ยังใช้ฟังก์ชันเป็นค่าไม่ได้ ให้ build โดยไม่ใส่ --native
+cannot make native code of this program, build it without --native
+  แปลงโปรแกรมนี้แบบ --native ไม่ได้ ให้ build โดยไม่ใส่ --native
+
+Write nrow(df) for the number of rows, or summarize(n = count())
+  เขียน nrow(df) เพื่อนับแถว หรือ summarize(n = count())
+Write read_text("file.txt") or write_text("file.txt", text)
+  เขียน read_text("file.txt") หรือ write_text("file.txt", text)
+Write fixed(3.14159, 2) for a number with 2 decimals
+  เขียน fixed(3.14159, 2) เพื่อให้มีทศนิยม 2 ตำแหน่ง
+Write a list as [1, 2, 3]
+  เขียนรายการแบบ [1, 2, 3]
+Write a function without a name as fn(x) = x * 2
+  เขียนฟังก์ชันที่ไม่มีชื่อแบบ fn(x) = x * 2
+Keep what you want in a new list, e.g. …
+  เก็บเฉพาะที่ต้องการไว้ในรายการใหม่ เช่น …
+Use it in a loop, e.g. …
+  ใช้ในลูป เช่น …
+Write parse_float("1.5") for text, or f64(2) for a number
+  เขียน parse_float("1.5") ถ้าเป็นข้อความ หรือ f64(2) ถ้าเป็นตัวเลข
+Write true or false
+  เขียน true หรือ false
+Tai has no empty value. In a table, na() is a missing one
+  Tai ไม่มีค่าว่าง ในตารางใช้ na() แทนค่าที่หายไป
+Calculate it from the column first, e.g. …
+  คำนวณจากคอลัมน์ก่อน เช่น …
+Nothing to import, write the function itself, e.g. sqrt(2) or random()
+  ไม่ต้อง import เรียกฟังก์ชันได้เลย เช่น sqrt(2) หรือ random()
+Tables and models are part of Tai, e.g. …
+  ตารางและโมเดลมีมากับ Tai แล้ว เช่น …
+Put the file next to this one, or add a package with tai add PATH
+  วางไฟล์นั้นไว้ข้างไฟล์นี้ หรือเพิ่มแพ็กเกจด้วย tai add PATH
+Put text between double quotes: …
+  ใส่ข้อความในเครื่องหมายคำพูดคู่: …
+Put text between double quotes, e.g. …
+  ใส่ข้อความในเครื่องหมายคำพูดคู่ เช่น …
+mutate calculates with numbers. Fill a list of text in a loop, then mutate(full = items)
+  mutate คำนวณกับตัวเลข ถ้าเป็นข้อความให้สร้างรายการในลูปก่อน แล้วใช้ mutate(full = items)
+Write arrange(desc(price)) for the highest first
+  เขียน arrange(desc(price)) เพื่อเรียงจากมากไปน้อย
+Give each result a name, e.g. …
+  ตั้งชื่อให้ผลแต่ละตัว เช่น …
+Make one column at a time: …
+  สร้างทีละคอลัมน์: …
+Write …, with one value for each row
+  เขียน … โดยมีหนึ่งค่าต่อหนึ่งแถว
+For a table, encode its columns, e.g. …
+  ถ้าเป็นตาราง ให้แปลงทีละคอลัมน์ เช่น …
+Make a list with true or false for each row in a loop first, then df |> filter(keep)
+  สร้างรายการ true หรือ false ของแต่ละแถวในลูปก่อน แล้วใช้ df |> filter(keep)
+For a list write items |> filter(fn(x) = x > 100), or filter(items, keep)
+  ถ้าเป็นรายการ เขียน items |> filter(fn(x) = x > 100) หรือ filter(items, keep)
+Give a function, e.g. …
+  ใส่ฟังก์ชัน เช่น …
+Say what to start with, e.g. …
+  บอกค่าเริ่มต้นด้วย เช่น …
+Give the new value back, e.g. add = fn(n, x) = n + x and n = add(n, 1)
+  ให้ฟังก์ชันคืนค่าใหม่ เช่น add = fn(n, x) = n + x แล้ว n = add(n, 1)
+Write split(text, "") for a list of the characters
+  เขียน split(text, "") เพื่อให้ได้รายการตัวอักษร
+Compare the column, e.g. …
+  เปรียบเทียบคอลัมน์ เช่น …
+Write map(items, fn(x) = x * 2), and filter(items, fn(x) = x > 1) for some of them
+  เขียน map(items, fn(x) = x * 2) หรือ filter(items, fn(x) = x > 1) ถ้าต้องการแค่บางตัว
+Types are Int, Float64, Bool, String, Array, Dict, DataFrame and your own structs
+  ชนิดข้อมูลมี Int, Float64, Bool, String, Array, Dict, DataFrame และ struct ที่สร้างเอง
+The options are epochs, batch_size, lr, optimizer and shuffle
+  ตัวเลือกมี epochs, batch_size, lr, optimizer และ shuffle
+Give a list of rows, also for one row, e.g. …
+  ใส่เป็นรายการของแถว แม้มีแถวเดียว เช่น …
+The text is not such a number. Check it first with r = attempt(parse_int(text)) and r.ok
+  ข้อความนี้ไม่ใช่ตัวเลข ตรวจก่อนด้วย r = attempt(parse_int(text)) และ r.ok
+Read both the same way, e.g. …
+  อ่านทั้งสองไฟล์แบบเดียวกัน เช่น …
+Fill a list with str(x) for each item first, or use str(items)
+  แปลงทุกตัวด้วย map(items, str) ก่อน หรือใช้ str(items)
+The last item is items[len(items) - 1]
+  ตัวสุดท้ายคือ items[len(items) - 1]
+Write pow(2, 3) for 2 * 2 * 2
+  เขียน pow(2, 3) แทน 2 * 2 * 2
+Start each line of a comment with #
+  ขึ้นต้นทุกบรรทัดของหมายเหตุด้วย #
+Write if with { }, e.g. if x > 0 { y = 1 } else { y = 2 }, and var y = 0 before
+  เขียน if พร้อม { } เช่น if x > 0 { y = 1 } else { y = 2 } และมี var y = 0 ก่อนหน้า
+Write if with { }, e.g. …
+  เขียน if พร้อม { } เช่น …
+{ } needs if, for, while or fn before it
+  หน้า { } ต้องมี if, for, while หรือ fn
+The keys of a Dict are text, e.g. …
+  ชื่อใน Dict เป็นข้อความ เช่น …
+For 2 decimals write …
+  ถ้าต้องการทศนิยม 2 ตำแหน่ง เขียน …
+Go through one column, e.g. …
+  วนทีละคอลัมน์ เช่น …
+Give one column of the table, e.g. …
+  ใส่คอลัมน์เดียวของตาราง เช่น …
+Write … for each character
+  เขียน … เพื่อวนทีละตัวอักษร
+Write df["price"] for a column, head(df, 1) for the first row
+  เขียน df["price"] เพื่อเอาคอลัมน์ หรือ head(df, 1) เพื่อเอาแถวแรก
+Add one item with items = push(items, value), numbers with vadd(a, b)
+  เพิ่มหนึ่งตัวด้วย items = push(items, value) ถ้าบวกตัวเลขทีละคู่ใช้ vadd(a, b)
+The column holds text. Read it as numbers with …
+  คอลัมน์นี้เป็นข้อความ อ่านเป็นตัวเลขด้วย …
+Make a number of text with parse_int("12") or parse_float("1.5")
+  แปลงข้อความเป็นตัวเลขด้วย parse_int("12") หรือ parse_float("1.5")
+Join text with str(value), or calculate with parse_int(text)
+  ต่อข้อความด้วย str(value) หรือคำนวณด้วย parse_int(text)
+Start with a decimal, e.g. …, or keep whole numbers with int(x)
+  เริ่มด้วยเลขทศนิยม เช่น … หรือใช้จำนวนเต็มต่อด้วย int(x)
+Write a decimal such as 5.0, or f64(x)
+  เขียนเลขทศนิยม เช่น 5.0 หรือ f64(x)
+Write tensor_at(x, [0, 0]) for one value, or flatten(x) for a list
+  เขียน tensor_at(x, [0, 0]) เพื่อเอาค่าเดียว หรือ flatten(x) เพื่อเอารายการ
+Take the column for others, e.g. …
+  ถ้าใช้วิธีอื่น ให้หยิบคอลัมน์ออกมา เช่น …
+Write var … = ... where it gets its first value. A parameter needs a copy with another name
+  เขียน var … = ... ตรงที่ให้ค่าครั้งแรก ถ้าเป็นพารามิเตอร์ให้สำเนาเป็นชื่ออื่น
+Write slice(items, 0, 2) for a part of a list
+  เขียน slice(items, 0, 2) เพื่อเอาบางส่วนของรายการ
+Write contains(items, x), or has(d, "name") for a key of a Dict
+  เขียน contains(items, x) หรือ has(d, "name") ถ้าเป็นชื่อใน Dict
+print always ends the line. Join what belongs together, e.g. …
+  print ขึ้นบรรทัดใหม่เสมอ ให้ต่อสิ่งที่อยู่บรรทัดเดียวกันก่อน เช่น …
+Give only the values, in the order of the function, e.g. …
+  ใส่แค่ค่า ตามลำดับของฟังก์ชัน เช่น …
+Make the column first, e.g. …
+  สร้างคอลัมน์ก่อน เช่น …
+Write result = attempt(...), then if result.ok { print(result.value) }
+  เขียน result = attempt(...) แล้ว if result.ok { print(result.value) }
+Write numbers with digits only, e.g. 1000 or 0.5
+  เขียนตัวเลขด้วยเลขล้วน เช่น 1000 หรือ 0.5
+Return one value, e.g. a list with return [a, b]
+  คืนค่าเดียว เช่น คืนรายการด้วย return [a, b]
+Give each name its own line, e.g. …
+  แยกแต่ละชื่อเป็นคนละบรรทัด เช่น …
+Write while true { ... } and leave it with break
+  เขียน while true { ... } แล้วออกด้วย break
+Steps are always 1. Multiply inside, e.g. …
+  ลูปเพิ่มทีละ 1 เสมอ ให้คูณข้างใน เช่น …
+Write && for and, || for or, ! for not
+  เขียน && แทน and, || แทน or และ ! แทน not
+// starts a comment. Whole numbers drop the fraction with /, e.g. 7 / 2
+  // คือหมายเหตุ จำนวนเต็มหารด้วย / ตัดเศษอยู่แล้ว เช่น 7 / 2
+Compare with ==, e.g. …
+  เปรียบเทียบด้วย == เช่น …
+Put the lines inside { and }, e.g. …
+  ใส่บรรทัดข้างในไว้ระหว่าง { กับ } เช่น …
+Write d["name"], and check first with has(d, "name")
+  เขียน d["name"] และตรวจก่อนด้วย has(d, "name")
+Check the spelling, or give the full path of the program
+  ตรวจตัวสะกด หรือใส่ที่อยู่เต็มของโปรแกรม
+Choose another name, or check first with if !exists(path) { ... }
+  ใช้ชื่ออื่น หรือตรวจก่อนด้วย if !exists(path) { ... }
+Check the path. Create a missing folder with make_dir(path)
+  ตรวจที่อยู่ ถ้ายังไม่มีโฟลเดอร์ให้สร้างด้วย make_dir(path)
+Give the path of a file. Use list_files(path) for the files in a folder
+  ใส่ที่อยู่ของไฟล์ ถ้าต้องการไฟล์ทั้งหมดในโฟลเดอร์ใช้ list_files(path)
+Give the path of a folder, not a file
+  ใส่ที่อยู่ของโฟลเดอร์ ไม่ใช่ไฟล์
+Use f"Hi {name}" with a value inside. Write {{ and }} for literal braces
+  ใช้ f"Hi {name}" โดยมีค่าข้างใน ถ้าต้องการปีกกาจริงเขียน {{ และ }}
+Choose another name, or replace the file with …
+  ใช้ชื่ออื่น หรือเขียนทับไฟล์ด้วย …
+Check the path. It starts at the folder where you run tai
+  ตรวจที่อยู่ ซึ่งนับจากโฟลเดอร์ที่สั่ง tai
+Use \\ for a backslash or \n for a new line
+  ใช้ \\ แทนเครื่องหมาย \ หรือ \n เพื่อขึ้นบรรทัดใหม่
+Keep 0 <= start && start <= end && end <= len(items)
+  ต้องเป็น 0 <= start && start <= end && end <= len(items)
+Convert text first, e.g. parse_int("12") or parse_float("1.5")
+  แปลงข้อความก่อน เช่น parse_int("12") หรือ parse_float("1.5")
+For an Array write xs[0] = 5 with a whole number, for a Dict d["name"] = 5 with text
+  Array เขียน xs[0] = 5 ด้วยจำนวนเต็ม ส่วน Dict เขียน d["name"] = 5 ด้วยข้อความ
+Check first, e.g. …
+  ตรวจก่อน เช่น …
+Check 0 <= i && i < len(items) before reading items[i]
+  ตรวจ 0 <= i && i < len(items) ก่อนอ่าน items[i]
+Keep each Int operation within -9223372036854775808 to 9223372036854775807
+  ผลของ Int ต้องอยู่ระหว่าง -9223372036854775808 ถึง 9223372036854775807
+Put each statement on its own line
+  เขียนแต่ละคำสั่งแยกบรรทัด
+Write else if, e.g. …
+  เขียน else if เช่น …
+To add one, write x += 1
+  ถ้าต้องการบวกหนึ่ง เขียน x += 1
+Use a name like total, starting with a letter or _
+  ใช้ชื่ออย่าง total ที่ขึ้นต้นด้วยตัวอักษรหรือ _
+Use a whole number, e.g. …
+  ใช้จำนวนเต็ม เช่น …
+Convert the value with str(value)
+  แปลงค่าด้วย str(value)
+Add a stopping condition or replace recursion with a loop
+  เพิ่มเงื่อนไขที่ทำให้หยุด หรือใช้ลูปแทนการเรียกตัวเอง
+… is a function, so write …
+  …1 เป็นฟังก์ชัน จึงต้องเขียน …2
+A function sees only its parameters, so give it … as one of them
+  ฟังก์ชันเห็นเฉพาะพารามิเตอร์ของตัวเอง จึงต้องส่ง … ให้มันด้วย
+Define the name before using it, e.g. …
+  ตั้งชื่อและให้ค่าก่อนใช้ เช่น …
+Check the spelling or define a function first, e.g. …
+  ตรวจตัวสะกด หรือสร้างฟังก์ชันก่อน เช่น …
+Use var at the original declaration, e.g. …
+  ใช้ var ตรงที่ประกาศครั้งแรก เช่น …
+Use true, false or a comparison, e.g. …
+  ใช้ true, false หรือการเปรียบเทียบ เช่น …
+Check the divisor first, e.g. …
+  ตรวจตัวหารก่อน เช่น …
+Close the text with a double quote, e.g. …
+  ปิดข้อความด้วยเครื่องหมายคำพูดคู่ เช่น …
+Close the expression with )
+  ปิดด้วย )
+Close the block with }
+  ปิดบล็อกด้วย }
+Close the list or index with ]
+  ปิดรายการหรือตำแหน่งด้วย ]
+Start a function with fn, e.g. …
+  เริ่มฟังก์ชันด้วย fn เช่น …
+Fields do not change. Make a new struct, or for a Dict write d["name"] = 5
+  แก้ช่องข้อมูลของ struct ไม่ได้ ให้สร้าง struct ใหม่ ถ้าเป็น Dict เขียน d["name"] = 5
+Write …, or var total = 0 if it changes later
+  เขียน … หรือ var total = 0 ถ้าจะแก้ค่าทีหลัง
+Write … with ( and )
+  เขียน … โดยมี ( และ )
+Write a function with the value inside, e.g. …
+  เขียนเป็นฟังก์ชันที่มีค่าอยู่ข้างใน เช่น …
+Write …, e.g. …
+  เขียน …1 เช่น …2
+Write …
+  เขียน …

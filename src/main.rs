@@ -39,6 +39,7 @@ mod parallel;
 mod pool;
 mod rust;
 mod small;
+mod speak;
 mod sqlite;
 mod support;
 mod tensor;
@@ -1065,7 +1066,7 @@ fn cli() -> R<()> {
                     }
                 }
                 if let Err(e) = vm.execute(&s, true).and(all_printed()) {
-                    eprintln!("error: {}", editor::render(&s, e))
+                    eprintln!("{}", speak::error(&editor::render(&s, e)))
                 }
             }
         }
@@ -1104,13 +1105,16 @@ fn main() {
 fn start() {
     pool::own();
     // A built program carries its sources; it never reads argv as `tai` commands.
-    let result = jit::check().and_then(|()| match embed::load_self() {
-        Some(Ok(files)) => embed::run(&files, std::env::args().skip(1).collect()),
-        Some(Err(_)) => Err("embedded program is corrupt".into()),
-        None => cli(),
-    });
+    let result =
+        jit::check()
+            .and_then(|()| speak::check())
+            .and_then(|()| match embed::load_self() {
+                Some(Ok(files)) => embed::run(&files, std::env::args().skip(1).collect()),
+                Some(Err(_)) => Err("embedded program is corrupt".into()),
+                None => cli(),
+            });
     if let Err(e) = result.and(all_printed()) {
-        eprintln!("error: {e}");
+        eprintln!("{}", speak::error(&e));
         std::process::exit(1)
     }
 }
