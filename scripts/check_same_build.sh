@@ -16,6 +16,10 @@ clean_build "$work/a second folder" "$work/other target"
 second="$work/other target/release/tai"
 echo "$(hash "$work/first") first"
 echo "$(hash "$second") second"
-cmp "$work/first" "$second"
+if ! cmp "$work/first" "$second"; then
+  # Where they differ, to find out why.
+  diff <(strings -a "$work/first") <(strings -a "$second") | head -20 >&2 || true
+  exit 1
+fi
 if [[ $# -ge 1 && $1 != "$(hash "$second")" ]]; then echo "not the same as $1" >&2; exit 1; fi
 echo "same bytes twice from commit $(git rev-parse HEAD) with $(rustc --version)"
