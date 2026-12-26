@@ -1046,7 +1046,7 @@ fn cli() -> R<()> {
         Some("--version" | "-V") => println!("Tai Core {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => {
             println!(
-                "Tai Core {}\n  tai FILE.tai [ARGS...]\n  tai new NAME [--lib | --studio]\n  tai add PATH | remove NAME | list | tree | lock [--check] | vendor [DIR]\n  tai run [--max-time SECONDS] [--max-memory MB] [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai compare FILE.tai FILE.tai... [--min-score N] [--runs N] [-- ARGS...]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
+                "Tai Core {}\n  tai FILE.tai [ARGS...]\n  tai new NAME [--lib | --studio]\n  tai add PATH | add URL --tag TAG | fetch | audit | remove NAME\n  tai list | tree | lock [--check] | vendor [DIR]\n  tai run [--max-time SECONDS] [--max-memory MB] [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai compare FILE.tai FILE.tai... [--min-score N] [--runs N] [-- ARGS...]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
                 env!("CARGO_PKG_VERSION")
             );
         }

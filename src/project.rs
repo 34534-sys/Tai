@@ -1,5 +1,7 @@
-// Local packages only. Resolve relative paths from the declaring manifest,
-// never from the caller's working directory. No install hooks or network.
+// Packages from folders and from Git. Resolve relative paths from the declaring manifest,
+// never from the caller's working directory. No install hooks, and only `git` uses the network.
+mod audit;
+mod git;
 mod grants;
 mod portable;
 use super::*;
@@ -199,18 +201,41 @@ impl Manifest {
             version,
         })
     }
-    fn deps(&self, root: &Path) -> R<Edges> {
+    fn dependencies(&self) -> R<Vec<(&str, &Item)>> {
+        let Some(item) = self.doc.get("dependencies") else {
+            return Ok(vec![]);
+        };
+        let table = item
+            .as_table_like()
+            .ok_or("expected [dependencies] table")?;
+        Ok(table.iter().collect())
+    }
+    /// Where a package comes from, unless it is a folder. `home` is the project that runs.
+    fn source(&self, dir: &Path, home: &Path, n: &str, item: &Item) -> R<Option<git::Source>> {
+        name_ok(n)?;
+        let source = git::Source::of(item).map_err(|e| format!("{n}: {e}"))?;
+        // Somebody else's package has no say about the folders of this computer.
+        let near = source.as_ref().is_none_or(|s| s.url.starts_with("file:"));
+        if near && git::is_fetched(home, dir) {
+            return Err(format!(
+                "package {} is from Git, so what it needs must be too, but {n} is a folder",
+                self.name
+            ));
+        }
+        Ok(source)
+    }
+    fn deps(&self, dir: &Path, home: &Path) -> R<Edges> {
         let mut edges = BTreeMap::new();
-        if let Some(item) = self.doc.get("dependencies") {
-            let table = item
-                .as_table_like()
-                .ok_or("expected [dependencies] table")?;
-            for (alias, v) in table.iter() {
-                name_ok(alias)?;
-                let dep = package_dir(v)
-                    .ok_or_else(|| format!("{alias}: expected local package directory"))?;
-                edges.insert(alias.to_owned(), canonical(&root.join(dep))?);
-            }
+        for (alias, item) in self.dependencies()? {
+            let there = match self.source(dir, home, alias, item)? {
+                Some(from) => git::find(home, alias, &from)?,
+                None => {
+                    let dep = package_dir(item)
+                        .ok_or_else(|| format!("{alias}: expected local package directory"))?;
+                    canonical(&dir.join(dep))?
+                }
+            };
+            edges.insert(alias.to_owned(), there);
         }
         Ok(edges)
     }
@@ -327,7 +352,7 @@ impl Graph {
             self.manifests.insert(path.to_owned(), m.doc.clone());
         }
         stack.push(path.to_owned());
-        let deps = m.deps(path)?;
+        let deps = m.deps(path, &self.root)?;
         self.grants.add(path, m, &deps, path == self.root)?;
         if path != self.root {
             let src = path.join("src");
@@ -364,7 +389,12 @@ impl Graph {
                     self.sources.insert(file, text);
                 }
             }
-            let pin = format!("{} {:x}", m.version, hash.finalize());
+            let mut pin = format!("{} {:x}", m.version, hash.finalize());
+            if git::is_fetched(&self.root, path) {
+                let from = git::origin(&self.root, &m.name);
+                let from = from.ok_or_else(|| format!("package {} has lost its label", m.name))?;
+                pin += &format!(" git {from}")
+            }
             if self.pins.insert(m.name.clone(), pin).is_some() {
                 return Err(format!("multiple sources for package {}", m.name));
             }
@@ -385,6 +415,13 @@ impl Graph {
         self.edges.insert(path.into(), deps);
         stack.pop();
         Ok(())
+    }
+    /// What the packages are called in messages.
+    fn kind(&self) -> &'static str {
+        match self.pins.values().any(|pin| pin.contains(" git ")) {
+            true => "packages",
+            false => "local packages",
+        }
     }
     fn lock(&self) -> String {
         let mut s = HEADER.to_owned();
@@ -412,6 +449,7 @@ impl Graph {
     }
     fn verified(root: &Path, strict: bool, purpose: Purpose) -> R<Self> {
         let m = Manifest::load(root)?;
+        let root = &canonical(root)?;
         let mut g = Self {
             root: root.to_owned(),
             purpose,
@@ -492,8 +530,8 @@ impl Graph {
         Err(err(from, format!("module '{n}' not found")))
     }
 }
-fn update(cmd: &str, arg: Option<&String>) -> R<()> {
-    let root = root()?;
+fn update(cmd: &str, arg: Option<&String>, tag: Option<&str>) -> R<()> {
+    let root = canonical(&root()?)?;
     let mut m = Manifest::load(&root)?;
     let manifest = root.join("tai.toml");
     let lock = root.join("tai.lock");
@@ -507,6 +545,7 @@ fn update(cmd: &str, arg: Option<&String>) -> R<()> {
         return Err("refusing to edit symlink".into());
     }
     let before = read(&manifest)?;
+    let mut added = None;
     if let Some(key) = arg {
         if m.doc.get("dependencies").is_none() {
             m.doc["dependencies"] = toml_edit::table()
@@ -514,13 +553,31 @@ fn update(cmd: &str, arg: Option<&String>) -> R<()> {
         let table = m.doc["dependencies"]
             .as_table_like_mut()
             .ok_or("expected [dependencies] table")?;
-        if cmd == "add" {
+        if cmd == "add" && git::is_url(key) {
+            let tag = tag.ok_or_else(|| {
+                format!("which version? Write its tag, e.g. tai add {key} --tag v1.0.0")
+            })?;
+            let from = git::Source::new(key, tag)?;
+            let known = |(_, x): (&str, &Item)| git::Source::of(x).ok().flatten();
+            let same = |x: git::Source| x.url == from.url;
+            if table.iter().filter_map(known).any(same) {
+                return Err(format!("{key} already added"));
+            }
+            let there = |n: &str| table.contains_key(n);
+            let name = git::get(&root, &from, None, &there)?;
+            let mut new = toml_edit::InlineTable::new();
+            new.insert("git", from.url.into());
+            new.insert("tag", from.tag.into());
+            table.insert(&name, value(new));
+            added = Some(name)
+        } else if cmd == "add" {
             let path = canonical(Path::new(key))?;
             let dep = Manifest::load(&path)?;
             if table.contains_key(&dep.name) {
                 return Err(format!("{} already added", dep.name));
             }
             let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+            let cwd = canonical(&cwd)?;
             let stored = if cwd == root {
                 key.clone()
             } else {
@@ -530,6 +587,9 @@ fn update(cmd: &str, arg: Option<&String>) -> R<()> {
         } else if table.remove(key).is_none() {
             return Err(format!("unknown dependency {key}"));
         }
+    }
+    if added.is_some() {
+        git::fetch(&root, &m, false)?
     }
     let graph = Graph::resolve(&root, &m)?;
     if arg.is_some() {
@@ -541,8 +601,15 @@ fn update(cmd: &str, arg: Option<&String>) -> R<()> {
         }
         return Err(e);
     }
-    println!("locked {} local packages", graph.pins.len());
-    Ok(())
+    match arg {
+        Some(name) if cmd == "remove" && !graph.pins.contains_key(name) => git::forget(&root, name),
+        _ => {}
+    }
+    println!("locked {} {}", graph.pins.len(), graph.kind());
+    match added {
+        Some(name) => audit::one(&graph, &name),
+        None => Ok(()),
+    }
 }
 fn tests() -> R<()> {
     let dir = root()?.join("tests");
@@ -607,11 +674,16 @@ pub fn command(args: &mut Vec<String>) -> R<bool> {
             }
             create(Path::new(&args[1]), template)?
         }
-        "add" | "remove" if args.len() == 2 => update(&cmd, args.get(1))?,
-        "lock" if args.len() == 1 => update(&cmd, None)?,
+        "add" | "remove" if args.len() == 2 => update(&cmd, args.get(1), None)?,
+        "add" if args.len() == 4 && args[2] == "--tag" && git::is_url(&args[1]) => {
+            update(&cmd, args.get(1), Some(&args[3]))?
+        }
+        "fetch" if args.len() == 1 => git::command(&root()?)?,
+        "audit" if args.len() == 1 => audit::command(&root()?)?,
+        "lock" if args.len() == 1 => update(&cmd, None, None)?,
         "lock" if args.len() == 2 && args[1] == "--check" => {
             let g = Graph::verified(&root()?, true, Purpose::Inspect)?;
-            println!("verified {} local packages", g.pins.len());
+            println!("verified {} {}", g.pins.len(), g.kind());
         }
         "list" if args.len() == 1 => {
             for (name, pin) in Graph::verified(&root()?, false, Purpose::Inspect)?.pins {
@@ -622,9 +694,12 @@ pub fn command(args: &mut Vec<String>) -> R<bool> {
         "vendor" if args.len() <= 2 && args.get(1).is_none_or(|s| !s.starts_with('-')) => {
             portable::export(&root()?, args.get(1).map(Path::new))?
         }
-        "lock" | "tree" | "vendor" | "list" => {
-            return Err("usage: tai lock [--check] | tree | list | vendor [DIR]".into());
+        "lock" | "tree" | "vendor" | "list" | "fetch" | "audit" => {
+            return Err(
+                "usage: tai lock [--check] | tree | list | audit | fetch | vendor [DIR]".into(),
+            );
         }
+        "add" => return Err("usage: tai add DIR | tai add URL --tag v1.0.0".into()),
         "test" if args.len() == 1 => tests()?,
         "run" | "check" | "bench" | "build" if args.len() == 1 || args[1].starts_with('-') => {
             let root = root()?;

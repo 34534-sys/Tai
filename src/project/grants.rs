@@ -19,7 +19,7 @@ fn bit(kind: &str) -> Option<u8> {
     KINDS.iter().position(|x| *x == kind).map(|i| 1 << i)
 }
 /// The permissions that a built-in function needs.
-fn needs(n: &str) -> &'static [&'static str] {
+pub(super) fn needs(n: &str) -> &'static [&'static str] {
     match n {
         "read_text" | "read_async" | "read_csv" | "read_csv_as" | "scan_csv" | "scan_csv_as"
         | "csv_rows" | "load" | "read_bytes" | "exists" | "is_dir" | "list_dir" | "list_files" => {
@@ -68,6 +68,10 @@ impl Grants {
                     self.some = true;
                     kinds(list).map_err(|e| format!("{name}: {e}"))?
                 }
+                None if item.as_table_like().is_some_and(|t| t.contains_key("git")) => {
+                    self.some = true;
+                    0
+                }
                 None if root && m.rules.is_some() => 0,
                 None => ALL,
             };
@@ -111,7 +115,7 @@ fn kinds(list: &Item) -> R<u8> {
         .try_fold(0, |all, x| Ok(all | x.as_str().and_then(bit).ok_or(wrong)?))
 }
 /// The functions that a piece of a program names.
-fn calls<'a>(b: &'a [(usize, Stmt)], out: &mut Vec<(usize, &'a str)>) {
+pub(super) fn calls<'a>(b: &'a [(usize, Stmt)], out: &mut Vec<(usize, &'a str)>) {
     fn expr<'a>(line: usize, e: &'a Expr, out: &mut Vec<(usize, &'a str)>) {
         match e {
             Expr::Lit(_) | Expr::Name(_) => {}
@@ -177,7 +181,7 @@ impl Graph {
         let owner = file.ancestors().find(|p| self.edges.contains_key(*p))?;
         (owner != self.root).then_some(owner)
     }
-    fn imports<'g>(&'g self, from: &'g Path, all: &mut BTreeSet<&'g Path>) {
+    pub(super) fn imports<'g>(&'g self, from: &'g Path, all: &mut BTreeSet<&'g Path>) {
         if all.insert(from) {
             for dir in self.edges.get(from).into_iter().flat_map(|x| x.values()) {
                 self.imports(dir, all)

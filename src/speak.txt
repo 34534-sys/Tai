@@ -543,3 +543,27 @@ duplicate name '…'
   มีชื่อ '…' อยู่แล้ว
 --native cannot use enum yet, build it without --native
   --native ยังใช้ enum ไม่ได้ ให้ build โดยไม่ใส่ --native
+package … … is not here yet, run tai fetch
+  ยังไม่มีแพ็กเกจ …1 …2 ในเครื่อง ใช้ tai fetch
+package … is from Git, so what it needs must be too, but … is a folder
+  แพ็กเกจ …1 มาจาก Git สิ่งที่มันใช้จึงต้องมาจาก Git ด้วย แต่ …2 เป็นโฟลเดอร์
+package …, line …: … needs the permission "…", which tai.toml does not give to …
+  แพ็กเกจ …1 บรรทัด …2: …3 ต้องมีสิทธิ์ "…4" ซึ่ง tai.toml ไม่ได้ให้ …5
+packages from the internet need git, get it from https://git-scm.com
+  แพ็กเกจจากอินเทอร์เน็ตต้องใช้ git ติดตั้งได้จาก https://git-scm.com
+which version? Write its tag, e.g. …
+  ต้องการรุ่นไหน เขียน tag ด้วย เช่น …
+… is no address of a package, it starts with https://, ssh:// or git@
+  … ไม่ใช่ที่อยู่ของแพ็กเกจ ต้องขึ้นต้นด้วย https://, ssh:// หรือ git@
+… is no tag, write one such as v1.0.0
+  … ไม่ใช่ tag เขียนแบบ v1.0.0
+cannot get …: '…' is a branch, a package needs a tag
+  เอา …1 มาไม่ได้: '…2' เป็น branch แพ็กเกจต้องใช้ tag
+cannot get …: the tag was commit … and is now …. Ask its author why, or choose another tag
+  เอา …1 มาไม่ได้: tag เคยเป็น commit …2 แต่ตอนนี้เป็น …3 ถามผู้เขียนก่อน หรือเลือก tag อื่น
+cannot get …: …
+  เอา …1 มาไม่ได้: …2
+two packages need …, one … and one …
+  มีสองแพ็กเกจใช้ …1 คนละรุ่น คือ …2 กับ …3
+… already added
+  มี … อยู่แล้ว

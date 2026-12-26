@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 
 pub(super) fn tree(root: &Path) -> R<()> {
     let g = Graph::verified(root, false, Purpose::Inspect)?;
-    let mut out = format!("{} {}\n", g.names[root], g.root_version);
-    draw(&g, root, "", &mut BTreeSet::new(), &mut out);
+    let mut out = format!("{} {}\n", g.names[&g.root], g.root_version);
+    draw(&g, &g.root, "", &mut BTreeSet::new(), &mut out);
     print!("{out}");
     Ok(())
 }
@@ -98,6 +98,13 @@ fn notices(src: &Path, dst: &Path) -> R<()> {
     }
     Ok(())
 }
+/// Only what a package needs, without what else is in its repository.
+pub(super) fn take(from: &Path, to: &Path) -> R<()> {
+    mkdir(to)?;
+    copy_file(&from.join("tai.toml"), &to.join("tai.toml"))?;
+    copy_sources(&from.join("src"), &to.join("src"), 0)?;
+    notices(from, to)
+}
 fn collect<'a>(g: &'a Graph, path: &Path, names: &mut BTreeSet<&'a str>) {
     for (name, child) in &g.edges[path] {
         if names.insert(name.as_str()) {
@@ -138,7 +145,16 @@ fn snapshot(g: &mut Graph, stage: &Path) -> R<()> {
                 };
                 // What the package may do stays with it.
                 match table.get_mut(name).and_then(|x| x.as_table_like_mut()) {
-                    Some(table) => table.insert("path", value(relative)),
+                    Some(table) => {
+                        // One from Git has no permissions unless this says so.
+                        if table.remove("git").is_some() {
+                            table.remove("tag");
+                            if !table.contains_key("permissions") {
+                                table.insert("permissions", value(toml_edit::Array::new()));
+                            }
+                        }
+                        table.insert("path", value(relative))
+                    }
                     None => table.insert(name, value(relative)),
                 };
             }
@@ -225,8 +241,9 @@ pub(super) fn export(root: &Path, output: Option<&Path>) -> R<()> {
     }
     result?;
     println!(
-        "exported {} local packages to {}",
+        "exported {} {} to {}",
         g.pins.len(),
+        g.kind(),
         dest.display()
     );
     Ok(())
