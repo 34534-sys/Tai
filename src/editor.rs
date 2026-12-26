@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[derive(PartialEq, Debug)]
 pub struct Symbol {
     pub detail: String,
     pub kind: u8,
@@ -196,6 +197,16 @@ pub fn symbols(src: &str) -> Symbols {
     for name in "fn return if else match while for in break continue var struct enum import use true false Int Bool String Array Dict Unit Model Layer Tensor Matrix Float32 Float64 ReadTask Database Secret DataFrame CsvScan Missing".split_whitespace(){
         out.insert(name.into(),Symbol{detail:name.into(),kind:14,def:None});
     }
+    out.extend(match front::wanted() {
+        true => front::symbols(src).unwrap_or_default(),
+        false => own_symbols(src),
+    });
+    out
+}
+/// The names that the program makes. Later ones take the place of earlier ones. A line that is
+/// not finished hides only its own.
+pub fn own_symbols(src: &str) -> Symbols {
+    let mut out = Symbols::new();
     let mut inside: Option<i32> = None;
     for (line, raw) in src.lines().enumerate() {
         let Ok(tokens) = lex(raw) else { continue };

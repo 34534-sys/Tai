@@ -1,0 +1,100 @@
+// ชื่อที่โปรแกรมสร้างเอง สำหรับเครื่องมือแก้ไข ตรงกับ own_symbols ใน src/editor.rs
+// ดูทีละบรรทัด บรรทัดที่ยังเขียนไม่เสร็จจึงไม่ทำให้ชื่ออื่นหาย
+import letters
+import lex
+
+// columns นับแบบ UTF-16 ชื่อที่ซ้ำใช้ตัวหลัง kinds คือชนิดตาม LSP
+struct Symbols { names: Array<String>, kinds: Array<Int>, details: Array<String>, lines: Array<Int>, columns: Array<Int> }
+
+fn is_name_kind(kind: Int) -> Bool = kind >= 1 && kind <= 16
+fn wide_length(all: Array<Int>, end: Int) -> Int {
+    var count = 0
+    for i in 0..end { if all[i] > 65535 { count += 2 } else { count += 1 } }
+    return count
+}
+fn add_symbol(s: Symbols, name: String, kind: Int, detail: String, line: Int, column: Int) -> Symbols {
+    return Symbols(push(s.names, name), push(s.kinds, kind), push(s.details, detail), push(s.lines, line), push(s.columns, column))
+}
+// ที่ที่หัวของฟังก์ชันจบและเนื้อเริ่ม ค่าของพารามิเตอร์มาก่อนตรงนั้น
+fn head_end(all: Array<Int>) -> Int {
+    var open = 0
+    var text = false
+    for i in 0..len(all) {
+        c = all[i]
+        if c == 34 { text = !text }
+        if !text {
+            if c == 40 { open += 1 }
+            if c == 41 { open -= 1 }
+            if open == 0 && (c == 123 || c == 61 || c == 35) { return i }
+        }
+    }
+    return len(all)
+}
+fn own_symbols(src: String) -> Symbols {
+    var out = Symbols([], [], [], [], [])
+    whole = codes(src)
+    // อยู่ใน enum และจำนวนวงเล็บที่เปิดในนั้น ปิดเกินจนติดลบได้
+    var inside = false
+    var open = 0
+    var line = -1
+    var start = 0
+    while start < len(whole) {
+        line += 1
+        next = line_end(whole, start)
+        all = slice(whole, start, without_return(whole, start, next))
+        start = next + 1
+        t = lex(all)
+        count = len(t.texts) - 1
+        if t.error == "" && count > 0 {
+            first = t.texts[0]
+            is_enum = count > 2 && first == "enum" && t.kinds[2] == 123
+            if is_enum {
+                inside = true
+                open = 0
+            }
+            // แบบของ enum: ชื่อที่ไม่ได้อยู่ในวงเล็บของแบบอื่น
+            var i = 0
+            while inside && i < count {
+                kind = t.kinds[i]
+                if kind == 123 || kind == 40 { open += 1 }
+                if kind == 125 || kind == 41 { open -= 1 }
+                if open == 1 && is_name_kind(kind) {
+                    var end = t.to[i]
+                    if i + 1 < count && t.kinds[i + 1] == 40 {
+                        end = len(all)
+                        var k = i
+                        while k < count {
+                            if t.kinds[k] == 41 {
+                                end = t.to[k]
+                                k = count
+                            }
+                            k += 1
+                        }
+                    }
+                    detail = from_codes(slice(all, t.from[i], end))
+                    out = add_symbol(out, t.texts[i], 20, detail, line, wide_length(all, t.from[i]))
+                }
+                if open == 0 && kind == 125 { inside = false }
+                i += 1
+            }
+            var at = -1
+            var kind = 6
+            if count > 1 {
+                sort_of = t.kinds[0]
+                if sort_of == 4 || sort_of == 14 || sort_of == 8 || sort_of == 7 || is_enum { at = 1 } else {
+                    if is_name_kind(sort_of) && (t.kinds[1] == 61 || t.kinds[1] == 58) { at = 0 }
+                }
+                if sort_of == 4 { kind = 3 }
+                if sort_of == 14 { kind = 22 }
+                if is_enum { kind = 13 }
+            }
+            if at >= 0 {
+                if is_name_kind(t.kinds[at]) {
+                    detail = trim(from_codes(slice(all, 0, head_end(all))))
+                    out = add_symbol(out, t.texts[at], kind, detail, line, wide_length(all, t.from[at]))
+                }
+            }
+        }
+    }
+    return out
+}

@@ -3,7 +3,7 @@
 use super::*;
 use std::cell::RefCell;
 
-const FILES: [(&str, &str); 12] = [
+const FILES: [(&str, &str); 13] = [
     ("letters.tai", include_str!("../front/letters.tai")),
     ("lex.tai", include_str!("../front/lex.tai")),
     ("fmt.tai", include_str!("../front/fmt.tai")),
@@ -16,6 +16,7 @@ const FILES: [(&str, &str); 12] = [
     ("arguments.tai", include_str!("../front/arguments.tai")),
     ("types.tai", include_str!("../front/types.tai")),
     ("check.tai", include_str!("../front/check.tai")),
+    ("symbols.tai", include_str!("../front/symbols.tai")),
 ];
 thread_local! {
     static OPEN: RefCell<Option<Vm>> = const { RefCell::new(None) };
@@ -178,6 +179,25 @@ pub fn one_file(src: &str) -> R<(Block, Settled)> {
     let owners = vec![0; block.len()];
     let settled = settle(steps, &mut block, &[names::File::default()], &owners)?;
     Ok((block, settled))
+}
+/// The names that the program makes, as `editor::own_symbols` gives them.
+pub fn symbols(src: &str) -> R<editor::Symbols> {
+    let done = call("own_symbols", &[text(src)])?;
+    let done = Part::of(&done)?;
+    let number = |x: &Value| match x {
+        Value::Int(x) => usize::try_from(*x).map_err(|_| wrong()),
+        _ => Err(wrong()),
+    };
+    let numbers = |key| -> R<Vec<usize>> { done.all(key)?.iter().map(number).collect() };
+    let places = numbers("lines")?.into_iter().zip(numbers("columns")?);
+    let kinds = numbers("kinds")?.into_iter().map(|x| x as u8);
+    let details = done.texts("details")?.into_iter().zip(kinds);
+    let all = done.texts("names")?.into_iter().zip(details.zip(places));
+    let one = |(name, ((detail, kind), def))| {
+        let def = Some(def);
+        (name, editor::Symbol { detail, kind, def })
+    };
+    Ok(all.map(one).collect())
 }
 /// Gives back the memory of the program in Tai.
 pub fn close() {
@@ -522,6 +542,34 @@ mod tests {
             let x: String = x.into_iter().collect();
             look(&format!("round {round}, {name}: {x:?}"), &x)
         }
+    }
+    #[test]
+    fn editors_see_the_same_names() {
+        let look = |place: &str, x: &str| {
+            assert_eq!(
+                symbols(x).unwrap(),
+                editor::own_symbols(x),
+                "{place}: {x:?}"
+            )
+        };
+        for (name, src) in all() {
+            look(&name, &src)
+        }
+        let lines = [
+            "enum E { A, B(x: Int), C }\n",
+            "enum E {\n  A(x: Array<Int>),\n  \"q\"\n",
+            "  D(\n",
+            "}\n",
+            "fn f(a = \"{=\", b = (1)) -> Int {\n",
+            "struct S { a: Int }\n",
+            "var 😀 = 1\n",
+            "\"😀\" ก็ = 1\n",
+            "for x in 0..3 {\r\n",
+            "a: Int = 3 # = {\n",
+            "\r",
+            "\u{85}a = 1\u{2028}",
+        ];
+        broken(&[&LETTERS[..], &WORDS, &lines].concat(), 3000, 600, look)
     }
     #[test]
     fn broken_programs_have_the_same_words() {

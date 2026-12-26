@@ -130,6 +130,13 @@ fn editors_see_the_same() {
             r#"{{"jsonrpc":"2.0","id":{},"method":"textDocument/formatting","params":{{"textDocument":{{"uri":"untitled:{i}"}},"options":{{"tabSize":2,"insertSpaces":true}}}}}}"#,
             i + 10
         ));
+        for (k, method) in ["hover", "definition", "completion"].iter().enumerate() {
+            input += &frame(format!(
+                r#"{{"jsonrpc":"2.0","id":{},"method":"textDocument/{method}","params":{{"textDocument":{{"uri":"untitled:{i}"}},"position":{{"line":0,"character":{}}}}}}}"#,
+                1000 + 10 * i + k,
+                i % 7
+            ))
+        }
     }
     input += &frame(r#"{"jsonrpc":"2.0","id":2,"method":"shutdown"}"#.into());
     input += &frame(r#"{"jsonrpc":"2.0","method":"exit"}"#.into());
