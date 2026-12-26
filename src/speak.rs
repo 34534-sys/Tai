@@ -61,6 +61,11 @@ pub fn message(e: &str) -> String {
         false => e.into(),
     }
 }
+/// For a page that knows its language.
+#[cfg(target_arch = "wasm32")]
+pub fn in_thai(e: &str) -> String {
+    thai(e)
+}
 /// The parts of `text` that the holes of `pattern` stand for.
 fn parts<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
     let mut pieces = pattern.split(HOLE);

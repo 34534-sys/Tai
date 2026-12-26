@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'unsafe-inline'">
+<title>ลองเขียน Tai</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#cfd4da, #3b4148); --soft: light-dark(#f5f6f8, #1b1e22); --main: light-dark(#0b5cad, #7db8f5); --wrong: light-dark(#a11622, #ff9a9a); }
+* { box-sizing: border-box; }
+body { margin: 0 auto; padding: 16px; max-width: 1200px; min-height: 100vh; display: flex; flex-direction: column; gap: 12px; font: 16px/1.6 system-ui, sans-serif; background: light-dark(#fff, #121417); color: light-dark(#1a1d21, #e6e8eb); }
+h1 { font-size: 1.3rem; margin: 0; }
+header, .bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+header p { margin: 0; flex-basis: 100%; }
+main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-height: 60vh; }
+section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+label, h2 { font-size: .9rem; font-weight: 600; margin: 0; }
+textarea, pre { flex: 1; margin: 0; padding: 12px; min-height: 240px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: inherit; font: 15px/1.6 ui-monospace, Menlo, Consolas, "Noto Sans Thai", monospace; overflow: auto; tab-size: 4; }
+textarea { resize: vertical; white-space: pre; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 75vh; }
+pre strong { display: block; color: var(--wrong); font-weight: 400; }
+button, select { font: inherit; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: inherit; min-height: 40px; }
+#run { background: var(--main); border-color: var(--main); color: light-dark(#fff, #0c1116); }
+button:disabled { opacity: .5; }
+:focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+@media (max-width: 720px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+<h1>ลองเขียน Tai</h1>
+<p>โปรแกรมทำงานในเครื่องของคุณ ไม่มีอะไรถูกส่งออกไป หน้านี้อ่านไฟล์หรือเปิดฐานข้อมูลไม่ได้</p>
+</header>
+<div class="bar">
+<button id="run" title="Ctrl หรือ ⌘ กับ Enter">รัน</button>
+<button id="stop" disabled>หยุด</button>
+<label for="pick">ตัวอย่าง</label><select id="pick"></select>
+<label for="language">ภาษาของข้อผิดพลาด</label><select id="language"><option value="th">ไทย</option><option value="en">English</option></select>
+<span id="state" role="status"></span>
+</div>
+<main>
+<section><label for="source">โปรแกรม</label><textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></section>
+<section><h2 id="out">ผลลัพธ์</h2><pre id="output" tabindex="0" aria-labelledby="out"></pre></section>
+</main>
+<script type="module" src="./page.js"></script>
+</body>
+</html>

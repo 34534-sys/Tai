@@ -567,3 +567,5 @@ two packages need …, one … and one …
   มีสองแพ็กเกจใช้ …1 คนละรุ่น คือ …2 กับ …3
 … already added
   มี … อยู่แล้ว
+… does not work on this page, install Tai to use it
+  … ใช้บนหน้านี้ไม่ได้ ต้องติดตั้ง Tai ในเครื่อง

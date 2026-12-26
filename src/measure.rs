@@ -171,3 +171,16 @@ fn finish(child: &mut Child) -> io::Result<(ExitStatus, f64, f64)> {
         memory.peak_working_set as f64,
     ))
 }
+// A web page has no processes.
+#[cfg(target_arch = "wasm32")]
+pub fn own_memory() -> Option<f64> {
+    None
+}
+#[cfg(target_arch = "wasm32")]
+pub fn give_up(_: &str) -> ! {
+    std::process::abort()
+}
+#[cfg(target_arch = "wasm32")]
+fn finish(_: &mut std::process::Child) -> io::Result<(ExitStatus, f64, f64)> {
+    Err(io::ErrorKind::Unsupported.into())
+}

@@ -37,6 +37,8 @@ mod moves;
 mod names;
 mod nn;
 mod parallel;
+#[cfg(target_arch = "wasm32")]
+mod playground;
 mod pool;
 mod rust;
 mod small;

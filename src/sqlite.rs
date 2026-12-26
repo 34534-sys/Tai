@@ -1,7 +1,7 @@
 // All handles are VM-local. A statement borrows its connection, is finalized or
 // put aside before that borrow ends, and retains any SQLite STATIC text until unbound.
 use super::{Buffer, Fields, R, Rc, Str, Value};
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 use libsqlite3_sys as _;
 use std::{
     cell::RefCell,
@@ -11,6 +11,7 @@ use std::{
 type Handle = *mut c_void;
 // macOS links the system library; other targets link the bundled static build.
 #[cfg_attr(target_os = "macos", link(name = "sqlite3"))]
+#[cfg_attr(target_arch = "wasm32", link(wasm_import_module = "env"))]
 unsafe extern "C" {
     fn sqlite3_open(path: *const c_char, db: *mut Handle) -> c_int;
     fn sqlite3_close_v2(db: Handle) -> c_int;
@@ -501,6 +502,9 @@ impl Statement<'_> {
     }
 }
 pub fn call(n: &str, v: &[Value]) -> R<Value> {
+    if cfg!(target_arch = "wasm32") {
+        return Err("a web page has no databases".into());
+    }
     if let ("db_open", [Value::String(path)]) = (n, v) {
         super::allow::database(path)?;
         return Ok(Value::Database(Rc::new(Database(RefCell::new(Some(

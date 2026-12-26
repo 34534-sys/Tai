@@ -32,7 +32,7 @@ impl Printed {
         if let Some(e) = self.failed.take() {
             return Err(e);
         }
-        let mut out = std::io::stdout().lock();
+        let mut out = screen();
         let done = out.write_all(&self.text).and_then(|()| out.flush());
         self.text.clear();
         // One long line should not keep its memory.
@@ -85,7 +85,7 @@ fn print_values(values: &[Value]) -> std::io::Result<()> {
         match v {
             Value::String(s) if s.len() >= Printed::ROOM => {
                 out.send()?;
-                std::io::stdout().write_all(s.as_bytes())?
+                screen().write_all(s.as_bytes())?
             }
             Value::String(s) => out.text.extend_from_slice(s.as_bytes()),
             v => write!(out.text, "{v}")?,
@@ -111,4 +111,13 @@ fn ask(question: &str) -> std::io::Result<()> {
         return Ok(());
     }
     out.send()
+}
+/// Where a program prints.
+#[cfg(not(target_arch = "wasm32"))]
+fn screen() -> impl std::io::Write {
+    std::io::stdout().lock()
+}
+#[cfg(target_arch = "wasm32")]
+fn screen() -> impl std::io::Write {
+    playground::Screen
 }

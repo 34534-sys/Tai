@@ -154,6 +154,7 @@ pub fn block(files: &[(String, String)]) -> R<Block> {
 }
 
 /// `None` when this executable carries no program, as for the plain `tai` command.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_self() -> Option<R<Vec<(String, String)>>> {
     match libsui::find_section(SECTION) {
         Ok(Some(bytes)) => Some(decode(bytes)),
@@ -166,8 +167,17 @@ pub fn load_self() -> Option<R<Vec<(String, String)>>> {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn load_self() -> Option<R<Vec<(String, String)>>> {
+    None
+}
+#[cfg(target_arch = "wasm32")]
+pub fn inject(_: Vec<u8>, _: Vec<u8>) -> R<Vec<u8>> {
+    Err("a web page builds no programs".into())
+}
 /// A copy of the executable `exe` with `payload` in its `taiapp` section. On macOS
 /// libsui re-signs the result ad hoc, so it passes `codesign --verify --strict`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn inject(exe: Vec<u8>, payload: Vec<u8>) -> R<Vec<u8>> {
     let fail = |e: libsui::Error| format!("cannot embed the program: {e}");
     let mut out = vec![];

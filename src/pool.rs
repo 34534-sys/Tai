@@ -445,6 +445,16 @@ mod system {
         unsafe { munmap(std::ptr::with_exposed_provenance_mut(start), size) };
     }
 }
+// All memory is that of the page.
+#[cfg(target_arch = "wasm32")]
+mod system {
+    pub fn range() -> Option<(usize, usize)> {
+        None
+    }
+    pub fn longer(_: usize, _: usize) -> Option<usize> {
+        None
+    }
+}
 #[cfg(windows)]
 mod system {
     use std::ffi::c_void;

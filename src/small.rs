@@ -11,6 +11,12 @@ pub fn random(state: &mut u64) -> f64 {
     ((z ^ (z >> 31)) >> 11) as f64 / 9007199254740992.
 }
 /// Milliseconds since the first call.
+#[cfg(target_arch = "wasm32")]
+pub fn clock(_: &mut Option<std::time::Instant>) -> f64 {
+    crate::playground::clock()
+}
+/// Milliseconds since the first call.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn clock(start: &mut Option<std::time::Instant>) -> f64 {
     let start = start.get_or_insert_with(std::time::Instant::now);
     start.elapsed().as_secs_f64() * 1000.
