@@ -1,3 +1,5 @@
+#[macro_use]
+mod packed;
 mod allow;
 mod arguments;
 mod autograd;
@@ -52,6 +54,8 @@ mod rust;
 mod sandbox;
 mod secret;
 mod separate;
+#[cfg(not(target_arch = "wasm32"))]
+mod sign;
 mod small;
 mod speak;
 mod sqlite;
@@ -71,6 +75,7 @@ mod files;
 mod parser;
 mod process;
 mod project;
+mod quick;
 mod stats;
 mod text;
 mod thai;

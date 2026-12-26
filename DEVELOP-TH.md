@@ -91,7 +91,7 @@ demo_dir=$(mktemp -d)
 | คำแนะนำโค้ดใน VS Code | src/editor.rs, src/lsp.rs, editors/vscode/extension | tests/editor.rs, scripts/check_lsp.py |
 | เครื่องมือสร้างรุ่น | Cargo.toml, Cargo.lock, build.rs, scripts/release_mac.sh, scripts/package.py, .github/workflows/packages.yml | ติดตั้งและใช้งานจาก ZIP จริง |
 
-ดูการเชื่อมฟังก์ชันใหม่ตั้งแต่ต้นจนจบโดยค้นหา `html::known`, `html::signature`, `uses_html` และ `include_str!("html.rs")` ด้วย Command + Shift + F ใน VS Code
+ดูการเชื่อมฟังก์ชันใหม่ตั้งแต่ต้นจนจบโดยค้นหา `html::known`, `html::signature`, `uses_html` และ `source_of!("html.rs")` ด้วย Command + Shift + F ใน VS Code
 
 ## 5. ฐานข้อมูล Native UI และการเริ่มงาน v0.1.0
 

@@ -141,14 +141,20 @@ fn native_support(sqlite: bool, ui: bool, macos: bool) -> R<()> {
     }
     Ok(())
 }
+/// A file of `src`, for a native program.
+macro_rules! source_of {
+    ($name:literal) => {
+        packed::text(packed!(concat!("src/", $name)))
+    };
+}
 /// ui.rs with its page assets inlined: generated programs are compiled from stdin, where
 /// `include_str!` has no directory to resolve "ui/..." against.
 fn ui_source() -> String {
-    let mut code = include_str!("ui.rs").to_owned();
+    let mut code = source_of!("ui.rs");
     for (name, asset) in [
-        ("ui/page.html", include_str!("ui/page.html")),
-        ("ui/app.js", include_str!("ui/app.js")),
-        ("ui/app.css", include_str!("ui/app.css")),
+        ("ui/page.html", source_of!("ui/page.html")),
+        ("ui/app.js", source_of!("ui/app.js")),
+        ("ui/app.css", source_of!("ui/app.css")),
     ] {
         code = code.replace(&format!("include_str!({name:?})"), &format!("{asset:?}"));
     }
@@ -213,16 +219,16 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
 #[global_allocator] static MEMORY:pool::Pool=pool::Pool;
 "#,
     );
-    code += include_str!("output.rs");
-    code += include_str!("letters.rs");
-    let mut types = include_str!("typed_runtime.rs").to_owned();
+    code += &source_of!("output.rs");
+    code += &source_of!("letters.rs");
+    let mut types = source_of!("typed_runtime.rs");
     if full {
-        code += include_str!("values.rs");
-        code += include_str!("fields.rs");
-        code += include_str!("structs.rs");
-        types += include_str!("typed_values.rs")
+        code += &source_of!("values.rs");
+        code += &source_of!("fields.rs");
+        code += &source_of!("structs.rs");
+        types += &source_of!("typed_values.rs")
     } else {
-        code += include_str!("scalar_runtime.rs")
+        code += &source_of!("scalar_runtime.rs")
     }
     let page = if needs.ui.get() {
         ui_source()
@@ -232,47 +238,47 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
     let tables = needs.frame.get();
     let sqlite = needs.sqlite.get();
     for (name, used, text) in [
-        ("allow", full, include_str!("allow.rs")),
-        ("pool", true, include_str!("pool.rs")),
-        ("t", true, &types),
-        ("stack", true, include_str!("stack.rs")),
-        ("small", true, include_str!("small.rs")),
-        ("frame", tables, include_str!("frame.rs")),
-        ("formula", tables, include_str!("formula.rs")),
-        ("cells", tables, include_str!("cells.rs")),
-        ("groups", tables, include_str!("groups.rs")),
-        ("columns", tables, include_str!("columns.rs")),
-        ("stats", needs.stats.get(), include_str!("stats.rs")),
-        ("text", needs.text.get(), include_str!("text.rs")),
-        ("lists", needs.lists.get(), include_str!("lists.rs")),
-        ("thai", needs.lists.get() || tables, include_str!("thai.rs")),
-        ("bits", needs.bits.get(), include_str!("bits.rs")),
-        ("files", needs.files.get(), include_str!("files.rs")),
-        ("process", needs.process.get(), include_str!("process.rs")),
-        ("math", full, include_str!("math.rs")),
-        ("metal", full, include_str!("metal.rs")),
-        ("curves", full, include_str!("curves.rs")),
-        ("nn", full, include_str!("nn.rs")),
-        ("onnx", full, include_str!("onnx.rs")),
-        ("layers", full, include_str!("layers.rs")),
-        ("tensor", full, include_str!("tensor.rs")),
-        ("autograd", full, include_str!("autograd.rs")),
-        ("parallel", full, include_str!("parallel.rs")),
-        ("bytes", full, include_str!("bytes.rs")),
-        ("sqlite", sqlite, include_str!("sqlite.rs")),
+        ("allow", full, source_of!("allow.rs")),
+        ("pool", true, source_of!("pool.rs")),
+        ("t", true, types),
+        ("stack", true, source_of!("stack.rs")),
+        ("small", true, source_of!("small.rs")),
+        ("frame", tables, source_of!("frame.rs")),
+        ("formula", tables, source_of!("formula.rs")),
+        ("cells", tables, source_of!("cells.rs")),
+        ("groups", tables, source_of!("groups.rs")),
+        ("columns", tables, source_of!("columns.rs")),
+        ("stats", needs.stats.get(), source_of!("stats.rs")),
+        ("text", needs.text.get(), source_of!("text.rs")),
+        ("lists", needs.lists.get(), source_of!("lists.rs")),
+        ("thai", needs.lists.get() || tables, source_of!("thai.rs")),
+        ("bits", needs.bits.get(), source_of!("bits.rs")),
+        ("files", needs.files.get(), source_of!("files.rs")),
+        ("process", needs.process.get(), source_of!("process.rs")),
+        ("math", full, source_of!("math.rs")),
+        ("metal", full, source_of!("metal.rs")),
+        ("curves", full, source_of!("curves.rs")),
+        ("nn", full, source_of!("nn.rs")),
+        ("onnx", full, source_of!("onnx.rs")),
+        ("layers", full, source_of!("layers.rs")),
+        ("tensor", full, source_of!("tensor.rs")),
+        ("autograd", full, source_of!("autograd.rs")),
+        ("parallel", full, source_of!("parallel.rs")),
+        ("bytes", full, source_of!("bytes.rs")),
+        ("sqlite", sqlite, source_of!("sqlite.rs")),
         (
             "chart",
             needs.chart.get() || needs.html.get() || needs.ui.get(),
-            include_str!("chart.rs"),
+            source_of!("chart.rs"),
         ),
-        ("secret", needs.secret.get(), include_str!("secret.rs")),
-        ("html", needs.html.get(), include_str!("html.rs")),
-        ("ui", needs.ui.get(), &page),
-        ("web", needs.web.get(), include_str!("web.rs")),
-        ("data", needs.data.get(), include_str!("data.rs")),
+        ("secret", needs.secret.get(), source_of!("secret.rs")),
+        ("html", needs.html.get(), source_of!("html.rs")),
+        ("ui", needs.ui.get(), page),
+        ("web", needs.web.get(), source_of!("web.rs")),
+        ("data", needs.data.get(), source_of!("data.rs")),
     ] {
         let text = match (used, name) {
-            (true, _) => text,
+            (true, _) => text.as_str(),
             // Values may hold one.
             (_, "sqlite") => "pub struct Database;",
             (_, "secret") => "#[derive(PartialEq)] pub struct Hidden;",
@@ -473,7 +479,7 @@ fn has_rust() -> bool {
 }
 /// Whether the program calls one of these built-in names.
 pub fn calls(block: &Block, names: &[&str]) -> bool {
-    calls_where(block, &mut |n| names.contains(&n))
+    names.iter().any(|n| parser::may_have(n)) && calls_where(block, &mut |n| names.contains(&n))
 }
 /// Visits the name of every call until `hit` accepts one. A name of a function is as good as a
 /// call, which may come later.
@@ -559,7 +565,7 @@ impl Job {
                 runtime, payload, ..
             } => {
                 hash.update("embed");
-                hash.update(Sha256::digest(runtime));
+                hash.update(sign::pages(runtime));
                 hash.update(payload);
             }
         }

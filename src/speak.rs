@@ -5,7 +5,10 @@ use std::sync::OnceLock;
 
 /// An English line, then the Thai one. `…` stands for a part that stays as it is, and `…2` for
 /// the second one. The first line that fits counts.
-const LINES: &str = include_str!("speak.txt");
+fn lines() -> &'static str {
+    static LINES: OnceLock<String> = OnceLock::new();
+    LINES.get_or_init(|| packed::text(packed!("src/speak.txt")))
+}
 const HOLE: char = '…';
 
 /// Whether to speak Thai: what `TAI_LANG` says, or else the language of the computer.
@@ -100,7 +103,7 @@ fn filled(thai: &str, parts: &[&str]) -> String {
 }
 /// None: no line fits.
 fn line(text: &str) -> Option<String> {
-    let mut lines = LINES.lines().filter(|l| !l.is_empty());
+    let mut lines = lines().lines().filter(|l| !l.is_empty());
     while let (Some(english), Some(thai)) = (lines.next(), lines.next()) {
         if let Some(parts) = parts(english, text) {
             return Some(filled(thai.trim_start(), &parts));
@@ -172,7 +175,7 @@ mod tests {
     }
     #[test]
     fn lines_are_pairs() {
-        let lines: Vec<_> = LINES.lines().filter(|l| !l.is_empty()).collect();
+        let lines: Vec<_> = lines().lines().filter(|l| !l.is_empty()).collect();
         for pair in lines.chunks(2) {
             let [english, thai] = pair else {
                 panic!("{pair:?}")

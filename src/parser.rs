@@ -1,8 +1,8 @@
 use super::*;
 use crate::ir::{Op, Test};
+use quick::HashSet;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
     sync::atomic::{AtomicUsize, Ordering},
 };
 mod table;
@@ -95,6 +95,14 @@ pub fn shared(name: &str) -> Rc<str> {
         all.insert(new.clone());
         new
     })
+}
+/// Whether a program of this thread may have such a name. No is certain, and much faster than
+/// to look through the program.
+pub fn may_have(name: &str) -> bool {
+    NAMES.with_borrow(|all| all.contains(name))
+}
+pub fn may_have_any(is: impl Fn(&str) -> bool) -> bool {
+    NAMES.with_borrow(|all| all.iter().any(|n| is(n)))
 }
 /// Gives up the names that nothing has any more. The number after each function without a
 /// name is new every time a program is read, and an editor reads it after every key.
@@ -257,56 +265,64 @@ pub fn name_start(c: char) -> bool {
 fn name_part(c: char) -> bool {
     name_start(c) || unicode_ident::is_xid_continue(c)
 }
+/// How many bytes at the start of `s` belong to a name.
+fn name_length(s: &str) -> usize {
+    let plain = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    let length = s.bytes().take_while(plain).count();
+    match s.as_bytes().get(length) {
+        Some(b) if !b.is_ascii() => s.find(|c| !name_part(c)).unwrap_or(s.len()),
+        _ => length,
+    }
+}
+fn digits(s: &str) -> usize {
+    s.bytes().take_while(u8::is_ascii_digit).count()
+}
+/// How many bytes at the start of `s` are a number like `10`, `0.5` or `1e-3`.
+fn number_length(s: &str) -> usize {
+    let mut length = digits(s);
+    if s[length..].starts_with('.') && digits(&s[length + 1..]) > 0 {
+        length += 1 + digits(&s[length + 1..])
+    }
+    if s[length..].starts_with(['e', 'E']) {
+        length += 1;
+        if s[length..].starts_with(['+', '-']) {
+            length += 1
+        }
+        length += digits(&s[length..])
+    }
+    length
+}
 pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
-    let mut tokens = vec![];
+    let mut tokens = Vec::with_capacity(src.len() / 6);
     let mut last_line = 1;
     for (n, line) in src.lines().enumerate() {
         last_line = n + 1;
-        let mut it = line.chars().peekable();
-        while let Some(c) = it.next() {
+        let wrong = |e: &str| format!("line {}: {e}", n + 1);
+        let mut rest = line;
+        while let Some(c) = rest.chars().next() {
             if c.is_whitespace() {
+                rest = &rest[c.len_utf8()..];
                 continue;
             }
-            if c == '#' || (c == '/' && it.peek() == Some(&'/')) {
+            if c == '#' || rest.starts_with("//") {
                 break;
             }
-            let mut s = c.to_string();
-            if name_start(c) {
-                while let Some(x) = it.next_if(|x| name_part(*x)) {
-                    s.push(x)
+            let length = if name_start(c) {
+                name_length(rest)
+            } else if rest.starts_with("0x") || rest.starts_with("0b") {
+                let base = if rest.starts_with("0x") { 16 } else { 2 };
+                let after = &rest[2..];
+                let digit = |b: &u8| char::from(*b).is_digit(base);
+                let length = after.bytes().take_while(digit).count();
+                if length == 0 || after[length..].starts_with(name_part) {
+                    return Err(wrong("expected digits like 0xff or 0b101"));
                 }
-            } else if let ('0', Some(&kind @ ('x' | 'b'))) = (c, it.peek()) {
-                s.push(kind);
-                it.next();
-                let digit = |c: &char| c.is_digit(if kind == 'x' { 16 } else { 2 });
-                while let Some(x) = it.next_if(digit) {
-                    s.push(x)
-                }
-                if s.len() == 2 || it.peek().is_some_and(|&c| name_part(c)) {
-                    let e = "expected digits like 0xff or 0b101";
-                    return Err(format!("line {}: {e}", n + 1));
-                }
+                2 + length
             } else if c.is_ascii_digit() {
-                while let Some(x) = it.next_if(char::is_ascii_digit) {
-                    s.push(x)
-                }
-                if it.peek() == Some(&'.') && it.clone().nth(1).is_some_and(|x| x.is_ascii_digit())
-                {
-                    s.push(it.next().unwrap());
-                    while let Some(x) = it.next_if(char::is_ascii_digit) {
-                        s.push(x)
-                    }
-                }
-                if let Some(x) = it.next_if(|c| matches!(c, 'e' | 'E')) {
-                    s.push(x);
-                    if let Some(x) = it.next_if(|c| matches!(c, '+' | '-')) {
-                        s.push(x)
-                    }
-                    while let Some(x) = it.next_if(char::is_ascii_digit) {
-                        s.push(x)
-                    }
-                }
+                number_length(rest)
             } else if c == '"' {
+                let mut s = String::from('"');
+                let mut it = rest[1..].chars();
                 loop {
                     match it.next() {
                         Some('"') => break,
@@ -315,25 +331,31 @@ pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
                             Some('r') => '\r',
                             Some('t') => '\t',
                             Some(x @ ('"' | '\\')) => x,
-                            _ => return Err(format!("line {}: invalid escape", n + 1)),
+                            _ => return Err(wrong("invalid escape")),
                         }),
                         Some(x) => s.push(x),
-                        None => return Err(format!("line {}: unclosed string", n + 1)),
+                        None => return Err(wrong("unclosed string")),
                     }
                 }
-            } else if let Some(x) = it.next_if(|x| {
-                matches!(
-                    (c, *x),
-                    ('+' | '-' | '*' | '/' | '<' | '>' | '=' | '!', '=')
-                        | ('-', '>')
-                        | ('.', '.')
-                        | ('&', '&')
-                        | ('|', '|' | '>')
-                )
-            }) {
-                s.push(x)
-            }
-            tokens.push((n + 1, s))
+                rest = it.as_str();
+                tokens.push((n + 1, s));
+                continue;
+            } else {
+                match rest.as_bytes() {
+                    [
+                        b'+' | b'-' | b'*' | b'/' | b'<' | b'>' | b'=' | b'!',
+                        b'=',
+                        ..,
+                    ]
+                    | [b'-', b'>', ..]
+                    | [b'.', b'.', ..]
+                    | [b'&', b'&', ..]
+                    | [b'|', b'|' | b'>', ..] => 2,
+                    _ => c.len_utf8(),
+                }
+            };
+            tokens.push((n + 1, rest[..length].to_owned()));
+            rest = &rest[length..]
         }
     }
     tokens.push((last_line, String::new()));
@@ -348,7 +370,7 @@ pub fn is_open(src: &str) -> bool {
     lex(src).is_ok_and(|t| count(["(", "[", "{"], &t) > count([")", "]", "}"], &t))
 }
 pub fn parse(src: &str) -> R<Block> {
-    parse_after(src, HashSet::new())
+    parse_after(src, HashSet::default())
 }
 /// The same for a program that goes on after others, which made some variables.
 pub fn parse_after(src: &str, known: HashSet<Rc<str>>) -> R<Block> {
@@ -360,7 +382,7 @@ pub fn parse_after(src: &str, known: HashSet<Rc<str>>) -> R<Block> {
     let mut p = Parser {
         tokens,
         modules,
-        enums: HashSet::new(),
+        enums: HashSet::default(),
         i: 0,
         depth: 0,
         loops: 0,
@@ -608,7 +630,7 @@ impl Parser {
     fn body(&mut self) -> R<Block> {
         self.need("{")?;
         self.enter()?;
-        self.scopes.push(HashSet::new());
+        self.scopes.push(HashSet::default());
         let result = self.block(true);
         self.scopes.pop();
         self.depth -= 1;
@@ -786,7 +808,7 @@ impl Parser {
                 break;
             }
             let (mut test, mut first) = (None, vec![]);
-            let mut given = HashSet::new();
+            let mut given = HashSet::default();
             loop {
                 let mut n = self.name()?;
                 while self.take(".") {

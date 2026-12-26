@@ -1,5 +1,22 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{env, fs, path::PathBuf, process::Command};
+/// The sources that Tai has inside, made small. `packed!` in `src/packed.rs` reads them.
+fn pack() {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("packed");
+    for folder in ["code", "front", "src", "src/ui"] {
+        println!("cargo:rerun-if-changed={folder}");
+        fs::create_dir_all(out.join(folder)).expect("a folder for packed files");
+        for file in fs::read_dir(folder).expect("a folder of Tai") {
+            let path = file.expect("a file of Tai").path();
+            if path.is_file() {
+                let text = fs::read(&path).expect("a file of Tai");
+                let small = miniz_oxide::deflate::compress_to_vec(&text, 9);
+                fs::write(out.join(&path), small).expect("a packed file")
+            }
+        }
+    }
+}
 fn main() {
+    pack();
     // Reserve stack address space for nested VM calls without spawning a CLI thread.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let flag = if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {

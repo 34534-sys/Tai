@@ -4,10 +4,8 @@
 // only running the program can tell. All types are parts of the program or of Tai itself, so
 // that nothing is copied to check it.
 use super::*;
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashSet,
-};
+use quick::{HashMap, HashSet};
+use std::cell::{Cell, RefCell};
 mod sql;
 
 /// Checks a whole program.
@@ -22,7 +20,8 @@ pub fn program(b: &Block) -> R<()> {
 /// program, one with `[permissions]`, a statement for a database that a value could change is
 /// a mistake.
 pub fn notes(b: &Block, strict: bool) -> R<Vec<String>> {
-    let has_sql = compiler::calls_where(b, &mut |n| n.starts_with("db_"));
+    let sql = |n: &str| n.starts_with("db_");
+    let has_sql = parser::may_have_any(sql) && compiler::calls_where(b, &mut { sql });
     let mut checker = Checker {
         has_sql,
         ..Checker::default()
@@ -132,7 +131,7 @@ fn formula(e: &Expr) -> bool {
 }
 fn result_type<'a>(f: &'a Function, types: &[&'a str]) -> R<&'a str> {
     let mut local = Checker::default();
-    local.scopes.push(HashMap::new());
+    local.scopes.push(HashMap::default());
     for ((name, ty), actual) in f.0.iter().zip(types) {
         local.declare(name, if ty.is_empty() { actual } else { ty }, false)?;
     }
@@ -427,7 +426,7 @@ impl<'a> Checker<'a> {
                 "Array"
             }
             Dict(items) => {
-                let mut seen = HashSet::new();
+                let mut seen = HashSet::default();
                 for (i, (k, x)) in items.iter().enumerate() {
                     // Looking is quicker than a set for the few names that most have.
                     let twice = if items.len() <= 8 {
@@ -790,8 +789,8 @@ impl<'a> Checker<'a> {
         )
     }
     fn program(&mut self, b: &'a Block) -> R<()> {
-        let mut failed: HashMap<usize, String> = HashMap::new();
-        let mut functions = HashMap::new();
+        let mut failed: HashMap<usize, String> = HashMap::default();
+        let mut functions = HashMap::default();
         for (i, (_, s)) in b.iter().enumerate() {
             let (Stmt::Struct(n, _) | Stmt::Def(n, _)) = s else {
                 continue;
@@ -851,7 +850,7 @@ impl<'a> Checker<'a> {
                 failed.insert(i, e);
             }
         }
-        self.scopes.push(HashMap::new());
+        self.scopes.push(HashMap::default());
         for (i, (line, s)) in b.iter().enumerate() {
             if let Some(e) = failed.remove(&i) {
                 return Err(at_line(line, e));
@@ -883,7 +882,7 @@ impl<'a> Checker<'a> {
             let mapper = matches!(&block[i].1, Stmt::Def(n, _) if self.mappers.contains(&**n));
             (!mapper, i)
         });
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut order = vec![];
         for root in roots {
             if !seen.insert(root) {
@@ -937,7 +936,7 @@ impl<'a> Checker<'a> {
         }
         let inputs = f.0.iter().map(|p| own(&p.1)).collect();
         self.defs.insert(n, (inputs, result));
-        let outer = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let outer = std::mem::replace(&mut self.scopes, vec![HashMap::default()]);
         self.returns = Some(result);
         self.enter(Some((n, f)));
         let done = self.body(f, own);
@@ -977,7 +976,7 @@ impl<'a> Checker<'a> {
     }
     /// A block with variables of its own, maybe the one of a loop.
     fn nested(&mut self, b: &'a Block, with: Option<(&'a str, &'a str, bool)>) -> R<()> {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(HashMap::default());
         if let Some((n, ty, open)) = with {
             self.declare(n, ty, false)?.open.set(open);
         }

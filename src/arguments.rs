@@ -2,6 +2,7 @@
 // program: those with a name go to their place, and those that a call leaves out get what the
 // function says about them. What checks and runs a program only knows values in their order.
 use super::*;
+use quick::HashMap;
 
 /// The parameters of a function or the fields of a struct.
 #[derive(Clone, Default)]
@@ -100,7 +101,7 @@ fn options(n: &str) -> Option<Shape> {
 }
 /// Settles all calls of a program. `known` finds what an earlier program defined.
 pub fn settle(b: &mut Block, known: &dyn Fn(&str) -> Option<Shape>) -> R<()> {
-    let mut own = HashMap::new();
+    let mut own = HashMap::default();
     for (_, s) in b.iter() {
         match s {
             Stmt::Def(n, f) if !n.contains('#') => own.insert(n.clone(), Shape::function(f)),
@@ -108,12 +109,14 @@ pub fn settle(b: &mut Block, known: &dyn Fn(&str) -> Option<Shape>) -> R<()> {
             _ => None,
         };
     }
-    let all = |n: &str| own.get(n).cloned().or_else(|| known(n));
-    block(b, &all)
+    block(b, &Known { own, old: known })
 }
-type Known<'a> = &'a dyn Fn(&str) -> Option<Shape>;
+struct Known<'a> {
+    own: HashMap<String, Shape>,
+    old: &'a dyn Fn(&str) -> Option<Shape>,
+}
 
-fn block(b: &mut Block, known: Known) -> R<()> {
+fn block(b: &mut Block, known: &Known) -> R<()> {
     for (line, s) in b {
         let done = match s {
             Stmt::Import(_) | Stmt::Struct(..) | Stmt::Break | Stmt::Continue => Ok(()),
@@ -139,7 +142,7 @@ fn block(b: &mut Block, known: Known) -> R<()> {
 fn named(args: &[Expr]) -> bool {
     args.iter().any(|x| matches!(x, Expr::Named(..)))
 }
-fn expr(e: &mut Expr, known: Known) -> R<()> {
+fn expr(e: &mut Expr, known: &Known) -> R<()> {
     use Expr::*;
     let all = |all: &mut Vec<Expr>| all.iter_mut().try_for_each(|x| expr(x, known));
     match e {
@@ -163,7 +166,10 @@ fn expr(e: &mut Expr, known: Known) -> R<()> {
         }
         Call(n, args) => {
             all(args)?;
-            match known(n) {
+            if let Some(shape) = known.own.get(&**n) {
+                return shape.settle(called(n), args);
+            }
+            match (known.old)(n) {
                 Some(shape) => shape.settle(called(n), args),
                 None if (named(args) || n == "chart")
                     && let Some(shape) = options(n) =>

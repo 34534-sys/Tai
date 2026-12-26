@@ -232,16 +232,22 @@ pub fn inject(_: Vec<u8>, _: Vec<u8>) -> R<Vec<u8>> {
     Err("a web page builds no programs".into())
 }
 /// A copy of the executable `exe` with `payload` in its `taiapp` section. On macOS
-/// libsui re-signs the result ad hoc, so it passes `codesign --verify --strict`.
+/// the result is signed again ad hoc, so it passes `codesign --verify --strict`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn inject(exe: Vec<u8>, payload: Vec<u8>) -> R<Vec<u8>> {
     let fail = |e: libsui::Error| format!("cannot embed the program: {e}");
     let mut out = vec![];
     if libsui::utils::is_macho(&exe) {
-        libsui::Macho::from(exe)
-            .and_then(|m| m.write_section(SECTION, payload))
-            .and_then(|m| m.build_and_sign(&mut out))
-            .map_err(fail)?;
+        let own = sign::fits(&exe);
+        let new = libsui::Macho::from(exe).and_then(|m| m.write_section(SECTION, payload));
+        new.and_then(|m| match own {
+            true => m.build(&mut out),
+            false => m.build_and_sign(&mut out),
+        })
+        .map_err(fail)?;
+        if own {
+            return sign::sign(out);
+        }
     } else if libsui::utils::is_elf(&exe) {
         libsui::Elf::new(&exe)
             .append(SECTION, &payload, &mut out)

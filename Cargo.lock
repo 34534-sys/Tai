@@ -798,6 +798,7 @@ dependencies = [
  "libc",
  "libsqlite3-sys",
  "libsui",
+ "miniz_oxide 0.8.9",
  "serde_json",
  "sha2",
  "toml_edit",

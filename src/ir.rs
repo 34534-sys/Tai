@@ -1756,7 +1756,7 @@ mod tests {
     }
     /// The body of a loop among the variables of `vm`.
     fn body(src: &str) -> Block {
-        let known = ["x", "y", "loss", "i"].map(shared).into();
+        let known = ["x", "y", "loss", "i"].map(shared).into_iter().collect();
         parser::parse_after(src, known).unwrap()
     }
     /// Runs a loop by its plan.

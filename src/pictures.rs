@@ -5,6 +5,8 @@ use tensor::Tensor;
 
 /// No side of a picture may be longer.
 const WIDEST: usize = 16_384;
+#[cfg(not(target_arch = "wasm32"))]
+const MOST_BYTES: u64 = 1 << 29;
 pub fn signature(n: &str) -> Option<(&'static [&'static str], &'static str)> {
     Some(match n {
         "read_image" => (&["String"], "Tensor"),
@@ -68,8 +70,35 @@ fn encode(_: &str, _: &Tensor) -> R<Vec<u8>> {
     Err("a web page writes no pictures".into())
 }
 #[cfg(not(target_arch = "wasm32"))]
+use image::metadata::Orientation;
+/// Whether rows become columns.
+#[cfg(not(target_arch = "wasm32"))]
+fn turns(way: Orientation) -> bool {
+    use Orientation::*;
+    matches!(way, Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH)
+}
+/// Where in the file the row and column are that a picture shows at a place.
+#[cfg(not(target_arch = "wasm32"))]
+fn places(
+    way: Orientation,
+    rows: usize,
+    columns: usize,
+) -> impl Fn(usize, usize) -> (usize, usize) {
+    use Orientation::*;
+    move |r, c| match way {
+        NoTransforms => (r, c),
+        FlipHorizontal => (r, columns - 1 - c),
+        FlipVertical => (rows - 1 - r, c),
+        Rotate180 => (rows - 1 - r, columns - 1 - c),
+        Rotate90 => (rows - 1 - c, r),
+        Rotate270 => (c, columns - 1 - r),
+        Rotate90FlipH => (c, r),
+        Rotate270FlipH => (rows - 1 - c, columns - 1 - r),
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn decode(from: impl std::io::BufRead + std::io::Seek) -> R<Value> {
-    use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+    use image::{ImageDecoder, ImageFormat, ImageReader};
     let broken = |e: image::ImageError| match e {
         image::ImageError::Limits(_) => "the picture is too large".to_string(),
         _ => "the picture is damaged or uses something Tai cannot read".into(),
@@ -85,29 +114,58 @@ pub(super) fn decode(from: impl std::io::BufRead + std::io::Seek) -> R<Value> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(WIDEST as u32);
     limits.max_image_height = Some(WIDEST as u32);
-    limits.max_alloc = Some(1 << 29);
+    limits.max_alloc = Some(MOST_BYTES);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(broken)?;
     let (columns, rows) = decoder.dimensions();
     fits(rows as usize, columns as usize)?;
-    let gray = !decoder.color_type().has_color();
-    let channels = if gray { 1 } else { 3 };
+    let color = decoder.color_type();
+    let channels = if color.has_color() { 3 } else { 1 };
     tensor::size(&[channels, rows as usize, columns as usize])?;
     // A camera keeps the picture as it held it and writes down which side is up.
     let turned = decoder.orientation().map_err(broken)?;
-    let mut picture = DynamicImage::from_decoder(decoder).map_err(broken)?;
-    picture.apply_orientation(turned);
-    let (rows, columns) = (picture.height() as usize, picture.width() as usize);
-    let shape = vec![channels, rows, columns];
-    if gray {
-        return Ok(tensor::make(shape, picture.to_luma32f().into_raw()));
+    let all = decoder.total_bytes();
+    if all > MOST_BYTES {
+        return Err("the picture is too large".into());
     }
-    let all = picture.into_rgb32f().into_raw();
-    let mut out = Vec::with_capacity(all.len());
-    for c in 0..3 {
-        out.extend(all.iter().skip(c).step_by(3))
+    let mut bytes = vec![0; all as usize];
+    decoder.read_image(&mut bytes).map_err(broken)?;
+    // What a picture has besides its colors is how much shows through, which has no place here.
+    let parts = color.channel_count() as usize;
+    let wide = color.bytes_per_pixel() as usize == 2 * parts;
+    let (rows, columns) = (rows as usize, columns as usize);
+    let place = places(turned, rows, columns);
+    let mut out = Vec::with_capacity(channels * rows * columns);
+    let (new_rows, new_columns) = match turns(turned) {
+        true => (columns, rows),
+        false => (rows, columns),
+    };
+    let two = |x: &[u8]| f32::from(u16::from_ne_bytes([x[0], x[1]])) / 65535.;
+    for c in 0..channels {
+        if turned == Orientation::NoTransforms {
+            match wide {
+                true => out.extend(bytes[2 * c..].chunks(2).step_by(parts).map(two)),
+                false => out.extend(
+                    bytes[c..]
+                        .iter()
+                        .step_by(parts)
+                        .map(|x| f32::from(*x) / 255.),
+                ),
+            }
+            continue;
+        }
+        for r in 0..new_rows {
+            for k in 0..new_columns {
+                let (r, k) = place(r, k);
+                let at = (r * columns + k) * parts + c;
+                out.push(match wide {
+                    true => two(&bytes[2 * at..]),
+                    false => f32::from(bytes[at]) / 255.,
+                })
+            }
+        }
     }
-    Ok(tensor::make(shape, out))
+    Ok(tensor::make(vec![channels, new_rows, new_columns], out))
 }
 /// The bytes of a file whose name ends like this.
 #[cfg(not(target_arch = "wasm32"))]

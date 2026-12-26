@@ -3,20 +3,20 @@
 use super::*;
 use std::cell::{Cell, RefCell};
 
-const FILES: [(&str, &str); 13] = [
-    ("letters.tai", include_str!("../front/letters.tai")),
-    ("lex.tai", include_str!("../front/lex.tai")),
-    ("fmt.tai", include_str!("../front/fmt.tai")),
-    ("known.tai", include_str!("../front/known.tai")),
-    ("tree.tai", include_str!("../front/tree.tai")),
-    ("parse.tai", include_str!("../front/parse.tai")),
-    ("flat.tai", include_str!("../front/flat.tai")),
-    ("builtins.tai", include_str!("../front/builtins.tai")),
-    ("names.tai", include_str!("../front/names.tai")),
-    ("arguments.tai", include_str!("../front/arguments.tai")),
-    ("types.tai", include_str!("../front/types.tai")),
-    ("check.tai", include_str!("../front/check.tai")),
-    ("symbols.tai", include_str!("../front/symbols.tai")),
+const FILES: [(&str, &[u8]); 13] = [
+    ("letters.tai", packed!("front/letters.tai")),
+    ("lex.tai", packed!("front/lex.tai")),
+    ("fmt.tai", packed!("front/fmt.tai")),
+    ("known.tai", packed!("front/known.tai")),
+    ("tree.tai", packed!("front/tree.tai")),
+    ("parse.tai", packed!("front/parse.tai")),
+    ("flat.tai", packed!("front/flat.tai")),
+    ("builtins.tai", packed!("front/builtins.tai")),
+    ("names.tai", packed!("front/names.tai")),
+    ("arguments.tai", packed!("front/arguments.tai")),
+    ("types.tai", packed!("front/types.tai")),
+    ("check.tai", packed!("front/check.tai")),
+    ("symbols.tai", packed!("front/symbols.tai")),
 ];
 thread_local! {
     static OPEN: RefCell<Option<Vm>> = const { RefCell::new(None) };
@@ -53,7 +53,7 @@ fn call(name: &str, args: &[Value]) -> R<Value> {
     GIVEN.set((given, given >= WORTH));
     OPEN.with_borrow_mut(|open| {
         if open.is_none() || quick != (given >= WORTH) {
-            let files = FILES.map(|(name, src)| (name.to_owned(), src.to_owned()));
+            let files = FILES.map(|(name, src)| (name.to_owned(), packed::text(src)));
             let block = embed::block(&files)?;
             // It is the same in every program, so the tests look at it once.
             #[cfg(debug_assertions)]

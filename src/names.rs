@@ -2,7 +2,7 @@
 // name that more than one file defines gets that of its module in front, `square.area`, and all
 // uses of it change with it. Nothing after this knows of modules.
 use super::*;
-use std::collections::HashSet;
+use quick::{HashMap, HashSet};
 
 /// One file of a program.
 #[derive(Default, Clone, Debug)]
@@ -43,6 +43,8 @@ struct Names<'a> {
     known: HashMap<String, Vec<(usize, Rc<str>)>>,
     /// The cases of every `enum` with that name.
     cases: HashMap<String, Vec<Case>>,
+    /// No name changes and there are no cases, so only a name with a dot has to be looked up.
+    plain: bool,
 }
 type Fields = [(Rc<str>, String)];
 /// A case of an `enum`, which is a struct.
@@ -84,8 +86,8 @@ pub fn one_file(src: &str) -> R<Block> {
 }
 /// Gives every name of the program its place. `owners` has the file of each statement.
 pub fn settle(b: &mut Block, files: &[File], owners: &[usize]) -> R<()> {
-    let mut known: HashMap<String, Vec<(usize, Rc<str>)>> = HashMap::new();
-    let mut enums = HashSet::new();
+    let mut known: HashMap<String, Vec<(usize, Rc<str>)>> = HashMap::default();
+    let mut enums = HashSet::default();
     for ((line, s), &at) in b.iter().zip(owners) {
         if let Stmt::Def(n, _) | Stmt::Struct(n, _) = s
             && !n.contains('#')
@@ -104,7 +106,7 @@ pub fn settle(b: &mut Block, files: &[File], owners: &[usize]) -> R<()> {
             }
         }
     }
-    let mut taken = HashSet::new();
+    let mut taken = HashSet::default();
     let mut several: Vec<_> = known.iter_mut().filter(|x| x.1.len() > 1).collect();
     several.sort_by(|a, b| a.0.cmp(b.0));
     for (n, all) in several {
@@ -124,7 +126,7 @@ pub fn settle(b: &mut Block, files: &[File], owners: &[usize]) -> R<()> {
             *whole = shared(&new)
         }
     }
-    let mut cases: HashMap<String, Vec<Case>> = HashMap::new();
+    let mut cases: HashMap<String, Vec<Case>> = HashMap::default();
     for ((_, s), &at) in b.iter().zip(owners) {
         if let Stmt::Struct(n, fields) = s
             && let Some((of, case)) = parser::case_of(n)
@@ -139,17 +141,32 @@ pub fn settle(b: &mut Block, files: &[File], owners: &[usize]) -> R<()> {
             })
         }
     }
+    let same = |(n, all): (&String, &Vec<(usize, Rc<str>)>)| all.len() == 1 && *all[0].1 == **n;
     let names = Names {
         files,
+        plain: cases.is_empty() && known.iter().all(same),
         known,
         cases,
     };
+    // Most programs are one file without a `match`, and then nothing in them has to change.
+    let alone = files.iter().all(|f| f.imports.is_empty())
+        && !b.iter().any(|(_, s)| matches!(s, Stmt::Import(_)));
+    let asks = |n: &str| {
+        use parser::{AS_CASE, IS_CASE, MISSED, PART};
+        n.contains('.') || matches!(n, AS_CASE | IS_CASE | MISSED | PART)
+    };
+    if names.plain && alone && !parser::may_have_any(asks) {
+        return Ok(());
+    }
     for ((line, s), &at) in b.iter_mut().zip(owners) {
         names.statement(at, line, s)?
     }
     Ok(())
 }
 impl Names<'_> {
+    fn stays(&self, n: &str) -> bool {
+        self.plain && !n.contains('.')
+    }
     fn defined(&self, at: usize, n: &str) -> Option<&Rc<str>> {
         let all = self.known.get(n)?;
         all.iter().find(|x| x.0 == at).map(|x| &x.1)
@@ -298,13 +315,14 @@ impl Names<'_> {
     }
     /// Whether the name is a case and nothing in this file has the same one.
     fn value(&self, at: usize, n: &str) -> R<Option<&Case>> {
-        if self.defined(at, n).is_some() {
+        if self.stays(n) || self.defined(at, n).is_some() {
             return Ok(None);
         }
         self.case(at, n)
     }
     fn word(&self, at: usize, n: &mut Word) -> R<()> {
-        if let Some(new) = self.find(at, n)?
+        if !self.stays(n)
+            && let Some(new) = self.find(at, n)?
             && *new != **n
         {
             *n = Word::from(&*new)
@@ -313,6 +331,9 @@ impl Names<'_> {
     }
     /// `Item`, or `Array<Item>` and `Dict<Item>`.
     fn ty(&self, at: usize, ty: &mut String) -> R<()> {
+        if self.stays(ty) {
+            return Ok(());
+        }
         let (around, n) = match ty.split_once('<') {
             Some((around, rest)) => (Some(around), rest.trim_end_matches('>')),
             None => (None, ty.as_str()),

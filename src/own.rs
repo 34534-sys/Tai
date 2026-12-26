@@ -19,11 +19,11 @@ use std::{
     },
 };
 
-const FILES: [(&str, &str); 4] = [
-    ("arm64.tai", include_str!("../code/arm64.tai")),
-    ("body.tai", include_str!("../code/body.tai")),
-    ("place.tai", include_str!("../code/place.tai")),
-    ("make.tai", include_str!("../code/make.tai")),
+const FILES: [(&str, &[u8]); 4] = [
+    ("arm64.tai", packed!("code/arm64.tai")),
+    ("body.tai", packed!("code/body.tai")),
+    ("place.tai", packed!("code/place.tai")),
+    ("make.tai", packed!("code/make.tai")),
 ];
 thread_local! {
     /// On the thread of the maker itself, where Cranelift makes the code.
@@ -330,7 +330,7 @@ fn work(all: Receiver<Job>, answer: Sender<R<Done>>) {
     }
 }
 fn open(slow: bool) -> R<Vm> {
-    let files = FILES.map(|(name, src)| (name.to_owned(), src.to_owned()));
+    let files = FILES.map(|(name, src)| (name.to_owned(), packed::text(src)));
     let block = embed::block(&files)?;
     check::program(&block)?;
     let mut vm = Vm::default();
