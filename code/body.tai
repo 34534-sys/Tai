@@ -69,6 +69,94 @@ fn walk(blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>) -> Array<Int> {
     return out
 }
 
+// ค่าที่ช่องรับ แต่ทุกทางส่งค่าเดิมมาให้ ใช้ค่านั้นตรง ๆ แล้วเลิกส่ง เช่นค่าคงที่ที่ส่งวนไปกับลูป
+// เริ่มจากคิดว่าทุกค่าที่รับเป็นแบบนั้น แล้วตัดออกเมื่อพบว่าไม่ใช่ จนไม่มีอะไรเปลี่ยน
+struct Slim { types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int> }
+fn slimmed(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, order: Array<Int>) -> Slim {
+    // ค่าที่ใช้แทนได้ ตัวเองคือแทนไม่ได้ และ -1 คือยังไม่รู้
+    var same: Array<Int> = []
+    for v in 0..len(types) { same = push(same, v) }
+    var known = true
+    for b in order {
+        if b != 0 { for v in blocks[b * 5 + 2]..blocks[b * 5 + 2] + blocks[b * 5 + 3] {
+            same[v] = -1
+            known = false
+        } }
+    }
+    if known { return Slim(types, blocks, insts, pool) }
+    var changed = true
+    while changed {
+        changed = false
+        for b in order {
+            last = blocks[b * 5 + 1] - 1
+            var at = insts[last * 8 + 7]
+            for to in next_blocks(insts, pool, last) {
+                first = blocks[to * 5 + 2]
+                for k in 0..pool[at + 1] {
+                    p = first + k
+                    x = same[pool[at + 2 + k]]
+                    if same[p] != p && x >= 0 && x != same[p] {
+                        if same[p] < 0 { same[p] = x } else { same[p] = p }
+                        changed = true
+                    }
+                }
+                at += 2 + pool[at + 1]
+            }
+        }
+    }
+    // ค่าที่ยังต้องรับเลื่อนมาอยู่ติดกัน
+    var name = same
+    var kinds = types
+    var slim = blocks
+    for b in order {
+        if b != 0 {
+            first = blocks[b * 5 + 2]
+            var kept = 0
+            for p in first..first + blocks[b * 5 + 3] {
+                if same[p] == p {
+                    name[p] = first + kept
+                    kinds[first + kept] = types[p]
+                    kept += 1
+                }
+            }
+            slim[b * 5 + 3] = kept
+        }
+    }
+    for v in 0..len(types) { if same[v] >= 0 && same[v] != v { name[v] = name[same[v]] } }
+    var out = insts
+    var more = pool
+    for b in order {
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            at = i * 8
+            for k in 3..6 { if insts[at + k] >= 0 { out[at + k] = name[insts[at + k]] } }
+            op = insts[at]
+            var from = insts[at + 7]
+            if op == 38 || op == 39 {
+                var put_at = from
+                for side in 38..op + 1 {
+                    to = pool[from]
+                    count = pool[from + 1]
+                    var kept = 0
+                    for k in 0..count {
+                        p = blocks[to * 5 + 2] + k
+                        if same[p] == p {
+                            more[put_at + 2 + kept] = name[pool[from + 2 + k]]
+                            kept += 1
+                        }
+                    }
+                    more[put_at] = to
+                    more[put_at + 1] = kept
+                    put_at += 2 + kept
+                    from += 2 + count
+                }
+            } else if op == 36 || op == 37 || op == 40 {
+                for k in 0..pool[from] { more[from + 1 + k] = name[pool[from + 1 + k]] }
+            }
+        }
+    }
+    return Slim(kinds, slim, out, more)
+}
+
 // จำนวนเต็มที่ใส่รีจิสเตอร์ได้ด้วยคำสั่งเดียว
 fn is_cheap(x: Int) -> Bool = x >= -65536 && x < 65536 || mask_bits(x) >= 0
 
@@ -100,6 +188,11 @@ fn ways(insts: Array<Int>, pool: Array<Int>, blocks: Array<Int>, order: Array<In
                 for v in inputs(insts, pool, i) {
                     d = makers[v]
                     if d >= 0 && counts[v] == 1 && inside[d] == b && insts[d * 8] == 1 { way[d] = 2 }
+                }
+                // การหารด้วยค่าคงที่ไม่ใช้ตัวหารในรีจิสเตอร์
+                if op == 7 || op == 8 {
+                    d = makers[insts[at + 4]]
+                    if d >= 0 { if insts[d * 8] == 1 { way[d] = 2 } }
                 }
                 var one = -1
                 var kinds: Array<Int> = []

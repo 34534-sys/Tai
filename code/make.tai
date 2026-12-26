@@ -425,8 +425,13 @@ fn too_large(op: Int) -> Int {
     return 6
 }
 
-fn make_code(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, room: Int) -> Code {
-    order = walk(blocks, insts, pool)
+fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int>, all_pool: Array<Int>, room: Int) -> Code {
+    order = walk(all_blocks, all_insts, all_pool)
+    slim = slimmed(all_types, all_blocks, all_insts, all_pool, order)
+    types = slim.types
+    blocks = slim.blocks
+    insts = slim.insts
+    pool = slim.pool
     values = len(types)
     many = len(insts) / 8
     var makers = filled(values, -1)
