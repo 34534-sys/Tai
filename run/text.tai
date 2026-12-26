@@ -159,3 +159,24 @@ fn text_of_truth(x: Int) -> Int {
     from = scratch()
     return text_from(from, write_truth(from, x))
 }
+// ที่ของตัวอักษรที่ n เริ่มนับจากศูนย์ เป็นระยะจากต้นข้อความ
+fn text_place(t: Int, n: Int) -> Int {
+    size = memory_get(3, t + 8)
+    if memory_get(3, t + 24) == size { return n }
+    var at = 0
+    var rest = n
+    while rest > 0 {
+        at = at + 1
+        while at < size && bit_and(memory_get(0, t + 32 + at), 192) == 128 { at = at + 1 }
+        rest = rest - 1
+    }
+    return at
+}
+fn text_slice(t: Int, from: Int, to: Int) -> Int {
+    first = text_place(t, from)
+    return text_from(t + 32 + first, t + 32 + text_place(t, to))
+}
+fn text_index(t: Int, k: Int) -> Int {
+    if k < 0 || k >= text_len(t) { return 3 }
+    return give(4, text_slice(t, k, k + 1))
+}

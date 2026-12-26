@@ -1,9 +1,10 @@
 // สิ่งที่ตัวรันขอจากระบบ: การพิมพ์และการจบโปรแกรม
 //
 // ต้นของข้อมูล ทีละแปดไบต์
-//   0 ข้อผิดพลาดลำดับที่ (นับจาก 1), 8 ที่ของข้อความที่รอพิมพ์, 16 จำนวนไบต์ที่รอ, 24 ที่ทดของทศนิยม
-//   32 พิมพ์ทันทีหรือไม่, 40 ระยะไปตารางข้อความผิด, 48 ข้อความของ fail
+//   0 เลขข้อผิดพลาด (นับจาก 1) ที่บรรทัดใน 56, 8 ที่ของข้อความที่รอพิมพ์, 16 จำนวนไบต์ที่รอ, 24 ที่ทดของทศนิยม
+//   32 พิมพ์ทันทีหรือไม่, 40 ระยะไปตารางข้อความผิด, 48 ข้อความที่ต่อท้ายข้อความผิด
 //   64 และ 72 ที่ว่างของก้อนเล็ก, 80 โหมดเฝ้า, 88 จำนวนก้อนในโหมดเฝ้า, 128 ถึง 383 รายการของก้อนที่คืนแล้ว
+//   96 และ 104 ก้อนที่รอคืน, 112 เลขสุ่มของแฮช, 384 ถึง 407 ค่าที่ฟังก์ชันใน value.tai ให้
 //   448 ข้อความของตัวรันเอง, 512 เป็นต้นไปคือข้อความคงที่ของโปรแกรม แล้วตามด้วยตารางข้อความผิด
 
 // ที่ว่างสำหรับ count ไบต์ ซึ่งไม่เกิน 512
@@ -48,14 +49,45 @@ fn print_unit() { print_until(write_unit(room_to_print(2))) }
 fn print_truth(x: Int) { print_until(write_truth(room_to_print(5), x)) }
 fn print_whole(x: Int) { print_until(write_whole(room_to_print(20), x)) }
 fn print_real(x: Float64) { print_until(write_real(room_to_print(400), x)) }
+// ตารางที่ 40 บอกระยะไป: 0 ข้อความก่อนเลขบรรทัด, 16 ข้อความผิดและรหัส, 24 จำนวนบรรทัดกับบรรทัดที่ผิดได้,
+// 32 จำนวนคำแนะนำกับคำแนะนำ แต่ละข้อความเก็บเป็นระยะกับความยาว
 fn finish(failed: Int) {
     send()
-    if failed != 0 {
-        at = memory_here(0) + memory_get(3, memory_here(40)) + (memory_get(3, memory_here(0)) - 1) * 32
-        write_all(2, memory_here(0) + memory_get(3, at), memory_get(3, at + 8))
-        text = memory_get(3, memory_here(48))
-        if text != 0 { write_all(2, text + 32, memory_get(3, text + 8)) }
-        write_all(2, memory_here(0) + memory_get(3, at + 16), memory_get(3, at + 24))
-    } else if memory_get(3, memory_here(88)) != 0 { say_and_end(memory_here(493), 19, 71) }
+    if failed != 0 { explain(memory_get(3, memory_here(0)) - 1, memory_get(3, memory_here(56))) } else if memory_get(3, memory_here(88)) != 0 {
+        old = memory_get(3, memory_here(48))
+        if old != 0 { text_drop(old) }
+        if memory_get(3, memory_here(88)) != 0 { say_and_end(memory_here(493), 19, 71) }
+    }
     system_call("exit", failed)
+}
+fn say(at: Int) { write_all(2, memory_here(0) + memory_get(3, at), memory_get(3, at + 8)) }
+fn say_text(t: Int) { write_all(2, t + 32, memory_get(3, t + 8)) }
+fn explain(what: Int, line: Int) {
+    table = memory_here(0) + memory_get(3, memory_here(40))
+    details = memory_here(0) + memory_get(3, table + 16)
+    more = memory_get(3, memory_here(48))
+    say(table)
+    from = scratch()
+    write_all(2, from, write_whole(from, line) - from)
+    say_text(": ")
+    if what < 32 { say(details + what * 48) } else {
+        say_text("expected ")
+        wanted = (what - 32) / 10
+        if wanted == 0 { say_text("number") } else { say_text(type_name(wanted, 0)) }
+        say_text(", got ")
+    }
+    if more != 0 && (what >= 32 || what >= 11 && what <= 21) { say_text(more) }
+    helps = memory_here(0) + memory_get(3, table + 32)
+    var found = false
+    for i in 0..memory_get(3, helps) {
+        at = helps + 8 + i * 32
+        if !found && memory_get(3, at + 8) == what && (memory_get(3, at) == line || memory_get(3, at) == 0) {
+            say_text(" — help: ")
+            say(at + 16)
+            found = true
+        }
+    }
+    if what < 32 { say(details + what * 48 + 16) } else { say_text(" [T110]") }
+    places = memory_here(0) + memory_get(3, table + 24)
+    for i in 0..memory_get(3, places) { if memory_get(3, places + 8 + i * 24) == line { say(places + 16 + i * 24) } }
 }

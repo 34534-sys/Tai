@@ -4,6 +4,8 @@
 // ฟังก์ชันของตัวรัน (โฟลเดอร์ run) แตะหน่วยความจำได้ ไม่รับความลึก ไม่มีทางผิด และการคำนวณไม่ตรวจล้น
 // ชื่อของมันในตารางขึ้นต้นด้วย @ โปรแกรมจึงตั้งชื่อเดียวกันได้
 import tree
+import types
+import names
 
 struct Routine { params: Array<String>, types: Array<String>, result: String, body: Array, low: Bool }
 // index: ชื่อ → เลขฟังก์ชัน queue: ชื่อตามเลข imports: ฟังก์ชันของระบบ marks: คู่ของบรรทัดกับแบบของข้อผิดพลาด
@@ -18,9 +20,11 @@ struct Body {
     types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, order: Array<Int>, at: Int,
     now: Array<Int>, kinds: Array<String>, faults: Array<Int>, shared: Shared, line: Int, low: Bool, error: String, owned: Array<Int>
 }
-// own: ค่าใหม่ที่ผู้รับต้องเก็บหรือคืน
-struct Got { b: Body, v: Int, type: String, own: Bool }
-fn plain(b: Body, v: Int, type: String) -> Got = Got(b, v, type, false)
+// own: ค่าใหม่ที่ผู้รับต้องเก็บหรือคืน type ว่างคือรู้เมื่อรัน ซึ่ง tag คือค่าที่บอกชนิด
+struct Got { b: Body, v: Int, type: String, own: Bool, tag: Int }
+// ช่องของ struct หรือแบบหนึ่งของ enum อยู่ในตารางเดียวกับฟังก์ชัน ชื่อขึ้นต้นด้วย %
+struct Fields { keys: Array<String>, types: Array<String> }
+fn plain(b: Body, v: Int, type: String) -> Got = Got(b, v, type, false, -1)
 // base: จำนวนตัวแปรที่เป็นเจ้าของก่อนเข้าลูป moved: ตัวแปรที่กำลังจะได้ค่าใหม่ ค่าเก่าจึงให้ไปได้เลย
 struct Around { all: Dict, names: Dict<Int>, result: String, end: To, next: To, base: Int, moved: Int }
 
@@ -35,48 +39,218 @@ fn not_yet(b: Body, what: String) -> Body {
 fn no_value(b: Body, what: String) -> Got = plain(not_yet(b, what), 0, "Int")
 
 fn code_of(t: String) -> Int {
-    if t == "Int" { return 3 }
     if t == "Float64" { return 4 }
     if t == "Bool" { return 0 }
-    if t == "String" { return 3 }
-    return -1
+    return 3
 }
-fn has_value(t: String) -> Bool = code_of(t) >= 0
-fn is_owned(t: String) -> Bool = t == "String"
+fn has_value(t: String) -> Bool = !in_words(base_of(t), " Unit fn Float32 Matrix Tensor DataFrame Model Layer CsvScan Database ReadTask Secret ")
+fn is_plain(t: String) -> Bool = t == "Int" || t == "Float64" || t == "Bool"
+// ว่างอาจเป็นก้อนก็ได้
+fn is_owned(t: String) -> Bool = has_value(t) && !is_plain(t)
+fn tag_of(t: String) -> Int {
+    base = base_of(t)
+    for i, n in ["Unit", "Bool", "Int", "Float64", "String", "Array", "Dict"] { if base == n { return i } }
+    return 7
+}
 fn with_owned(b: Body, owned: Array<Int>) -> Body = Body(b.types, b.blocks, b.insts, b.pool, b.order, b.at, b.now, b.kinds, b.faults, b.shared, b.line, b.low, b.error, owned)
 
 // ---- เจ้าของ ----
 
+// ผลของฟังก์ชันของตัวรันที่ใช้ค่ากับชนิดของมัน
+fn on_value(w: Around, b: Body, name: String, got: Got) -> Body {
+    if got.type == "" { return low_call(w, b, name, [got.tag, got.v]).b }
+    tag = whole(b, tag_of(got.type))
+    return low_call(w, tag.b, name, [tag.v, got.v]).b
+}
 fn dropped(w: Around, b: Body, got: Got) -> Body {
     if !got.own { return b }
-    return low_call(w, b, "@text_drop", [got.v]).b
+    if got.type == "String" { return low_call(w, b, "@text_drop", [got.v]).b }
+    return on_value(w, b, "@value_drop", got)
 }
 // ค่าที่ผู้รับเก็บไว้ได้
 fn kept(w: Around, got: Got) -> Got {
     if !is_owned(got.type) || got.own { return got }
-    return Got(low_call(w, got.b, "@text_keep", [got.v]).b, got.v, got.type, true)
+    if got.type == "String" { return Got(low_call(w, got.b, "@text_keep", [got.v]).b, got.v, got.type, true, -1) }
+    return Got(on_value(w, got.b, "@value_keep", got), got.v, got.type, true, got.tag)
+}
+// ตัวแปรที่ slot ชนิดของค่าที่รู้เมื่อรันอยู่ช่องถัดไป
+fn in_slot(b: Body, slot: Int, own: Bool) -> Got {
+    if b.kinds[slot] == "" { return Got(b, b.now[slot], "", own, b.now[slot + 1]) }
+    return Got(b, b.now[slot], b.kinds[slot], own && is_owned(b.kinds[slot]), -1)
+}
+fn new_slot(b: Body, got: Got) -> Body {
+    if got.type == "" { return with_now(b, push(push(b.now, got.v), got.tag), push(push(b.kinds, ""), "#")) }
+    return with_now(b, push(b.now, got.v), push(b.kinds, got.type))
+}
+fn into_slot(b: Body, slot: Int, got: Got) -> Body {
+    if got.type == "" { return set_slot(set_slot(b, slot, got.v), slot + 1, got.tag) }
+    return set_slot(b, slot, got.v)
 }
 // คืนตัวแปรที่สร้างหลังจากมี base ตัว
 fn dropped_after(w: Around, b: Body, base: Int) -> Body {
     var c = b
     if c.at < 0 { return c }
-    for k in base..len(b.owned) { c = low_call(w, c, "@text_drop", [c.now[b.owned[len(b.owned) - 1 - (k - base)]]]).b }
+    for k in base..len(b.owned) { c = dropped(w, c, in_slot(c, b.owned[len(b.owned) - 1 - (k - base)], true)) }
     return c
+}
+
+// ---- ชนิดที่รู้เมื่อรัน ----
+
+// ค่าเดียวกันพร้อมชนิดของมันเป็นตัวเลข
+fn boxed(got: Got) -> Got {
+    if got.type == "" { return got }
+    tag = whole(got.b, tag_of(got.type))
+    if got.type == "Unit" {
+        none = whole(tag.b, 0)
+        return Got(none.b, none.v, "", false, tag.v)
+    }
+    if got.type == "Bool" {
+        wide = made(tag.b, 35, 3, got.v, -1, -1, 0)
+        return Got(wide.b, wide.v, "", false, tag.v)
+    }
+    if got.type == "Float64" {
+        bits = made(tag.b, 22, 3, got.v, -1, -1, 0)
+        return Got(bits.b, bits.v, "", false, tag.v)
+    }
+    return Got(tag.b, got.v, "", got.own, tag.v)
+}
+// ค่าที่ตรวจชนิดแล้ว
+fn opened(b: Body, got: Got, t: String) -> Got {
+    if t == "Bool" { return made(b, 34, 0, got.v, -1, -1, 0) }
+    if t == "Float64" { return made(b, 22, 4, got.v, -1, -1, 0) }
+    return Got(b, got.v, t, got.own && is_owned(t), got.tag)
+}
+// เลขข้อผิดพลาดที่รู้เมื่อรัน 0 คือไม่ผิด
+fn fault_code(b: Body, code: Int) -> Body {
+    slot = len(b.now)
+    none = whole(with_now(b, push(b.now, code), push(b.kinds, "Int")), 0)
+    test = compare(none.b, code, none.v, 1)
+    to = fault_label(test.b, -1)
+    next = next_label(to.b)
+    return start(branch(label(to.b, [], 0), test.v, To(to.v, [slot]), To(next, [])), To(next, []))
+}
+// ข้อความที่เป็นชื่อของชนิด และเลขของชนิดนั้น
+fn family_of(b: Body, t: String) -> Got {
+    var name = t
+    if enum_of(t) != "" { name = enum_of(t) }
+    text = constant_text(b, shown_name(name))
+    number = whole(text.b, text.b.shared.known[shown_name(name)])
+    return plain(number.b, number.v, "")
+}
+fn as_type(w: Around, got: Got, wanted: String) -> Got {
+    t = got.type
+    if t == wanted { return got }
+    if wanted == "" { return boxed(got) }
+    if !has_value(t) || !has_value(wanted) { return no_value(got.b, f"{wanted} from a value that is {t}") }
+    tag = tag_of(wanted)
+    if t == "" {
+        var c = got.b
+        if tag == 7 {
+            seven = whole(c, 7)
+            family = family_of(seven.b, wanted)
+            name = constant_text(family.b, shown_name(first_name(wanted)))
+            code = low_call(w, name.b, "@value_fits", [got.tag, got.v, seven.v, family.v, name.v])
+            return opened(fault_code(code.b, code.v), got, wanted)
+        }
+        want = whole(c, tag)
+        test = compare(want.b, got.tag, want.v, 0)
+        fine = next_label(test.b)
+        c = label(label(test.b, [], 0), [], 1)
+        c = start(branch(c, test.v, To(fine, []), To(fine + 1, [])), To(fine + 1, []))
+        code = low_call(w, c, "@misfit", [want.v, got.tag, got.v])
+        slot = len(code.b.now)
+        to = fault_label(with_now(code.b, push(code.b.now, code.v), push(code.b.kinds, "Int")), -1)
+        c = start(jump(to.b, To(to.v, [slot])), To(fine, []))
+        return as_type(w, opened(c, got, base_of(wanted)), wanted)
+    }
+    if tag == 7 {
+        if first_name(t) == first_name(wanted) { return Got(got.b, got.v, wanted, got.own, -1) }
+        return no_value(got.b, f"{wanted} from a value that is {t}")
+    }
+    if base_of(t) != base_of(wanted) { return no_value(got.b, f"{wanted} from a value that is {t}") }
+    inner = inner_of(wanted)
+    if inner == "" { return Got(got.b, got.v, wanted, got.own, -1) }
+    if !has_value(inner) { return no_value(got.b, wanted) }
+    family = family_of(got.b, inner)
+    name = constant_text(family.b, shown_name(first_name(inner)))
+    kind = whole(name.b, tag_of(inner))
+    var check = "@list_fits"
+    if tag == 6 { check = "@dict_fits" }
+    code = low_call(w, kind.b, check, [got.v, kind.v, family.v, name.v])
+    c = fault_code(code.b, code.v)
+    if tag == 6 || tag_of(inner) > 4 { return Got(c, got.v, wanted, got.own, -1) }
+    own = kept(w, Got(c, got.v, "Array", got.own, -1))
+    into = low_call(w, own.b, "@list_into", [own.v, kind.v])
+    return Got(into.b, into.v, wanted, true, -1)
+}
+fn first_name(t: String) -> String {
+    if enum_of(t) != "" { return enum_of(t) }
+    return t
+}
+// ค่าที่ฟังก์ชันใน value.tai วางไว้
+fn from_cells(b: Body, own: Bool) -> Got {
+    place = made(b, 42, 3, -1, -1, -1, 384)
+    tag = made(place.b, 18, 3, place.v, -1, -1, 0)
+    v = made(tag.b, 18, 3, place.v, -1, -1, 8)
+    return Got(v.b, v.v, "", own, tag.v)
 }
 // ที่ของข้อความคงที่ในข้อมูล
 fn constant_text(b: Body, text: String) -> Got {
-    s = b.shared
     var c = b
-    if !has(s.known, text) {
+    if !has(b.shared.known, text) {
         bytes = to_bytes(text)
-        var all = s.texts
-        for x in [-1, len(bytes), len(bytes), len(codes(text))] { for k in 0..8 { all = push(all, bit_and(shift_right(x, 8 * k), 255)) } }
-        for x in bytes { all = push(all, x) }
-        while len(all) % 8 != 0 { all = push(all, 0) }
-        c = sharing(b, Shared(s.index, s.queue, s.imports, s.system, s.marks, all, put(s.known, text, 512 + len(s.texts))))
+        c = with_data(b, text, all_words([-1, len(bytes), len(bytes), len(codes(text))]), bytes)
     }
     place = made(c, 42, 3, -1, -1, -1, c.shared.known[text])
     return plain(place.b, place.v, "String")
+}
+fn all_words(all: Array<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    for x in all { for k in 0..8 { out = push(out, bit_and(shift_right(x, 8 * k), 255)) } }
+    return out
+}
+// ข้อมูลใหม่ชื่อ name เริ่มที่ซึ่งหารด้วย 8 ลงตัว
+fn with_data(b: Body, name: String, first: Array<Int>, more: Array<Int>) -> Body {
+    s = b.shared
+    var all = s.texts
+    for x in first { all = push(all, x) }
+    for x in more { all = push(all, x) }
+    while len(all) % 8 != 0 { all = push(all, 0) }
+    return sharing(b, Shared(s.index, s.queue, s.imports, s.system, s.marks, all, put(s.known, name, 512 + len(s.texts))))
+}
+// คำอธิบายของ struct ตามที่ run/shape.tai บอก ชื่อของข้อมูลมีอักขระที่ข้อความในโปรแกรมเขียนไม่ได้
+fn with_shape(w: Around, b: Body, n: String) -> Body {
+    key = shape_key_of(n)
+    if has(b.shared.known, key) { return b }
+    f: Fields = w.all["%" + n]
+    var kind = shown_name(first_name(n))
+    var c = constant_text(constant_text(b, kind).b, shown_name(n)).b
+    var is_case = 0
+    if enum_of(n) != "" { is_case = 1 }
+    var all = [c.shared.known[kind], c.shared.known[kind], c.shared.known[shown_name(n)], len(f.keys), is_case]
+    var order: Array<Int> = []
+    for i, k in f.keys {
+        c = constant_text(c, k).b
+        all = push(all, c.shared.known[k])
+        var at = i
+        order = push(order, i)
+        while at > 0 && comes_after(f.keys[order[at - 1]], k) {
+            order[at] = order[at - 1]
+            at -= 1
+        }
+        order[at] = i
+    }
+    for i in order { all = push(all, i) }
+    c = with_data(c, key, all_words(all), [])
+    // แบบที่ไม่มีช่องเป็นก้อนเดียวใช้ร่วมกัน
+    return with_data(c, key + "!", all_words([-1, c.shared.known[key]]), [])
+}
+fn shape_key_of(n: String) -> String = from_codes([1]) + n
+fn comes_after(a: String, b: String) -> Bool {
+    x = to_bytes(a)
+    y = to_bytes(b)
+    for i in 0..min(len(x), len(y)) { if x[i] != y[i] { return x[i] > y[i] } }
+    return len(x) > len(y)
 }
 
 // ---- คำสั่งและช่อง ----
@@ -166,7 +340,8 @@ fn fault_label(b: Body, what: Int) -> Got {
         i += 2
     }
     new = next_label(c)
-    c = label(c, [], 1)
+    // -1 คือเลขที่รู้เมื่อรัน ซึ่งช่องรับจากตัวแปรท้ายสุด
+    if what < 0 { c = label(c, [len(c.now) - 1], 1) } else { c = label(c, [], 1) }
     faults = push(push(c.faults, new), mark)
     return plain(Body(c.types, c.blocks, c.insts, c.pool, c.order, c.at, c.now, c.kinds, faults, c.shared, c.line, c.low, c.error, c.owned), new, "")
 }
@@ -240,7 +415,7 @@ fn evaluate(w: Around, b: Body, x: Expr) -> Got {
         }
         Variable(n, _, _) {
             slot = w.names[n]
-            return Got(b, b.now[slot], b.kinds[slot], slot == w.moved)
+            return in_slot(b, slot, slot == w.moved)
         }
         Opposite { return as_value(w, b, x) }
         Both(op, p, q) {
@@ -250,15 +425,37 @@ fn evaluate(w: Around, b: Body, x: Expr) -> Got {
             left = evaluate(w, b, p)
             if op == "+" && left.type == "String" { return text_plus(w, left, q) }
             right = evaluate(still(w), left.b, q)
-            if left.type == "String" || right.type == "String" { return text_value(w, right.b, op, left, right) }
+            if !is_plain(left.type) || !is_plain(right.type) { return mixed_value(w, right.b, op, left, right) }
             return calculated_value(right.b, op, left, right, q)
         }
         Invoke(n, args) { return call(w, b, n, args) }
-        Words(text) { return constant_text(b, text) }
-        Items { return no_value(b, "an Array") }
-        Object { return no_value(b, "a Dict") }
-        Place { return no_value(b, "an element") }
-        Field { return no_value(b, "a field") }
+        Words(text) {
+            place = constant_text(b, text)
+            // ในตัวรันข้อความคือที่อยู่ของมัน
+            if b.low { return plain(place.b, place.v, "Int") }
+            return place
+        }
+        Items(all) { return list_of_items(w, b, all) }
+        Object(keys, all) {
+            room = whole(b, len(keys))
+            var got = low_call(w, room.b, "@dict_new", [room.v])
+            for i, key in keys {
+                one = kept(w, evaluate(w, got.b, all[i]))
+                if !has_value(one.type) && one.type != "Unit" { return no_value(one.b, f"{one.type} in a Dict") }
+                value = boxed(one)
+                name = constant_text(value.b, key)
+                got = low_call(w, name.b, "@dict_put", [got.v, name.v, value.tag, value.v])
+            }
+            return Got(got.b, got.v, "Dict", true, -1)
+        }
+        Place(a, i) {
+            of = evaluate(still(w), b, a)
+            return member(w, of, evaluate(still(w), of.b, i), 0)
+        }
+        Field(a, name) {
+            of = evaluate(still(w), b, a)
+            return member(w, of, constant_text(of.b, name), 1)
+        }
         else { return no_value(b, "a function as a value") }
     }
 }
@@ -278,6 +475,7 @@ fn text_plus(w: Around, p: Got, q: Expr) -> Got {
         else {}
     }
     right = evaluate(still(w), p.b, q)
+    if right.type != "String" { return mixed_value(w, right.b, "+", p, right) }
     return text_value(w, right.b, "+", p, right)
 }
 // รู้จากที่เขียนว่าเป็นข้อความ
@@ -311,34 +509,179 @@ fn with_shown(w: Around, p: Got, x: Got) -> Got {
     var name = "@text_add_whole"
     if x.type == "Float64" { name = "@text_add_real" }
     all = low_call(w, c, name, [start, x.v])
-    return Got(all.b, all.v, "String", true)
+    return Got(all.b, all.v, "String", true, -1)
 }
-// ข้อความสองข้าง หรือข้างเดียวใน == และ !=
+// มีข้างที่ไม่ใช่ตัวเลขหรือ Bool
+fn mixed_value(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
+    if p.type == "String" && q.type == "String" && (op == "+" || op == "==" || op == "!=") { return text_value(w, b, op, p, q) }
+    if !has_value(p.type) && p.type != "Unit" || !has_value(q.type) && q.type != "Unit" { return no_value(b, f"{op} of {p.type} and {q.type}") }
+    left = boxed(Got(b, p.v, p.type, p.own, p.tag))
+    right = boxed(Got(left.b, q.v, q.type, q.own, q.tag))
+    if op == "==" || op == "!=" {
+        same = low_call(w, right.b, "@value_equal", [left.tag, left.v, right.tag, right.v])
+        none = made(same.b, 1, 0, -1, -1, -1, 0)
+        test = compare(none.b, same.v, none.v, 1 - test_number(op, false))
+        return plain(dropped(w, dropped(w, test.b, left), right), test.v, "Bool")
+    }
+    how = test_number(op, false)
+    var number = 6
+    for i, x in ["+", "-", "*", "/", "%"] { if x == op { number = i + 1 } }
+    what = whole(right.b, number)
+    code = low_call(w, what.b, "@value_math", [what.v, left.tag, left.v, right.tag, right.v])
+    got = from_cells(fault_code(code.b, code.v), true)
+    c = dropped(w, dropped(w, got.b, left), right)
+    if how >= 0 {
+        if op == ">=" {
+            // 0 หรือ 1 ไม่ใช่ -1 หรือ 2
+            two = whole(c, 2)
+            return compare(two.b, got.v, two.v, 3)
+        }
+        if op == ">" {
+            one = whole(c, 1)
+            return compare(one.b, got.v, one.v, 0)
+        }
+        none = whole(c, 0)
+        return compare(none.b, got.v, none.v, how)
+    }
+    if op == "+" && (p.type == "String" || q.type == "String") { return Got(c, got.v, "String", true, -1) }
+    if p.type == "Float64" || q.type == "Float64" { return opened(c, got, "Float64") }
+    return Got(c, got.v, "", op == "+", got.tag)
+}
+// [a, b, ...]
+fn list_of_items(w: Around, b: Body, all: Array) -> Got {
+    var c = b
+    var values: Array = []
+    var type = "?"
+    for x in all {
+        got = kept(w, evaluate(still(w), c, x))
+        c = got.b
+        if !has_value(got.type) && got.type != "Unit" { return no_value(c, f"{got.type} in an Array") }
+        if type == "?" { type = got.type }
+        if type != got.type { type = "" }
+        values = push(values, Kept(got.v, got.type, got.own, got.tag))
+    }
+    flat = in_words(type, " Bool Int Float64 String ") && type != ""
+    var kind = 0
+    if flat { kind = tag_of(type) }
+    first = whole(c, kind)
+    count = whole(first.b, len(all))
+    list = low_call(w, count.b, "@list_new", [first.v, count.v])
+    c = act(list.b, 19, 3, -1, count.v, list.v, -1, 8, -1)
+    for i, x in values {
+        if flat {
+            var size = 8
+            if kind == 1 { size = 1 }
+            c = act(c, 19, code_of(type), -1, x.v, list.v, -1, 32 + i * size, -1)
+        } else {
+            one = boxed(Got(c, x.v, x.type, x.own, x.tag))
+            c = act(act(one.b, 19, 3, -1, one.tag, list.v, -1, 32 + i * 16, -1), 19, 3, -1, one.v, list.v, -1, 40 + i * 16, -1)
+        }
+    }
+    if flat { return Got(c, list.v, f"Array<{type}>", true, -1) }
+    return Got(c, list.v, "Array", true, -1)
+}
+// ค่าที่อ่านจากก้อน of ซึ่งยังเป็นของ of ถ้า of เป็นค่าชั่วคราวให้เก็บค่าไว้แล้วคืน of
+fn taken_from(w: Around, got: Got, of: Got) -> Got {
+    if !of.own { return got }
+    own = kept(w, got)
+    return Got(dropped(w, own.b, of), own.v, own.type, own.own, own.tag)
+}
+// อ่านค่าชนิด t ที่ at + ระยะ ซึ่งมีชนิดอยู่ก่อนแปดไบต์
+fn cell(b: Body, at: Int, off: Int, t: String) -> Got {
+    if t == "Float64" { return made(b, 18, 4, at, -1, -1, off + 8) }
+    v = made(b, 18, 3, at, -1, -1, off + 8)
+    if t == "" {
+        tag = made(v.b, 18, 3, at, -1, -1, off)
+        return Got(tag.b, v.v, "", false, tag.v)
+    }
+    return opened(v.b, v, t)
+}
+fn text_known(b: Body, v: Int) -> String {
+    // ค่าคงที่ที่เพิ่งสร้างคือคำสั่งท้ายสุด
+    at = len(b.insts) - 8
+    if at < 0 { return "" }
+    if b.insts[at] != 42 || b.insts[at + 2] != v { return "" }
+    for n, place in b.shared.known { if place == b.insts[at + 6] { return n } }
+    return ""
+}
+// of[i] หรือ of.i เมื่อ field เป็น 1
+fn member(w: Around, of: Got, i: Got, field: Int) -> Got {
+    base = base_of(of.type)
+    if !has_value(of.type) || !has_value(i.type) { return no_value(i.b, f"an element of {of.type}") }
+    if has(w.all, "%" + of.type) {
+        f: Fields = w.all["%" + of.type]
+        name = text_known(i.b, i.v)
+        for k, key in f.keys { if key == name { return taken_from(w, cell(i.b, of.v, 16 + k * 16, f.types[k]), of) } }
+    }
+    if base == "Array" && field == 0 { return item_of(w, of, as_type(w, i, "Int")) }
+    if base == "Dict" {
+        key = as_type(w, i, "String")
+        at = low_call(w, key.b, "@dict_at", [of.v, key.v])
+        none = whole(at.b, 0)
+        test = compare(none.b, at.v, none.v, 11)
+        five = whole(fail_if(test.b, test.v, 12 + field), 5)
+        far = made(five.b, 12, 3, at.v, five.v, -1, 0)
+        place = made(far.b, 3, 3, of.v, far.v, -1, 0)
+        got = taken_from(w, cell(place.b, place.v, 56, inner_of(of.type)), of)
+        return Got(dropped(w, got.b, key), got.v, got.type, got.own, got.tag)
+    }
+    if base == "String" && field == 0 {
+        at = as_type(w, i, "Int")
+        code = low_call(w, at.b, "@text_index", [of.v, at.v])
+        got = from_cells(fault_code(code.b, code.v), true)
+        return Got(dropped(w, got.b, of), got.v, "String", true, -1)
+    }
+    all = boxed(Got(i.b, of.v, of.type, of.own, of.tag))
+    key = boxed(Got(all.b, i.v, i.type, i.own, i.tag))
+    asked = whole(key.b, field)
+    code = low_call(w, asked.b, "@value_get", [all.tag, all.v, key.tag, key.v, asked.v])
+    got = from_cells(fault_code(code.b, code.v), true)
+    return Got(dropped(w, dropped(w, got.b, all), key), got.v, "", true, got.tag)
+}
+// ตัวที่ i ของ Array ที่ i เป็น Int
+fn item_of(w: Around, of: Got, i: Got) -> Got {
+    count = made(i.b, 18, 3, of.v, -1, -1, 8)
+    // เทียบแบบไม่มีเครื่องหมาย จำนวนลบจึงเกินด้วย
+    test = compare(count.b, i.v, count.v, 2)
+    return taken_from(w, item_at(w, fail_if(test.b, test.v, 2), of, i.v), of)
+}
+fn item_at(w: Around, b: Body, of: Got, i: Int) -> Got {
+    inner = inner_of(of.type)
+    if inner == "" {
+        tag = low_call(w, b, "@list_tag", [of.v, i])
+        v = low_call(w, tag.b, "@list_item", [of.v, i])
+        return Got(v.b, v.v, "", false, tag.v)
+    }
+    if inner == "Bool" {
+        place = made(b, 3, 3, of.v, i, -1, 0)
+        return made(place.b, 18, 0, place.v, -1, -1, 32)
+    }
+    flat = tag_of(inner) <= 4
+    var by = 4
+    if flat { by = 3 }
+    size = whole(b, by)
+    far = made(size.b, 12, 3, i, size.v, -1, 0)
+    place = made(far.b, 3, 3, of.v, far.v, -1, 0)
+    if !flat { return cell(place.b, place.v, 32, inner) }
+    if inner == "Float64" { return made(place.b, 18, 4, place.v, -1, -1, 32) }
+    v = made(place.b, 18, 3, place.v, -1, -1, 32)
+    return plain(v.b, v.v, inner)
+}
+// ข้อความสองข้าง
 fn text_value(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
     if !has_value(p.type) || !has_value(q.type) { return no_value(b, f"{op} of {p.type} and {q.type}") }
     if op == "+" {
         // ข้อความใหม่ทางซ้ายต่อที่เดิมได้
         if p.own {
             all = low_call(w, b, "@text_append", [p.v, q.v])
-            return Got(dropped(w, all.b, q), all.v, "String", true)
+            return Got(dropped(w, all.b, q), all.v, "String", true, -1)
         }
         all = low_call(w, b, "@text_join", [p.v, q.v])
-        return Got(dropped(w, all.b, q), all.v, "String", true)
+        return Got(dropped(w, all.b, q), all.v, "String", true, -1)
     }
-    var test = plain(b, 0, "Bool")
-    if p.type != q.type {
-        var differs = 0
-        if op == "!=" { differs = 1 }
-        test = made(b, 1, 0, -1, -1, -1, differs)
-    } else if op == "==" || op == "!=" {
-        same = low_call(w, b, "@text_same", [p.v, q.v])
-        none = made(same.b, 1, 0, -1, -1, -1, 0)
-        test = compare(none.b, same.v, none.v, 1 - test_number(op, false))
-    } else {
-        order = low_call(w, b, "@text_compare", [p.v, q.v])
-        none = whole(order.b, 0)
-        test = compare(none.b, order.v, none.v, test_number(op, false))
-    }
+    same = low_call(w, b, "@text_same", [p.v, q.v])
+    none = made(same.b, 1, 0, -1, -1, -1, 0)
+    test = compare(none.b, same.v, none.v, 1 - test_number(op, false))
     return plain(dropped(w, dropped(w, test.b, p), q), test.v, "Bool")
 }
 // ตัวหารของ x % n ที่เป็นกำลังของสอง หรือ 0
@@ -457,8 +800,7 @@ fn decide(w: Around, b: Body, x: Expr, yes: To, no: To) -> Body {
         }
         else {}
     }
-    got = evaluate(w, b, x)
-    if got.type != "Bool" { return ended(not_yet(got.b, "a condition of an unknown type")) }
+    got = as_type(w, evaluate(w, b, x), "Bool")
     return branch(got.b, got.v, yes, no)
 }
 
@@ -497,6 +839,7 @@ fn number_of(b: Body, name: String) -> Got {
     return plain(sharing(b, Shared(put(s.index, name, n), push(s.queue, name), s.imports, s.system, s.marks, s.texts, s.known)), n, "")
 }
 fn result_codes(t: String) -> Array<Int> {
+    if t == "" { return [3, 3] }
     if has_value(t) { return [code_of(t)] }
     return []
 }
@@ -512,14 +855,18 @@ fn own_call_of(w: Around, b: Body, name: String, args: Array) -> Got {
     var values: Array<Int> = []
     var mine: Array = []
     for i in 0..len(args) {
-        got = evaluate(w, c, args[i])
+        var got = evaluate(w, c, args[i])
+        if got.type != f.types[i] {
+            if f.low { return no_value(got.b, f"{name} with a value of type {got.type} for '{f.params[i]}'") }
+            got = as_type(w, got, f.types[i])
+        }
         c = got.b
-        if !has_value(got.type) || got.type != f.types[i] { return no_value(c, f"{name} with a value of type {got.type} for '{f.params[i]}'") }
         values = push(values, got.v)
-        if got.own { mine = push(mine, Kept(got.v, got.type, false)) }
+        if got.type == "" { values = push(values, got.tag) }
+        if got.own { mine = push(mine, Kept(got.v, got.type, got.own, got.tag)) }
     }
     if len(name) > 0 && f.low { return low_call(w, c, name, values) }
-    if f.result != "Unit" && !has_value(f.result) { return no_value(c, f"{name}, which does not say that it gives Int, Float64, Bool, String or Unit,") }
+    if f.result != "Unit" && !has_value(f.result) { return no_value(c, f"{name}, which gives a {f.result},") }
     // จำนวนชั้นที่ยังเรียกได้
     none = whole(c, 0)
     test = compare(none.b, c.now[0], none.v, 0)
@@ -531,8 +878,8 @@ fn own_call_of(w: Around, b: Body, name: String, args: Array) -> Got {
     c = called(to.b, to.v, push(values, deeper.v), push(results, 0))
     next = To(next_label(c), [])
     c = start(branch(label(c, [], 0), v + len(results), To(1, []), next), next)
-    for x in mine { c = low_call(w, c, "@text_drop", [x.v]).b }
-    return Got(c, v, f.result, is_owned(f.result))
+    for x in mine { c = dropped(w, c, Got(c, x.v, x.type, true, x.tag)) }
+    return Got(c, v, f.result, is_owned(f.result), v + 1)
 }
 fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     if b.low {
@@ -540,17 +887,18 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         return memory_call(w, b, n, args)
     }
     if has(w.all, n) { return own_call_of(w, b, n, args) }
+    if has(w.all, "%" + n) { return shape_made(w, b, n, args) }
+    if starts_with(n, "$") { return question(w, b, n, args) }
+    if n == "push" || n == "put" || n == "set_at" || n == "[]=" { return replaced(w, b, n, args, -1) }
     if n == "print" { return printed(w, b, args) }
     if n == "fail" && len(args) == 1 {
-        got = evaluate(w, b, args[0])
-        if got.type != "String" { return no_value(got.b, "fail") }
+        got = kept(w, as_type(w, evaluate(w, b, args[0]), "String"))
         place = made(got.b, 42, 3, -1, -1, -1, 48)
         to = fault_label(act(place.b, 19, 3, -1, got.v, place.v, -1, 0, -1), 11)
         return plain(jump(to.b, To(to.v, [])), -1, "Unit")
     }
     if n == "assert" && len(args) == 1 {
-        got = evaluate(w, b, args[0])
-        if got.type != "Bool" { return no_value(got.b, "assert") }
+        got = as_type(w, evaluate(w, b, args[0]), "Bool")
         none = made(got.b, 1, 0, -1, -1, -1, 0)
         test = compare(none.b, got.v, none.v, 0)
         return plain(fail_if(test.b, test.v, 10), -1, "Unit")
@@ -562,12 +910,28 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     for x in args {
         got = evaluate(w, c, x)
         c = got.b
-        if !has_value(got.type) || got.type == "Bool" { return no_value(c, n) }
+        if !has_value(got.type) { return no_value(c, f"{n} of {got.type}") }
         // ค่าโดยไม่มี b ของมัน ซึ่งเก่าแล้วเมื่อถึงค่าถัดไป
-        all = push(all, Kept(got.v, got.type, got.own))
+        all = push(all, Kept(got.v, got.type, got.own, got.tag))
         if got.type == "String" { texts += 1 }
     }
-    if texts == 0 { return built_in(c, n, all) }
+    if contains(" len contains slice keys values has sum ", f" {n} ") && (texts < len(all) || n == "has") { return of_values(w, c, n, all) }
+    if texts == 0 {
+        // ค่าที่รู้ชนิดเมื่อรันกลายเป็นตัวเลข
+        for i, x in all {
+            if x.type == "" {
+                var got = Got(c, x.v, "", x.own, x.tag)
+                if in_words(n, " bit_and bit_or bit_xor bit_not shift_left shift_right ") { got = as_type(w, got, "Int") } else if in_words(n, " sqrt sin cos exp log pow abs f64 ") {
+                    code = low_call(w, c, "@value_real", [x.tag, x.v])
+                    real = from_cells(fault_code(code.b, code.v), false)
+                    got = opened(real.b, real, "Float64")
+                } else { return no_value(c, f"{n} of a value whose type is known when it runs") }
+                c = got.b
+                all[i] = Kept(got.v, got.type, false, -1)
+            } else if x.type == "Bool" { return no_value(c, f"{n} of {x.type}") }
+        }
+        return built_in(c, n, all)
+    }
     if texts == len(all) && contains(" len contains starts_with ends_with ", f" {n} ") {
         var values: Array<Int> = []
         for x in all { values = push(values, x.v) }
@@ -576,12 +940,285 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         if n == "ends_with" { name = "@text_ends" }
         got = low_call(w, c, name, values)
         c = got.b
-        for x in all { c = dropped(w, c, Got(c, x.v, x.type, x.own)) }
+        for x in all { c = dropped(w, c, Got(c, x.v, x.type, x.own, x.tag)) }
         return plain(c, got.v, got.type)
     }
     return no_value(c, f"{n} of text")
 }
-struct Kept { v: Int, type: String, own: Bool }
+struct Kept { v: Int, type: String, own: Bool, tag: Int }
+// ฟังก์ชันของข้อความ Array และ Dict ที่รับค่าได้หลายชนิด
+fn of_values(w: Around, b: Body, n: String, all: Array) -> Got {
+    x: Kept = all[0]
+    base = base_of(x.type)
+    if n == "len" && (base == "Array" || base == "Dict") {
+        count = made(b, 18, 3, x.v, -1, -1, 8)
+        return plain(dropped(w, count.b, Got(b, x.v, x.type, x.own, x.tag)), count.v, "Int")
+    }
+    if n == "keys" || n == "values" {
+        d = as_type(w, Got(b, x.v, x.type, x.own, x.tag), "Dict")
+        got = low_call(w, d.b, "@dict_" + n, [d.v])
+        var type = "Array"
+        if n == "keys" { type = "Array<String>" }
+        return Got(dropped(w, got.b, d), got.v, type, true, -1)
+    }
+    if n == "sum" { return no_value(b, n) }
+    var c = b
+    var values: Array<Int> = []
+    var parts: Array = []
+    for i, y in all {
+        var got = Got(c, y.v, y.type, y.own, y.tag)
+        if n == "slice" && i > 0 {
+            got = as_type(w, got, "Int")
+            values = push(values, got.v)
+        } else {
+            got = boxed(got)
+            values = push(push(values, got.tag), got.v)
+        }
+        c = got.b
+        parts = push(parts, Kept(got.v, got.type, got.own, got.tag))
+    }
+    code = low_call(w, c, "@value_" + n, values)
+    got = from_cells(fault_code(code.b, code.v), n == "slice")
+    c = got.b
+    for y in parts { c = dropped(w, c, Got(c, y.v, y.type, y.own, y.tag)) }
+    if n == "len" { return plain(c, got.v, "Int") }
+    if n == "slice" { return opened(c, got, x.type) }
+    return opened(c, got, "Bool")
+}
+// P(...) และแบบของ enum
+fn shape_made(w: Around, b: Body, n: String, args: Array) -> Got {
+    f: Fields = w.all["%" + n]
+    var c = with_shape(w, b, n)
+    shape = c.shared.known[shape_key_of(n)]
+    if len(args) == 0 {
+        place = made(c, 42, 3, -1, -1, -1, c.shared.known[shape_key_of(n) + "!"])
+        return plain(place.b, place.v, n)
+    }
+    var values: Array = []
+    for i, x in args {
+        got = boxed(kept(w, as_type(w, evaluate(w, c, x), f.types[i])))
+        c = got.b
+        values = push(values, Kept(got.v, "", got.own, got.tag))
+    }
+    kind = whole(c, shape)
+    count = whole(kind.b, len(args))
+    new = low_call(w, count.b, "@shape_new", [kind.v, count.v])
+    c = new.b
+    for i, x in values { c = act(act(c, 19, 3, -1, x.tag, new.v, -1, 16 + i * 16, -1), 19, 3, -1, x.v, new.v, -1, 24 + i * 16, -1) }
+    return Got(c, new.v, n, true, -1)
+}
+// คำถามที่ส่วนหน้าเขียนแทน match และ for a, b in x
+fn question(w: Around, b: Body, n: String, args: Array) -> Got {
+    if n == "$missed" { return plain(b, -1, "Unit") }
+    x = evaluate(w, b, args[0])
+    if n == "$pairs" {
+        if base_of(x.type) == "Array" { return x }
+        if x.type == "" {
+            code = low_call(w, x.b, "@value_pairs", [x.tag, x.v])
+            got = from_cells(fault_code(code.b, code.v), true)
+            return Got(dropped(w, got.b, x), got.v, "Array", true, -1)
+        }
+        got = low_call(w, x.b, "@dict_keys", [x.v])
+        return Got(dropped(w, got.b, x), got.v, "Array<String>", true, -1)
+    }
+    if n == "$key" || n == "$value" {
+        item = evaluate(w, x.b, args[1])
+        base = base_of(x.type)
+        if base == "Array" {
+            if n == "$value" { return item }
+            return evaluate(w, item.b, args[2])
+        }
+        if base == "Dict" {
+            if n == "$key" { return item }
+            return member(w, x, item, 0)
+        }
+        // Array หรือ Dict รู้เมื่อรัน
+        five = whole(item.b, 5)
+        test = compare(five.b, x.tag, five.v, 0)
+        slot = len(test.b.now)
+        first = next_label(test.b)
+        after = To(first + 2, [slot, slot + 1])
+        var c = new_slot(test.b, Got(test.b, x.v, "", false, x.tag))
+        c = label(label(label(c, [], 0), [], 0), [slot, slot + 1], 0)
+        c = start(branch(c, test.v, To(first, []), To(first + 1, [])), To(first, []))
+        var one = Got(c, item.v, item.type, item.own, item.tag)
+        if n == "$key" { one = evaluate(w, c, args[2]) }
+        one = kept(w, boxed(one))
+        c = start(jump(into_slot(one.b, slot, one), after), To(first + 1, []))
+        one = Got(c, item.v, item.type, item.own, item.tag)
+        if n == "$value" { one = member(w, Got(c, x.v, "", false, x.tag), one, 0) }
+        one = kept(w, boxed(one))
+        c = start(jump(into_slot(one.b, slot, one), after), after)
+        return in_slot(c, slot, true)
+    }
+    if n == "$part" {
+        got = member(w, x, evaluate(w, x.b, args[1]), 1)
+        return got
+    }
+    if n != "$is" { return no_value(b, n) }
+    var of = ""
+    var c = x.b
+    var found = -1
+    for i in 1..len(args) {
+        match args[i] {
+            Words(name) {
+                if found < 0 {
+                    of = as_type(w, x, enum_of(name)).type
+                    c = as_type(w, x, enum_of(name)).b
+                    shape = made(c, 18, 3, x.v, -1, -1, 8)
+                    c = shape.b
+                    found = shape.v
+                }
+                c = with_shape(w, c, name)
+                wanted = whole(c, c.shared.known[shape_key_of(name)])
+                test = compare(wanted.b, found, wanted.v, 0)
+                c = test.b
+                if i == 1 { of = str(test.v) } else {
+                    both = made(c, 10, 0, parse_int(of), test.v, -1, 0)
+                    of = str(both.v)
+                    c = both.b
+                }
+            }
+            else { return no_value(b, n) }
+        }
+    }
+    return plain(dropped(w, c, x), parse_int(of), "Bool")
+}
+// ก้อนเดิมที่เปลี่ยนไปหนึ่งที่ slot คือตัวแปรที่กำลังจะได้ก้อนใหม่ หรือ -1
+fn replaced(w: Around, b: Body, n: String, args: Array, slot: Int) -> Got {
+    var of = plain(b, 0, "")
+    if slot >= 0 { of = in_slot(b, slot, true) } else { of = evaluate(w, b, args[0]) }
+    if !has_value(of.type) { return no_value(of.b, f"{n} on {of.type}") }
+    if slot >= 0 && n == "[]=" { match args[2] {
+        Invoke(m, inner) { if m == "[]=" && same_place(inner[0], args[0], args[1]) { return replaced_inside(w, b, args, slot) } }
+        else {}
+    } }
+    base = base_of(of.type)
+    t = inner_of(of.type)
+    if n == "push" {
+        x = kept(w, as_type(w, evaluate(still(w), of.b, args[1]), t))
+        if base != "Array" {
+            if of.type != "" { return no_value(x.b, n) }
+            five = whole(x.b, 5)
+            test = compare(five.b, of.tag, five.v, 1)
+            return pushed(w, fail_if(test.b, test.v, 5), of, x, "Array")
+        }
+        return pushed(w, x.b, of, x, of.type)
+    }
+    i = evaluate(still(w), of.b, args[1])
+    x = kept(w, as_type(w, evaluate(still(w), i.b, args[2]), t))
+    if base == "Array" && i.type == "Int" && in_words(t, " Int Float64 Bool ") && t != "" {
+        // ตรวจ แล้วเขียนทับที่เดิม
+        count = made(x.b, 18, 3, of.v, -1, -1, 8)
+        test = compare(count.b, i.v, count.v, 2)
+        alone = own_list(w, kept(w, Got(fail_if(test.b, test.v, 2), of.v, of.type, of.own, -1)))
+        var by = 3
+        if t == "Bool" { by = 0 }
+        size = whole(alone.b, by)
+        far = made(size.b, 12, 3, i.v, size.v, -1, 0)
+        place = made(far.b, 3, 3, alone.v, far.v, -1, 0)
+        return Got(act(place.b, 19, code_of(t), -1, x.v, place.v, -1, 32, -1), alone.v, of.type, true, -1)
+    }
+    all = boxed(Got(x.b, of.v, of.type, of.own, of.tag))
+    key = boxed(Got(all.b, i.v, i.type, i.own, i.tag))
+    value = boxed(Got(key.b, x.v, x.type, x.own, x.tag))
+    code = low_call(w, value.b, "@value_takes", [all.tag, all.v, key.tag, key.v])
+    own = kept(w, Got(fault_code(code.b, code.v), all.v, "", all.own, all.tag))
+    new = low_call(w, own.b, "@value_put", [own.tag, own.v, key.v, value.tag, value.v])
+    c = dropped(w, new.b, key)
+    if of.type == "" { return Got(c, new.v, "", true, own.tag) }
+    return Got(c, new.v, of.type, true, -1)
+}
+// Array ที่ไม่มีเจ้าของอื่น ทางปกติไม่ต้องเรียกอะไร
+fn own_list(w: Around, got: Got) -> Got {
+    owners = made(got.b, 18, 3, got.v, -1, -1, 0)
+    one = whole(owners.b, 1)
+    test = compare(one.b, owners.v, one.v, 0)
+    slot = len(test.b.now)
+    first = next_label(test.b)
+    after = To(first + 1, [slot])
+    var c = with_now(test.b, push(test.b.now, got.v), push(test.b.kinds, "Int"))
+    c = label(label(c, [], 1), [slot], 0)
+    c = start(branch(c, test.v, after, To(first, [])), To(first, []))
+    new = low_call(w, c, "@list_own", [got.v])
+    c = start(jump(set_slot(new.b, slot, new.v), after), after)
+    return Got(c, c.now[slot], got.type, true, -1)
+}
+fn pushed(w: Around, b: Body, of: Got, x: Got, type: String) -> Got {
+    own = kept(w, Got(b, of.v, of.type, of.own, of.tag))
+    value = boxed(Got(own.b, x.v, x.type, x.own, x.tag))
+    new = low_call(w, value.b, "@list_push", [own.v, value.tag, value.v])
+    return Got(new.b, new.v, type, true, -1)
+}
+// x เขียนว่า of[i]
+fn same_place(x: Expr, of: Expr, i: Expr) -> Bool {
+    match x {
+        Place(a, k) { return str(a) == str(of) && str(k) == str(i) }
+        else { return false }
+    }
+}
+// x[i][j]... = v โดยไม่คัดลอกก้อนข้างใน
+fn replaced_inside(w: Around, b: Body, start: Array, slot: Int) -> Got {
+    var of = in_slot(b, slot, false)
+    type = of.type
+    var args = start
+    var keys: Array = []
+    var c = b
+    var last = false
+    var value: Expr = Nothing
+    while !last {
+        i = evaluate(still(w), c, args[1])
+        key = boxed(kept(w, i))
+        c = key.b
+        keys = push(keys, Kept(key.v, "", key.own, key.tag))
+        last = true
+        value = args[2]
+        match args[2] {
+            Invoke(m, inner) { if m == "[]=" && same_place(inner[0], args[0], args[1]) {
+                last = false
+                // ค่าข้างในต้องมีอยู่ ข้อผิดพลาดมาก่อนค่าถัดไป
+                next = member(w, Got(c, of.v, of.type, of.own, of.tag), Got(c, key.v, "", false, key.tag), 0)
+                of = kept(w, boxed(next))
+                c = of.b
+                args = inner
+            } }
+            else {}
+        }
+    }
+    x = boxed(kept(w, evaluate(still(w), c, value)))
+    c = x.b
+    whole_of = boxed(Got(c, of.v, of.type, of.own, of.tag))
+    end: Kept = keys[len(keys) - 1]
+    code = low_call(w, whole_of.b, "@value_takes", [whole_of.tag, whole_of.v, end.tag, end.v])
+    c = dropped(w, fault_code(code.b, code.v), whole_of)
+    // ยกก้อนออกมาทีละชั้น ใส่ค่า แล้วใส่กลับ
+    var root = boxed(in_slot(c, slot, true))
+    var layers: Array = []
+    var now = Kept(root.v, "", true, root.tag)
+    c = root.b
+    for i in 0..len(keys) - 1 {
+        k: Kept = keys[i]
+        own = low_call(w, c, "@value_take", [now.tag, now.v, k.v])
+        layers = push(layers, Kept(own.v, "", true, now.tag))
+        got = from_cells(own.b, true)
+        now = Kept(got.v, "", true, got.tag)
+        c = got.b
+    }
+    var tag = x.tag
+    var v = x.v
+    for i in 0..len(keys) {
+        at = len(keys) - 1 - i
+        k: Kept = keys[at]
+        var into = now
+        if i > 0 { into = layers[at] }
+        new = low_call(w, c, "@value_put", [into.tag, into.v, k.v, tag, v])
+        c = dropped(w, new.b, Got(new.b, k.v, "", k.own, k.tag))
+        tag = into.tag
+        v = new.v
+    }
+    if type == "" { return Got(c, v, "", true, tag) }
+    return Got(c, v, type, true, -1)
+}
 // str(x)
 fn shown(w: Around, got: Got) -> Got {
     if got.type == "String" { return got }
@@ -594,9 +1231,14 @@ fn shown(w: Around, got: Got) -> Got {
         name = "@text_of_truth"
         v = wide.v
         c = wide.b
-    } else if got.type != "Int" { return no_value(c, "str") }
+    } else if got.type != "Int" {
+        if !has_value(got.type) { return no_value(c, f"str of {got.type}") }
+        all = boxed(got)
+        text = low_call(w, all.b, "@value_text", [all.tag, all.v])
+        return Got(dropped(w, text.b, got), text.v, "String", true, -1)
+    }
     text = low_call(w, c, name, [v])
-    return Got(text.b, text.v, "String", true)
+    return Got(text.b, text.v, "String", true, -1)
 }
 fn built_in(b: Body, n: String, all: Array) -> Got {
     if len(all) == 0 { return no_value(b, n) }
@@ -677,7 +1319,7 @@ fn printed(w: Around, b: Body, args: Array) -> Got {
         got = evaluate(w, c, x)
         c = got.b
         if got.type != "Unit" && !has_value(got.type) { return no_value(c, "print of this") }
-        all = push(all, Kept(got.v, got.type, got.own))
+        all = push(all, Kept(got.v, got.type, got.own, got.tag))
     }
     for i, one in all {
         if i > 0 {
@@ -689,8 +1331,11 @@ fn printed(w: Around, b: Body, args: Array) -> Got {
             c = low_call(w, wide.b, "@print_truth", [wide.v]).b
         } else if one.type == "Int" { c = low_call(w, c, "@print_whole", [one.v]).b } else if one.type == "String" {
             c = low_call(w, c, "@text_print", [one.v]).b
-            c = dropped(w, c, Got(c, one.v, one.type, one.own))
-        } else { c = low_call(w, c, "@print_real", [one.v]).b }
+            c = dropped(w, c, Got(c, one.v, one.type, one.own, one.tag))
+        } else if one.type == "Float64" { c = low_call(w, c, "@print_real", [one.v]).b } else {
+            any = boxed(Got(c, one.v, one.type, one.own, one.tag))
+            c = dropped(w, low_call(w, any.b, "@value_print", [any.tag, any.v]).b, any)
+        }
     }
     return plain(low_call(w, c, "@print_line", []).b, -1, "Unit")
 }
@@ -745,12 +1390,15 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
     if n == "f64" { return made(x.b, 29, 4, x.v, -1, -1, 0) }
     if n == "int" { return made(x.b, 30, 3, x.v, -1, -1, 0) }
     if n == "abs" { return made(x.b, 28, 4, x.v, -1, -1, 0) }
+    if n == "memory_as_real" { return made(x.b, 22, 4, x.v, -1, -1, 0) }
     if n == "memory_bits" { return made(x.b, 22, 3, x.v, -1, -1, 0) }
     y = evaluate(w, x.b, args[len(args) - 1])
     if n == "shift_right" { return made(y.b, 14, 3, x.v, y.v, -1, 0) }
     if n == "shift_left" { return made(y.b, 12, 3, x.v, y.v, -1, 0) }
     if n == "bit_and" { return made(y.b, 9, 3, x.v, y.v, -1, 0) }
     if n == "bit_or" { return made(y.b, 10, 3, x.v, y.v, -1, 0) }
+    if n == "bit_xor" { return made(y.b, 11, 3, x.v, y.v, -1, 0) }
+    if n == "memory_rest" { return from_system(y.b, "fmod", [x.v, y.v], 4) }
     if n == "memory_set_real" { return plain(act(y.b, 19, 4, -1, y.v, x.v, -1, 0, -1), -1, "Unit") }
     return no_value(b, n)
 }
@@ -777,6 +1425,15 @@ fn with_slot(all: Array<Int>, slot: Int) -> Array<Int> {
     for x in all { if x == slot { return all } }
     return push(all, slot)
 }
+// พร้อมช่องของชนิดที่รู้เมื่อรัน
+fn changed_in(b: Body, body: Array, names: Dict<Int>, start: Array<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    for x in changed(body, names, start) {
+        out = with_slot(out, x)
+        if b.kinds[x] == "" { out = with_slot(out, x + 1) }
+    }
+    return out
+}
 // ตัวแปรที่บล็อกสร้างเป็นของบล็อก
 fn block_of(start: Around, first: Body, body: Array) -> Body {
     b = steps_of(start, first, body)
@@ -792,13 +1449,19 @@ fn steps_of(start: Around, first: Body, body: Array) -> Body {
         match one.step {
             Put(n, own, changes, type, x) {
                 if !own && !changes && type == "" && has(w.names, n) { b = change(w, b, w.names[n], x) } else {
-                    got = kept(w, evaluate(w, b, x))
-                    b = got.b
-                    if type != "" && type != got.type { b = not_yet(b, f"a {type} from a value that is {got.type}") }
-                    if !has_value(got.type) { b = not_yet(b, f"a variable of type {got.type}") }
+                    var got = evaluate(w, b, x)
+                    if got.type == "Unit" { got = boxed(got) }
+                    if !has_value(got.type) { b = not_yet(got.b, f"a variable of type {got.type}") } else {
+                        var wanted = type
+                        // สมาชิกของตัวแปรที่เปลี่ยนได้อาจเปลี่ยนชนิด เว้นแต่โปรแกรมบอกไว้
+                        if type == "" { if changes { wanted = base_of(got.type) } else { wanted = got.type } }
+                        if first_name(wanted) != wanted && type == "" { wanted = first_name(wanted) }
+                        got = kept(w, as_type(w, got, wanted))
+                        b = got.b
+                    }
                     w = Around(w.all, put(w.names, n, len(b.now)), w.result, w.end, w.next, w.base, -1)
                     if got.own { b = with_owned(b, push(b.owned, len(b.now))) }
-                    b = with_now(b, push(b.now, got.v), push(b.kinds, got.type))
+                    b = new_slot(b, got)
                 }
             }
             else { b = step_of(w, b, one.step) }
@@ -807,20 +1470,32 @@ fn steps_of(start: Around, first: Body, body: Array) -> Body {
     return b
 }
 fn change(w: Around, b: Body, slot: Int, x: Expr) -> Body {
-    if !is_owned(b.kinds[slot]) {
-        got = evaluate(w, b, x)
-        if got.type != b.kinds[slot] { return not_yet(got.b, f"{b.kinds[slot]} from a value that is {got.type}") }
+    kind = b.kinds[slot]
+    if !is_owned(kind) {
+        got = as_type(w, evaluate(w, b, x), kind)
         return set_slot(got.b, slot, got.v)
     }
-    if grows(w, x, slot) {
-        got = evaluate(Around(w.all, w.names, w.result, w.end, w.next, w.base, slot), b, x)
-        if got.type != b.kinds[slot] { return not_yet(got.b, f"{b.kinds[slot]} from a value that is {got.type}") }
+    if kind == "String" && grows(w, x, slot) {
+        got = as_type(w, evaluate(Around(w.all, w.names, w.result, w.end, w.next, w.base, slot), b, x), kind)
         return set_slot(got.b, slot, got.v)
     }
-    got = kept(w, evaluate(w, b, x))
-    if got.type != b.kinds[slot] { return not_yet(got.b, f"{b.kinds[slot]} from a value that is {got.type}") }
-    c = low_call(w, got.b, "@text_drop", [got.b.now[slot]]).b
-    return set_slot(c, slot, got.v)
+    match x {
+        Invoke(n, args) {
+            if in_words(n, " push put set_at []= ") && !has(w.all, n) && is_slot(w, args[0], slot) {
+                got = as_type(w, replaced(w, b, n, args, slot), kind)
+                return into_slot(got.b, slot, got)
+            }
+        }
+        else {}
+    }
+    got = kept(w, as_type(w, evaluate(w, b, x), kind))
+    return into_slot(dropped(w, got.b, in_slot(got.b, slot, true)), slot, got)
+}
+fn is_slot(w: Around, x: Expr, slot: Int) -> Bool {
+    match x {
+        Variable(n, _, _) { return w.names[n] == slot }
+        else { return false }
+    }
 }
 // s = s + ... ที่ไม่ใช้ s อีก: ต่อที่เดิมได้
 fn grows(w: Around, x: Expr, slot: Int) -> Bool {
@@ -847,15 +1522,15 @@ fn step_of(w: Around, b: Body, step: Step) -> Body {
             return dropped(w, got.b, got)
         }
         Give(x) {
-            got = kept(w, evaluate(w, b, x))
+            got = kept(w, as_type(w, evaluate(w, b, x), w.result))
             if w.result == "Unit" { return leave(dropped_after(w, got.b, 0), []) }
-            if got.type != w.result { return not_yet(got.b, f"{w.result} from a value that is {got.type}") }
+            if w.result == "" { return leave(dropped_after(w, got.b, 0), [got.v, got.tag]) }
             return leave(dropped_after(w, got.b, 0), [got.v])
         }
         Stop { return jump(dropped_after(w, b, w.base), w.end) }
         Next { return jump(dropped_after(w, b, w.base), w.next) }
         Choose(test, yes, no) {
-            slots = changed(no, w.names, changed(yes, w.names, []))
+            slots = changed_in(b, no, w.names, changed_in(b, yes, w.names, []))
             first = next_label(b)
             after = To(first + 2, slots)
             var c = decide(w, label(label(label(b, [], 0), [], 0), slots, 0), test, To(first, []), To(first + 1, []))
@@ -870,7 +1545,7 @@ fn step_of(w: Around, b: Body, step: Step) -> Body {
             return start(c, after)
         }
         Repeat(test, body) {
-            slots = changed(body, w.names, [])
+            slots = changed_in(b, body, w.names, [])
             first = next_label(b)
             again = To(first, slots)
             next = To(first + 1, slots)
@@ -883,6 +1558,7 @@ fn step_of(w: Around, b: Body, step: Step) -> Body {
             return start(c, end)
         }
         Count(n, from, to, body) { return count_of(w, b, n, from, to, body) }
+        Each(n, x, body) { return each_of(w, b, n, x, body) }
         Define, Shape, Import { return b }
         else { return not_yet(b, "this statement") }
     }
@@ -893,12 +1569,13 @@ fn restored(now: Array<Int>, before: Array<Int>) -> Array<Int> {
     return out
 }
 fn count_of(w: Around, b: Body, n: String, from: Expr, to: Expr, body: Array) -> Body {
-    least = evaluate(w, b, from)
-    most = evaluate(w, least.b, to)
-    if least.type != "Int" || most.type != "Int" { return not_yet(most.b, "a range of an unknown type") }
+    first_value = evaluate(w, b, from)
+    last_value = evaluate(w, first_value.b, to)
+    least = as_type(w, Got(last_value.b, first_value.v, first_value.type, first_value.own, first_value.tag), "Int")
+    most = as_type(w, Got(least.b, last_value.v, last_value.type, last_value.own, last_value.tag), "Int")
     slot = len(most.b.now)
     var c = with_now(most.b, push(most.b.now, least.v), push(most.b.kinds, "Int"))
-    slots = push(changed(body, w.names, []), slot)
+    slots = push(changed_in(c, body, w.names, []), slot)
     names = put(w.names, n, slot)
     first = next_label(c)
     again = To(first, slots)
@@ -913,6 +1590,36 @@ fn count_of(w: Around, b: Body, n: String, from: Expr, to: Expr, body: Array) ->
     up = made(one.b, 3, 3, c.now[slot], one.v, -1, 0)
     test2 = compare(up.b, up.v, most.v, 11)
     return start(branch(set_slot(test2.b, slot, up.v), test2.v, again, end), end)
+}
+// for n in x { }: Array มีเจ้าของเพิ่มหนึ่งระหว่างลูป สมาชิกจึงอยู่ครบแม้ตัวแปรเดิมเปลี่ยน
+fn each_of(w: Around, b: Body, n: String, x: Expr, body: Array) -> Body {
+    var got = evaluate(w, b, x)
+    if base_of(got.type) != "Array" { got = as_type(w, got, "Array") }
+    got = kept(w, got)
+    var c = with_owned(got.b, push(got.b.owned, len(got.b.now)))
+    c = new_slot(c, got)
+    count = made(c, 18, 3, got.v, -1, -1, 8)
+    zero = whole(count.b, 0)
+    slot = len(zero.b.now)
+    c = with_now(zero.b, push(zero.b.now, zero.v), push(zero.b.kinds, "Int"))
+    slots = push(changed_in(c, body, w.names, []), slot)
+    first = next_label(c)
+    again = To(first, slots)
+    next = To(first + 1, slots)
+    end = To(first + 2, slots)
+    c = label(label(label(c, slots, 0), slots, 0), slots, 0)
+    test = compare(c, zero.v, count.v, 11)
+    c = start(branch(test.b, test.v, again, end), again)
+    // สมาชิกยังเป็นของ Array ตัวแปรของลูปเปลี่ยนไม่ได้จึงยืมใช้
+    item = item_at(w, c, got, c.now[slot])
+    names = put(w.names, n, len(item.b.now))
+    c = new_slot(item.b, item)
+    c = start(jump(block_of(Around(w.all, names, w.result, end, next, len(c.owned), -1), c, body), next), next)
+    one = whole(c, 1)
+    up = made(one.b, 3, 3, c.now[slot], one.v, -1, 0)
+    test2 = compare(up.b, up.v, count.v, 11)
+    c = start(branch(set_slot(test2.b, slot, up.v), test2.v, again, end), end)
+    return with_owned(dropped(w, c, Got(c, got.v, got.type, true, -1)), b.owned)
 }
 fn leave(b: Body, values: Array<Int>) -> Body {
     if b.low {
@@ -937,27 +1644,45 @@ fn lowered(all: Dict, f: Routine, shared: Shared) -> Body {
         now = push(now, len(types))
         kinds = push(kinds, f.types[i])
         types = push(types, code_of(f.types[i]))
+        if f.types[i] == "" {
+            now = push(now, len(types))
+            kinds = push(kinds, "#")
+            types = push(types, 3)
+        }
     }
     if !f.low {
         now[0] = len(types)
         types = push(types, 3)
     }
     var b = Body(types, [0, -1, 0, len(types), 0], [], [], [0], 0, now, kinds, [], shared, 0, f.low, "", [])
-    for i in 0..len(f.params) { if !has_value(f.types[i]) { b = not_yet(b, f"'{f.params[i]}' without the type Int, Float64, Bool or String") } }
+    for i in 0..len(f.params) { if !has_value(f.types[i]) { b = not_yet(b, f"'{f.params[i]}' of type {f.types[i]}") } }
     if b.error != "" { return b }
     b = label(b, [], 1)
     nowhere = To(1, [])
     b = block_of(Around(all, names, f.result, nowhere, nowhere, 0, -1), b, f.body)
     if b.error != "" { return b }
     if b.at >= 0 {
-        if has_value(f.result) { b = ended(act(b, 41, 3, -1, -1, -1, -1, 0, -1)) } else { b = leave(b, []) }
+        if f.result == "" {
+            none = whole(b, 0)
+            b = leave(none.b, [none.v, none.v])
+        } else if has_value(f.result) { b = ended(act(b, 41, 3, -1, -1, -1, -1, 0, -1)) } else { b = leave(b, []) }
     }
     if f.low { return b }
     var i = 0
     while i < len(b.faults) {
-        mark = whole(start(b, To(b.faults[i], [])), b.faults[i + 1] + 1)
-        place = made(mark.b, 42, 3, -1, -1, -1, 0)
-        b = jump(act(place.b, 19, 3, -1, mark.v, place.v, -1, 0, -1), nowhere)
+        at = b.faults[i]
+        mark = b.faults[i + 1] * 2
+        b = start(b, To(at, []))
+        var what = b.blocks[at * 5 + 2]
+        if b.shared.marks[mark + 1] >= 0 {
+            known = whole(b, b.shared.marks[mark + 1] + 1)
+            what = known.v
+            b = known.b
+        }
+        place = made(b, 42, 3, -1, -1, -1, 0)
+        line = whole(place.b, b.shared.marks[mark])
+        b = act(act(line.b, 19, 3, -1, what, place.v, -1, 0, -1), 19, 3, -1, line.v, place.v, -1, 56, -1)
+        b = jump(b, nowhere)
         i += 2
     }
     b = start(b, nowhere)
@@ -969,6 +1694,7 @@ fn lowered(all: Dict, f: Routine, shared: Shared) -> Body {
         none = made(b, op, code, -1, -1, -1, 0)
         b = none.b
         values = [none.v]
+        if f.result == "" { values = [none.v, none.v] }
     }
     bad = made(b, 1, 0, -1, -1, -1, 1)
     more = len(b.pool)

@@ -6,6 +6,9 @@ import make64
 import file
 import arm64
 import x64
+import lex
+import types
+import names
 
 struct Built { bytes: Array<Int>, error: String }
 
@@ -19,6 +22,7 @@ fn routines(start: Dict, steps: Array, mark: String) -> Dict {
                 if result == "" && !gives_back(body) { gives = "Unit" }
                 out[mark + n] = Routine(params, types, gives, body, low)
             }
+            Shape(n, keys, types) { out["%" + n] = Fields(keys, types) }
             else {}
         }
     }
@@ -37,33 +41,129 @@ fn gives_back(body: Array) -> Bool {
     }
     return false
 }
-fn fault_text(what: Int) -> String {
-    return [
-        "integer overflow — help: Keep each Int operation within -9223372036854775808 to 9223372036854775807 [T203]",
-        "division by zero — help: Check the divisor first, e.g. if n != 0 { print(total / n) } [T202]",
-        "index out of bounds [T201]",
-        "call depth exceeded — help: Add a stopping condition or replace recursion with a loop [T100]",
-        "expected a finite number [T110]",
-        "invalid arguments to push [T100]",
-        "invalid arguments to set_at [T100]",
-        "invalid arguments to put [T100]",
-        "a shift must be 0 to 63 places [T100]",
-        "stopped [T100]",
-        "assertion failed [T100]"
-    ][what]
+// ข้อความผิดที่รู้ตอนรันว่าเป็นข้อไหน เรียงตามเลข ข้อที่ลงท้ายด้วยช่องว่างมีข้อความต่อท้ายตอนรัน
+fn details() -> Array<String> = [
+    "integer overflow", "division by zero", "index out of bounds", "call depth exceeded", "expected a finite number",
+    "invalid arguments to push", "invalid arguments to set_at", "invalid arguments to put", "a shift must be 0 to 63 places", "stopped",
+    "assertion failed", "", "missing key ", "missing field ", "expected Array or String",
+    "expected struct or Dict", "expected string key", "invalid arguments to contains", "invalid dictionary arguments", "",
+    "", "", "", "", "", "", "", "", "", "", "", ""
+]
+fn code_text(what: Int) -> String {
+    if what == 2 || what == 21 { return " [T201]" }
+    if what == 1 { return " [T202]" }
+    if what == 0 { return " [T203]" }
+    if what == 4 || what == 14 || what == 15 || what == 16 || what == 19 { return " [T110]" }
+    return " [T100]"
 }
-// ข้อความผิดก่อนและหลังข้อความของ fail พร้อมบรรทัดของโปรแกรม
-fn message(name: String, lines: Array<String>, line: Int, what: Int) -> Array<String> {
-    text = lines[line - 1]
+// ที่ที่ผิดในโปรแกรม
+fn place_text(line: Int, text: String) -> String {
     var spaces = ""
     var going = true
     for c in codes(text) { if going { if c == 32 || c == 9 { spaces = spaces + from_codes([c]) } else { going = false } } }
     number = str(line)
     var under = "  "
     for i in 0..len(number) { under = under + " " }
-    place = f"\n  {number} | {text}\n{under} | {spaces}^\n"
-    if what == 11 { return [f"error: {name}: line {line}: ", " [T100]" + place] }
-    return [f"error: {name}: line {line}: {fault_text(what)}{place}", ""]
+    return f"\n  {number} | {text}\n{under} | {spaces}^\n"
+}
+struct Help { line: Int, what: Int, text: String }
+// คำแนะนำที่ขึ้นกับบรรทัดมาก่อน แล้วจึงเป็นของทุกบรรทัด (0)
+fn helps_of(lines: Array<String>, marks: Array<Int>) -> Array {
+    var out: Array = []
+    var i = 0
+    while i < len(marks) {
+        tokens = lex(codes(lines[marks[i] - 1]))
+        if marks[i + 1] == 2 || marks[i + 1] < 0 { if has_pair(tokens.texts, "[", "-") { out = push(out, Help(marks[i], 2, "The last item is items[len(items) - 1]")) } }
+        if marks[i + 1] < 0 { for x in line_helps(tokens.texts) { out = push(out, Help(marks[i], x.what, x.text)) } }
+        i += 2
+    }
+    for x in [
+        Help(0, 0, "Keep each Int operation within -9223372036854775808 to 9223372036854775807"),
+        Help(0, 1, "Check the divisor first, e.g. if n != 0 { print(total / n) }"),
+        Help(0, 2, "Check 0 <= i && i < len(items) before reading items[i]"),
+        Help(0, 3, "Add a stopping condition or replace recursion with a loop"),
+        Help(0, 6, "For an Array write xs[0] = 5 with a whole number, for a Dict d[\"name\"] = 5 with text"),
+        Help(0, 12, "Check first, e.g. if has(d, \"name\") { print(d[\"name\"]) }"),
+        Help(0, 16, "The keys of a Dict are text, e.g. {\"1\": \"one\"}"),
+        Help(0, 21, "Keep 0 <= start && start <= end && end <= len(items)"),
+        Help(0, expected(3, 2), "Write a decimal such as 5.0, or f64(x)")
+    ] { out = push(out, x) }
+    for tag in 0..10 {
+        if tag != 2 { out = push(out, Help(0, expected(2, tag), "Use a whole number, e.g. count: Int = 3")) }
+        if tag != 1 { out = push(out, Help(0, expected(1, tag), "Use true, false or a comparison, e.g. if count > 0 { print(count) }")) }
+        if tag != 9 { out = push(out, Help(0, expected(9, tag), "Give a function, e.g. map(items, fn(x) = x * 2)")) }
+    }
+    return out
+}
+fn expected(wanted: Int, tag: Int) -> Int = 32 + wanted * 10 + tag
+fn has_pair(words: Array<String>, a: String, b: String) -> Bool {
+    for i in 1..len(words) { if words[i - 1] == a && words[i] == b { return true } }
+    return false
+}
+fn line_helps(words: Array<String>) -> Array {
+    var out: Array = []
+    if len(words) < 2 { return out }
+    loops = words[0] == "for"
+    if loops {
+        end = place_in(words, "{")
+        source = join(slice(words, min(3, end), end), "")
+        if end > 3 { out = push(out, Help(0, expected(5, 6), f"Write for {words[1]} in keys({source}) {{ ... }}")) }
+        out = push(out, Help(0, expected(5, 2), "Write for i in 0..3 { print(i) }"))
+        out = push(out, Help(0, expected(5, 4), "Write for c in split(text, \"\") { ... } for each character"))
+    }
+    if contains(words, "+") { out = push(out, Help(0, expected(0, 5), "Add one item with items = push(items, value), numbers with vadd(a, b)")) }
+    if contains(words, "*") || contains(words, "+") || contains(words, "-") || contains(words, "/") {
+        out = push(out, Help(0, expected(0, 4), "Make a number of text with parse_int(\"12\") or parse_float(\"1.5\")"))
+    }
+    if contains(words, "+") { for tag in 0..10 { out = push(out, Help(0, expected(4, tag), "Join text with str(value), or calculate with parse_int(text)")) } }
+    if in_words(words[1], " = += -= *= /= ") {
+        out = push(out, Help(0, expected(2, 3), f"Start with a decimal, e.g. var {words[0]} = 0.0, or keep whole numbers with int(x)"))
+    }
+    return out
+}
+fn place_in(words: Array<String>, x: String) -> Int {
+    for i, word in words { if word == x { return i } }
+    return len(words)
+}
+// ตารางข้อความผิดตามที่ explain ใน run/system.tai อ่าน เริ่มที่ระยะ start
+fn tables(name: String, lines: Array<String>, marks: Array<Int>, start: Int) -> Array<Int> {
+    var seen: Dict<Int> = {}
+    var places: Array<Int> = []
+    var i = 0
+    while i < len(marks) {
+        if !has(seen, str(marks[i])) { places = push(places, marks[i]) }
+        seen[str(marks[i])] = 1
+        i += 2
+    }
+    helps = helps_of(lines, marks)
+    all = details()
+    first = start + 40
+    second = first + len(all) * 48
+    third = second + 8 + len(places) * 24
+    after = third + 8 + len(helps) * 32
+    var numbers: Array<Int> = []
+    var texts: Array<Int> = []
+    before = to_bytes(f"error: {name}: line ")
+    numbers = [after, len(before), first, second, third]
+    for x in before { texts = push(texts, x) }
+    for what, detail in all { for part in [detail, code_text(what), ""] {
+        bytes = to_bytes(part)
+        numbers = push(push(numbers, after + len(texts)), len(bytes))
+        for x in bytes { texts = push(texts, x) }
+    } }
+    numbers = push(numbers, len(places))
+    for line in places {
+        bytes = to_bytes(place_text(line, lines[line - 1]))
+        numbers = push(push(push(numbers, line), after + len(texts)), len(bytes))
+        for x in bytes { texts = push(texts, x) }
+    }
+    numbers = push(numbers, len(helps))
+    for h in helps {
+        bytes = to_bytes(h.text)
+        numbers = push(push(push(push(numbers, h.line), h.what), after + len(texts)), len(bytes))
+        for x in bytes { texts = push(texts, x) }
+    }
+    return all_bytes([eights(numbers), texts])
 }
 // โค้ดที่เริ่มโปรแกรม: ขอ stack ขนาด room แล้วเรียกโปรแกรม (0) และการจบ (1) calls เป็นแบบเดียวกับของตัวสร้าง
 struct Entry { bytes: Array<Int>, calls: Array<Int> }
@@ -127,7 +227,7 @@ fn mac_file(cpu: Int, guard: Int, steps: Array, runner: Array, source: String, n
         i += 1
     }
     // แต่ละการเรียกใช้ไม่เกิน frame และลึกได้ 10,000 ชั้น stack ของตัวเองจึงพอเสมอ
-    first = entry_of(cpu, round_up(frame * 10002 + 0x100000, 16384))
+    first = entry_of(cpu, round_up(frame * 10002 + 0x10000000, 16384))
     entry = len(code)
     calls = moved_calls(calls, first.calls, entry)
     for x in first.bytes { code = push(code, x) }
@@ -158,19 +258,7 @@ fn mac_file(cpu: Int, guard: Int, steps: Array, runner: Array, source: String, n
     // ที่ของตารางข้อความผิด อยู่ที่ 40 ในต้นข้อมูล
     table = len(data)
     for k, x in low_bytes(table, 8) { data[40 + k] = x }
-    lines = split(source, "\n")
-    var texts: Array<Int> = []
-    after = table + len(shared.marks) * 16
-    i = 0
-    while i < len(shared.marks) {
-        for part in message(name, lines, shared.marks[i], shared.marks[i + 1]) {
-            text = to_bytes(part)
-            for x in eights([after + len(texts), len(text)]) { data = push(data, x) }
-            for x in text { texts = push(texts, x) }
-        }
-        i += 2
-    }
-    for x in texts { data = push(data, x) }
+    for x in tables(name, split(source, "\n"), shared.marks, table) { data = push(data, x) }
     return Built(mac_program(Program(cpu, code, entry, data, 0, [], shared.system, links), name), "")
 }
 fn moved_calls(start: Array<Int>, more: Array<Int>, by: Int) -> Array<Int> {

@@ -34,6 +34,18 @@ fn give_back(at: Int, size: Int) {
         memory_set(3, list, at)
     }
 }
+// ก้อนที่ใหญ่ขึ้น มี used ไบต์แรกเหมือนเดิม ก้อนเก่าคืนแล้ว
+fn grown(at: Int, old: Int, size: Int, used: Int) -> Int {
+    if old > 512 && memory_get(3, memory_here(80)) == 0 {
+        to = system_call("realloc", at, size)
+        if to == 0 { no_memory() }
+        return to
+    }
+    to = allocate(size)
+    copy_bytes(to, at, used)
+    give_back(at, old)
+    return to
+}
 fn no_memory() {
     send()
     memory_set(3, memory_here(24), 0)

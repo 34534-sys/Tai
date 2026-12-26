@@ -59,29 +59,38 @@ fn loader(d: &Dir, cpu: &str) {
     let o = c.current_dir(&d.0).output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
 }
+/// Every CPU this Mac can run, and the mode with guards, at the same time.
 fn same(name: &str, all: &[&str]) {
-    let d = dir(name);
     let mut c = Command::new("arch");
     let other = c.args(["-x86_64", "/usr/bin/true"]).status();
-    let mut cpus = vec!["arm64"];
+    let mut cpus = vec!["arm64", "arm64-guard"];
     match other.unwrap().success() {
         true => cpus.push("x86_64"),
         false => eprintln!("x86-64 not tried: this Mac has no Rosetta"),
     }
-    cpus.push("arm64-guard");
-    for cpu in cpus {
-        let o = build(&d, cpu, all);
-        assert!(o.status.success(), "{}", text(&o));
-        loader(&d, cpu.trim_end_matches("-guard"));
-        for (i, src) in all.iter().enumerate() {
-            let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
-            let file = format!("{i}.tai");
-            let known = c.args(["run", &file]).current_dir(&d.0).output().unwrap();
-            let mut c = Command::new(d.0.join("load"));
-            let own = c.arg(i.to_string()).current_dir(&d.0).output().unwrap();
-            assert_eq!(text(&own), text(&known), "{cpu}\n{src}");
-            assert_eq!(own.status.code(), known.status.code(), "{cpu}\n{src}");
+    // Many programs are divided over a few builds.
+    let size = all.len().div_ceil(2).max(12);
+    std::thread::scope(|s| {
+        for cpu in cpus {
+            for (part, all) in all.chunks(size).enumerate() {
+                s.spawn(move || same_on(&format!("{name}-{cpu}-{part}"), cpu, all));
+            }
         }
+    })
+}
+fn same_on(name: &str, cpu: &str, all: &[&str]) {
+    let d = dir(name);
+    let o = build(&d, cpu, all);
+    assert!(o.status.success(), "{}", text(&o));
+    loader(&d, cpu.trim_end_matches("-guard"));
+    for (i, src) in all.iter().enumerate() {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
+        let file = format!("{i}.tai");
+        let known = c.args(["run", &file]).current_dir(&d.0).output().unwrap();
+        let mut c = Command::new(d.0.join("load"));
+        let own = c.arg(i.to_string()).current_dir(&d.0).output().unwrap();
+        assert_eq!(text(&own), text(&known), "{cpu}\n{src}");
+        assert_eq!(own.status.code(), known.status.code(), "{cpu}\n{src}");
     }
 }
 #[test]
@@ -174,6 +183,15 @@ fn texts() {
         ],
     )
 }
+/// Array, Dict, struct and enum. Most of the programs stop with a mistake.
+#[test]
+fn values_of_every_kind() {
+    let all: Vec<_> = include_str!("lower.txt")
+        .split("\n----\n")
+        .map(|x| format!("{}\n", x.trim_end()))
+        .collect();
+    same("values", &all.iter().map(|x| &**x).collect::<Vec<_>>())
+}
 /// Mistakes in the runner that the mode with guards must find.
 #[test]
 fn guards_find_mistakes_of_the_runner() {
@@ -230,9 +248,9 @@ fn guards_find_mistakes_of_the_runner() {
 #[test]
 fn what_does_not_work_yet_is_said() {
     let d = dir("refused");
-    let o = build(&d, "arm64", &["x = 1\nprint([1, 2])\n"]);
+    let o = build(&d, "arm64", &["x = 1\nprint(sort([1, 2]))\n"]);
     assert_eq!(o.status.code(), Some(1));
-    let wanted = "0.tai: line 2: an Array does not work in the runner written in Tai yet";
+    let wanted = "0.tai: line 2: sort of Array<Int> does not work in the runner written in Tai yet";
     assert!(text(&o).contains(wanted), "{}", text(&o));
     assert!(!d.0.join("0").exists())
 }

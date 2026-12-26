@@ -1,0 +1,131 @@
+// Array: 0 จำนวนเจ้าของ, 8 จำนวนสมาชิก, 16 ที่ว่างทั้งหมด (สมาชิก), 24 แบบ, 32 เป็นต้นไปคือสมาชิก
+// แบบ: 1 Bool หนึ่งไบต์, 2 Int, 3 Float64, 4 ข้อความ แปดไบต์, 0 ปนกัน สิบหกไบต์คือชนิดแล้วค่า
+// ฟังก์ชันที่รับ Array ไปเป็นของตัวเองให้ Array ที่ผู้เรียกเป็นเจ้าของคืนมา
+
+fn list_size(kind: Int) -> Int {
+    if kind == 0 { return 16 }
+    if kind == 1 { return 1 }
+    return 8
+}
+fn list_new(kind: Int, room: Int) -> Int {
+    // การคูณล้นไม่ได้ เพราะผู้เรียกมีสมาชิกเท่านั้นอยู่แล้วหรือตรวจก่อน
+    at = allocate(room * list_size(kind) + 32)
+    memory_set(3, at, 1)
+    memory_set(3, at + 8, 0)
+    memory_set(3, at + 16, room)
+    memory_set(3, at + 24, kind)
+    return at
+}
+fn list_tag(a: Int, i: Int) -> Int {
+    kind = memory_get(3, a + 24)
+    if kind != 0 { return kind }
+    return memory_get(3, a + 32 + i * 16)
+}
+fn list_item(a: Int, i: Int) -> Int {
+    kind = memory_get(3, a + 24)
+    if kind == 0 { return memory_get(3, a + 40 + i * 16) }
+    if kind == 1 { return memory_get(0, a + 32 + i) }
+    return memory_get(3, a + 32 + i * 8)
+}
+fn list_write(a: Int, i: Int, tag: Int, x: Int) {
+    kind = memory_get(3, a + 24)
+    if kind == 0 {
+        memory_set(3, a + 32 + i * 16, tag)
+        memory_set(3, a + 40 + i * 16, x)
+    } else if kind == 1 { memory_set(0, a + 32 + i, x) } else { memory_set(3, a + 32 + i * 8, x) }
+}
+fn list_keep_items(a: Int) {
+    kind = memory_get(3, a + 24)
+    if kind == 0 || kind == 4 { for i in 0..memory_get(3, a + 8) { value_keep(list_tag(a, i), list_item(a, i)) } }
+}
+// Array ใหม่ที่มีสมาชิกเดียวกันในแบบ kind ซึ่งรับสมาชิกทุกตัวได้
+fn list_copy(a: Int, kind: Int, room: Int) -> Int {
+    count = memory_get(3, a + 8)
+    out = list_new(kind, room)
+    if kind == memory_get(3, a + 24) { copy_bytes(out + 32, a + 32, count * list_size(kind)) } else {
+        for i in 0..count { list_write(out, i, list_tag(a, i), list_item(a, i)) }
+    }
+    memory_set(3, out + 8, count)
+    list_keep_items(out)
+    return out
+}
+// รับ a ไป ให้ Array ที่ไม่มีเจ้าของอื่นและมีที่อย่างน้อย room ในแบบที่ใส่ tag ได้
+fn list_ready(a: Int, tag: Int, room: Int) -> Int {
+    kind = memory_get(3, a + 24)
+    count = memory_get(3, a + 8)
+    var to = kind
+    if tag != kind && kind != 0 { to = 0 }
+    if count == 0 && tag >= 1 && tag <= 4 { to = tag }
+    old = memory_get(3, a + 16)
+    if to == kind && memory_get(3, a) == 1 {
+        if room <= old { return a }
+        size = list_size(kind)
+        more = room + room / 2 + 4
+        out = grown(a, old * size + 32, more * size + 32, count * size + 32)
+        memory_set(3, out + 16, more)
+        return out
+    }
+    var more = room
+    if room > old { more = room + room / 2 + 4 }
+    out = list_copy(a, to, more)
+    value_drop(5, a)
+    return out
+}
+// รับทั้ง a และค่าไป
+fn list_push(a: Int, tag: Int, x: Int) -> Int {
+    count = memory_get(3, a + 8)
+    out = list_ready(a, tag, count + 1)
+    list_write(out, count, tag, x)
+    memory_set(3, out + 8, count + 1)
+    return out
+}
+// i อยู่ใน a แล้ว
+fn list_put(a: Int, i: Int, tag: Int, x: Int) -> Int {
+    out = list_ready(a, tag, memory_get(3, a + 8))
+    value_drop(list_tag(out, i), list_item(out, i))
+    list_write(out, i, tag, x)
+    return out
+}
+// รับ a ไป ให้ตัวที่เขียนทับได้
+fn list_own(a: Int) -> Int {
+    if memory_get(3, a) == 1 { return a }
+    out = list_copy(a, memory_get(3, a + 24), memory_get(3, a + 8))
+    value_drop(5, a)
+    return out
+}
+// รับ a ไป ให้ Array แบบ kind สมาชิกตรวจแล้วว่าใส่ได้
+fn list_into(a: Int, kind: Int) -> Int {
+    if memory_get(3, a + 24) == kind { return a }
+    out = list_copy(a, kind, memory_get(3, a + 8))
+    value_drop(5, a)
+    return out
+}
+// เลขข้อผิดพลาดของสมาชิกแรกที่ไม่ใช่ชนิดที่ต้องการ หรือ 0
+fn list_fits(a: Int, tag: Int, family: Int, name: Int) -> Int {
+    kind = memory_get(3, a + 24)
+    if kind != 0 && kind == tag { return 0 }
+    for i in 0..memory_get(3, a + 8) {
+        wrong = value_fits(list_tag(a, i), list_item(a, i), tag, family, name)
+        if wrong != 0 { return wrong }
+    }
+    return 0
+}
+fn list_slice(a: Int, from: Int, to: Int) -> Int {
+    kind = memory_get(3, a + 24)
+    size = list_size(kind)
+    out = list_new(kind, to - from)
+    copy_bytes(out + 32, a + 32 + from * size, (to - from) * size)
+    memory_set(3, out + 8, to - from)
+    list_keep_items(out)
+    return out
+}
+fn list_same(a: Int, b: Int) -> Bool {
+    count = memory_get(3, a + 8)
+    if count != memory_get(3, b + 8) { return false }
+    for i in 0..count { if !value_same(list_tag(a, i), list_item(a, i), list_tag(b, i), list_item(b, i)) { return false } }
+    return true
+}
+fn list_contains(a: Int, tag: Int, x: Int) -> Bool {
+    for i in 0..memory_get(3, a + 8) { if value_same(list_tag(a, i), list_item(a, i), tag, x) { return true } }
+    return false
+}

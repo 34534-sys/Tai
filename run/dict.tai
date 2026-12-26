@@ -1,0 +1,250 @@
+// Dict: 0 จำนวนเจ้าของ, 8 จำนวนชื่อ, 16 ที่ว่างทั้งหมด, 24 ตารางหาชื่อหรือ 0, 32 ชื่อเรียงอยู่แล้วหรือไม่,
+// 40 เป็นต้นไปคือชื่อละ 32 ไบต์: ข้อความของชื่อ, แฮช, ชนิด, ค่า ตามลำดับที่ใส่
+// ตาราง: จำนวนช่องลบหนึ่ง แล้วช่องละแปดไบต์ เก็บเลขของชื่อบวกหนึ่ง 0 คือว่าง มีช่องอย่างน้อยสองเท่าของที่ว่าง
+
+fn dict_new(room: Int) -> Int {
+    at = allocate(40 + room * 32)
+    memory_set(3, at, 1)
+    memory_set(3, at + 8, 0)
+    memory_set(3, at + 16, room)
+    memory_set(3, at + 24, 0)
+    memory_set(3, at + 32, 1)
+    return at
+}
+fn dict_key(d: Int, i: Int) -> Int = memory_get(3, d + 40 + i * 32)
+fn dict_tag(d: Int, i: Int) -> Int = memory_get(3, d + 56 + i * 32)
+fn dict_item(d: Int, i: Int) -> Int = memory_get(3, d + 64 + i * 32)
+fn dict_write(d: Int, i: Int, tag: Int, x: Int) {
+    memory_set(3, d + 56 + i * 32, tag)
+    memory_set(3, d + 64 + i * 32, x)
+}
+// ต่างกันทุกครั้งที่รัน จึงไม่มีใครเตรียมชื่อที่ชนกันไว้ก่อนได้
+fn text_hash(t: Int) -> Int {
+    var h = memory_get(3, memory_here(112))
+    if h == 0 {
+        system_call("arc4random_buf", memory_here(112), 8)
+        h = bit_or(memory_get(3, memory_here(112)), 1)
+        memory_set(3, memory_here(112), h)
+    }
+    count = memory_get(3, t + 8)
+    h = mixed(h, count)
+    var i = 0
+    while i + 8 <= count {
+        h = mixed(h, memory_get(3, t + 32 + i))
+        i = i + 8
+    }
+    var rest = 0
+    while i < count {
+        rest = rest * 256 + memory_get(0, t + 32 + i)
+        i = i + 1
+    }
+    return mixed(h, rest)
+}
+fn mixed(h: Int, x: Int) -> Int {
+    y = bit_xor(h, x) * 0x5851f42d4c957f2d
+    return bit_xor(y, bit_and(shift_right(y, 32), 0xffffffff)) * 0x2545f4914f6cdd1d
+}
+// เลขของชื่อ หรือ -1
+fn dict_find(d: Int, key: Int) -> Int {
+    table = memory_get(3, d + 24)
+    if table == 0 {
+        for i in 0..memory_get(3, d + 8) { if text_same(dict_key(d, i), key) { return i } }
+        return 0 - 1
+    }
+    return dict_look(d, table, key, text_hash(key))
+}
+fn dict_look(d: Int, table: Int, key: Int, hash: Int) -> Int {
+    last = memory_get(3, table)
+    var at = bit_and(shift_right(hash, 20), last)
+    var i = memory_get(3, table + 8 + at * 8) - 1
+    while i >= 0 {
+        if memory_get(3, d + 48 + i * 32) == hash && text_same(dict_key(d, i), key) { return i }
+        at = bit_and(at + 1, last)
+        i = memory_get(3, table + 8 + at * 8) - 1
+    }
+    return 0 - 1
+}
+fn table_add(table: Int, hash: Int, i: Int) {
+    last = memory_get(3, table)
+    var at = bit_and(shift_right(hash, 20), last)
+    while memory_get(3, table + 8 + at * 8) != 0 { at = bit_and(at + 1, last) }
+    memory_set(3, table + 8 + at * 8, i + 1)
+}
+fn table_free(table: Int) { if table != 0 { give_back(table, memory_get(3, table) * 8 + 16) } }
+fn dict_table(d: Int) {
+    var size = 32
+    while size < memory_get(3, d + 16) * 2 { size = size * 2 }
+    table = allocate(size * 8 + 8)
+    memory_set(3, table, size - 1)
+    for i in 0..size { memory_set(3, table + 8 + i * 8, 0) }
+    old = memory_get(3, d + 24)
+    for i in 0..memory_get(3, d + 8) {
+        if old == 0 { memory_set(3, d + 48 + i * 32, text_hash(dict_key(d, i))) }
+        table_add(table, memory_get(3, d + 48 + i * 32), i)
+    }
+    table_free(old)
+    memory_set(3, d + 24, table)
+}
+fn dict_copy(d: Int, room: Int) -> Int {
+    count = memory_get(3, d + 8)
+    out = dict_new(room)
+    copy_bytes(out + 40, d + 40, count * 32)
+    memory_set(3, out + 8, count)
+    memory_set(3, out + 32, memory_get(3, d + 32))
+    for i in 0..count {
+        text_keep(dict_key(out, i))
+        value_keep(dict_tag(out, i), dict_item(out, i))
+    }
+    if room > 8 { dict_table(out) }
+    return out
+}
+fn dict_own(d: Int) -> Int {
+    if memory_get(3, d) == 1 { return d }
+    out = dict_copy(d, memory_get(3, d + 16))
+    value_drop(6, d)
+    return out
+}
+// รับ d และค่าไป ชื่อเก็บเพิ่มเอง
+fn dict_put(d: Int, key: Int, tag: Int, x: Int) -> Int {
+    var out = dict_own(d)
+    found = dict_find(out, key)
+    if found >= 0 {
+        old = dict_tag(out, found)
+        item = dict_item(out, found)
+        dict_write(out, found, tag, x)
+        value_drop(old, item)
+        return out
+    }
+    count = memory_get(3, out + 8)
+    room = memory_get(3, out + 16)
+    if count == room {
+        more = room * 2 + 4
+        out = grown(out, 40 + room * 32, 40 + more * 32, 40 + room * 32)
+        memory_set(3, out + 16, more)
+        if more > 8 { dict_table(out) }
+    }
+    if count > 0 && memory_get(3, out + 32) != 0 { if text_compare(dict_key(out, count - 1), key) > 0 { memory_set(3, out + 32, 0) } }
+    text_keep(key)
+    memory_set(3, out + 40 + count * 32, key)
+    dict_write(out, count, tag, x)
+    memory_set(3, out + 8, count + 1)
+    table = memory_get(3, out + 24)
+    if table != 0 {
+        hash = text_hash(key)
+        memory_set(3, out + 48 + count * 32, hash)
+        table_add(table, hash, count)
+    }
+    return out
+}
+fn dict_free(d: Int) {
+    for i in 0..memory_get(3, d + 8) {
+        text_drop(dict_key(d, i))
+        value_drop(dict_tag(d, i), dict_item(d, i))
+    }
+    table_free(memory_get(3, d + 24))
+    give_back(d, 40 + memory_get(3, d + 16) * 32)
+}
+fn dict_same(a: Int, b: Int) -> Bool {
+    count = memory_get(3, a + 8)
+    if count != memory_get(3, b + 8) { return false }
+    for i in 0..count {
+        k = dict_find(b, dict_key(a, i))
+        if k < 0 { return false }
+        if !value_same(dict_tag(a, i), dict_item(a, i), dict_tag(b, k), dict_item(b, k)) { return false }
+    }
+    return true
+}
+fn dict_fits(d: Int, tag: Int, family: Int, name: Int) -> Int {
+    // ข้อผิดพลาดแรกตามลำดับของชื่อ
+    keys = dict_keys(d)
+    var wrong = 0
+    for k in 0..memory_get(3, keys + 8) {
+        if wrong == 0 {
+            i = dict_find(d, list_item(keys, k))
+            wrong = value_fits(dict_tag(d, i), dict_item(d, i), tag, family, name)
+        }
+    }
+    value_drop(5, keys)
+    return wrong
+}
+// ชื่อเรียงตามไบต์
+fn dict_keys(d: Int) -> Int {
+    count = memory_get(3, d + 8)
+    out = list_new(4, count)
+    for i in 0..count {
+        text_keep(dict_key(d, i))
+        memory_set(3, out + 32 + i * 8, dict_key(d, i))
+    }
+    memory_set(3, out + 8, count)
+    if memory_get(3, d + 32) == 0 { sort_items(out + 32, count, 4) }
+    return out
+}
+fn dict_values(d: Int) -> Int {
+    keys = dict_keys(d)
+    count = memory_get(3, keys + 8)
+    var out = list_new(0, count)
+    for k in 0..count {
+        i = dict_find(d, list_item(keys, k))
+        value_keep(dict_tag(d, i), dict_item(d, i))
+        out = list_push(out, dict_tag(d, i), dict_item(d, i))
+    }
+    value_drop(5, keys)
+    return out
+}
+fn text_add_dict(start: Int, d: Int) -> Int {
+    var t = text_append(start, "Dict{")
+    keys = dict_keys(d)
+    for k in 0..memory_get(3, keys + 8) {
+        key = list_item(keys, k)
+        i = dict_find(d, key)
+        if k > 0 { t = text_append(t, ", ") }
+        t = text_add(text_append(text_append(t, key), ": "), dict_tag(d, i), dict_item(d, i))
+    }
+    value_drop(5, keys)
+    return text_append(t, "}")
+}
+
+// ---- เรียงลำดับ ----
+
+// จำนวนแปดไบต์ติดกันแบบ kind เรียงโดยไม่สลับตัวที่เท่ากัน
+fn sort_items(from: Int, count: Int, kind: Int) {
+    other = allocate(count * 8)
+    var a = from
+    var b = other
+    var width = 1
+    while width < count {
+        var left = 0
+        while left < count {
+            merge_items(a, b, left, least(left + width, count), least(left + width * 2, count), kind)
+            left = left + width * 2
+        }
+        old = a
+        a = b
+        b = old
+        width = width * 2
+    }
+    if a != from { copy_bytes(from, a, count * 8) }
+    give_back(other, count * 8)
+}
+fn least(a: Int, b: Int) -> Int {
+    if a < b { return a }
+    return b
+}
+fn merge_items(a: Int, b: Int, left: Int, middle: Int, end: Int, kind: Int) {
+    var i = left
+    var j = middle
+    for k in left..end {
+        if i < middle && (j >= end || !item_after(memory_get(3, a + i * 8), memory_get(3, a + j * 8), kind)) {
+            memory_set(3, b + k * 8, memory_get(3, a + i * 8))
+            i = i + 1
+        } else {
+            memory_set(3, b + k * 8, memory_get(3, a + j * 8))
+            j = j + 1
+        }
+    }
+}
+fn item_after(x: Int, y: Int, kind: Int) -> Bool {
+    if kind == 4 { return text_compare(x, y) > 0 }
+    if kind == 3 { return memory_as_real(x) > memory_as_real(y) }
+    return x > y
+}
