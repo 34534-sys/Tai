@@ -1,0 +1,26 @@
+fn fib(n) {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+fn primes(top) {
+    var count = 0
+    var n = 2
+    while n < top {
+        var d = 2
+        var good = 1
+        while d * d <= n {
+            if n % d == 0 {
+                good = 0
+                d = n
+            } else { d += 1 }
+        }
+        count += good
+        n += 1
+    }
+    return count
+}
+print(fib(35))
+print(primes(200000))
+print((7 - 20) / 2 * 3 % 5)
+var big = 9000000000000000000
+print(big + big)

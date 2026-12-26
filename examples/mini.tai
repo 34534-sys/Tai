@@ -1,0 +1,651 @@
+// ตัวแปลภาษาเล็ก ๆ ที่เขียนด้วย Tai: อ่าน Tai ส่วนย่อย แล้วเขียนไฟล์โปรแกรมของ Mac (ARM64) เอง
+// ทุกไบต์ในไฟล์มาจากที่นี่ ทั้งคำสั่ง CPU ส่วนหัว และลายเซ็น ไม่เรียก cc, as, ld หรือ codesign
+//
+//     tai run examples/mini.tai examples/mini_sample.tai sample
+//     ./sample
+//
+// รับ Int, fn, var, if, while, return, print และ + - * / % กับการเทียบในเงื่อนไข
+
+// ต่อหลาย Array เป็นอันเดียว
+fn flat(parts: Array) -> Array {
+    var out: Array = []
+    for part in parts { for x in part { out = push(out, x) } }
+    return out
+}
+fn joined(parts: Array) -> Array<Int> {
+    var out: Array<Int> = []
+    for part in parts { for x in part { out = push(out, x) } }
+    return out
+}
+
+fn or3(a: Int, b: Int, c: Int) -> Int = bit_or(bit_or(a, b), c)
+fn xor3(a: Int, b: Int, c: Int) -> Int = bit_xor(bit_xor(a, b), c)
+
+// ---- อ่านโปรแกรม ----
+
+enum Token { Number(value: Int), Name(text: String), Sign(text: String), End }
+
+enum Expr {
+    Constant(value: Int),
+    Variable(name: String),
+    Call(name: String, args: Array),
+    Math(op: String, left: Expr, right: Expr)
+}
+
+enum Step {
+    Put(name: String, value: Expr),
+    Add(name: String, value: Expr),
+    Do(value: Expr),
+    Return(value: Expr),
+    Choose(condition: Expr, yes: Array, no: Array),
+    Loop(condition: Expr, body: Array)
+}
+
+struct Function { name: String, params: Array<String>, body: Array }
+struct ReadExpr { value: Expr, at: Int }
+struct ReadSteps { all: Array, at: Int }
+
+fn is_digit(c: Int) -> Bool = c >= 48 && c <= 57
+fn is_letter(c: Int) -> Bool = c >= 97 && c <= 122 || c >= 65 && c <= 90 || c == 95
+
+fn tokens(src: String) -> Array {
+    all = to_bytes(src)
+    var out: Array = []
+    var i = 0
+    while i < len(all) {
+        c = all[i]
+        start = i
+        if is_digit(c) {
+            while i < len(all) && is_digit(all[i]) { i += 1 }
+            out = push(out, Number(parse_int(from_bytes(slice(all, start, i)))))
+        } else if is_letter(c) {
+            while i < len(all) && (is_letter(all[i]) || is_digit(all[i])) { i += 1 }
+            out = push(out, Name(from_bytes(slice(all, start, i))))
+        } else if c == 32 || c == 10 || c == 13 || c == 9 {
+            i += 1
+        } else {
+            two = from_bytes(slice(all, i, min(i + 2, len(all))))
+            if two == "//" {
+                while i < len(all) && all[i] != 10 { i += 1 }
+            } else if contains("== != <= >= +=", two) && len(trim(two)) == 2 {
+                out = push(out, Sign(two))
+                i += 2
+            } else {
+                out = push(out, Sign(from_bytes([c])))
+                i += 1
+            }
+        }
+    }
+    return push(out, End)
+}
+
+fn shown(t: Token) -> String {
+    match t {
+        Number(n) { return str(n) }
+        Name(s) { return s }
+        Sign(s) { return s }
+        End { return "the end" }
+    }
+}
+fn is_sign(t: Token, wanted: String) -> Bool {
+    match t {
+        Sign(s) { return s == wanted }
+        else { return false }
+    }
+}
+fn is_name(t: Token, wanted: String) -> Bool {
+    match t {
+        Name(s) { return s == wanted }
+        else { return false }
+    }
+}
+fn is_end(t: Token) -> Bool {
+    match t {
+        End { return true }
+        else { return false }
+    }
+}
+fn expect(all: Array, at: Int, wanted: String) -> Int {
+    if !is_sign(all[at], wanted) { fail(f"expected {wanted}, found {shown(all[at])}") }
+    return at + 1
+}
+fn name_at(all: Array, at: Int) -> String {
+    match all[at] {
+        Name(s) { return s }
+        else { fail("expected a name, found " + shown(all[at])) }
+    }
+    return ""
+}
+
+fn atom(all: Array, at: Int) -> ReadExpr {
+    match all[at] {
+        Number(n) { return ReadExpr(Constant(n), at + 1) }
+        Name(s) {
+            if !is_sign(all[at + 1], "(") { return ReadExpr(Variable(s), at + 1) }
+            var args: Array = []
+            var p = at + 2
+            while !is_sign(all[p], ")") {
+                one = expression(all, p, 1)
+                args = push(args, one.value)
+                p = one.at
+                if !is_sign(all[p], ")") { p = expect(all, p, ",") }
+            }
+            return ReadExpr(Call(s, args), p + 1)
+        }
+        Sign(s) {
+            if s == "-" {
+                one = atom(all, at + 1)
+                return ReadExpr(Math("-", Constant(0), one.value), one.at)
+            }
+            one = expression(all, expect(all, at, "("), 1)
+            return ReadExpr(one.value, expect(all, one.at, ")"))
+        }
+        End { fail("the program ends too early") }
+    }
+    return ReadExpr(Constant(0), at)
+}
+// ยิ่งมากยิ่งจับกันแน่น ศูนย์คือไม่ใช่เครื่องหมายคำนวณ
+fn strength(t: Token) -> Int {
+    match t {
+        Sign(s) {
+            if s == "*" || s == "/" || s == "%" { return 3 }
+            if s == "+" || s == "-" { return 2 }
+            if contains("== != <= >= < >", s) { return 1 }
+            return 0
+        }
+        else { return 0 }
+    }
+}
+fn expression(all: Array, at: Int, least: Int) -> ReadExpr {
+    var left = atom(all, at)
+    while strength(all[left.at]) >= least {
+        op = shown(all[left.at])
+        right = expression(all, left.at + 1, strength(all[left.at]) + 1)
+        left = ReadExpr(Math(op, left.value, right.value), right.at)
+    }
+    return left
+}
+fn block(all: Array, at: Int) -> ReadSteps {
+    inner = steps(all, expect(all, at, "{"))
+    return ReadSteps(inner.all, expect(all, inner.at, "}"))
+}
+fn steps(all: Array, start: Int) -> ReadSteps {
+    var out: Array = []
+    var p = start
+    while !is_sign(all[p], "}") && !is_end(all[p]) && !is_name(all[p], "fn") {
+        if is_name(all[p], "return") {
+            x = expression(all, p + 1, 1)
+            out = push(out, Return(x.value))
+            p = x.at
+        } else if is_name(all[p], "while") {
+            x = expression(all, p + 1, 1)
+            body = block(all, x.at)
+            out = push(out, Loop(x.value, body.all))
+            p = body.at
+        } else if is_name(all[p], "if") {
+            x = expression(all, p + 1, 1)
+            yes = block(all, x.at)
+            var no = ReadSteps([], yes.at)
+            if is_name(all[yes.at], "else") { no = block(all, yes.at + 1) }
+            out = push(out, Choose(x.value, yes.all, no.all))
+            p = no.at
+        } else if is_sign(all[p + 1], "(") {
+            x = expression(all, p, 1)
+            out = push(out, Do(x.value))
+            p = x.at
+        } else {
+            if is_name(all[p], "var") { p += 1 }
+            name = name_at(all, p)
+            adds = is_sign(all[p + 1], "+=")
+            if !adds { expect(all, p + 1, "=") }
+            x = expression(all, p + 2, 1)
+            if adds { out = push(out, Add(name, x.value)) } else { out = push(out, Put(name, x.value)) }
+            p = x.at
+        }
+    }
+    return ReadSteps(out, p)
+}
+fn functions(all: Array) -> Array {
+    var out: Array = []
+    var main: Array = []
+    var p = 0
+    while !is_end(all[p]) {
+        if is_name(all[p], "fn") {
+            var params: Array<String> = []
+            var q = expect(all, p + 2, "(")
+            while !is_sign(all[q], ")") {
+                params = push(params, name_at(all, q))
+                q += 1
+                if !is_sign(all[q], ")") { q = expect(all, q, ",") }
+            }
+            body = block(all, q + 1)
+            out = push(out, Function(name_at(all, p + 1), params, body.all))
+            p = body.at
+        } else {
+            some = steps(all, p)
+            if some.at == p { fail("did not expect " + shown(all[p])) }
+            main = flat([main, some.all])
+            p = some.at
+        }
+    }
+    return push(out, Function("(main)", [], main))
+}
+
+// ---- คำสั่ง ARM64 ----
+
+// Word คือคำสั่ง 32 บิตที่เสร็จแล้ว ส่วน To รอรู้ว่าป้ายอยู่ห่างไปกี่คำสั่ง
+enum Code { Word(bits: Int), To(kind: String, label: String), Label(name: String), Text(text: String) }
+
+fn words(all: Array<Int>) -> Array {
+    var out: Array = []
+    for x in all { out = push(out, Word(x)) }
+    return out
+}
+fn load_number(x: Int) -> Array {
+    var out = [Word(bit_or(0xD2800000, shift_left(bit_and(x, 0xFFFF), 5)))]
+    for part in 1..4 {
+        bits = bit_and(shift_right(x, 16 * part), 0xFFFF)
+        if bits != 0 {
+            out = push(out, Word(or3(0xF2800000, shift_left(part, 21), shift_left(bits, 5))))
+        }
+    }
+    return out
+}
+fn slot(vars: Dict<Int>, name: String, op: Int) -> Array {
+    if !has(vars, name) { fail("unknown variable " + name) }
+    // ตัวแปรอยู่ใต้ x29 ระยะห่างมี 9 บิต
+    back = bit_and(-8 * vars[name], 0x1FF)
+    return [Word(or3(op, shift_left(back, 12), shift_left(29, 5)))]
+}
+fn load_variable(vars: Dict<Int>, name: String) -> Array = slot(vars, name, 0xF8400000)
+fn store_variable(vars: Dict<Int>, name: String) -> Array = slot(vars, name, 0xF8000000)
+
+// ค่าซ้ายอยู่ใน x0 และค่าขวาอยู่ใน x1
+fn both(left: Expr, right: Expr, vars: Dict<Int>) -> Array {
+    keep = words([0xF81F0FE0])
+    back = words([0xAA0003E1, 0xF84107E0])
+    return flat([value(left, vars), keep, value(right, vars), back])
+}
+fn is_compare(op: String) -> Bool = contains("== != <= >= < >", op)
+
+fn value(e: Expr, vars: Dict<Int>) -> Array {
+    match e {
+        Constant(n) { return load_number(n) }
+        Variable(name) { return load_variable(vars, name) }
+        Call(name, args) {
+            var out: Array = []
+            for x in args { out = flat([out, value(x, vars), words([0xF81F0FE0])]) }
+            var i = len(args)
+            while i > 0 {
+                i -= 1
+                out = push(out, Word(bit_or(0xF84107E0, i)))
+            }
+            return push(out, To("bl", f"{name}/{len(args)}"))
+        }
+        Math(op, left, right) {
+            if is_compare(op) { fail(op + " only works in if and while") }
+            start = both(left, right, vars)
+            overflow = To("b.vs", "overflow")
+            if op == "+" { return flat([start, [Word(0xAB010000), overflow]]) }
+            if op == "-" { return flat([start, [Word(0xEB010000), overflow]]) }
+            if op == "*" {
+                // ครึ่งบนของผล 128 บิตต้องเป็นเครื่องหมายของครึ่งล่าง
+                return flat([start, words([0x9B017C02, 0x9B417C03, 0xEB82FC7F]), [To("b.ne", "overflow"), Word(0xAA0203E0)]])
+            }
+            // ค่าต่ำสุดหารด้วย -1 ไม่มีที่ในตัวเลข 64 บิต
+            check = [To("cbz x1", "zero"), Word(0xB100043F), Word(0x54000061), Word(0xEB0003E2), overflow]
+            divide = flat([start, check, words([0x9AC10C02])])
+            if op == "/" { return push(divide, Word(0xAA0203E0)) }
+            return push(divide, Word(0x9B018040))
+        }
+    }
+}
+fn condition(e: Expr, vars: Dict<Int>, otherwise: String) -> Array {
+    match e {
+        Math(op, left, right) {
+            // ไปที่ otherwise เมื่อเงื่อนไขไม่จริง
+            against = {"==": "b.ne", "!=": "b.eq", "<": "b.ge", "<=": "b.gt", ">": "b.le", ">=": "b.lt"}
+            if !has(against, op) { fail("expected a comparison, found " + op) }
+            return flat([both(left, right, vars), [Word(0xEB01001F), To(against[op], otherwise)]])
+        }
+        else { fail("expected a comparison") }
+    }
+    return []
+}
+fn leave() -> Array = words([0x910003BF, 0xA8C17BFD, 0xD65F03C0])
+
+// ป้ายของแต่ละที่มาจากเส้นทางถึงมัน จึงไม่ซ้ำกัน
+fn write_steps(all: Array, vars: Dict<Int>, path: String) -> Array {
+    var out: Array = []
+    for i, s in all {
+        here = f"{path}.{i}"
+        match s {
+            Put(name, x) { out = flat([out, value(x, vars), store_variable(vars, name)]) }
+            Add(name, x) {
+                sum = Math("+", Variable(name), x)
+                out = flat([out, value(sum, vars), store_variable(vars, name)])
+            }
+            Do(x) { out = flat([out, value(x, vars)]) }
+            Return(x) { out = flat([out, value(x, vars), leave()]) }
+            Choose(test, yes, no) {
+                start = flat([condition(test, vars, here + "else"), write_steps(yes, vars, here + "y")])
+                between = [To("b", here + "end"), Label(here + "else")]
+                out = flat([out, start, between, write_steps(no, vars, here + "n"), [Label(here + "end")]])
+            }
+            Loop(test, body) {
+                start = flat([[Label(here + "loop")], condition(test, vars, here + "end")])
+                again = [To("b", here + "loop"), Label(here + "end")]
+                out = flat([out, start, write_steps(body, vars, here + "b"), again])
+            }
+        }
+    }
+    return out
+}
+fn variables(all: Array, start: Dict<Int>) -> Dict<Int> {
+    var vars = start
+    for s in all {
+        match s {
+            Put(name, _) { if !has(vars, name) { vars[name] = len(vars) + 1 } }
+            Choose(_, yes, no) { vars = variables(no, variables(yes, vars)) }
+            Loop(_, body) { vars = variables(body, vars) }
+            else {}
+        }
+    }
+    return vars
+}
+fn write_function(f: Function) -> Array {
+    var params: Dict<Int> = {}
+    for x in f.params { params[x] = len(params) + 1 }
+    vars = variables(f.body, params)
+    if len(vars) > 32 { fail(f"{f.name} has more than 32 variables") }
+    if len(f.params) > 8 { fail(f"{f.name} has more than 8 parameters") }
+    room = (len(vars) * 8 + 15) / 16 * 16
+    name = f"{f.name}/{len(f.params)}"
+    var out = flat([[Label(name)], words([0xA9BF7BFD, 0x910003FD, bit_or(0xD10003FF, shift_left(room, 10))])])
+    for i, x in f.params {
+        store = store_variable(vars, x)
+        match store[0] {
+            Word(bits) { out = push(out, Word(bit_or(bits, i))) }
+            else {}
+        }
+    }
+    return flat([out, write_steps(f.body, vars, name), words([0xD2800000]), leave()])
+}
+// พิมพ์ตัวเลขและจบโปรแกรมด้วยคำสั่งของระบบโดยตรง
+fn support() -> Array {
+    print_number = words([
+        0xA9BF7BFD, 0x910003FD, 0xD100C3FF, // ที่ว่าง 48 ไบต์
+        0x9100BFE1, 0x52800142, 0x39000022, // x1 ชี้ท้ายที่ว่าง แล้วใส่ขึ้นบรรทัดใหม่
+        0xD2800143, 0xAA0003E4,             // x3 = 10, x4 = เลข
+        0xF100001F, 0x5400004A, 0xCB0003E4, // ค่าติดลบทำให้เป็นบวก
+        0x9AC30885, 0x9B0390A6,             // x5 = x4 / 10, x6 = เศษ
+        0x1100C0C6, 0x381FFC26,             // เก็บหลักหนึ่งหลักไว้ข้างหน้า
+        0xAA0503E4, 0xB5FFFF64,             // ทำต่อจนหมด
+        0xF100001F, 0x5400006A,             // เครื่องหมายลบ
+        0x528005A6, 0x381FFC26,
+        0x9100C3E2, 0xCB010042,             // ความยาว
+        0xD2800020, 0xD2800090, 0xD4001001, // write(1, x1, x2)
+        0x910003BF, 0xA8C17BFD, 0xD65F03C0
+    ])
+    start = flat([[Label("start"), To("bl", "(main)/0")], words([0xD2800000, 0xD2800030, 0xD4001001])])
+    // บอกเหตุผลที่ stderr แล้วจบด้วย 1
+    stop = words([0xD2800040, 0xD2800090, 0xD4001001, 0xD2800020, 0xD2800030, 0xD4001001])
+    over = "error: integer overflow\n"
+    zero = "error: division by zero\n"
+    overflow = flat([[Label("overflow"), To("adr x1", "over text")], load_length(over), stop])
+    by_zero = flat([[Label("zero"), To("adr x1", "zero text")], load_length(zero), stop])
+    texts = [Label("over text"), Text(over), Label("zero text"), Text(zero)]
+    return flat([[Label("print/1")], print_number, start, overflow, by_zero, texts])
+}
+
+// ความยาวของข้อความใน x2
+fn load_length(s: String) -> Array = words([bit_or(0xD2800002, shift_left(len(to_bytes(s)), 5))])
+
+fn four(x: Int) -> Array<Int> {
+    return [bit_and(x, 255), bit_and(shift_right(x, 8), 255), bit_and(shift_right(x, 16), 255), bit_and(shift_right(x, 24), 255)]
+}
+fn labels(all: Array) -> Dict<Int> {
+    var out: Dict<Int> = {}
+    var at = 0
+    for c in all {
+        match c {
+            Label(name) {
+                if has(out, name) { fail("defined twice: " + name) }
+                out[name] = at
+            }
+            Text(s) { at += len(to_bytes(s)) }
+            else { at += 4 }
+        }
+    }
+    return out
+}
+fn jump(kind: String, far: Int) -> Int {
+    steps = far / 4
+    if kind == "b" { return bit_or(0x14000000, bit_and(steps, 0x3FFFFFF)) }
+    if kind == "bl" { return bit_or(0x94000000, bit_and(steps, 0x3FFFFFF)) }
+    if kind == "adr x1" {
+        return or3(0x10000001, shift_left(bit_and(far, 3), 29), shift_left(bit_and(steps, 0x7FFFF), 5))
+    }
+    if steps > 262143 || steps < -262144 { fail("a jump is too far") }
+    place = shift_left(bit_and(steps, 0x7FFFF), 5)
+    if kind == "cbz x1" { return bit_or(0xB4000001, place) }
+    codes = {"b.eq": 0, "b.ne": 1, "b.vs": 6, "b.ge": 10, "b.lt": 11, "b.gt": 12, "b.le": 13}
+    return or3(0x54000000, place, codes[kind])
+}
+fn machine_code(all: Array, places: Dict<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    for c in all {
+        match c {
+            Word(bits) { for b in four(bits) { out = push(out, b) } }
+            To(kind, name) {
+                if !has(places, name) { fail("unknown function " + replace(name, "/", " with this many values: ")) }
+                for b in four(jump(kind, places[name] - len(out))) { out = push(out, b) }
+            }
+            Text(s) { for b in to_bytes(s) { out = push(out, b) } }
+            Label(_) {}
+        }
+    }
+    return out
+}
+
+// ---- SHA-256 ----
+
+fn turn(x: Int, n: Int) -> Int = bit_and(bit_or(shift_right(x, n), shift_left(x, 32 - n)), 0xFFFFFFFF)
+
+// 32 บิตแรกหลังจุดทศนิยมของรากของจำนวนเฉพาะ หาด้วยจำนวนเต็มเพื่อให้ตรงทุกบิต
+fn root_bits(prime: Int, power: Int) -> Int {
+    var low = 0
+    var high = shift_left(20, 32)
+    while high - low > 1 {
+        middle = (low + high) / 2
+        if power_at_most(middle, prime, power) { low = middle } else { high = middle }
+    }
+    return bit_and(low, 0xFFFFFFFF)
+}
+// ตัวเลขใหญ่เป็นหลักละ 16 บิต หลักเล็กก่อน
+fn times(a: Array<Int>, b: Array<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    for i in 0..len(a) + len(b) { out = push(out, 0) }
+    for i, x in a {
+        var carry = 0
+        for j, y in b {
+            sum = out[i + j] + x * y + carry
+            out[i + j] = bit_and(sum, 0xFFFF)
+            carry = shift_right(sum, 16)
+        }
+        out[i + len(b)] = carry
+    }
+    return out
+}
+// x เป็นเลขที่มีเศษ 32 บิต: x ยกกำลัง power ไม่เกิน prime หรือไม่
+fn power_at_most(x: Int, prime: Int, power: Int) -> Bool {
+    digits = [bit_and(x, 0xFFFF), bit_and(shift_right(x, 16), 0xFFFF), shift_right(x, 32)]
+    var all = digits
+    for i in 1..power { all = times(all, digits) }
+    // เศษยาว 32 บิตต่อครั้ง คือสองหลัก
+    var whole = 0
+    var i = len(all) - 1
+    while i >= 2 * power {
+        whole = whole * 65536 + all[i]
+        i -= 1
+    }
+    return whole < prime
+}
+fn primes(count: Int) -> Array<Int> {
+    var out: Array<Int> = []
+    var n = 2
+    while len(out) < count {
+        var good = true
+        for p in out { if n % p == 0 { good = false } }
+        if good { out = push(out, n) }
+        n += 1
+    }
+    return out
+}
+fn big_bytes(x: Int, count: Int) -> Array<Int> {
+    var out: Array<Int> = []
+    for i in 0..count { out = push(out, bit_and(shift_right(x, 8 * (count - 1 - i)), 255)) }
+    return out
+}
+struct Tables { start: Array<Int>, round: Array<Int> }
+fn tables() -> Tables {
+    var start: Array<Int> = []
+    var round: Array<Int> = []
+    for i, p in primes(64) {
+        if i < 8 { start = push(start, root_bits(p, 2)) }
+        round = push(round, root_bits(p, 3))
+    }
+    return Tables(start, round)
+}
+fn sha256(bytes: Array<Int>, t: Tables) -> Array<Int> {
+    var all = push(bytes, 128)
+    while len(all) % 64 != 56 { all = push(all, 0) }
+    all = joined([all, big_bytes(len(bytes) * 8, 8)])
+    k = t.round
+    var h = t.start
+    var w: Array<Int> = []
+    for i in 0..64 { w = push(w, 0) }
+    var at = 0
+    while at < len(all) {
+        for i in 0..16 {
+            p = at + 4 * i
+            w[i] = all[p] * 16777216 + all[p + 1] * 65536 + all[p + 2] * 256 + all[p + 3]
+        }
+        for i in 16..64 {
+            x = w[i - 15]
+            y = w[i - 2]
+            s0 = xor3(turn(x, 7), turn(x, 18), shift_right(x, 3))
+            s1 = xor3(turn(y, 17), turn(y, 19), shift_right(y, 10))
+            w[i] = bit_and(w[i - 16] + s0 + w[i - 7] + s1, 0xFFFFFFFF)
+        }
+        var a = h[0]
+        var b = h[1]
+        var c = h[2]
+        var d = h[3]
+        var e = h[4]
+        var f = h[5]
+        var g = h[6]
+        var last = h[7]
+        for i in 0..64 {
+            s1 = xor3(turn(e, 6), turn(e, 11), turn(e, 25))
+            pick = bit_xor(bit_and(e, f), bit_and(bit_xor(e, 0xFFFFFFFF), g))
+            one = last + s1 + pick + k[i] + w[i]
+            s0 = xor3(turn(a, 2), turn(a, 13), turn(a, 22))
+            most = xor3(bit_and(a, b), bit_and(a, c), bit_and(b, c))
+            last = g
+            g = f
+            f = e
+            e = bit_and(d + one, 0xFFFFFFFF)
+            d = c
+            c = b
+            b = a
+            a = bit_and(one + s0 + most, 0xFFFFFFFF)
+        }
+        now = [a, b, c, d, e, f, g, last]
+        for i in 0..8 { h[i] = bit_and(h[i] + now[i], 0xFFFFFFFF) }
+        at += 64
+    }
+    var out: Array<Int> = []
+    for x in h { out = joined([out, big_bytes(x, 4)]) }
+    return out
+}
+
+// ---- ไฟล์ Mach-O ----
+
+fn eight(x: Int) -> Array<Int> = joined([four(x), four(shift_right(x, 32))])
+fn fours(all: Array<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    for x in all { for b in four(x) { out = push(out, b) } }
+    return out
+}
+fn padded(all: Array<Int>, size: Int) -> Array<Int> {
+    var out = all
+    while len(out) < size { out = push(out, 0) }
+    return out
+}
+fn named(s: String, size: Int) -> Array<Int> = padded(to_bytes(s), size)
+
+fn segment(name: String, at: Int, room: Int, from: Int, size: Int, may: Int, sections: Array<Int>) -> Array<Int> {
+    top = joined([fours([0x19, 72 + len(sections)]), named(name, 16)])
+    place = joined([eight(at), eight(room), eight(from), eight(size)])
+    return joined([top, place, fours([may, may, len(sections) / 80, 0]), sections])
+}
+fn commands(base: Int, code_at: Int, code_size: Int, entry: Int, text: Int, signature: Int, id: Array<Int>) -> Array {
+    code = joined([named("__text", 16), named("__TEXT", 16), eight(base + code_at), eight(code_size)])
+    section = joined([code, fours([code_at, 2, 0, 0, 0x80000400, 0, 0, 0])])
+    return [
+        segment("__PAGEZERO", 0, base, 0, 0, 0, []),
+        segment("__TEXT", base, text, 0, text, 5, section),
+        segment("__LINKEDIT", base + text, 16384, text, signature, 1, []),
+        padded(fours([0x80000022, 48]), 48),
+        fours([2, 24, text, 0, text, 0]),
+        padded(fours([11, 80]), 80),
+        joined([fours([14, 32, 12]), named("/usr/lib/dyld", 20)]),
+        joined([fours([27, 24]), id]),
+        fours([50, 24, 1, 0x000B0000, 0x000B0000, 0]),
+        joined([fours([0x80000028, 24]), eight(entry), eight(0)]),
+        joined([fours([12, 56, 24, 2, 0x00010000, 0x00010000]), named("/usr/lib/libSystem.B.dylib", 32)]),
+        fours([29, 16, text, signature])
+    ]
+}
+// ระบบไม่รันโปรแกรม ARM64 ที่ไม่มีลายเซ็น แบบ ad hoc มีเพียงค่า SHA-256 ของทุก 4096 ไบต์
+fn signed(file: Array<Int>, name: String, t: Tables) -> Array<Int> {
+    count = (len(file) + 4095) / 4096
+    label = push(to_bytes(name), 0)
+    size = 88 + len(label) + 32 * count
+    var out: Array<Int> = []
+    for x in [0xFADE0CC0, 20 + size, 1, 0, 20, 0xFADE0C02, size, 0x20400, 0x20002, 88 + len(label), 88, 0, count, len(file), 0x2002000C] {
+        out = joined([out, big_bytes(x, 4)])
+    }
+    // ช่องที่ไม่ใช้ แล้วจึงบอกว่าส่วนที่รันได้อยู่ที่ไหน
+    out = joined([padded(out, len(out) + 32), big_bytes(len(file), 8), big_bytes(1, 8), label])
+    for i in 0..count {
+        page = slice(file, i * 4096, min(i * 4096 + 4096, len(file)))
+        out = joined([out, sha256(page, t)])
+    }
+    return out
+}
+fn program(all: Array, name: String) -> Array<Int> {
+    places = labels(all)
+    code = machine_code(all, places)
+    t = tables()
+    code_at = 1024
+    text = (code_at + len(code) + 16383) / 16384 * 16384
+    signature = 20 + 88 + len(to_bytes(name)) + 1 + 32 * (text / 4096)
+    id = slice(sha256(code, t), 0, 16)
+    parts = commands(0x100000000, code_at, len(code), code_at + places["start"], text, signature, id)
+    body = joined(parts)
+    top = fours([0xFEEDFACF, 0x0100000C, 0, 2, len(parts), len(body), 0x200085, 0])
+    before = padded(joined([top, body]), code_at)
+    file = padded(joined([before, code]), text)
+    return joined([file, signed(file, name, t)])
+}
+
+options = args()
+if len(options) != 2 { fail("usage: tai run mini.tai PROGRAM.tai OUT") }
+var code: Array = []
+for f in functions(tokens(read_text(options[0]))) { code = flat([code, write_function(f)]) }
+bytes = program(flat([code, support()]), file_name(options[1]))
+write_bytes(options[1], bytes)
+run("chmod", ["+x", options[1]])
+print("wrote", len(bytes), "bytes")
