@@ -1,0 +1,5402 @@
+fn w0(n: Int) -> Int {
+    var t = 0
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 2 } else { t -= i }
+        t = (t * 7 + 0) % 100003
+    }
+    return t
+}
+fn w1(n: Int) -> Int {
+    var t = 1
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 3 } else { t -= i }
+        t = (t * 7 + 1) % 100003
+    }
+    return t
+}
+fn w2(n: Int) -> Int {
+    var t = 2
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 4 } else { t -= i }
+        t = (t * 7 + 2) % 100003
+    }
+    return t
+}
+fn w3(n: Int) -> Int {
+    var t = 3
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 5 } else { t -= i }
+        t = (t * 7 + 3) % 100003
+    }
+    return t
+}
+fn w4(n: Int) -> Int {
+    var t = 4
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 6 } else { t -= i }
+        t = (t * 7 + 4) % 100003
+    }
+    return t
+}
+fn w5(n: Int) -> Int {
+    var t = 5
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 7 } else { t -= i }
+        t = (t * 7 + 5) % 100003
+    }
+    return t
+}
+fn w6(n: Int) -> Int {
+    var t = 6
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 8 } else { t -= i }
+        t = (t * 7 + 6) % 100003
+    }
+    return t
+}
+fn w7(n: Int) -> Int {
+    var t = 7
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 9 } else { t -= i }
+        t = (t * 7 + 7) % 100003
+    }
+    return t
+}
+fn w8(n: Int) -> Int {
+    var t = 8
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 10 } else { t -= i }
+        t = (t * 7 + 8) % 100003
+    }
+    return t
+}
+fn w9(n: Int) -> Int {
+    var t = 9
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 11 } else { t -= i }
+        t = (t * 7 + 9) % 100003
+    }
+    return t
+}
+fn w10(n: Int) -> Int {
+    var t = 10
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 12 } else { t -= i }
+        t = (t * 7 + 10) % 100003
+    }
+    return t
+}
+fn w11(n: Int) -> Int {
+    var t = 11
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 13 } else { t -= i }
+        t = (t * 7 + 11) % 100003
+    }
+    return t
+}
+fn w12(n: Int) -> Int {
+    var t = 12
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 14 } else { t -= i }
+        t = (t * 7 + 12) % 100003
+    }
+    return t
+}
+fn w13(n: Int) -> Int {
+    var t = 13
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 15 } else { t -= i }
+        t = (t * 7 + 13) % 100003
+    }
+    return t
+}
+fn w14(n: Int) -> Int {
+    var t = 14
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 16 } else { t -= i }
+        t = (t * 7 + 14) % 100003
+    }
+    return t
+}
+fn w15(n: Int) -> Int {
+    var t = 15
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 17 } else { t -= i }
+        t = (t * 7 + 15) % 100003
+    }
+    return t
+}
+fn w16(n: Int) -> Int {
+    var t = 16
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 18 } else { t -= i }
+        t = (t * 7 + 16) % 100003
+    }
+    return t
+}
+fn w17(n: Int) -> Int {
+    var t = 17
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 19 } else { t -= i }
+        t = (t * 7 + 17) % 100003
+    }
+    return t
+}
+fn w18(n: Int) -> Int {
+    var t = 18
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 20 } else { t -= i }
+        t = (t * 7 + 18) % 100003
+    }
+    return t
+}
+fn w19(n: Int) -> Int {
+    var t = 19
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 21 } else { t -= i }
+        t = (t * 7 + 19) % 100003
+    }
+    return t
+}
+fn w20(n: Int) -> Int {
+    var t = 20
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 22 } else { t -= i }
+        t = (t * 7 + 20) % 100003
+    }
+    return t
+}
+fn w21(n: Int) -> Int {
+    var t = 21
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 23 } else { t -= i }
+        t = (t * 7 + 21) % 100003
+    }
+    return t
+}
+fn w22(n: Int) -> Int {
+    var t = 22
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 24 } else { t -= i }
+        t = (t * 7 + 22) % 100003
+    }
+    return t
+}
+fn w23(n: Int) -> Int {
+    var t = 23
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 25 } else { t -= i }
+        t = (t * 7 + 23) % 100003
+    }
+    return t
+}
+fn w24(n: Int) -> Int {
+    var t = 24
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 26 } else { t -= i }
+        t = (t * 7 + 24) % 100003
+    }
+    return t
+}
+fn w25(n: Int) -> Int {
+    var t = 25
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 27 } else { t -= i }
+        t = (t * 7 + 25) % 100003
+    }
+    return t
+}
+fn w26(n: Int) -> Int {
+    var t = 26
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 28 } else { t -= i }
+        t = (t * 7 + 26) % 100003
+    }
+    return t
+}
+fn w27(n: Int) -> Int {
+    var t = 27
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 29 } else { t -= i }
+        t = (t * 7 + 27) % 100003
+    }
+    return t
+}
+fn w28(n: Int) -> Int {
+    var t = 28
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 30 } else { t -= i }
+        t = (t * 7 + 28) % 100003
+    }
+    return t
+}
+fn w29(n: Int) -> Int {
+    var t = 29
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 31 } else { t -= i }
+        t = (t * 7 + 29) % 100003
+    }
+    return t
+}
+fn w30(n: Int) -> Int {
+    var t = 30
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 32 } else { t -= i }
+        t = (t * 7 + 30) % 100003
+    }
+    return t
+}
+fn w31(n: Int) -> Int {
+    var t = 31
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 33 } else { t -= i }
+        t = (t * 7 + 31) % 100003
+    }
+    return t
+}
+fn w32(n: Int) -> Int {
+    var t = 32
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 34 } else { t -= i }
+        t = (t * 7 + 32) % 100003
+    }
+    return t
+}
+fn w33(n: Int) -> Int {
+    var t = 33
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 35 } else { t -= i }
+        t = (t * 7 + 33) % 100003
+    }
+    return t
+}
+fn w34(n: Int) -> Int {
+    var t = 34
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 36 } else { t -= i }
+        t = (t * 7 + 34) % 100003
+    }
+    return t
+}
+fn w35(n: Int) -> Int {
+    var t = 35
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 37 } else { t -= i }
+        t = (t * 7 + 35) % 100003
+    }
+    return t
+}
+fn w36(n: Int) -> Int {
+    var t = 36
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 38 } else { t -= i }
+        t = (t * 7 + 36) % 100003
+    }
+    return t
+}
+fn w37(n: Int) -> Int {
+    var t = 37
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 39 } else { t -= i }
+        t = (t * 7 + 37) % 100003
+    }
+    return t
+}
+fn w38(n: Int) -> Int {
+    var t = 38
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 40 } else { t -= i }
+        t = (t * 7 + 38) % 100003
+    }
+    return t
+}
+fn w39(n: Int) -> Int {
+    var t = 39
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 41 } else { t -= i }
+        t = (t * 7 + 39) % 100003
+    }
+    return t
+}
+fn w40(n: Int) -> Int {
+    var t = 40
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 42 } else { t -= i }
+        t = (t * 7 + 40) % 100003
+    }
+    return t
+}
+fn w41(n: Int) -> Int {
+    var t = 41
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 43 } else { t -= i }
+        t = (t * 7 + 41) % 100003
+    }
+    return t
+}
+fn w42(n: Int) -> Int {
+    var t = 42
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 44 } else { t -= i }
+        t = (t * 7 + 42) % 100003
+    }
+    return t
+}
+fn w43(n: Int) -> Int {
+    var t = 43
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 45 } else { t -= i }
+        t = (t * 7 + 43) % 100003
+    }
+    return t
+}
+fn w44(n: Int) -> Int {
+    var t = 44
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 46 } else { t -= i }
+        t = (t * 7 + 44) % 100003
+    }
+    return t
+}
+fn w45(n: Int) -> Int {
+    var t = 45
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 47 } else { t -= i }
+        t = (t * 7 + 45) % 100003
+    }
+    return t
+}
+fn w46(n: Int) -> Int {
+    var t = 46
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 48 } else { t -= i }
+        t = (t * 7 + 46) % 100003
+    }
+    return t
+}
+fn w47(n: Int) -> Int {
+    var t = 47
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 49 } else { t -= i }
+        t = (t * 7 + 47) % 100003
+    }
+    return t
+}
+fn w48(n: Int) -> Int {
+    var t = 48
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 50 } else { t -= i }
+        t = (t * 7 + 48) % 100003
+    }
+    return t
+}
+fn w49(n: Int) -> Int {
+    var t = 49
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 51 } else { t -= i }
+        t = (t * 7 + 49) % 100003
+    }
+    return t
+}
+fn w50(n: Int) -> Int {
+    var t = 50
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 52 } else { t -= i }
+        t = (t * 7 + 50) % 100003
+    }
+    return t
+}
+fn w51(n: Int) -> Int {
+    var t = 51
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 53 } else { t -= i }
+        t = (t * 7 + 51) % 100003
+    }
+    return t
+}
+fn w52(n: Int) -> Int {
+    var t = 52
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 54 } else { t -= i }
+        t = (t * 7 + 52) % 100003
+    }
+    return t
+}
+fn w53(n: Int) -> Int {
+    var t = 53
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 55 } else { t -= i }
+        t = (t * 7 + 53) % 100003
+    }
+    return t
+}
+fn w54(n: Int) -> Int {
+    var t = 54
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 56 } else { t -= i }
+        t = (t * 7 + 54) % 100003
+    }
+    return t
+}
+fn w55(n: Int) -> Int {
+    var t = 55
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 57 } else { t -= i }
+        t = (t * 7 + 55) % 100003
+    }
+    return t
+}
+fn w56(n: Int) -> Int {
+    var t = 56
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 58 } else { t -= i }
+        t = (t * 7 + 56) % 100003
+    }
+    return t
+}
+fn w57(n: Int) -> Int {
+    var t = 57
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 59 } else { t -= i }
+        t = (t * 7 + 57) % 100003
+    }
+    return t
+}
+fn w58(n: Int) -> Int {
+    var t = 58
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 60 } else { t -= i }
+        t = (t * 7 + 58) % 100003
+    }
+    return t
+}
+fn w59(n: Int) -> Int {
+    var t = 59
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 61 } else { t -= i }
+        t = (t * 7 + 59) % 100003
+    }
+    return t
+}
+fn w60(n: Int) -> Int {
+    var t = 60
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 62 } else { t -= i }
+        t = (t * 7 + 60) % 100003
+    }
+    return t
+}
+fn w61(n: Int) -> Int {
+    var t = 61
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 63 } else { t -= i }
+        t = (t * 7 + 61) % 100003
+    }
+    return t
+}
+fn w62(n: Int) -> Int {
+    var t = 62
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 64 } else { t -= i }
+        t = (t * 7 + 62) % 100003
+    }
+    return t
+}
+fn w63(n: Int) -> Int {
+    var t = 63
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 65 } else { t -= i }
+        t = (t * 7 + 63) % 100003
+    }
+    return t
+}
+fn w64(n: Int) -> Int {
+    var t = 64
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 66 } else { t -= i }
+        t = (t * 7 + 64) % 100003
+    }
+    return t
+}
+fn w65(n: Int) -> Int {
+    var t = 65
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 67 } else { t -= i }
+        t = (t * 7 + 65) % 100003
+    }
+    return t
+}
+fn w66(n: Int) -> Int {
+    var t = 66
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 68 } else { t -= i }
+        t = (t * 7 + 66) % 100003
+    }
+    return t
+}
+fn w67(n: Int) -> Int {
+    var t = 67
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 69 } else { t -= i }
+        t = (t * 7 + 67) % 100003
+    }
+    return t
+}
+fn w68(n: Int) -> Int {
+    var t = 68
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 70 } else { t -= i }
+        t = (t * 7 + 68) % 100003
+    }
+    return t
+}
+fn w69(n: Int) -> Int {
+    var t = 69
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 71 } else { t -= i }
+        t = (t * 7 + 69) % 100003
+    }
+    return t
+}
+fn w70(n: Int) -> Int {
+    var t = 70
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 72 } else { t -= i }
+        t = (t * 7 + 70) % 100003
+    }
+    return t
+}
+fn w71(n: Int) -> Int {
+    var t = 71
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 73 } else { t -= i }
+        t = (t * 7 + 71) % 100003
+    }
+    return t
+}
+fn w72(n: Int) -> Int {
+    var t = 72
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 74 } else { t -= i }
+        t = (t * 7 + 72) % 100003
+    }
+    return t
+}
+fn w73(n: Int) -> Int {
+    var t = 73
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 75 } else { t -= i }
+        t = (t * 7 + 73) % 100003
+    }
+    return t
+}
+fn w74(n: Int) -> Int {
+    var t = 74
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 76 } else { t -= i }
+        t = (t * 7 + 74) % 100003
+    }
+    return t
+}
+fn w75(n: Int) -> Int {
+    var t = 75
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 77 } else { t -= i }
+        t = (t * 7 + 75) % 100003
+    }
+    return t
+}
+fn w76(n: Int) -> Int {
+    var t = 76
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 78 } else { t -= i }
+        t = (t * 7 + 76) % 100003
+    }
+    return t
+}
+fn w77(n: Int) -> Int {
+    var t = 77
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 79 } else { t -= i }
+        t = (t * 7 + 77) % 100003
+    }
+    return t
+}
+fn w78(n: Int) -> Int {
+    var t = 78
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 80 } else { t -= i }
+        t = (t * 7 + 78) % 100003
+    }
+    return t
+}
+fn w79(n: Int) -> Int {
+    var t = 79
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 81 } else { t -= i }
+        t = (t * 7 + 79) % 100003
+    }
+    return t
+}
+fn w80(n: Int) -> Int {
+    var t = 80
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 82 } else { t -= i }
+        t = (t * 7 + 80) % 100003
+    }
+    return t
+}
+fn w81(n: Int) -> Int {
+    var t = 81
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 83 } else { t -= i }
+        t = (t * 7 + 81) % 100003
+    }
+    return t
+}
+fn w82(n: Int) -> Int {
+    var t = 82
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 84 } else { t -= i }
+        t = (t * 7 + 82) % 100003
+    }
+    return t
+}
+fn w83(n: Int) -> Int {
+    var t = 83
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 85 } else { t -= i }
+        t = (t * 7 + 83) % 100003
+    }
+    return t
+}
+fn w84(n: Int) -> Int {
+    var t = 84
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 86 } else { t -= i }
+        t = (t * 7 + 84) % 100003
+    }
+    return t
+}
+fn w85(n: Int) -> Int {
+    var t = 85
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 87 } else { t -= i }
+        t = (t * 7 + 85) % 100003
+    }
+    return t
+}
+fn w86(n: Int) -> Int {
+    var t = 86
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 88 } else { t -= i }
+        t = (t * 7 + 86) % 100003
+    }
+    return t
+}
+fn w87(n: Int) -> Int {
+    var t = 87
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 89 } else { t -= i }
+        t = (t * 7 + 87) % 100003
+    }
+    return t
+}
+fn w88(n: Int) -> Int {
+    var t = 88
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 90 } else { t -= i }
+        t = (t * 7 + 88) % 100003
+    }
+    return t
+}
+fn w89(n: Int) -> Int {
+    var t = 89
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 91 } else { t -= i }
+        t = (t * 7 + 89) % 100003
+    }
+    return t
+}
+fn w90(n: Int) -> Int {
+    var t = 90
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 92 } else { t -= i }
+        t = (t * 7 + 90) % 100003
+    }
+    return t
+}
+fn w91(n: Int) -> Int {
+    var t = 91
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 93 } else { t -= i }
+        t = (t * 7 + 91) % 100003
+    }
+    return t
+}
+fn w92(n: Int) -> Int {
+    var t = 92
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 94 } else { t -= i }
+        t = (t * 7 + 92) % 100003
+    }
+    return t
+}
+fn w93(n: Int) -> Int {
+    var t = 93
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 95 } else { t -= i }
+        t = (t * 7 + 93) % 100003
+    }
+    return t
+}
+fn w94(n: Int) -> Int {
+    var t = 94
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 96 } else { t -= i }
+        t = (t * 7 + 94) % 100003
+    }
+    return t
+}
+fn w95(n: Int) -> Int {
+    var t = 95
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 97 } else { t -= i }
+        t = (t * 7 + 95) % 100003
+    }
+    return t
+}
+fn w96(n: Int) -> Int {
+    var t = 96
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 98 } else { t -= i }
+        t = (t * 7 + 96) % 100003
+    }
+    return t
+}
+fn w97(n: Int) -> Int {
+    var t = 97
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 99 } else { t -= i }
+        t = (t * 7 + 97) % 100003
+    }
+    return t
+}
+fn w98(n: Int) -> Int {
+    var t = 98
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 100 } else { t -= i }
+        t = (t * 7 + 98) % 100003
+    }
+    return t
+}
+fn w99(n: Int) -> Int {
+    var t = 99
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 101 } else { t -= i }
+        t = (t * 7 + 99) % 100003
+    }
+    return t
+}
+fn w100(n: Int) -> Int {
+    var t = 100
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 102 } else { t -= i }
+        t = (t * 7 + 100) % 100003
+    }
+    return t
+}
+fn w101(n: Int) -> Int {
+    var t = 101
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 103 } else { t -= i }
+        t = (t * 7 + 101) % 100003
+    }
+    return t
+}
+fn w102(n: Int) -> Int {
+    var t = 102
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 104 } else { t -= i }
+        t = (t * 7 + 102) % 100003
+    }
+    return t
+}
+fn w103(n: Int) -> Int {
+    var t = 103
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 105 } else { t -= i }
+        t = (t * 7 + 103) % 100003
+    }
+    return t
+}
+fn w104(n: Int) -> Int {
+    var t = 104
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 106 } else { t -= i }
+        t = (t * 7 + 104) % 100003
+    }
+    return t
+}
+fn w105(n: Int) -> Int {
+    var t = 105
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 107 } else { t -= i }
+        t = (t * 7 + 105) % 100003
+    }
+    return t
+}
+fn w106(n: Int) -> Int {
+    var t = 106
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 108 } else { t -= i }
+        t = (t * 7 + 106) % 100003
+    }
+    return t
+}
+fn w107(n: Int) -> Int {
+    var t = 107
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 109 } else { t -= i }
+        t = (t * 7 + 107) % 100003
+    }
+    return t
+}
+fn w108(n: Int) -> Int {
+    var t = 108
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 110 } else { t -= i }
+        t = (t * 7 + 108) % 100003
+    }
+    return t
+}
+fn w109(n: Int) -> Int {
+    var t = 109
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 111 } else { t -= i }
+        t = (t * 7 + 109) % 100003
+    }
+    return t
+}
+fn w110(n: Int) -> Int {
+    var t = 110
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 112 } else { t -= i }
+        t = (t * 7 + 110) % 100003
+    }
+    return t
+}
+fn w111(n: Int) -> Int {
+    var t = 111
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 113 } else { t -= i }
+        t = (t * 7 + 111) % 100003
+    }
+    return t
+}
+fn w112(n: Int) -> Int {
+    var t = 112
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 114 } else { t -= i }
+        t = (t * 7 + 112) % 100003
+    }
+    return t
+}
+fn w113(n: Int) -> Int {
+    var t = 113
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 115 } else { t -= i }
+        t = (t * 7 + 113) % 100003
+    }
+    return t
+}
+fn w114(n: Int) -> Int {
+    var t = 114
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 116 } else { t -= i }
+        t = (t * 7 + 114) % 100003
+    }
+    return t
+}
+fn w115(n: Int) -> Int {
+    var t = 115
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 117 } else { t -= i }
+        t = (t * 7 + 115) % 100003
+    }
+    return t
+}
+fn w116(n: Int) -> Int {
+    var t = 116
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 118 } else { t -= i }
+        t = (t * 7 + 116) % 100003
+    }
+    return t
+}
+fn w117(n: Int) -> Int {
+    var t = 117
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 119 } else { t -= i }
+        t = (t * 7 + 117) % 100003
+    }
+    return t
+}
+fn w118(n: Int) -> Int {
+    var t = 118
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 120 } else { t -= i }
+        t = (t * 7 + 118) % 100003
+    }
+    return t
+}
+fn w119(n: Int) -> Int {
+    var t = 119
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 121 } else { t -= i }
+        t = (t * 7 + 119) % 100003
+    }
+    return t
+}
+fn w120(n: Int) -> Int {
+    var t = 120
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 122 } else { t -= i }
+        t = (t * 7 + 120) % 100003
+    }
+    return t
+}
+fn w121(n: Int) -> Int {
+    var t = 121
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 123 } else { t -= i }
+        t = (t * 7 + 121) % 100003
+    }
+    return t
+}
+fn w122(n: Int) -> Int {
+    var t = 122
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 124 } else { t -= i }
+        t = (t * 7 + 122) % 100003
+    }
+    return t
+}
+fn w123(n: Int) -> Int {
+    var t = 123
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 125 } else { t -= i }
+        t = (t * 7 + 123) % 100003
+    }
+    return t
+}
+fn w124(n: Int) -> Int {
+    var t = 124
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 126 } else { t -= i }
+        t = (t * 7 + 124) % 100003
+    }
+    return t
+}
+fn w125(n: Int) -> Int {
+    var t = 125
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 127 } else { t -= i }
+        t = (t * 7 + 125) % 100003
+    }
+    return t
+}
+fn w126(n: Int) -> Int {
+    var t = 126
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 128 } else { t -= i }
+        t = (t * 7 + 126) % 100003
+    }
+    return t
+}
+fn w127(n: Int) -> Int {
+    var t = 127
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 129 } else { t -= i }
+        t = (t * 7 + 127) % 100003
+    }
+    return t
+}
+fn w128(n: Int) -> Int {
+    var t = 128
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 130 } else { t -= i }
+        t = (t * 7 + 128) % 100003
+    }
+    return t
+}
+fn w129(n: Int) -> Int {
+    var t = 129
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 131 } else { t -= i }
+        t = (t * 7 + 129) % 100003
+    }
+    return t
+}
+fn w130(n: Int) -> Int {
+    var t = 130
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 132 } else { t -= i }
+        t = (t * 7 + 130) % 100003
+    }
+    return t
+}
+fn w131(n: Int) -> Int {
+    var t = 131
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 133 } else { t -= i }
+        t = (t * 7 + 131) % 100003
+    }
+    return t
+}
+fn w132(n: Int) -> Int {
+    var t = 132
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 134 } else { t -= i }
+        t = (t * 7 + 132) % 100003
+    }
+    return t
+}
+fn w133(n: Int) -> Int {
+    var t = 133
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 135 } else { t -= i }
+        t = (t * 7 + 133) % 100003
+    }
+    return t
+}
+fn w134(n: Int) -> Int {
+    var t = 134
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 136 } else { t -= i }
+        t = (t * 7 + 134) % 100003
+    }
+    return t
+}
+fn w135(n: Int) -> Int {
+    var t = 135
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 137 } else { t -= i }
+        t = (t * 7 + 135) % 100003
+    }
+    return t
+}
+fn w136(n: Int) -> Int {
+    var t = 136
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 138 } else { t -= i }
+        t = (t * 7 + 136) % 100003
+    }
+    return t
+}
+fn w137(n: Int) -> Int {
+    var t = 137
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 139 } else { t -= i }
+        t = (t * 7 + 137) % 100003
+    }
+    return t
+}
+fn w138(n: Int) -> Int {
+    var t = 138
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 140 } else { t -= i }
+        t = (t * 7 + 138) % 100003
+    }
+    return t
+}
+fn w139(n: Int) -> Int {
+    var t = 139
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 141 } else { t -= i }
+        t = (t * 7 + 139) % 100003
+    }
+    return t
+}
+fn w140(n: Int) -> Int {
+    var t = 140
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 142 } else { t -= i }
+        t = (t * 7 + 140) % 100003
+    }
+    return t
+}
+fn w141(n: Int) -> Int {
+    var t = 141
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 143 } else { t -= i }
+        t = (t * 7 + 141) % 100003
+    }
+    return t
+}
+fn w142(n: Int) -> Int {
+    var t = 142
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 144 } else { t -= i }
+        t = (t * 7 + 142) % 100003
+    }
+    return t
+}
+fn w143(n: Int) -> Int {
+    var t = 143
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 145 } else { t -= i }
+        t = (t * 7 + 143) % 100003
+    }
+    return t
+}
+fn w144(n: Int) -> Int {
+    var t = 144
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 146 } else { t -= i }
+        t = (t * 7 + 144) % 100003
+    }
+    return t
+}
+fn w145(n: Int) -> Int {
+    var t = 145
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 147 } else { t -= i }
+        t = (t * 7 + 145) % 100003
+    }
+    return t
+}
+fn w146(n: Int) -> Int {
+    var t = 146
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 148 } else { t -= i }
+        t = (t * 7 + 146) % 100003
+    }
+    return t
+}
+fn w147(n: Int) -> Int {
+    var t = 147
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 149 } else { t -= i }
+        t = (t * 7 + 147) % 100003
+    }
+    return t
+}
+fn w148(n: Int) -> Int {
+    var t = 148
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 150 } else { t -= i }
+        t = (t * 7 + 148) % 100003
+    }
+    return t
+}
+fn w149(n: Int) -> Int {
+    var t = 149
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 151 } else { t -= i }
+        t = (t * 7 + 149) % 100003
+    }
+    return t
+}
+fn w150(n: Int) -> Int {
+    var t = 150
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 152 } else { t -= i }
+        t = (t * 7 + 150) % 100003
+    }
+    return t
+}
+fn w151(n: Int) -> Int {
+    var t = 151
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 153 } else { t -= i }
+        t = (t * 7 + 151) % 100003
+    }
+    return t
+}
+fn w152(n: Int) -> Int {
+    var t = 152
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 154 } else { t -= i }
+        t = (t * 7 + 152) % 100003
+    }
+    return t
+}
+fn w153(n: Int) -> Int {
+    var t = 153
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 155 } else { t -= i }
+        t = (t * 7 + 153) % 100003
+    }
+    return t
+}
+fn w154(n: Int) -> Int {
+    var t = 154
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 156 } else { t -= i }
+        t = (t * 7 + 154) % 100003
+    }
+    return t
+}
+fn w155(n: Int) -> Int {
+    var t = 155
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 157 } else { t -= i }
+        t = (t * 7 + 155) % 100003
+    }
+    return t
+}
+fn w156(n: Int) -> Int {
+    var t = 156
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 158 } else { t -= i }
+        t = (t * 7 + 156) % 100003
+    }
+    return t
+}
+fn w157(n: Int) -> Int {
+    var t = 157
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 159 } else { t -= i }
+        t = (t * 7 + 157) % 100003
+    }
+    return t
+}
+fn w158(n: Int) -> Int {
+    var t = 158
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 160 } else { t -= i }
+        t = (t * 7 + 158) % 100003
+    }
+    return t
+}
+fn w159(n: Int) -> Int {
+    var t = 159
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 161 } else { t -= i }
+        t = (t * 7 + 159) % 100003
+    }
+    return t
+}
+fn w160(n: Int) -> Int {
+    var t = 160
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 162 } else { t -= i }
+        t = (t * 7 + 160) % 100003
+    }
+    return t
+}
+fn w161(n: Int) -> Int {
+    var t = 161
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 163 } else { t -= i }
+        t = (t * 7 + 161) % 100003
+    }
+    return t
+}
+fn w162(n: Int) -> Int {
+    var t = 162
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 164 } else { t -= i }
+        t = (t * 7 + 162) % 100003
+    }
+    return t
+}
+fn w163(n: Int) -> Int {
+    var t = 163
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 165 } else { t -= i }
+        t = (t * 7 + 163) % 100003
+    }
+    return t
+}
+fn w164(n: Int) -> Int {
+    var t = 164
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 166 } else { t -= i }
+        t = (t * 7 + 164) % 100003
+    }
+    return t
+}
+fn w165(n: Int) -> Int {
+    var t = 165
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 167 } else { t -= i }
+        t = (t * 7 + 165) % 100003
+    }
+    return t
+}
+fn w166(n: Int) -> Int {
+    var t = 166
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 168 } else { t -= i }
+        t = (t * 7 + 166) % 100003
+    }
+    return t
+}
+fn w167(n: Int) -> Int {
+    var t = 167
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 169 } else { t -= i }
+        t = (t * 7 + 167) % 100003
+    }
+    return t
+}
+fn w168(n: Int) -> Int {
+    var t = 168
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 170 } else { t -= i }
+        t = (t * 7 + 168) % 100003
+    }
+    return t
+}
+fn w169(n: Int) -> Int {
+    var t = 169
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 171 } else { t -= i }
+        t = (t * 7 + 169) % 100003
+    }
+    return t
+}
+fn w170(n: Int) -> Int {
+    var t = 170
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 172 } else { t -= i }
+        t = (t * 7 + 170) % 100003
+    }
+    return t
+}
+fn w171(n: Int) -> Int {
+    var t = 171
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 173 } else { t -= i }
+        t = (t * 7 + 171) % 100003
+    }
+    return t
+}
+fn w172(n: Int) -> Int {
+    var t = 172
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 174 } else { t -= i }
+        t = (t * 7 + 172) % 100003
+    }
+    return t
+}
+fn w173(n: Int) -> Int {
+    var t = 173
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 175 } else { t -= i }
+        t = (t * 7 + 173) % 100003
+    }
+    return t
+}
+fn w174(n: Int) -> Int {
+    var t = 174
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 176 } else { t -= i }
+        t = (t * 7 + 174) % 100003
+    }
+    return t
+}
+fn w175(n: Int) -> Int {
+    var t = 175
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 177 } else { t -= i }
+        t = (t * 7 + 175) % 100003
+    }
+    return t
+}
+fn w176(n: Int) -> Int {
+    var t = 176
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 178 } else { t -= i }
+        t = (t * 7 + 176) % 100003
+    }
+    return t
+}
+fn w177(n: Int) -> Int {
+    var t = 177
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 179 } else { t -= i }
+        t = (t * 7 + 177) % 100003
+    }
+    return t
+}
+fn w178(n: Int) -> Int {
+    var t = 178
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 180 } else { t -= i }
+        t = (t * 7 + 178) % 100003
+    }
+    return t
+}
+fn w179(n: Int) -> Int {
+    var t = 179
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 181 } else { t -= i }
+        t = (t * 7 + 179) % 100003
+    }
+    return t
+}
+fn w180(n: Int) -> Int {
+    var t = 180
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 182 } else { t -= i }
+        t = (t * 7 + 180) % 100003
+    }
+    return t
+}
+fn w181(n: Int) -> Int {
+    var t = 181
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 183 } else { t -= i }
+        t = (t * 7 + 181) % 100003
+    }
+    return t
+}
+fn w182(n: Int) -> Int {
+    var t = 182
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 184 } else { t -= i }
+        t = (t * 7 + 182) % 100003
+    }
+    return t
+}
+fn w183(n: Int) -> Int {
+    var t = 183
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 185 } else { t -= i }
+        t = (t * 7 + 183) % 100003
+    }
+    return t
+}
+fn w184(n: Int) -> Int {
+    var t = 184
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 186 } else { t -= i }
+        t = (t * 7 + 184) % 100003
+    }
+    return t
+}
+fn w185(n: Int) -> Int {
+    var t = 185
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 187 } else { t -= i }
+        t = (t * 7 + 185) % 100003
+    }
+    return t
+}
+fn w186(n: Int) -> Int {
+    var t = 186
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 188 } else { t -= i }
+        t = (t * 7 + 186) % 100003
+    }
+    return t
+}
+fn w187(n: Int) -> Int {
+    var t = 187
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 189 } else { t -= i }
+        t = (t * 7 + 187) % 100003
+    }
+    return t
+}
+fn w188(n: Int) -> Int {
+    var t = 188
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 190 } else { t -= i }
+        t = (t * 7 + 188) % 100003
+    }
+    return t
+}
+fn w189(n: Int) -> Int {
+    var t = 189
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 191 } else { t -= i }
+        t = (t * 7 + 189) % 100003
+    }
+    return t
+}
+fn w190(n: Int) -> Int {
+    var t = 190
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 192 } else { t -= i }
+        t = (t * 7 + 190) % 100003
+    }
+    return t
+}
+fn w191(n: Int) -> Int {
+    var t = 191
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 193 } else { t -= i }
+        t = (t * 7 + 191) % 100003
+    }
+    return t
+}
+fn w192(n: Int) -> Int {
+    var t = 192
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 194 } else { t -= i }
+        t = (t * 7 + 192) % 100003
+    }
+    return t
+}
+fn w193(n: Int) -> Int {
+    var t = 193
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 195 } else { t -= i }
+        t = (t * 7 + 193) % 100003
+    }
+    return t
+}
+fn w194(n: Int) -> Int {
+    var t = 194
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 196 } else { t -= i }
+        t = (t * 7 + 194) % 100003
+    }
+    return t
+}
+fn w195(n: Int) -> Int {
+    var t = 195
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 197 } else { t -= i }
+        t = (t * 7 + 195) % 100003
+    }
+    return t
+}
+fn w196(n: Int) -> Int {
+    var t = 196
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 198 } else { t -= i }
+        t = (t * 7 + 196) % 100003
+    }
+    return t
+}
+fn w197(n: Int) -> Int {
+    var t = 197
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 199 } else { t -= i }
+        t = (t * 7 + 197) % 100003
+    }
+    return t
+}
+fn w198(n: Int) -> Int {
+    var t = 198
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 200 } else { t -= i }
+        t = (t * 7 + 198) % 100003
+    }
+    return t
+}
+fn w199(n: Int) -> Int {
+    var t = 199
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 201 } else { t -= i }
+        t = (t * 7 + 199) % 100003
+    }
+    return t
+}
+fn w200(n: Int) -> Int {
+    var t = 200
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 202 } else { t -= i }
+        t = (t * 7 + 200) % 100003
+    }
+    return t
+}
+fn w201(n: Int) -> Int {
+    var t = 201
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 203 } else { t -= i }
+        t = (t * 7 + 201) % 100003
+    }
+    return t
+}
+fn w202(n: Int) -> Int {
+    var t = 202
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 204 } else { t -= i }
+        t = (t * 7 + 202) % 100003
+    }
+    return t
+}
+fn w203(n: Int) -> Int {
+    var t = 203
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 205 } else { t -= i }
+        t = (t * 7 + 203) % 100003
+    }
+    return t
+}
+fn w204(n: Int) -> Int {
+    var t = 204
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 206 } else { t -= i }
+        t = (t * 7 + 204) % 100003
+    }
+    return t
+}
+fn w205(n: Int) -> Int {
+    var t = 205
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 207 } else { t -= i }
+        t = (t * 7 + 205) % 100003
+    }
+    return t
+}
+fn w206(n: Int) -> Int {
+    var t = 206
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 208 } else { t -= i }
+        t = (t * 7 + 206) % 100003
+    }
+    return t
+}
+fn w207(n: Int) -> Int {
+    var t = 207
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 209 } else { t -= i }
+        t = (t * 7 + 207) % 100003
+    }
+    return t
+}
+fn w208(n: Int) -> Int {
+    var t = 208
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 210 } else { t -= i }
+        t = (t * 7 + 208) % 100003
+    }
+    return t
+}
+fn w209(n: Int) -> Int {
+    var t = 209
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 211 } else { t -= i }
+        t = (t * 7 + 209) % 100003
+    }
+    return t
+}
+fn w210(n: Int) -> Int {
+    var t = 210
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 212 } else { t -= i }
+        t = (t * 7 + 210) % 100003
+    }
+    return t
+}
+fn w211(n: Int) -> Int {
+    var t = 211
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 213 } else { t -= i }
+        t = (t * 7 + 211) % 100003
+    }
+    return t
+}
+fn w212(n: Int) -> Int {
+    var t = 212
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 214 } else { t -= i }
+        t = (t * 7 + 212) % 100003
+    }
+    return t
+}
+fn w213(n: Int) -> Int {
+    var t = 213
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 215 } else { t -= i }
+        t = (t * 7 + 213) % 100003
+    }
+    return t
+}
+fn w214(n: Int) -> Int {
+    var t = 214
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 216 } else { t -= i }
+        t = (t * 7 + 214) % 100003
+    }
+    return t
+}
+fn w215(n: Int) -> Int {
+    var t = 215
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 217 } else { t -= i }
+        t = (t * 7 + 215) % 100003
+    }
+    return t
+}
+fn w216(n: Int) -> Int {
+    var t = 216
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 218 } else { t -= i }
+        t = (t * 7 + 216) % 100003
+    }
+    return t
+}
+fn w217(n: Int) -> Int {
+    var t = 217
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 219 } else { t -= i }
+        t = (t * 7 + 217) % 100003
+    }
+    return t
+}
+fn w218(n: Int) -> Int {
+    var t = 218
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 220 } else { t -= i }
+        t = (t * 7 + 218) % 100003
+    }
+    return t
+}
+fn w219(n: Int) -> Int {
+    var t = 219
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 221 } else { t -= i }
+        t = (t * 7 + 219) % 100003
+    }
+    return t
+}
+fn w220(n: Int) -> Int {
+    var t = 220
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 222 } else { t -= i }
+        t = (t * 7 + 220) % 100003
+    }
+    return t
+}
+fn w221(n: Int) -> Int {
+    var t = 221
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 223 } else { t -= i }
+        t = (t * 7 + 221) % 100003
+    }
+    return t
+}
+fn w222(n: Int) -> Int {
+    var t = 222
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 224 } else { t -= i }
+        t = (t * 7 + 222) % 100003
+    }
+    return t
+}
+fn w223(n: Int) -> Int {
+    var t = 223
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 225 } else { t -= i }
+        t = (t * 7 + 223) % 100003
+    }
+    return t
+}
+fn w224(n: Int) -> Int {
+    var t = 224
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 226 } else { t -= i }
+        t = (t * 7 + 224) % 100003
+    }
+    return t
+}
+fn w225(n: Int) -> Int {
+    var t = 225
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 227 } else { t -= i }
+        t = (t * 7 + 225) % 100003
+    }
+    return t
+}
+fn w226(n: Int) -> Int {
+    var t = 226
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 228 } else { t -= i }
+        t = (t * 7 + 226) % 100003
+    }
+    return t
+}
+fn w227(n: Int) -> Int {
+    var t = 227
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 229 } else { t -= i }
+        t = (t * 7 + 227) % 100003
+    }
+    return t
+}
+fn w228(n: Int) -> Int {
+    var t = 228
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 230 } else { t -= i }
+        t = (t * 7 + 228) % 100003
+    }
+    return t
+}
+fn w229(n: Int) -> Int {
+    var t = 229
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 231 } else { t -= i }
+        t = (t * 7 + 229) % 100003
+    }
+    return t
+}
+fn w230(n: Int) -> Int {
+    var t = 230
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 232 } else { t -= i }
+        t = (t * 7 + 230) % 100003
+    }
+    return t
+}
+fn w231(n: Int) -> Int {
+    var t = 231
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 233 } else { t -= i }
+        t = (t * 7 + 231) % 100003
+    }
+    return t
+}
+fn w232(n: Int) -> Int {
+    var t = 232
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 234 } else { t -= i }
+        t = (t * 7 + 232) % 100003
+    }
+    return t
+}
+fn w233(n: Int) -> Int {
+    var t = 233
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 235 } else { t -= i }
+        t = (t * 7 + 233) % 100003
+    }
+    return t
+}
+fn w234(n: Int) -> Int {
+    var t = 234
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 236 } else { t -= i }
+        t = (t * 7 + 234) % 100003
+    }
+    return t
+}
+fn w235(n: Int) -> Int {
+    var t = 235
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 237 } else { t -= i }
+        t = (t * 7 + 235) % 100003
+    }
+    return t
+}
+fn w236(n: Int) -> Int {
+    var t = 236
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 238 } else { t -= i }
+        t = (t * 7 + 236) % 100003
+    }
+    return t
+}
+fn w237(n: Int) -> Int {
+    var t = 237
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 239 } else { t -= i }
+        t = (t * 7 + 237) % 100003
+    }
+    return t
+}
+fn w238(n: Int) -> Int {
+    var t = 238
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 240 } else { t -= i }
+        t = (t * 7 + 238) % 100003
+    }
+    return t
+}
+fn w239(n: Int) -> Int {
+    var t = 239
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 241 } else { t -= i }
+        t = (t * 7 + 239) % 100003
+    }
+    return t
+}
+fn w240(n: Int) -> Int {
+    var t = 240
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 242 } else { t -= i }
+        t = (t * 7 + 240) % 100003
+    }
+    return t
+}
+fn w241(n: Int) -> Int {
+    var t = 241
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 243 } else { t -= i }
+        t = (t * 7 + 241) % 100003
+    }
+    return t
+}
+fn w242(n: Int) -> Int {
+    var t = 242
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 244 } else { t -= i }
+        t = (t * 7 + 242) % 100003
+    }
+    return t
+}
+fn w243(n: Int) -> Int {
+    var t = 243
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 245 } else { t -= i }
+        t = (t * 7 + 243) % 100003
+    }
+    return t
+}
+fn w244(n: Int) -> Int {
+    var t = 244
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 246 } else { t -= i }
+        t = (t * 7 + 244) % 100003
+    }
+    return t
+}
+fn w245(n: Int) -> Int {
+    var t = 245
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 247 } else { t -= i }
+        t = (t * 7 + 245) % 100003
+    }
+    return t
+}
+fn w246(n: Int) -> Int {
+    var t = 246
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 248 } else { t -= i }
+        t = (t * 7 + 246) % 100003
+    }
+    return t
+}
+fn w247(n: Int) -> Int {
+    var t = 247
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 249 } else { t -= i }
+        t = (t * 7 + 247) % 100003
+    }
+    return t
+}
+fn w248(n: Int) -> Int {
+    var t = 248
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 250 } else { t -= i }
+        t = (t * 7 + 248) % 100003
+    }
+    return t
+}
+fn w249(n: Int) -> Int {
+    var t = 249
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 251 } else { t -= i }
+        t = (t * 7 + 249) % 100003
+    }
+    return t
+}
+fn w250(n: Int) -> Int {
+    var t = 250
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 252 } else { t -= i }
+        t = (t * 7 + 250) % 100003
+    }
+    return t
+}
+fn w251(n: Int) -> Int {
+    var t = 251
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 253 } else { t -= i }
+        t = (t * 7 + 251) % 100003
+    }
+    return t
+}
+fn w252(n: Int) -> Int {
+    var t = 252
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 254 } else { t -= i }
+        t = (t * 7 + 252) % 100003
+    }
+    return t
+}
+fn w253(n: Int) -> Int {
+    var t = 253
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 255 } else { t -= i }
+        t = (t * 7 + 253) % 100003
+    }
+    return t
+}
+fn w254(n: Int) -> Int {
+    var t = 254
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 256 } else { t -= i }
+        t = (t * 7 + 254) % 100003
+    }
+    return t
+}
+fn w255(n: Int) -> Int {
+    var t = 255
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 257 } else { t -= i }
+        t = (t * 7 + 255) % 100003
+    }
+    return t
+}
+fn w256(n: Int) -> Int {
+    var t = 256
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 258 } else { t -= i }
+        t = (t * 7 + 256) % 100003
+    }
+    return t
+}
+fn w257(n: Int) -> Int {
+    var t = 257
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 259 } else { t -= i }
+        t = (t * 7 + 257) % 100003
+    }
+    return t
+}
+fn w258(n: Int) -> Int {
+    var t = 258
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 260 } else { t -= i }
+        t = (t * 7 + 258) % 100003
+    }
+    return t
+}
+fn w259(n: Int) -> Int {
+    var t = 259
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 261 } else { t -= i }
+        t = (t * 7 + 259) % 100003
+    }
+    return t
+}
+fn w260(n: Int) -> Int {
+    var t = 260
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 262 } else { t -= i }
+        t = (t * 7 + 260) % 100003
+    }
+    return t
+}
+fn w261(n: Int) -> Int {
+    var t = 261
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 263 } else { t -= i }
+        t = (t * 7 + 261) % 100003
+    }
+    return t
+}
+fn w262(n: Int) -> Int {
+    var t = 262
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 264 } else { t -= i }
+        t = (t * 7 + 262) % 100003
+    }
+    return t
+}
+fn w263(n: Int) -> Int {
+    var t = 263
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 265 } else { t -= i }
+        t = (t * 7 + 263) % 100003
+    }
+    return t
+}
+fn w264(n: Int) -> Int {
+    var t = 264
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 266 } else { t -= i }
+        t = (t * 7 + 264) % 100003
+    }
+    return t
+}
+fn w265(n: Int) -> Int {
+    var t = 265
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 267 } else { t -= i }
+        t = (t * 7 + 265) % 100003
+    }
+    return t
+}
+fn w266(n: Int) -> Int {
+    var t = 266
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 268 } else { t -= i }
+        t = (t * 7 + 266) % 100003
+    }
+    return t
+}
+fn w267(n: Int) -> Int {
+    var t = 267
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 269 } else { t -= i }
+        t = (t * 7 + 267) % 100003
+    }
+    return t
+}
+fn w268(n: Int) -> Int {
+    var t = 268
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 270 } else { t -= i }
+        t = (t * 7 + 268) % 100003
+    }
+    return t
+}
+fn w269(n: Int) -> Int {
+    var t = 269
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 271 } else { t -= i }
+        t = (t * 7 + 269) % 100003
+    }
+    return t
+}
+fn w270(n: Int) -> Int {
+    var t = 270
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 272 } else { t -= i }
+        t = (t * 7 + 270) % 100003
+    }
+    return t
+}
+fn w271(n: Int) -> Int {
+    var t = 271
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 273 } else { t -= i }
+        t = (t * 7 + 271) % 100003
+    }
+    return t
+}
+fn w272(n: Int) -> Int {
+    var t = 272
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 274 } else { t -= i }
+        t = (t * 7 + 272) % 100003
+    }
+    return t
+}
+fn w273(n: Int) -> Int {
+    var t = 273
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 275 } else { t -= i }
+        t = (t * 7 + 273) % 100003
+    }
+    return t
+}
+fn w274(n: Int) -> Int {
+    var t = 274
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 276 } else { t -= i }
+        t = (t * 7 + 274) % 100003
+    }
+    return t
+}
+fn w275(n: Int) -> Int {
+    var t = 275
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 277 } else { t -= i }
+        t = (t * 7 + 275) % 100003
+    }
+    return t
+}
+fn w276(n: Int) -> Int {
+    var t = 276
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 278 } else { t -= i }
+        t = (t * 7 + 276) % 100003
+    }
+    return t
+}
+fn w277(n: Int) -> Int {
+    var t = 277
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 279 } else { t -= i }
+        t = (t * 7 + 277) % 100003
+    }
+    return t
+}
+fn w278(n: Int) -> Int {
+    var t = 278
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 280 } else { t -= i }
+        t = (t * 7 + 278) % 100003
+    }
+    return t
+}
+fn w279(n: Int) -> Int {
+    var t = 279
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 281 } else { t -= i }
+        t = (t * 7 + 279) % 100003
+    }
+    return t
+}
+fn w280(n: Int) -> Int {
+    var t = 280
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 282 } else { t -= i }
+        t = (t * 7 + 280) % 100003
+    }
+    return t
+}
+fn w281(n: Int) -> Int {
+    var t = 281
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 283 } else { t -= i }
+        t = (t * 7 + 281) % 100003
+    }
+    return t
+}
+fn w282(n: Int) -> Int {
+    var t = 282
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 284 } else { t -= i }
+        t = (t * 7 + 282) % 100003
+    }
+    return t
+}
+fn w283(n: Int) -> Int {
+    var t = 283
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 285 } else { t -= i }
+        t = (t * 7 + 283) % 100003
+    }
+    return t
+}
+fn w284(n: Int) -> Int {
+    var t = 284
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 286 } else { t -= i }
+        t = (t * 7 + 284) % 100003
+    }
+    return t
+}
+fn w285(n: Int) -> Int {
+    var t = 285
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 287 } else { t -= i }
+        t = (t * 7 + 285) % 100003
+    }
+    return t
+}
+fn w286(n: Int) -> Int {
+    var t = 286
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 288 } else { t -= i }
+        t = (t * 7 + 286) % 100003
+    }
+    return t
+}
+fn w287(n: Int) -> Int {
+    var t = 287
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 289 } else { t -= i }
+        t = (t * 7 + 287) % 100003
+    }
+    return t
+}
+fn w288(n: Int) -> Int {
+    var t = 288
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 290 } else { t -= i }
+        t = (t * 7 + 288) % 100003
+    }
+    return t
+}
+fn w289(n: Int) -> Int {
+    var t = 289
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 291 } else { t -= i }
+        t = (t * 7 + 289) % 100003
+    }
+    return t
+}
+fn w290(n: Int) -> Int {
+    var t = 290
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 292 } else { t -= i }
+        t = (t * 7 + 290) % 100003
+    }
+    return t
+}
+fn w291(n: Int) -> Int {
+    var t = 291
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 293 } else { t -= i }
+        t = (t * 7 + 291) % 100003
+    }
+    return t
+}
+fn w292(n: Int) -> Int {
+    var t = 292
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 294 } else { t -= i }
+        t = (t * 7 + 292) % 100003
+    }
+    return t
+}
+fn w293(n: Int) -> Int {
+    var t = 293
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 295 } else { t -= i }
+        t = (t * 7 + 293) % 100003
+    }
+    return t
+}
+fn w294(n: Int) -> Int {
+    var t = 294
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 296 } else { t -= i }
+        t = (t * 7 + 294) % 100003
+    }
+    return t
+}
+fn w295(n: Int) -> Int {
+    var t = 295
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 297 } else { t -= i }
+        t = (t * 7 + 295) % 100003
+    }
+    return t
+}
+fn w296(n: Int) -> Int {
+    var t = 296
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 298 } else { t -= i }
+        t = (t * 7 + 296) % 100003
+    }
+    return t
+}
+fn w297(n: Int) -> Int {
+    var t = 297
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 299 } else { t -= i }
+        t = (t * 7 + 297) % 100003
+    }
+    return t
+}
+fn w298(n: Int) -> Int {
+    var t = 298
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 300 } else { t -= i }
+        t = (t * 7 + 298) % 100003
+    }
+    return t
+}
+fn w299(n: Int) -> Int {
+    var t = 299
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 301 } else { t -= i }
+        t = (t * 7 + 299) % 100003
+    }
+    return t
+}
+fn w300(n: Int) -> Int {
+    var t = 300
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 302 } else { t -= i }
+        t = (t * 7 + 300) % 100003
+    }
+    return t
+}
+fn w301(n: Int) -> Int {
+    var t = 301
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 303 } else { t -= i }
+        t = (t * 7 + 301) % 100003
+    }
+    return t
+}
+fn w302(n: Int) -> Int {
+    var t = 302
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 304 } else { t -= i }
+        t = (t * 7 + 302) % 100003
+    }
+    return t
+}
+fn w303(n: Int) -> Int {
+    var t = 303
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 305 } else { t -= i }
+        t = (t * 7 + 303) % 100003
+    }
+    return t
+}
+fn w304(n: Int) -> Int {
+    var t = 304
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 306 } else { t -= i }
+        t = (t * 7 + 304) % 100003
+    }
+    return t
+}
+fn w305(n: Int) -> Int {
+    var t = 305
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 307 } else { t -= i }
+        t = (t * 7 + 305) % 100003
+    }
+    return t
+}
+fn w306(n: Int) -> Int {
+    var t = 306
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 308 } else { t -= i }
+        t = (t * 7 + 306) % 100003
+    }
+    return t
+}
+fn w307(n: Int) -> Int {
+    var t = 307
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 309 } else { t -= i }
+        t = (t * 7 + 307) % 100003
+    }
+    return t
+}
+fn w308(n: Int) -> Int {
+    var t = 308
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 310 } else { t -= i }
+        t = (t * 7 + 308) % 100003
+    }
+    return t
+}
+fn w309(n: Int) -> Int {
+    var t = 309
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 311 } else { t -= i }
+        t = (t * 7 + 309) % 100003
+    }
+    return t
+}
+fn w310(n: Int) -> Int {
+    var t = 310
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 312 } else { t -= i }
+        t = (t * 7 + 310) % 100003
+    }
+    return t
+}
+fn w311(n: Int) -> Int {
+    var t = 311
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 313 } else { t -= i }
+        t = (t * 7 + 311) % 100003
+    }
+    return t
+}
+fn w312(n: Int) -> Int {
+    var t = 312
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 314 } else { t -= i }
+        t = (t * 7 + 312) % 100003
+    }
+    return t
+}
+fn w313(n: Int) -> Int {
+    var t = 313
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 315 } else { t -= i }
+        t = (t * 7 + 313) % 100003
+    }
+    return t
+}
+fn w314(n: Int) -> Int {
+    var t = 314
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 316 } else { t -= i }
+        t = (t * 7 + 314) % 100003
+    }
+    return t
+}
+fn w315(n: Int) -> Int {
+    var t = 315
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 317 } else { t -= i }
+        t = (t * 7 + 315) % 100003
+    }
+    return t
+}
+fn w316(n: Int) -> Int {
+    var t = 316
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 318 } else { t -= i }
+        t = (t * 7 + 316) % 100003
+    }
+    return t
+}
+fn w317(n: Int) -> Int {
+    var t = 317
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 319 } else { t -= i }
+        t = (t * 7 + 317) % 100003
+    }
+    return t
+}
+fn w318(n: Int) -> Int {
+    var t = 318
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 320 } else { t -= i }
+        t = (t * 7 + 318) % 100003
+    }
+    return t
+}
+fn w319(n: Int) -> Int {
+    var t = 319
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 321 } else { t -= i }
+        t = (t * 7 + 319) % 100003
+    }
+    return t
+}
+fn w320(n: Int) -> Int {
+    var t = 320
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 322 } else { t -= i }
+        t = (t * 7 + 320) % 100003
+    }
+    return t
+}
+fn w321(n: Int) -> Int {
+    var t = 321
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 323 } else { t -= i }
+        t = (t * 7 + 321) % 100003
+    }
+    return t
+}
+fn w322(n: Int) -> Int {
+    var t = 322
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 324 } else { t -= i }
+        t = (t * 7 + 322) % 100003
+    }
+    return t
+}
+fn w323(n: Int) -> Int {
+    var t = 323
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 325 } else { t -= i }
+        t = (t * 7 + 323) % 100003
+    }
+    return t
+}
+fn w324(n: Int) -> Int {
+    var t = 324
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 326 } else { t -= i }
+        t = (t * 7 + 324) % 100003
+    }
+    return t
+}
+fn w325(n: Int) -> Int {
+    var t = 325
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 327 } else { t -= i }
+        t = (t * 7 + 325) % 100003
+    }
+    return t
+}
+fn w326(n: Int) -> Int {
+    var t = 326
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 328 } else { t -= i }
+        t = (t * 7 + 326) % 100003
+    }
+    return t
+}
+fn w327(n: Int) -> Int {
+    var t = 327
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 329 } else { t -= i }
+        t = (t * 7 + 327) % 100003
+    }
+    return t
+}
+fn w328(n: Int) -> Int {
+    var t = 328
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 330 } else { t -= i }
+        t = (t * 7 + 328) % 100003
+    }
+    return t
+}
+fn w329(n: Int) -> Int {
+    var t = 329
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 331 } else { t -= i }
+        t = (t * 7 + 329) % 100003
+    }
+    return t
+}
+fn w330(n: Int) -> Int {
+    var t = 330
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 332 } else { t -= i }
+        t = (t * 7 + 330) % 100003
+    }
+    return t
+}
+fn w331(n: Int) -> Int {
+    var t = 331
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 333 } else { t -= i }
+        t = (t * 7 + 331) % 100003
+    }
+    return t
+}
+fn w332(n: Int) -> Int {
+    var t = 332
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 334 } else { t -= i }
+        t = (t * 7 + 332) % 100003
+    }
+    return t
+}
+fn w333(n: Int) -> Int {
+    var t = 333
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 335 } else { t -= i }
+        t = (t * 7 + 333) % 100003
+    }
+    return t
+}
+fn w334(n: Int) -> Int {
+    var t = 334
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 336 } else { t -= i }
+        t = (t * 7 + 334) % 100003
+    }
+    return t
+}
+fn w335(n: Int) -> Int {
+    var t = 335
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 337 } else { t -= i }
+        t = (t * 7 + 335) % 100003
+    }
+    return t
+}
+fn w336(n: Int) -> Int {
+    var t = 336
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 338 } else { t -= i }
+        t = (t * 7 + 336) % 100003
+    }
+    return t
+}
+fn w337(n: Int) -> Int {
+    var t = 337
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 339 } else { t -= i }
+        t = (t * 7 + 337) % 100003
+    }
+    return t
+}
+fn w338(n: Int) -> Int {
+    var t = 338
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 340 } else { t -= i }
+        t = (t * 7 + 338) % 100003
+    }
+    return t
+}
+fn w339(n: Int) -> Int {
+    var t = 339
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 341 } else { t -= i }
+        t = (t * 7 + 339) % 100003
+    }
+    return t
+}
+fn w340(n: Int) -> Int {
+    var t = 340
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 342 } else { t -= i }
+        t = (t * 7 + 340) % 100003
+    }
+    return t
+}
+fn w341(n: Int) -> Int {
+    var t = 341
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 343 } else { t -= i }
+        t = (t * 7 + 341) % 100003
+    }
+    return t
+}
+fn w342(n: Int) -> Int {
+    var t = 342
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 344 } else { t -= i }
+        t = (t * 7 + 342) % 100003
+    }
+    return t
+}
+fn w343(n: Int) -> Int {
+    var t = 343
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 345 } else { t -= i }
+        t = (t * 7 + 343) % 100003
+    }
+    return t
+}
+fn w344(n: Int) -> Int {
+    var t = 344
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 346 } else { t -= i }
+        t = (t * 7 + 344) % 100003
+    }
+    return t
+}
+fn w345(n: Int) -> Int {
+    var t = 345
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 347 } else { t -= i }
+        t = (t * 7 + 345) % 100003
+    }
+    return t
+}
+fn w346(n: Int) -> Int {
+    var t = 346
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 348 } else { t -= i }
+        t = (t * 7 + 346) % 100003
+    }
+    return t
+}
+fn w347(n: Int) -> Int {
+    var t = 347
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 349 } else { t -= i }
+        t = (t * 7 + 347) % 100003
+    }
+    return t
+}
+fn w348(n: Int) -> Int {
+    var t = 348
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 350 } else { t -= i }
+        t = (t * 7 + 348) % 100003
+    }
+    return t
+}
+fn w349(n: Int) -> Int {
+    var t = 349
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 351 } else { t -= i }
+        t = (t * 7 + 349) % 100003
+    }
+    return t
+}
+fn w350(n: Int) -> Int {
+    var t = 350
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 352 } else { t -= i }
+        t = (t * 7 + 350) % 100003
+    }
+    return t
+}
+fn w351(n: Int) -> Int {
+    var t = 351
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 353 } else { t -= i }
+        t = (t * 7 + 351) % 100003
+    }
+    return t
+}
+fn w352(n: Int) -> Int {
+    var t = 352
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 354 } else { t -= i }
+        t = (t * 7 + 352) % 100003
+    }
+    return t
+}
+fn w353(n: Int) -> Int {
+    var t = 353
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 355 } else { t -= i }
+        t = (t * 7 + 353) % 100003
+    }
+    return t
+}
+fn w354(n: Int) -> Int {
+    var t = 354
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 356 } else { t -= i }
+        t = (t * 7 + 354) % 100003
+    }
+    return t
+}
+fn w355(n: Int) -> Int {
+    var t = 355
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 357 } else { t -= i }
+        t = (t * 7 + 355) % 100003
+    }
+    return t
+}
+fn w356(n: Int) -> Int {
+    var t = 356
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 358 } else { t -= i }
+        t = (t * 7 + 356) % 100003
+    }
+    return t
+}
+fn w357(n: Int) -> Int {
+    var t = 357
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 359 } else { t -= i }
+        t = (t * 7 + 357) % 100003
+    }
+    return t
+}
+fn w358(n: Int) -> Int {
+    var t = 358
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 360 } else { t -= i }
+        t = (t * 7 + 358) % 100003
+    }
+    return t
+}
+fn w359(n: Int) -> Int {
+    var t = 359
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 361 } else { t -= i }
+        t = (t * 7 + 359) % 100003
+    }
+    return t
+}
+fn w360(n: Int) -> Int {
+    var t = 360
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 362 } else { t -= i }
+        t = (t * 7 + 360) % 100003
+    }
+    return t
+}
+fn w361(n: Int) -> Int {
+    var t = 361
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 363 } else { t -= i }
+        t = (t * 7 + 361) % 100003
+    }
+    return t
+}
+fn w362(n: Int) -> Int {
+    var t = 362
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 364 } else { t -= i }
+        t = (t * 7 + 362) % 100003
+    }
+    return t
+}
+fn w363(n: Int) -> Int {
+    var t = 363
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 365 } else { t -= i }
+        t = (t * 7 + 363) % 100003
+    }
+    return t
+}
+fn w364(n: Int) -> Int {
+    var t = 364
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 366 } else { t -= i }
+        t = (t * 7 + 364) % 100003
+    }
+    return t
+}
+fn w365(n: Int) -> Int {
+    var t = 365
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 367 } else { t -= i }
+        t = (t * 7 + 365) % 100003
+    }
+    return t
+}
+fn w366(n: Int) -> Int {
+    var t = 366
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 368 } else { t -= i }
+        t = (t * 7 + 366) % 100003
+    }
+    return t
+}
+fn w367(n: Int) -> Int {
+    var t = 367
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 369 } else { t -= i }
+        t = (t * 7 + 367) % 100003
+    }
+    return t
+}
+fn w368(n: Int) -> Int {
+    var t = 368
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 370 } else { t -= i }
+        t = (t * 7 + 368) % 100003
+    }
+    return t
+}
+fn w369(n: Int) -> Int {
+    var t = 369
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 371 } else { t -= i }
+        t = (t * 7 + 369) % 100003
+    }
+    return t
+}
+fn w370(n: Int) -> Int {
+    var t = 370
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 372 } else { t -= i }
+        t = (t * 7 + 370) % 100003
+    }
+    return t
+}
+fn w371(n: Int) -> Int {
+    var t = 371
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 373 } else { t -= i }
+        t = (t * 7 + 371) % 100003
+    }
+    return t
+}
+fn w372(n: Int) -> Int {
+    var t = 372
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 374 } else { t -= i }
+        t = (t * 7 + 372) % 100003
+    }
+    return t
+}
+fn w373(n: Int) -> Int {
+    var t = 373
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 375 } else { t -= i }
+        t = (t * 7 + 373) % 100003
+    }
+    return t
+}
+fn w374(n: Int) -> Int {
+    var t = 374
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 376 } else { t -= i }
+        t = (t * 7 + 374) % 100003
+    }
+    return t
+}
+fn w375(n: Int) -> Int {
+    var t = 375
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 377 } else { t -= i }
+        t = (t * 7 + 375) % 100003
+    }
+    return t
+}
+fn w376(n: Int) -> Int {
+    var t = 376
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 378 } else { t -= i }
+        t = (t * 7 + 376) % 100003
+    }
+    return t
+}
+fn w377(n: Int) -> Int {
+    var t = 377
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 379 } else { t -= i }
+        t = (t * 7 + 377) % 100003
+    }
+    return t
+}
+fn w378(n: Int) -> Int {
+    var t = 378
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 380 } else { t -= i }
+        t = (t * 7 + 378) % 100003
+    }
+    return t
+}
+fn w379(n: Int) -> Int {
+    var t = 379
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 381 } else { t -= i }
+        t = (t * 7 + 379) % 100003
+    }
+    return t
+}
+fn w380(n: Int) -> Int {
+    var t = 380
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 382 } else { t -= i }
+        t = (t * 7 + 380) % 100003
+    }
+    return t
+}
+fn w381(n: Int) -> Int {
+    var t = 381
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 383 } else { t -= i }
+        t = (t * 7 + 381) % 100003
+    }
+    return t
+}
+fn w382(n: Int) -> Int {
+    var t = 382
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 384 } else { t -= i }
+        t = (t * 7 + 382) % 100003
+    }
+    return t
+}
+fn w383(n: Int) -> Int {
+    var t = 383
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 385 } else { t -= i }
+        t = (t * 7 + 383) % 100003
+    }
+    return t
+}
+fn w384(n: Int) -> Int {
+    var t = 384
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 386 } else { t -= i }
+        t = (t * 7 + 384) % 100003
+    }
+    return t
+}
+fn w385(n: Int) -> Int {
+    var t = 385
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 387 } else { t -= i }
+        t = (t * 7 + 385) % 100003
+    }
+    return t
+}
+fn w386(n: Int) -> Int {
+    var t = 386
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 388 } else { t -= i }
+        t = (t * 7 + 386) % 100003
+    }
+    return t
+}
+fn w387(n: Int) -> Int {
+    var t = 387
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 389 } else { t -= i }
+        t = (t * 7 + 387) % 100003
+    }
+    return t
+}
+fn w388(n: Int) -> Int {
+    var t = 388
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 390 } else { t -= i }
+        t = (t * 7 + 388) % 100003
+    }
+    return t
+}
+fn w389(n: Int) -> Int {
+    var t = 389
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 391 } else { t -= i }
+        t = (t * 7 + 389) % 100003
+    }
+    return t
+}
+fn w390(n: Int) -> Int {
+    var t = 390
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 392 } else { t -= i }
+        t = (t * 7 + 390) % 100003
+    }
+    return t
+}
+fn w391(n: Int) -> Int {
+    var t = 391
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 393 } else { t -= i }
+        t = (t * 7 + 391) % 100003
+    }
+    return t
+}
+fn w392(n: Int) -> Int {
+    var t = 392
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 394 } else { t -= i }
+        t = (t * 7 + 392) % 100003
+    }
+    return t
+}
+fn w393(n: Int) -> Int {
+    var t = 393
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 395 } else { t -= i }
+        t = (t * 7 + 393) % 100003
+    }
+    return t
+}
+fn w394(n: Int) -> Int {
+    var t = 394
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 396 } else { t -= i }
+        t = (t * 7 + 394) % 100003
+    }
+    return t
+}
+fn w395(n: Int) -> Int {
+    var t = 395
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 397 } else { t -= i }
+        t = (t * 7 + 395) % 100003
+    }
+    return t
+}
+fn w396(n: Int) -> Int {
+    var t = 396
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 398 } else { t -= i }
+        t = (t * 7 + 396) % 100003
+    }
+    return t
+}
+fn w397(n: Int) -> Int {
+    var t = 397
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 399 } else { t -= i }
+        t = (t * 7 + 397) % 100003
+    }
+    return t
+}
+fn w398(n: Int) -> Int {
+    var t = 398
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 400 } else { t -= i }
+        t = (t * 7 + 398) % 100003
+    }
+    return t
+}
+fn w399(n: Int) -> Int {
+    var t = 399
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 401 } else { t -= i }
+        t = (t * 7 + 399) % 100003
+    }
+    return t
+}
+fn w400(n: Int) -> Int {
+    var t = 400
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 402 } else { t -= i }
+        t = (t * 7 + 400) % 100003
+    }
+    return t
+}
+fn w401(n: Int) -> Int {
+    var t = 401
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 403 } else { t -= i }
+        t = (t * 7 + 401) % 100003
+    }
+    return t
+}
+fn w402(n: Int) -> Int {
+    var t = 402
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 404 } else { t -= i }
+        t = (t * 7 + 402) % 100003
+    }
+    return t
+}
+fn w403(n: Int) -> Int {
+    var t = 403
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 405 } else { t -= i }
+        t = (t * 7 + 403) % 100003
+    }
+    return t
+}
+fn w404(n: Int) -> Int {
+    var t = 404
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 406 } else { t -= i }
+        t = (t * 7 + 404) % 100003
+    }
+    return t
+}
+fn w405(n: Int) -> Int {
+    var t = 405
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 407 } else { t -= i }
+        t = (t * 7 + 405) % 100003
+    }
+    return t
+}
+fn w406(n: Int) -> Int {
+    var t = 406
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 408 } else { t -= i }
+        t = (t * 7 + 406) % 100003
+    }
+    return t
+}
+fn w407(n: Int) -> Int {
+    var t = 407
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 409 } else { t -= i }
+        t = (t * 7 + 407) % 100003
+    }
+    return t
+}
+fn w408(n: Int) -> Int {
+    var t = 408
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 410 } else { t -= i }
+        t = (t * 7 + 408) % 100003
+    }
+    return t
+}
+fn w409(n: Int) -> Int {
+    var t = 409
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 411 } else { t -= i }
+        t = (t * 7 + 409) % 100003
+    }
+    return t
+}
+fn w410(n: Int) -> Int {
+    var t = 410
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 412 } else { t -= i }
+        t = (t * 7 + 410) % 100003
+    }
+    return t
+}
+fn w411(n: Int) -> Int {
+    var t = 411
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 413 } else { t -= i }
+        t = (t * 7 + 411) % 100003
+    }
+    return t
+}
+fn w412(n: Int) -> Int {
+    var t = 412
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 414 } else { t -= i }
+        t = (t * 7 + 412) % 100003
+    }
+    return t
+}
+fn w413(n: Int) -> Int {
+    var t = 413
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 415 } else { t -= i }
+        t = (t * 7 + 413) % 100003
+    }
+    return t
+}
+fn w414(n: Int) -> Int {
+    var t = 414
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 416 } else { t -= i }
+        t = (t * 7 + 414) % 100003
+    }
+    return t
+}
+fn w415(n: Int) -> Int {
+    var t = 415
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 417 } else { t -= i }
+        t = (t * 7 + 415) % 100003
+    }
+    return t
+}
+fn w416(n: Int) -> Int {
+    var t = 416
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 418 } else { t -= i }
+        t = (t * 7 + 416) % 100003
+    }
+    return t
+}
+fn w417(n: Int) -> Int {
+    var t = 417
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 419 } else { t -= i }
+        t = (t * 7 + 417) % 100003
+    }
+    return t
+}
+fn w418(n: Int) -> Int {
+    var t = 418
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 420 } else { t -= i }
+        t = (t * 7 + 418) % 100003
+    }
+    return t
+}
+fn w419(n: Int) -> Int {
+    var t = 419
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 421 } else { t -= i }
+        t = (t * 7 + 419) % 100003
+    }
+    return t
+}
+fn w420(n: Int) -> Int {
+    var t = 420
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 422 } else { t -= i }
+        t = (t * 7 + 420) % 100003
+    }
+    return t
+}
+fn w421(n: Int) -> Int {
+    var t = 421
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 423 } else { t -= i }
+        t = (t * 7 + 421) % 100003
+    }
+    return t
+}
+fn w422(n: Int) -> Int {
+    var t = 422
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 424 } else { t -= i }
+        t = (t * 7 + 422) % 100003
+    }
+    return t
+}
+fn w423(n: Int) -> Int {
+    var t = 423
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 425 } else { t -= i }
+        t = (t * 7 + 423) % 100003
+    }
+    return t
+}
+fn w424(n: Int) -> Int {
+    var t = 424
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 426 } else { t -= i }
+        t = (t * 7 + 424) % 100003
+    }
+    return t
+}
+fn w425(n: Int) -> Int {
+    var t = 425
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 427 } else { t -= i }
+        t = (t * 7 + 425) % 100003
+    }
+    return t
+}
+fn w426(n: Int) -> Int {
+    var t = 426
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 428 } else { t -= i }
+        t = (t * 7 + 426) % 100003
+    }
+    return t
+}
+fn w427(n: Int) -> Int {
+    var t = 427
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 429 } else { t -= i }
+        t = (t * 7 + 427) % 100003
+    }
+    return t
+}
+fn w428(n: Int) -> Int {
+    var t = 428
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 430 } else { t -= i }
+        t = (t * 7 + 428) % 100003
+    }
+    return t
+}
+fn w429(n: Int) -> Int {
+    var t = 429
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 431 } else { t -= i }
+        t = (t * 7 + 429) % 100003
+    }
+    return t
+}
+fn w430(n: Int) -> Int {
+    var t = 430
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 432 } else { t -= i }
+        t = (t * 7 + 430) % 100003
+    }
+    return t
+}
+fn w431(n: Int) -> Int {
+    var t = 431
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 433 } else { t -= i }
+        t = (t * 7 + 431) % 100003
+    }
+    return t
+}
+fn w432(n: Int) -> Int {
+    var t = 432
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 434 } else { t -= i }
+        t = (t * 7 + 432) % 100003
+    }
+    return t
+}
+fn w433(n: Int) -> Int {
+    var t = 433
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 435 } else { t -= i }
+        t = (t * 7 + 433) % 100003
+    }
+    return t
+}
+fn w434(n: Int) -> Int {
+    var t = 434
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 436 } else { t -= i }
+        t = (t * 7 + 434) % 100003
+    }
+    return t
+}
+fn w435(n: Int) -> Int {
+    var t = 435
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 437 } else { t -= i }
+        t = (t * 7 + 435) % 100003
+    }
+    return t
+}
+fn w436(n: Int) -> Int {
+    var t = 436
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 438 } else { t -= i }
+        t = (t * 7 + 436) % 100003
+    }
+    return t
+}
+fn w437(n: Int) -> Int {
+    var t = 437
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 439 } else { t -= i }
+        t = (t * 7 + 437) % 100003
+    }
+    return t
+}
+fn w438(n: Int) -> Int {
+    var t = 438
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 440 } else { t -= i }
+        t = (t * 7 + 438) % 100003
+    }
+    return t
+}
+fn w439(n: Int) -> Int {
+    var t = 439
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 441 } else { t -= i }
+        t = (t * 7 + 439) % 100003
+    }
+    return t
+}
+fn w440(n: Int) -> Int {
+    var t = 440
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 442 } else { t -= i }
+        t = (t * 7 + 440) % 100003
+    }
+    return t
+}
+fn w441(n: Int) -> Int {
+    var t = 441
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 443 } else { t -= i }
+        t = (t * 7 + 441) % 100003
+    }
+    return t
+}
+fn w442(n: Int) -> Int {
+    var t = 442
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 444 } else { t -= i }
+        t = (t * 7 + 442) % 100003
+    }
+    return t
+}
+fn w443(n: Int) -> Int {
+    var t = 443
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 445 } else { t -= i }
+        t = (t * 7 + 443) % 100003
+    }
+    return t
+}
+fn w444(n: Int) -> Int {
+    var t = 444
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 446 } else { t -= i }
+        t = (t * 7 + 444) % 100003
+    }
+    return t
+}
+fn w445(n: Int) -> Int {
+    var t = 445
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 447 } else { t -= i }
+        t = (t * 7 + 445) % 100003
+    }
+    return t
+}
+fn w446(n: Int) -> Int {
+    var t = 446
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 448 } else { t -= i }
+        t = (t * 7 + 446) % 100003
+    }
+    return t
+}
+fn w447(n: Int) -> Int {
+    var t = 447
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 449 } else { t -= i }
+        t = (t * 7 + 447) % 100003
+    }
+    return t
+}
+fn w448(n: Int) -> Int {
+    var t = 448
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 450 } else { t -= i }
+        t = (t * 7 + 448) % 100003
+    }
+    return t
+}
+fn w449(n: Int) -> Int {
+    var t = 449
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 451 } else { t -= i }
+        t = (t * 7 + 449) % 100003
+    }
+    return t
+}
+fn w450(n: Int) -> Int {
+    var t = 450
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 452 } else { t -= i }
+        t = (t * 7 + 450) % 100003
+    }
+    return t
+}
+fn w451(n: Int) -> Int {
+    var t = 451
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 453 } else { t -= i }
+        t = (t * 7 + 451) % 100003
+    }
+    return t
+}
+fn w452(n: Int) -> Int {
+    var t = 452
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 454 } else { t -= i }
+        t = (t * 7 + 452) % 100003
+    }
+    return t
+}
+fn w453(n: Int) -> Int {
+    var t = 453
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 455 } else { t -= i }
+        t = (t * 7 + 453) % 100003
+    }
+    return t
+}
+fn w454(n: Int) -> Int {
+    var t = 454
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 456 } else { t -= i }
+        t = (t * 7 + 454) % 100003
+    }
+    return t
+}
+fn w455(n: Int) -> Int {
+    var t = 455
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 457 } else { t -= i }
+        t = (t * 7 + 455) % 100003
+    }
+    return t
+}
+fn w456(n: Int) -> Int {
+    var t = 456
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 458 } else { t -= i }
+        t = (t * 7 + 456) % 100003
+    }
+    return t
+}
+fn w457(n: Int) -> Int {
+    var t = 457
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 459 } else { t -= i }
+        t = (t * 7 + 457) % 100003
+    }
+    return t
+}
+fn w458(n: Int) -> Int {
+    var t = 458
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 460 } else { t -= i }
+        t = (t * 7 + 458) % 100003
+    }
+    return t
+}
+fn w459(n: Int) -> Int {
+    var t = 459
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 461 } else { t -= i }
+        t = (t * 7 + 459) % 100003
+    }
+    return t
+}
+fn w460(n: Int) -> Int {
+    var t = 460
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 462 } else { t -= i }
+        t = (t * 7 + 460) % 100003
+    }
+    return t
+}
+fn w461(n: Int) -> Int {
+    var t = 461
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 463 } else { t -= i }
+        t = (t * 7 + 461) % 100003
+    }
+    return t
+}
+fn w462(n: Int) -> Int {
+    var t = 462
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 464 } else { t -= i }
+        t = (t * 7 + 462) % 100003
+    }
+    return t
+}
+fn w463(n: Int) -> Int {
+    var t = 463
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 465 } else { t -= i }
+        t = (t * 7 + 463) % 100003
+    }
+    return t
+}
+fn w464(n: Int) -> Int {
+    var t = 464
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 466 } else { t -= i }
+        t = (t * 7 + 464) % 100003
+    }
+    return t
+}
+fn w465(n: Int) -> Int {
+    var t = 465
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 467 } else { t -= i }
+        t = (t * 7 + 465) % 100003
+    }
+    return t
+}
+fn w466(n: Int) -> Int {
+    var t = 466
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 468 } else { t -= i }
+        t = (t * 7 + 466) % 100003
+    }
+    return t
+}
+fn w467(n: Int) -> Int {
+    var t = 467
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 469 } else { t -= i }
+        t = (t * 7 + 467) % 100003
+    }
+    return t
+}
+fn w468(n: Int) -> Int {
+    var t = 468
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 470 } else { t -= i }
+        t = (t * 7 + 468) % 100003
+    }
+    return t
+}
+fn w469(n: Int) -> Int {
+    var t = 469
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 471 } else { t -= i }
+        t = (t * 7 + 469) % 100003
+    }
+    return t
+}
+fn w470(n: Int) -> Int {
+    var t = 470
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 472 } else { t -= i }
+        t = (t * 7 + 470) % 100003
+    }
+    return t
+}
+fn w471(n: Int) -> Int {
+    var t = 471
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 473 } else { t -= i }
+        t = (t * 7 + 471) % 100003
+    }
+    return t
+}
+fn w472(n: Int) -> Int {
+    var t = 472
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 474 } else { t -= i }
+        t = (t * 7 + 472) % 100003
+    }
+    return t
+}
+fn w473(n: Int) -> Int {
+    var t = 473
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 475 } else { t -= i }
+        t = (t * 7 + 473) % 100003
+    }
+    return t
+}
+fn w474(n: Int) -> Int {
+    var t = 474
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 476 } else { t -= i }
+        t = (t * 7 + 474) % 100003
+    }
+    return t
+}
+fn w475(n: Int) -> Int {
+    var t = 475
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 477 } else { t -= i }
+        t = (t * 7 + 475) % 100003
+    }
+    return t
+}
+fn w476(n: Int) -> Int {
+    var t = 476
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 478 } else { t -= i }
+        t = (t * 7 + 476) % 100003
+    }
+    return t
+}
+fn w477(n: Int) -> Int {
+    var t = 477
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 479 } else { t -= i }
+        t = (t * 7 + 477) % 100003
+    }
+    return t
+}
+fn w478(n: Int) -> Int {
+    var t = 478
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 480 } else { t -= i }
+        t = (t * 7 + 478) % 100003
+    }
+    return t
+}
+fn w479(n: Int) -> Int {
+    var t = 479
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 481 } else { t -= i }
+        t = (t * 7 + 479) % 100003
+    }
+    return t
+}
+fn w480(n: Int) -> Int {
+    var t = 480
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 482 } else { t -= i }
+        t = (t * 7 + 480) % 100003
+    }
+    return t
+}
+fn w481(n: Int) -> Int {
+    var t = 481
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 483 } else { t -= i }
+        t = (t * 7 + 481) % 100003
+    }
+    return t
+}
+fn w482(n: Int) -> Int {
+    var t = 482
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 484 } else { t -= i }
+        t = (t * 7 + 482) % 100003
+    }
+    return t
+}
+fn w483(n: Int) -> Int {
+    var t = 483
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 485 } else { t -= i }
+        t = (t * 7 + 483) % 100003
+    }
+    return t
+}
+fn w484(n: Int) -> Int {
+    var t = 484
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 486 } else { t -= i }
+        t = (t * 7 + 484) % 100003
+    }
+    return t
+}
+fn w485(n: Int) -> Int {
+    var t = 485
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 487 } else { t -= i }
+        t = (t * 7 + 485) % 100003
+    }
+    return t
+}
+fn w486(n: Int) -> Int {
+    var t = 486
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 488 } else { t -= i }
+        t = (t * 7 + 486) % 100003
+    }
+    return t
+}
+fn w487(n: Int) -> Int {
+    var t = 487
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 489 } else { t -= i }
+        t = (t * 7 + 487) % 100003
+    }
+    return t
+}
+fn w488(n: Int) -> Int {
+    var t = 488
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 490 } else { t -= i }
+        t = (t * 7 + 488) % 100003
+    }
+    return t
+}
+fn w489(n: Int) -> Int {
+    var t = 489
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 491 } else { t -= i }
+        t = (t * 7 + 489) % 100003
+    }
+    return t
+}
+fn w490(n: Int) -> Int {
+    var t = 490
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 492 } else { t -= i }
+        t = (t * 7 + 490) % 100003
+    }
+    return t
+}
+fn w491(n: Int) -> Int {
+    var t = 491
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 493 } else { t -= i }
+        t = (t * 7 + 491) % 100003
+    }
+    return t
+}
+fn w492(n: Int) -> Int {
+    var t = 492
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 494 } else { t -= i }
+        t = (t * 7 + 492) % 100003
+    }
+    return t
+}
+fn w493(n: Int) -> Int {
+    var t = 493
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 495 } else { t -= i }
+        t = (t * 7 + 493) % 100003
+    }
+    return t
+}
+fn w494(n: Int) -> Int {
+    var t = 494
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 496 } else { t -= i }
+        t = (t * 7 + 494) % 100003
+    }
+    return t
+}
+fn w495(n: Int) -> Int {
+    var t = 495
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 497 } else { t -= i }
+        t = (t * 7 + 495) % 100003
+    }
+    return t
+}
+fn w496(n: Int) -> Int {
+    var t = 496
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 498 } else { t -= i }
+        t = (t * 7 + 496) % 100003
+    }
+    return t
+}
+fn w497(n: Int) -> Int {
+    var t = 497
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 499 } else { t -= i }
+        t = (t * 7 + 497) % 100003
+    }
+    return t
+}
+fn w498(n: Int) -> Int {
+    var t = 498
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 500 } else { t -= i }
+        t = (t * 7 + 498) % 100003
+    }
+    return t
+}
+fn w499(n: Int) -> Int {
+    var t = 499
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 501 } else { t -= i }
+        t = (t * 7 + 499) % 100003
+    }
+    return t
+}
+fn w500(n: Int) -> Int {
+    var t = 500
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 502 } else { t -= i }
+        t = (t * 7 + 500) % 100003
+    }
+    return t
+}
+fn w501(n: Int) -> Int {
+    var t = 501
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 503 } else { t -= i }
+        t = (t * 7 + 501) % 100003
+    }
+    return t
+}
+fn w502(n: Int) -> Int {
+    var t = 502
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 504 } else { t -= i }
+        t = (t * 7 + 502) % 100003
+    }
+    return t
+}
+fn w503(n: Int) -> Int {
+    var t = 503
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 505 } else { t -= i }
+        t = (t * 7 + 503) % 100003
+    }
+    return t
+}
+fn w504(n: Int) -> Int {
+    var t = 504
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 506 } else { t -= i }
+        t = (t * 7 + 504) % 100003
+    }
+    return t
+}
+fn w505(n: Int) -> Int {
+    var t = 505
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 507 } else { t -= i }
+        t = (t * 7 + 505) % 100003
+    }
+    return t
+}
+fn w506(n: Int) -> Int {
+    var t = 506
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 508 } else { t -= i }
+        t = (t * 7 + 506) % 100003
+    }
+    return t
+}
+fn w507(n: Int) -> Int {
+    var t = 507
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 509 } else { t -= i }
+        t = (t * 7 + 507) % 100003
+    }
+    return t
+}
+fn w508(n: Int) -> Int {
+    var t = 508
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 510 } else { t -= i }
+        t = (t * 7 + 508) % 100003
+    }
+    return t
+}
+fn w509(n: Int) -> Int {
+    var t = 509
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 511 } else { t -= i }
+        t = (t * 7 + 509) % 100003
+    }
+    return t
+}
+fn w510(n: Int) -> Int {
+    var t = 510
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 512 } else { t -= i }
+        t = (t * 7 + 510) % 100003
+    }
+    return t
+}
+fn w511(n: Int) -> Int {
+    var t = 511
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 513 } else { t -= i }
+        t = (t * 7 + 511) % 100003
+    }
+    return t
+}
+fn w512(n: Int) -> Int {
+    var t = 512
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 514 } else { t -= i }
+        t = (t * 7 + 512) % 100003
+    }
+    return t
+}
+fn w513(n: Int) -> Int {
+    var t = 513
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 515 } else { t -= i }
+        t = (t * 7 + 513) % 100003
+    }
+    return t
+}
+fn w514(n: Int) -> Int {
+    var t = 514
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 516 } else { t -= i }
+        t = (t * 7 + 514) % 100003
+    }
+    return t
+}
+fn w515(n: Int) -> Int {
+    var t = 515
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 517 } else { t -= i }
+        t = (t * 7 + 515) % 100003
+    }
+    return t
+}
+fn w516(n: Int) -> Int {
+    var t = 516
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 518 } else { t -= i }
+        t = (t * 7 + 516) % 100003
+    }
+    return t
+}
+fn w517(n: Int) -> Int {
+    var t = 517
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 519 } else { t -= i }
+        t = (t * 7 + 517) % 100003
+    }
+    return t
+}
+fn w518(n: Int) -> Int {
+    var t = 518
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 520 } else { t -= i }
+        t = (t * 7 + 518) % 100003
+    }
+    return t
+}
+fn w519(n: Int) -> Int {
+    var t = 519
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 521 } else { t -= i }
+        t = (t * 7 + 519) % 100003
+    }
+    return t
+}
+fn w520(n: Int) -> Int {
+    var t = 520
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 522 } else { t -= i }
+        t = (t * 7 + 520) % 100003
+    }
+    return t
+}
+fn w521(n: Int) -> Int {
+    var t = 521
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 523 } else { t -= i }
+        t = (t * 7 + 521) % 100003
+    }
+    return t
+}
+fn w522(n: Int) -> Int {
+    var t = 522
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 524 } else { t -= i }
+        t = (t * 7 + 522) % 100003
+    }
+    return t
+}
+fn w523(n: Int) -> Int {
+    var t = 523
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 525 } else { t -= i }
+        t = (t * 7 + 523) % 100003
+    }
+    return t
+}
+fn w524(n: Int) -> Int {
+    var t = 524
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 526 } else { t -= i }
+        t = (t * 7 + 524) % 100003
+    }
+    return t
+}
+fn w525(n: Int) -> Int {
+    var t = 525
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 527 } else { t -= i }
+        t = (t * 7 + 525) % 100003
+    }
+    return t
+}
+fn w526(n: Int) -> Int {
+    var t = 526
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 528 } else { t -= i }
+        t = (t * 7 + 526) % 100003
+    }
+    return t
+}
+fn w527(n: Int) -> Int {
+    var t = 527
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 529 } else { t -= i }
+        t = (t * 7 + 527) % 100003
+    }
+    return t
+}
+fn w528(n: Int) -> Int {
+    var t = 528
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 530 } else { t -= i }
+        t = (t * 7 + 528) % 100003
+    }
+    return t
+}
+fn w529(n: Int) -> Int {
+    var t = 529
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 531 } else { t -= i }
+        t = (t * 7 + 529) % 100003
+    }
+    return t
+}
+fn w530(n: Int) -> Int {
+    var t = 530
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 532 } else { t -= i }
+        t = (t * 7 + 530) % 100003
+    }
+    return t
+}
+fn w531(n: Int) -> Int {
+    var t = 531
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 533 } else { t -= i }
+        t = (t * 7 + 531) % 100003
+    }
+    return t
+}
+fn w532(n: Int) -> Int {
+    var t = 532
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 534 } else { t -= i }
+        t = (t * 7 + 532) % 100003
+    }
+    return t
+}
+fn w533(n: Int) -> Int {
+    var t = 533
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 535 } else { t -= i }
+        t = (t * 7 + 533) % 100003
+    }
+    return t
+}
+fn w534(n: Int) -> Int {
+    var t = 534
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 536 } else { t -= i }
+        t = (t * 7 + 534) % 100003
+    }
+    return t
+}
+fn w535(n: Int) -> Int {
+    var t = 535
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 537 } else { t -= i }
+        t = (t * 7 + 535) % 100003
+    }
+    return t
+}
+fn w536(n: Int) -> Int {
+    var t = 536
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 538 } else { t -= i }
+        t = (t * 7 + 536) % 100003
+    }
+    return t
+}
+fn w537(n: Int) -> Int {
+    var t = 537
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 539 } else { t -= i }
+        t = (t * 7 + 537) % 100003
+    }
+    return t
+}
+fn w538(n: Int) -> Int {
+    var t = 538
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 540 } else { t -= i }
+        t = (t * 7 + 538) % 100003
+    }
+    return t
+}
+fn w539(n: Int) -> Int {
+    var t = 539
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 541 } else { t -= i }
+        t = (t * 7 + 539) % 100003
+    }
+    return t
+}
+fn w540(n: Int) -> Int {
+    var t = 540
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 542 } else { t -= i }
+        t = (t * 7 + 540) % 100003
+    }
+    return t
+}
+fn w541(n: Int) -> Int {
+    var t = 541
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 543 } else { t -= i }
+        t = (t * 7 + 541) % 100003
+    }
+    return t
+}
+fn w542(n: Int) -> Int {
+    var t = 542
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 544 } else { t -= i }
+        t = (t * 7 + 542) % 100003
+    }
+    return t
+}
+fn w543(n: Int) -> Int {
+    var t = 543
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 545 } else { t -= i }
+        t = (t * 7 + 543) % 100003
+    }
+    return t
+}
+fn w544(n: Int) -> Int {
+    var t = 544
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 546 } else { t -= i }
+        t = (t * 7 + 544) % 100003
+    }
+    return t
+}
+fn w545(n: Int) -> Int {
+    var t = 545
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 547 } else { t -= i }
+        t = (t * 7 + 545) % 100003
+    }
+    return t
+}
+fn w546(n: Int) -> Int {
+    var t = 546
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 548 } else { t -= i }
+        t = (t * 7 + 546) % 100003
+    }
+    return t
+}
+fn w547(n: Int) -> Int {
+    var t = 547
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 549 } else { t -= i }
+        t = (t * 7 + 547) % 100003
+    }
+    return t
+}
+fn w548(n: Int) -> Int {
+    var t = 548
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 550 } else { t -= i }
+        t = (t * 7 + 548) % 100003
+    }
+    return t
+}
+fn w549(n: Int) -> Int {
+    var t = 549
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 551 } else { t -= i }
+        t = (t * 7 + 549) % 100003
+    }
+    return t
+}
+fn w550(n: Int) -> Int {
+    var t = 550
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 552 } else { t -= i }
+        t = (t * 7 + 550) % 100003
+    }
+    return t
+}
+fn w551(n: Int) -> Int {
+    var t = 551
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 553 } else { t -= i }
+        t = (t * 7 + 551) % 100003
+    }
+    return t
+}
+fn w552(n: Int) -> Int {
+    var t = 552
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 554 } else { t -= i }
+        t = (t * 7 + 552) % 100003
+    }
+    return t
+}
+fn w553(n: Int) -> Int {
+    var t = 553
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 555 } else { t -= i }
+        t = (t * 7 + 553) % 100003
+    }
+    return t
+}
+fn w554(n: Int) -> Int {
+    var t = 554
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 556 } else { t -= i }
+        t = (t * 7 + 554) % 100003
+    }
+    return t
+}
+fn w555(n: Int) -> Int {
+    var t = 555
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 557 } else { t -= i }
+        t = (t * 7 + 555) % 100003
+    }
+    return t
+}
+fn w556(n: Int) -> Int {
+    var t = 556
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 558 } else { t -= i }
+        t = (t * 7 + 556) % 100003
+    }
+    return t
+}
+fn w557(n: Int) -> Int {
+    var t = 557
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 559 } else { t -= i }
+        t = (t * 7 + 557) % 100003
+    }
+    return t
+}
+fn w558(n: Int) -> Int {
+    var t = 558
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 560 } else { t -= i }
+        t = (t * 7 + 558) % 100003
+    }
+    return t
+}
+fn w559(n: Int) -> Int {
+    var t = 559
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 561 } else { t -= i }
+        t = (t * 7 + 559) % 100003
+    }
+    return t
+}
+fn w560(n: Int) -> Int {
+    var t = 560
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 562 } else { t -= i }
+        t = (t * 7 + 560) % 100003
+    }
+    return t
+}
+fn w561(n: Int) -> Int {
+    var t = 561
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 563 } else { t -= i }
+        t = (t * 7 + 561) % 100003
+    }
+    return t
+}
+fn w562(n: Int) -> Int {
+    var t = 562
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 564 } else { t -= i }
+        t = (t * 7 + 562) % 100003
+    }
+    return t
+}
+fn w563(n: Int) -> Int {
+    var t = 563
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 565 } else { t -= i }
+        t = (t * 7 + 563) % 100003
+    }
+    return t
+}
+fn w564(n: Int) -> Int {
+    var t = 564
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 566 } else { t -= i }
+        t = (t * 7 + 564) % 100003
+    }
+    return t
+}
+fn w565(n: Int) -> Int {
+    var t = 565
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 567 } else { t -= i }
+        t = (t * 7 + 565) % 100003
+    }
+    return t
+}
+fn w566(n: Int) -> Int {
+    var t = 566
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 568 } else { t -= i }
+        t = (t * 7 + 566) % 100003
+    }
+    return t
+}
+fn w567(n: Int) -> Int {
+    var t = 567
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 569 } else { t -= i }
+        t = (t * 7 + 567) % 100003
+    }
+    return t
+}
+fn w568(n: Int) -> Int {
+    var t = 568
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 570 } else { t -= i }
+        t = (t * 7 + 568) % 100003
+    }
+    return t
+}
+fn w569(n: Int) -> Int {
+    var t = 569
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 571 } else { t -= i }
+        t = (t * 7 + 569) % 100003
+    }
+    return t
+}
+fn w570(n: Int) -> Int {
+    var t = 570
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 572 } else { t -= i }
+        t = (t * 7 + 570) % 100003
+    }
+    return t
+}
+fn w571(n: Int) -> Int {
+    var t = 571
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 573 } else { t -= i }
+        t = (t * 7 + 571) % 100003
+    }
+    return t
+}
+fn w572(n: Int) -> Int {
+    var t = 572
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 574 } else { t -= i }
+        t = (t * 7 + 572) % 100003
+    }
+    return t
+}
+fn w573(n: Int) -> Int {
+    var t = 573
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 575 } else { t -= i }
+        t = (t * 7 + 573) % 100003
+    }
+    return t
+}
+fn w574(n: Int) -> Int {
+    var t = 574
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 576 } else { t -= i }
+        t = (t * 7 + 574) % 100003
+    }
+    return t
+}
+fn w575(n: Int) -> Int {
+    var t = 575
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 577 } else { t -= i }
+        t = (t * 7 + 575) % 100003
+    }
+    return t
+}
+fn w576(n: Int) -> Int {
+    var t = 576
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 578 } else { t -= i }
+        t = (t * 7 + 576) % 100003
+    }
+    return t
+}
+fn w577(n: Int) -> Int {
+    var t = 577
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 579 } else { t -= i }
+        t = (t * 7 + 577) % 100003
+    }
+    return t
+}
+fn w578(n: Int) -> Int {
+    var t = 578
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 580 } else { t -= i }
+        t = (t * 7 + 578) % 100003
+    }
+    return t
+}
+fn w579(n: Int) -> Int {
+    var t = 579
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 581 } else { t -= i }
+        t = (t * 7 + 579) % 100003
+    }
+    return t
+}
+fn w580(n: Int) -> Int {
+    var t = 580
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 582 } else { t -= i }
+        t = (t * 7 + 580) % 100003
+    }
+    return t
+}
+fn w581(n: Int) -> Int {
+    var t = 581
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 583 } else { t -= i }
+        t = (t * 7 + 581) % 100003
+    }
+    return t
+}
+fn w582(n: Int) -> Int {
+    var t = 582
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 584 } else { t -= i }
+        t = (t * 7 + 582) % 100003
+    }
+    return t
+}
+fn w583(n: Int) -> Int {
+    var t = 583
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 585 } else { t -= i }
+        t = (t * 7 + 583) % 100003
+    }
+    return t
+}
+fn w584(n: Int) -> Int {
+    var t = 584
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 586 } else { t -= i }
+        t = (t * 7 + 584) % 100003
+    }
+    return t
+}
+fn w585(n: Int) -> Int {
+    var t = 585
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 587 } else { t -= i }
+        t = (t * 7 + 585) % 100003
+    }
+    return t
+}
+fn w586(n: Int) -> Int {
+    var t = 586
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 588 } else { t -= i }
+        t = (t * 7 + 586) % 100003
+    }
+    return t
+}
+fn w587(n: Int) -> Int {
+    var t = 587
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 589 } else { t -= i }
+        t = (t * 7 + 587) % 100003
+    }
+    return t
+}
+fn w588(n: Int) -> Int {
+    var t = 588
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 590 } else { t -= i }
+        t = (t * 7 + 588) % 100003
+    }
+    return t
+}
+fn w589(n: Int) -> Int {
+    var t = 589
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 591 } else { t -= i }
+        t = (t * 7 + 589) % 100003
+    }
+    return t
+}
+fn w590(n: Int) -> Int {
+    var t = 590
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 592 } else { t -= i }
+        t = (t * 7 + 590) % 100003
+    }
+    return t
+}
+fn w591(n: Int) -> Int {
+    var t = 591
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 593 } else { t -= i }
+        t = (t * 7 + 591) % 100003
+    }
+    return t
+}
+fn w592(n: Int) -> Int {
+    var t = 592
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 594 } else { t -= i }
+        t = (t * 7 + 592) % 100003
+    }
+    return t
+}
+fn w593(n: Int) -> Int {
+    var t = 593
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 595 } else { t -= i }
+        t = (t * 7 + 593) % 100003
+    }
+    return t
+}
+fn w594(n: Int) -> Int {
+    var t = 594
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 596 } else { t -= i }
+        t = (t * 7 + 594) % 100003
+    }
+    return t
+}
+fn w595(n: Int) -> Int {
+    var t = 595
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 597 } else { t -= i }
+        t = (t * 7 + 595) % 100003
+    }
+    return t
+}
+fn w596(n: Int) -> Int {
+    var t = 596
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 598 } else { t -= i }
+        t = (t * 7 + 596) % 100003
+    }
+    return t
+}
+fn w597(n: Int) -> Int {
+    var t = 597
+    for i in 0..n {
+        if i % 3 == 0 { t += i * 599 } else { t -= i }
+        t = (t * 7 + 597) % 100003
+    }
+    return t
+}
+fn w598(n: Int) -> Int {
+    var t = 598
+    for i in 0..n {
+        if i % 3 == 1 { t += i * 600 } else { t -= i }
+        t = (t * 7 + 598) % 100003
+    }
+    return t
+}
+fn w599(n: Int) -> Int {
+    var t = 599
+    for i in 0..n {
+        if i % 3 == 2 { t += i * 601 } else { t -= i }
+        t = (t * 7 + 599) % 100003
+    }
+    return t
+}
+var s = 0
+s += w0(60000)
+s += w1(60000)
+s += w2(60000)
+s += w3(60000)
+s += w4(60000)
+s += w5(60000)
+s += w6(60000)
+s += w7(60000)
+s += w8(60000)
+s += w9(60000)
+s += w10(60000)
+s += w11(60000)
+s += w12(60000)
+s += w13(60000)
+s += w14(60000)
+s += w15(60000)
+s += w16(60000)
+s += w17(60000)
+s += w18(60000)
+s += w19(60000)
+s += w20(60000)
+s += w21(60000)
+s += w22(60000)
+s += w23(60000)
+s += w24(60000)
+s += w25(60000)
+s += w26(60000)
+s += w27(60000)
+s += w28(60000)
+s += w29(60000)
+s += w30(60000)
+s += w31(60000)
+s += w32(60000)
+s += w33(60000)
+s += w34(60000)
+s += w35(60000)
+s += w36(60000)
+s += w37(60000)
+s += w38(60000)
+s += w39(60000)
+s += w40(60000)
+s += w41(60000)
+s += w42(60000)
+s += w43(60000)
+s += w44(60000)
+s += w45(60000)
+s += w46(60000)
+s += w47(60000)
+s += w48(60000)
+s += w49(60000)
+s += w50(60000)
+s += w51(60000)
+s += w52(60000)
+s += w53(60000)
+s += w54(60000)
+s += w55(60000)
+s += w56(60000)
+s += w57(60000)
+s += w58(60000)
+s += w59(60000)
+s += w60(60000)
+s += w61(60000)
+s += w62(60000)
+s += w63(60000)
+s += w64(60000)
+s += w65(60000)
+s += w66(60000)
+s += w67(60000)
+s += w68(60000)
+s += w69(60000)
+s += w70(60000)
+s += w71(60000)
+s += w72(60000)
+s += w73(60000)
+s += w74(60000)
+s += w75(60000)
+s += w76(60000)
+s += w77(60000)
+s += w78(60000)
+s += w79(60000)
+s += w80(60000)
+s += w81(60000)
+s += w82(60000)
+s += w83(60000)
+s += w84(60000)
+s += w85(60000)
+s += w86(60000)
+s += w87(60000)
+s += w88(60000)
+s += w89(60000)
+s += w90(60000)
+s += w91(60000)
+s += w92(60000)
+s += w93(60000)
+s += w94(60000)
+s += w95(60000)
+s += w96(60000)
+s += w97(60000)
+s += w98(60000)
+s += w99(60000)
+s += w100(60000)
+s += w101(60000)
+s += w102(60000)
+s += w103(60000)
+s += w104(60000)
+s += w105(60000)
+s += w106(60000)
+s += w107(60000)
+s += w108(60000)
+s += w109(60000)
+s += w110(60000)
+s += w111(60000)
+s += w112(60000)
+s += w113(60000)
+s += w114(60000)
+s += w115(60000)
+s += w116(60000)
+s += w117(60000)
+s += w118(60000)
+s += w119(60000)
+s += w120(60000)
+s += w121(60000)
+s += w122(60000)
+s += w123(60000)
+s += w124(60000)
+s += w125(60000)
+s += w126(60000)
+s += w127(60000)
+s += w128(60000)
+s += w129(60000)
+s += w130(60000)
+s += w131(60000)
+s += w132(60000)
+s += w133(60000)
+s += w134(60000)
+s += w135(60000)
+s += w136(60000)
+s += w137(60000)
+s += w138(60000)
+s += w139(60000)
+s += w140(60000)
+s += w141(60000)
+s += w142(60000)
+s += w143(60000)
+s += w144(60000)
+s += w145(60000)
+s += w146(60000)
+s += w147(60000)
+s += w148(60000)
+s += w149(60000)
+s += w150(60000)
+s += w151(60000)
+s += w152(60000)
+s += w153(60000)
+s += w154(60000)
+s += w155(60000)
+s += w156(60000)
+s += w157(60000)
+s += w158(60000)
+s += w159(60000)
+s += w160(60000)
+s += w161(60000)
+s += w162(60000)
+s += w163(60000)
+s += w164(60000)
+s += w165(60000)
+s += w166(60000)
+s += w167(60000)
+s += w168(60000)
+s += w169(60000)
+s += w170(60000)
+s += w171(60000)
+s += w172(60000)
+s += w173(60000)
+s += w174(60000)
+s += w175(60000)
+s += w176(60000)
+s += w177(60000)
+s += w178(60000)
+s += w179(60000)
+s += w180(60000)
+s += w181(60000)
+s += w182(60000)
+s += w183(60000)
+s += w184(60000)
+s += w185(60000)
+s += w186(60000)
+s += w187(60000)
+s += w188(60000)
+s += w189(60000)
+s += w190(60000)
+s += w191(60000)
+s += w192(60000)
+s += w193(60000)
+s += w194(60000)
+s += w195(60000)
+s += w196(60000)
+s += w197(60000)
+s += w198(60000)
+s += w199(60000)
+s += w200(60000)
+s += w201(60000)
+s += w202(60000)
+s += w203(60000)
+s += w204(60000)
+s += w205(60000)
+s += w206(60000)
+s += w207(60000)
+s += w208(60000)
+s += w209(60000)
+s += w210(60000)
+s += w211(60000)
+s += w212(60000)
+s += w213(60000)
+s += w214(60000)
+s += w215(60000)
+s += w216(60000)
+s += w217(60000)
+s += w218(60000)
+s += w219(60000)
+s += w220(60000)
+s += w221(60000)
+s += w222(60000)
+s += w223(60000)
+s += w224(60000)
+s += w225(60000)
+s += w226(60000)
+s += w227(60000)
+s += w228(60000)
+s += w229(60000)
+s += w230(60000)
+s += w231(60000)
+s += w232(60000)
+s += w233(60000)
+s += w234(60000)
+s += w235(60000)
+s += w236(60000)
+s += w237(60000)
+s += w238(60000)
+s += w239(60000)
+s += w240(60000)
+s += w241(60000)
+s += w242(60000)
+s += w243(60000)
+s += w244(60000)
+s += w245(60000)
+s += w246(60000)
+s += w247(60000)
+s += w248(60000)
+s += w249(60000)
+s += w250(60000)
+s += w251(60000)
+s += w252(60000)
+s += w253(60000)
+s += w254(60000)
+s += w255(60000)
+s += w256(60000)
+s += w257(60000)
+s += w258(60000)
+s += w259(60000)
+s += w260(60000)
+s += w261(60000)
+s += w262(60000)
+s += w263(60000)
+s += w264(60000)
+s += w265(60000)
+s += w266(60000)
+s += w267(60000)
+s += w268(60000)
+s += w269(60000)
+s += w270(60000)
+s += w271(60000)
+s += w272(60000)
+s += w273(60000)
+s += w274(60000)
+s += w275(60000)
+s += w276(60000)
+s += w277(60000)
+s += w278(60000)
+s += w279(60000)
+s += w280(60000)
+s += w281(60000)
+s += w282(60000)
+s += w283(60000)
+s += w284(60000)
+s += w285(60000)
+s += w286(60000)
+s += w287(60000)
+s += w288(60000)
+s += w289(60000)
+s += w290(60000)
+s += w291(60000)
+s += w292(60000)
+s += w293(60000)
+s += w294(60000)
+s += w295(60000)
+s += w296(60000)
+s += w297(60000)
+s += w298(60000)
+s += w299(60000)
+s += w300(60000)
+s += w301(60000)
+s += w302(60000)
+s += w303(60000)
+s += w304(60000)
+s += w305(60000)
+s += w306(60000)
+s += w307(60000)
+s += w308(60000)
+s += w309(60000)
+s += w310(60000)
+s += w311(60000)
+s += w312(60000)
+s += w313(60000)
+s += w314(60000)
+s += w315(60000)
+s += w316(60000)
+s += w317(60000)
+s += w318(60000)
+s += w319(60000)
+s += w320(60000)
+s += w321(60000)
+s += w322(60000)
+s += w323(60000)
+s += w324(60000)
+s += w325(60000)
+s += w326(60000)
+s += w327(60000)
+s += w328(60000)
+s += w329(60000)
+s += w330(60000)
+s += w331(60000)
+s += w332(60000)
+s += w333(60000)
+s += w334(60000)
+s += w335(60000)
+s += w336(60000)
+s += w337(60000)
+s += w338(60000)
+s += w339(60000)
+s += w340(60000)
+s += w341(60000)
+s += w342(60000)
+s += w343(60000)
+s += w344(60000)
+s += w345(60000)
+s += w346(60000)
+s += w347(60000)
+s += w348(60000)
+s += w349(60000)
+s += w350(60000)
+s += w351(60000)
+s += w352(60000)
+s += w353(60000)
+s += w354(60000)
+s += w355(60000)
+s += w356(60000)
+s += w357(60000)
+s += w358(60000)
+s += w359(60000)
+s += w360(60000)
+s += w361(60000)
+s += w362(60000)
+s += w363(60000)
+s += w364(60000)
+s += w365(60000)
+s += w366(60000)
+s += w367(60000)
+s += w368(60000)
+s += w369(60000)
+s += w370(60000)
+s += w371(60000)
+s += w372(60000)
+s += w373(60000)
+s += w374(60000)
+s += w375(60000)
+s += w376(60000)
+s += w377(60000)
+s += w378(60000)
+s += w379(60000)
+s += w380(60000)
+s += w381(60000)
+s += w382(60000)
+s += w383(60000)
+s += w384(60000)
+s += w385(60000)
+s += w386(60000)
+s += w387(60000)
+s += w388(60000)
+s += w389(60000)
+s += w390(60000)
+s += w391(60000)
+s += w392(60000)
+s += w393(60000)
+s += w394(60000)
+s += w395(60000)
+s += w396(60000)
+s += w397(60000)
+s += w398(60000)
+s += w399(60000)
+s += w400(60000)
+s += w401(60000)
+s += w402(60000)
+s += w403(60000)
+s += w404(60000)
+s += w405(60000)
+s += w406(60000)
+s += w407(60000)
+s += w408(60000)
+s += w409(60000)
+s += w410(60000)
+s += w411(60000)
+s += w412(60000)
+s += w413(60000)
+s += w414(60000)
+s += w415(60000)
+s += w416(60000)
+s += w417(60000)
+s += w418(60000)
+s += w419(60000)
+s += w420(60000)
+s += w421(60000)
+s += w422(60000)
+s += w423(60000)
+s += w424(60000)
+s += w425(60000)
+s += w426(60000)
+s += w427(60000)
+s += w428(60000)
+s += w429(60000)
+s += w430(60000)
+s += w431(60000)
+s += w432(60000)
+s += w433(60000)
+s += w434(60000)
+s += w435(60000)
+s += w436(60000)
+s += w437(60000)
+s += w438(60000)
+s += w439(60000)
+s += w440(60000)
+s += w441(60000)
+s += w442(60000)
+s += w443(60000)
+s += w444(60000)
+s += w445(60000)
+s += w446(60000)
+s += w447(60000)
+s += w448(60000)
+s += w449(60000)
+s += w450(60000)
+s += w451(60000)
+s += w452(60000)
+s += w453(60000)
+s += w454(60000)
+s += w455(60000)
+s += w456(60000)
+s += w457(60000)
+s += w458(60000)
+s += w459(60000)
+s += w460(60000)
+s += w461(60000)
+s += w462(60000)
+s += w463(60000)
+s += w464(60000)
+s += w465(60000)
+s += w466(60000)
+s += w467(60000)
+s += w468(60000)
+s += w469(60000)
+s += w470(60000)
+s += w471(60000)
+s += w472(60000)
+s += w473(60000)
+s += w474(60000)
+s += w475(60000)
+s += w476(60000)
+s += w477(60000)
+s += w478(60000)
+s += w479(60000)
+s += w480(60000)
+s += w481(60000)
+s += w482(60000)
+s += w483(60000)
+s += w484(60000)
+s += w485(60000)
+s += w486(60000)
+s += w487(60000)
+s += w488(60000)
+s += w489(60000)
+s += w490(60000)
+s += w491(60000)
+s += w492(60000)
+s += w493(60000)
+s += w494(60000)
+s += w495(60000)
+s += w496(60000)
+s += w497(60000)
+s += w498(60000)
+s += w499(60000)
+s += w500(60000)
+s += w501(60000)
+s += w502(60000)
+s += w503(60000)
+s += w504(60000)
+s += w505(60000)
+s += w506(60000)
+s += w507(60000)
+s += w508(60000)
+s += w509(60000)
+s += w510(60000)
+s += w511(60000)
+s += w512(60000)
+s += w513(60000)
+s += w514(60000)
+s += w515(60000)
+s += w516(60000)
+s += w517(60000)
+s += w518(60000)
+s += w519(60000)
+s += w520(60000)
+s += w521(60000)
+s += w522(60000)
+s += w523(60000)
+s += w524(60000)
+s += w525(60000)
+s += w526(60000)
+s += w527(60000)
+s += w528(60000)
+s += w529(60000)
+s += w530(60000)
+s += w531(60000)
+s += w532(60000)
+s += w533(60000)
+s += w534(60000)
+s += w535(60000)
+s += w536(60000)
+s += w537(60000)
+s += w538(60000)
+s += w539(60000)
+s += w540(60000)
+s += w541(60000)
+s += w542(60000)
+s += w543(60000)
+s += w544(60000)
+s += w545(60000)
+s += w546(60000)
+s += w547(60000)
+s += w548(60000)
+s += w549(60000)
+s += w550(60000)
+s += w551(60000)
+s += w552(60000)
+s += w553(60000)
+s += w554(60000)
+s += w555(60000)
+s += w556(60000)
+s += w557(60000)
+s += w558(60000)
+s += w559(60000)
+s += w560(60000)
+s += w561(60000)
+s += w562(60000)
+s += w563(60000)
+s += w564(60000)
+s += w565(60000)
+s += w566(60000)
+s += w567(60000)
+s += w568(60000)
+s += w569(60000)
+s += w570(60000)
+s += w571(60000)
+s += w572(60000)
+s += w573(60000)
+s += w574(60000)
+s += w575(60000)
+s += w576(60000)
+s += w577(60000)
+s += w578(60000)
+s += w579(60000)
+s += w580(60000)
+s += w581(60000)
+s += w582(60000)
+s += w583(60000)
+s += w584(60000)
+s += w585(60000)
+s += w586(60000)
+s += w587(60000)
+s += w588(60000)
+s += w589(60000)
+s += w590(60000)
+s += w591(60000)
+s += w592(60000)
+s += w593(60000)
+s += w594(60000)
+s += w595(60000)
+s += w596(60000)
+s += w597(60000)
+s += w598(60000)
+s += w599(60000)
+print(s)

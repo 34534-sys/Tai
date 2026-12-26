@@ -1,0 +1,17 @@
+fn primes(n: Int) -> Int {
+    var sieve = []
+    for i in 0..n { sieve = push(sieve, true) }
+    var count = 0
+    for i in 2..n {
+        if sieve[i] {
+            count += 1
+            var k = i * i
+            while k < n {
+                sieve = set_at(sieve, k, false)
+                k += i
+            }
+        }
+    }
+    return count
+}
+print(primes(60000000))

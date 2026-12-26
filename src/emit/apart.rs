@@ -231,8 +231,9 @@ impl<'e> Emit<'e, '_, '_> {
             _ => false,
         }
     }
-    /// The numbers in all fields of a struct.
-    pub(super) fn parts(&mut self, x: &'e Node) -> Vec<V> {
+    /// The numbers in all fields of a struct of this type. What never gives a value, such as an
+    /// element of an empty array, has another type.
+    pub(super) fn parts(&mut self, x: &'e Node, wanted: &Ty) -> Vec<V> {
         if let Some(i) = self.room(x) {
             let vars = self.rooms[i].clone();
             return vars.into_iter().map(|v| self.b.use_var(v)).collect();
@@ -248,7 +249,7 @@ impl<'e> Emit<'e, '_, '_> {
         if self.open {
             self.parts_at(s, &x.ty)
         } else {
-            self.no_parts(&x.ty)
+            self.no_parts(wanted)
         }
     }
     /// The same for a struct in a block.
@@ -341,7 +342,7 @@ impl<'e> Emit<'e, '_, '_> {
             debug_assert!(!self.open, "{x:?} is no struct");
             return true;
         }
-        let parts = self.parts(x);
+        let parts = self.parts(x, &x.ty);
         if self.open {
             self.drop_to(live);
             let parts: Vec<_> = parts.into_iter().map(Into::into).collect();

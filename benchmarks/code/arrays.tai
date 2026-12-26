@@ -1,0 +1,14 @@
+fn sum_of(a: Array<Float64>, b: Array<Float64>) -> Float64 {
+    var t = 0.0
+    for i in 0..len(a) { t += a[i] * b[i] }
+    return t
+}
+var a: Array<Float64> = []
+var b: Array<Float64> = []
+for i in 0..1000 {
+    a = push(a, f64(i) * 0.5)
+    b = push(b, f64(i % 7))
+}
+var s = 0.0
+for k in 0..150000 { s += sum_of(a, b) }
+print(s)

@@ -1,0 +1,17 @@
+struct Body { x: Int, y: Int, speed: Int }
+fn move(b: Body, i: Int) -> Body {
+    return Body((b.x + b.speed) % 10007, (b.y + i) % 10009, (b.speed * 31 + b.y) % 101)
+}
+fn work(n: Int) -> Int {
+    var bodies: Array<Body> = []
+    for i in 0..1000 { bodies = push(bodies, Body(i, i * 2, i % 7)) }
+    var total = 0
+    for i in 0..n {
+        at = i % 1000
+        next = move(bodies[at], i)
+        bodies = set_at(bodies, at, next)
+        total += next.x + next.y
+    }
+    return total
+}
+print(work(100000000))

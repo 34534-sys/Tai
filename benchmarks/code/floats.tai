@@ -1,0 +1,10 @@
+fn work(n: Int) -> Float64 {
+    var x = 0.5
+    var total = 0.0
+    for i in 0..n {
+        x = 3.7 * x * (1.0 - x)
+        total += sqrt(x) + f64(i) * 0.001
+    }
+    return total
+}
+print(work(150000000))
