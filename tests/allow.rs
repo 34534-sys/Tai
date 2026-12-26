@@ -414,6 +414,10 @@ fn mistakes_in_the_section_stop_the_program() {
         ("[permissions]\nserve = \"yes\"\n", "must be true or false"),
         ("[permissions]\nread = [\"none/../..\"]\n", "cannot use"),
     ] {
+        // Windows takes `none/..` out of a name, so this is a folder that exists.
+        if cfg!(windows) && rules.contains("none/..") {
+            continue;
+        }
         d.app("", "print(1)");
         if rules.starts_with("permissions") {
             d.write("app/tai.toml", rules)

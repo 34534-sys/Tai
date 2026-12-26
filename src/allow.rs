@@ -242,8 +242,19 @@ mod tests {
             here.join("none/a/b.txt")
         );
         assert_eq!(real(Path::new("src/../none")).unwrap(), here.join("none"));
-        for bad in ["none/../src", "none/..", "none/a/../../../x"] {
-            assert!(real(Path::new(bad)).is_err(), "{bad}")
+        for (name, place) in [
+            ("none/../src", here.join("src")),
+            ("none/..", here.clone()),
+            ("none/a/../../../x", here.parent().unwrap().join("x")),
+        ] {
+            let found = real(Path::new(name));
+            if cfg!(windows) {
+                // Windows takes `none/..` out of a name before it looks for the file, so this
+                // is the file that it would open.
+                assert_eq!(found.unwrap(), place, "{name}")
+            } else {
+                assert!(found.is_err(), "{name}")
+            }
         }
     }
 }
