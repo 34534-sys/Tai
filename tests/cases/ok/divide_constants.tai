@@ -1,0 +1,182 @@
+// การหารด้วยค่าคงที่ใช้การคูณแทน ทุกตัวต้องตรงกับการหารจริง
+xs = [0, 1, (-1), 2, (-2), 7, (-7), 99, (-99), 640, 641, (-641), 2147483648, (-2147483648), 4611686018427387904, (-4611686018427387904), 123456789012345678, (-987654321098765432), 9223372036854775806, 9223372036854775807, (-9223372036854775807), (-9223372036854775807 - 1)]
+fn by0(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 2, bit_xor(shift_right(total, 7), x % 2))) }
+    }
+    return total
+}
+print(by0(xs))
+fn by1(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 3, bit_xor(shift_right(total, 7), x % 3))) }
+    }
+    return total
+}
+print(by1(xs))
+fn by2(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 5, bit_xor(shift_right(total, 7), x % 5))) }
+    }
+    return total
+}
+print(by2(xs))
+fn by3(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 7, bit_xor(shift_right(total, 7), x % 7))) }
+    }
+    return total
+}
+print(by3(xs))
+fn by4(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 10, bit_xor(shift_right(total, 7), x % 10))) }
+    }
+    return total
+}
+print(by4(xs))
+fn by5(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 16, bit_xor(shift_right(total, 7), x % 16))) }
+    }
+    return total
+}
+print(by5(xs))
+fn by6(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 641, bit_xor(shift_right(total, 7), x % 641))) }
+    }
+    return total
+}
+print(by6(xs))
+fn by7(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 1000003, bit_xor(shift_right(total, 7), x % 1000003))) }
+    }
+    return total
+}
+print(by7(xs))
+fn by8(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 2147483647, bit_xor(shift_right(total, 7), x % 2147483647))) }
+    }
+    return total
+}
+print(by8(xs))
+fn by9(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 2147483648, bit_xor(shift_right(total, 7), x % 2147483648))) }
+    }
+    return total
+}
+print(by9(xs))
+fn by10(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 2147483649, bit_xor(shift_right(total, 7), x % 2147483649))) }
+    }
+    return total
+}
+print(by10(xs))
+fn by11(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 2305843009213693953, bit_xor(shift_right(total, 7), x % 2305843009213693953))) }
+    }
+    return total
+}
+print(by11(xs))
+fn by12(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 4611686018427387903, bit_xor(shift_right(total, 7), x % 4611686018427387903))) }
+    }
+    return total
+}
+print(by12(xs))
+fn by13(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 4611686018427387904, bit_xor(shift_right(total, 7), x % 4611686018427387904))) }
+    }
+    return total
+}
+print(by13(xs))
+fn by14(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 4611686018427387905, bit_xor(shift_right(total, 7), x % 4611686018427387905))) }
+    }
+    return total
+}
+print(by14(xs))
+fn by15(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 9223372036854775807, bit_xor(shift_right(total, 7), x % 9223372036854775807))) }
+    }
+    return total
+}
+print(by15(xs))
+fn by16(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / 1, bit_xor(shift_right(total, 7), x % 1))) }
+    }
+    return total
+}
+print(by16(xs))
+fn by17(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if x != -9223372036854775807 - 1 { total = bit_xor(shift_left(total, 1), bit_xor(x / (-1), bit_xor(shift_right(total, 7), x % (-1)))) }
+    }
+    return total
+}
+print(by17(xs))
+fn by18(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / (-3), bit_xor(shift_right(total, 7), x % (-3)))) }
+    }
+    return total
+}
+print(by18(xs))
+fn by19(xs: Array<Int>) -> Int {
+    var total = 0
+    for i in 0..len(xs) {
+        x = xs[i]
+        if true { total = bit_xor(shift_left(total, 1), bit_xor(x / (-8), bit_xor(shift_right(total, 7), x % (-8)))) }
+    }
+    return total
+}
+print(by19(xs))

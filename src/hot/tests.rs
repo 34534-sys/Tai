@@ -2968,6 +2968,16 @@ impl Writer {
     }
 }
 /// Many programs, on all CPUs.
+/// Whether a function that calls itself gives on a value put together with itself. A text gets
+/// so long that way that no memory is enough.
+fn doubles(src: &str) -> bool {
+    let calls = src.lines().filter(|l| l.contains("(left - 1"));
+    calls.into_iter().any(|line| {
+        let names = line.split(|c: char| !c.is_alphanumeric());
+        let mut names = names.filter(|n| n.starts_with('v') && n[1..].parse::<u32>().is_ok());
+        names.any(|n| line.matches(&format!("+ {n}")).count() > 0 && line.matches(n).count() > 1)
+    })
+}
 fn random_programs(from: u64, count: u64, workers: usize) {
     let next = std::sync::atomic::AtomicU64::new(from);
     let done = std::sync::Mutex::new([0usize; 4]);
@@ -2981,6 +2991,9 @@ fn random_programs(from: u64, count: u64, workers: usize) {
                         break;
                     }
                     let src = Writer::new(seed).program();
+                    if doubles(&src) {
+                        continue;
+                    }
                     if std::env::var("TAI_SHOW").is_ok() {
                         println!("{src}")
                     }

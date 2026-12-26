@@ -13,6 +13,8 @@ fn sized(base: Int, wide: Int) -> Int = base + wide * 2147483648
 // ---- จำนวนเต็ม ----
 // m ถูกเลื่อนซ้าย by บิตก่อน
 fn a_add(wide: Int, d: Int, n: Int, m: Int, by: Int) -> Int = three(sized(0x0b000000, wide), d, n, m) + by * 1024
+// n บวก m ที่เลื่อนขวาแบบไม่มีเครื่องหมาย by บิต
+fn a_add_right(d: Int, n: Int, m: Int, by: Int) -> Int = three(0x8b400000, d, n, m) + by * 1024
 fn a_adds(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x2b000000, wide), d, n, m)
 fn a_sub(wide: Int, d: Int, n: Int, m: Int, by: Int) -> Int = three(sized(0x4b000000, wide), d, n, m) + by * 1024
 fn a_subs(wide: Int, d: Int, n: Int, m: Int) -> Int = three(sized(0x6b000000, wide), d, n, m)

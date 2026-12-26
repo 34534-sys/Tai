@@ -67,6 +67,7 @@ def arm64(pick):
         add(f"a_cmp({w}, {n}, {m})", f"cmp {X[1]}, {X[2]}")
         far = pick.randrange(64)
         add(f"a_cmp_sign({n}, {m}, {far})", f"cmp {W[1]}, {W[2]}, asr #{far}")
+        add(f"a_add_right({d}, {n}, {m}, {far})", f"add {W[0]}, {W[1]}, {W[2]}, lsr #{far}")
         for name in ("and", "orr", "eor", "mul", "sdiv", "udiv"):
             add(f"a_{name}({w}, {d}, {n}, {m})", f"{name} {X[0]}, {X[1]}, {X[2]}")
         add(f"a_tst({w}, {n}, {m})", f"tst {X[1]}, {X[2]}")
