@@ -193,8 +193,18 @@ mod crew {
                     });
                 }
             });
-            let crew = lock();
-            assert!(crew.open.is_empty() && crew.threads < super::super::available())
+            // Other tests use the same threads: their calls come and go, and one left behind
+            // would stay. A failure must not happen under the lock they need.
+            let seen = || {
+                let crew = lock();
+                (crew.open.is_empty(), crew.threads)
+            };
+            assert!(seen().1 < super::super::available());
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !seen().0 {
+                assert!(std::time::Instant::now() < end, "a call is left");
+                std::thread::yield_now()
+            }
         }
         #[test]
         fn a_panic_comes_back_to_the_caller() {
