@@ -22,9 +22,11 @@ fn bit(kind: &str) -> Option<u8> {
 fn needs(n: &str) -> &'static [&'static str] {
     match n {
         "read_text" | "read_async" | "read_csv" | "read_csv_as" | "scan_csv" | "scan_csv_as"
-        | "csv_rows" | "load" | "exists" | "is_dir" | "list_dir" | "list_files" => &["read"],
+        | "csv_rows" | "load" | "read_bytes" | "exists" | "is_dir" | "list_dir" | "list_files" => {
+            &["read"]
+        }
         "write_text" | "write_csv" | "overwrite_csv" | "save" | "overwrite_model" | "make_dir"
-        | "overwrite_text" => &["write"],
+        | "overwrite_text" | "write_bytes" | "overwrite_bytes" => &["write"],
         "copy_file" | "move_file" | "db_open" => &["read", "write"],
         "run" | "run_live" => &["run"],
         "app_data_dir" => &["app_data"],
@@ -236,6 +238,7 @@ mod tests {
             check::reserved(n)
                 || text::signature(n).is_some()
                 || lists::direct(n).is_some()
+                || bits::direct(n).is_some()
                 || higher::gives(n).is_some()
                 || files::signature(n).is_some()
                 || process::signature(n).is_some()

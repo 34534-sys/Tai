@@ -9,7 +9,7 @@
 // down for this while all goes well.
 use super::*;
 use crate::{
-    code::{Act, Kind, Node, Program, Step, Ty, Types, Unit, Var, counted},
+    code::{Act, Bits, Kind, Node, Program, Step, Ty, Types, Unit, Var, counted},
     ir::{Math, Op, Test},
     jit::{
         ANSWER, DONE, FAILED,
@@ -1349,6 +1349,23 @@ impl<'e> Emit<'e, '_, '_> {
                     self.outside(f as *const (), &args, Some(F64))
                         .expect("a number"),
                 )
+            }
+            Kind::Bits(op, p) => {
+                let (x, y) = (self.number(&p[0]), self.number(&p[1]));
+                if let Bits::Left | Bits::Right = op {
+                    let places = self.facts.limits(&p[1]);
+                    let sure = places.least >= 0 && places.most <= 63;
+                    self.fault_unless(sure, fault::SHIFT, |e| {
+                        e.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, y, 63)
+                    })
+                }
+                Got::Number(match op {
+                    Bits::And => self.b.ins().band(x, y),
+                    Bits::Or => self.b.ins().bor(x, y),
+                    Bits::Xor => self.b.ins().bxor(x, y),
+                    Bits::Left => self.b.ins().ishl(x, y),
+                    Bits::Right => self.b.ins().sshr(x, y),
+                })
             }
             Kind::Whole(x, nearest) => {
                 let x = self.number(x);

@@ -15,6 +15,7 @@ pub struct Needs {
     pub text: Cell<bool>,
     pub lists: Cell<bool>,
     pub files: Cell<bool>,
+    pub bits: Cell<bool>,
     pub process: Cell<bool>,
     pub sqlite: Cell<bool>,
     pub html: Cell<bool>,
@@ -44,7 +45,12 @@ impl Needs {
             self.lists.set(true);
             return format!("lists::{n}({args})");
         }
+        if bits::direct(n).is_some() {
+            self.bits.set(true);
+            return format!("bits::{n}({args})");
+        }
         if files::signature(n).is_some() {
+            self.bits.set(true);
             self.files.set(true);
             return format!("files::call({n:?},{args})");
         }
@@ -219,6 +225,7 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
         ("stats", needs.stats.get(), include_str!("stats.rs")),
         ("text", needs.text.get(), include_str!("text.rs")),
         ("lists", needs.lists.get(), include_str!("lists.rs")),
+        ("bits", needs.bits.get(), include_str!("bits.rs")),
         ("files", needs.files.get(), include_str!("files.rs")),
         ("process", needs.process.get(), include_str!("process.rs")),
         ("math", full, include_str!("math.rs")),

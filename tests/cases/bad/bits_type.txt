@@ -1,0 +1,3 @@
+line 1: expected Int, got Float64 — help: Use a whole number, e.g. count: Int = 3 [T110]
+  1 | print(bit_and(1.5, 2))
+    | ^

@@ -1,0 +1,3 @@
+line 2: a shift must be 0 to 63 places [T100]
+  2 | for i in 0..100 { x = shift_right(x, i) }
+    | ^

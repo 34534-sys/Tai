@@ -8,7 +8,12 @@ assert_eq
 at
 attempt
 await_text
+bit_and
+bit_not
+bit_or
+bit_xor
 clock_ms
+codes
 column
 component
 contains
@@ -46,9 +51,12 @@ filter
 fixed
 flatten
 form_decode
+from_bytes
+from_codes
 group_by
 has
 head
+hex
 html_page
 html_response
 inner_join
@@ -79,6 +87,7 @@ ncol
 nrow
 parallel_map
 parse_float
+parse_hex
 parse_int
 pow
 predict
@@ -100,6 +109,8 @@ sequential
 set_at
 set_workers
 shape
+shift_left
+shift_right
 sigmoid
 sin
 slice
@@ -118,6 +129,7 @@ tensor
 tensor_at
 tensor_fill
 text_response
+to_bytes
 train
 transpose
 trim

@@ -228,6 +228,17 @@ pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
                 while let Some(x) = it.next_if(|x| name_part(*x)) {
                     s.push(x)
                 }
+            } else if let ('0', Some(&kind @ ('x' | 'b'))) = (c, it.peek()) {
+                s.push(kind);
+                it.next();
+                let digit = |c: &char| c.is_digit(if kind == 'x' { 16 } else { 2 });
+                while let Some(x) = it.next_if(digit) {
+                    s.push(x)
+                }
+                if s.len() == 2 || it.peek().is_some_and(|&c| name_part(c)) {
+                    let e = "expected digits like 0xff or 0b101";
+                    return Err(format!("line {}: {e}", n + 1));
+                }
             } else if c.is_ascii_digit() {
                 while let Some(x) = it.next_if(char::is_ascii_digit) {
                     s.push(x)
@@ -1053,7 +1064,16 @@ impl Parser {
             Expr::Lit(Value::String(raw.into()))
         } else if self.peek().starts_with(|c: char| c.is_ascii_digit()) {
             let raw = self.pop();
-            if raw.contains(['.', 'e', 'E']) {
+            let digits = match raw.get(..2) {
+                Some("0x") => Some(16),
+                Some("0b") => Some(2),
+                _ => None,
+            };
+            if let Some(kind) = digits {
+                let x = i64::from_str_radix(&raw[2..], kind);
+                let most = "an Int has room for 0x7fffffffffffffff at most";
+                Expr::Lit(Value::Int(x.map_err(|_| most)?))
+            } else if raw.contains(['.', 'e', 'E']) {
                 Expr::Lit(Value::F64(raw.parse().map_err(|_| "invalid float")?))
             } else {
                 Expr::Lit(Value::Int(raw.parse().map_err(|_| "integer out of range")?))

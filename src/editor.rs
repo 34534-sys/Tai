@@ -7,7 +7,7 @@ pub struct Symbol {
     pub def: Option<(usize, usize)>,
 }
 pub type Symbols = BTreeMap<String, Symbol>;
-const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_write db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save overwrite_model load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice sort max min keys values input exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file overwrite_text run run_live write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv overwrite_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter map reduce sort_by";
+const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_write db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save overwrite_model load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice sort max min keys values input exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file overwrite_text run run_live write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv overwrite_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter map reduce sort_by bit_and bit_or bit_xor bit_not shift_left shift_right hex parse_hex codes from_codes to_bytes from_bytes read_bytes write_bytes overwrite_bytes";
 fn info(name: &str) -> String {
     let usage = match name {
         "step" => "step(loss, learning_rate) -> Float64 (updates all connected parameters)",
@@ -49,6 +49,21 @@ fn info(name: &str) -> String {
         "replace" => "replace(text, old, new) -> String",
         "starts_with" => "starts_with(text, part) -> Bool",
         "ends_with" => "ends_with(text, part) -> Bool",
+        "bit_and" => "bit_and(12, 10) -> Int (the bits that both have)",
+        "bit_or" => "bit_or(12, 10) -> Int (the bits that one of them has)",
+        "bit_xor" => "bit_xor(12, 10) -> Int (the bits that only one of them has)",
+        "bit_not" => "bit_not(number) -> Int (all bits the other way)",
+        "shift_left" => "shift_left(number, places) -> Int (0 to 63 places)",
+        "shift_right" => "shift_right(number, places) -> Int (0 to 63 places, the sign stays)",
+        "hex" => "hex(255) -> String, or hex(number, digits)",
+        "parse_hex" => "parse_hex(\"ff\") -> Int",
+        "codes" => "codes(text) -> Array<Int> (the Unicode number of each character)",
+        "from_codes" => "from_codes([72, 105]) -> String",
+        "to_bytes" => "to_bytes(text) -> Array<Int> (0 to 255 each, in UTF-8)",
+        "from_bytes" => "from_bytes([72, 105]) -> String",
+        "read_bytes" => "read_bytes(path) -> Array<Int> (0 to 255 each)",
+        "write_bytes" => "write_bytes(path, [0, 255]) (the file must be new)",
+        "overwrite_bytes" => "overwrite_bytes(path, [0, 255]) (a new or an old file)",
         "map" => "map(items, fn(x) = x * 2) -> Array (what the function gives for each item)",
         "filter" => {
             "filter(items, fn(x) = x > 1) -> Array, or df |> filter(price > 100) for a table"

@@ -38,6 +38,14 @@ faults! {
     by_zero "division by zero"
     bounds "index out of bounds"
     deep "call depth exceeded"
+    shift "a shift must be 0 to 63 places"
+}
+#[inline(always)]
+pub fn shifted(places: i64) -> Q<i64> {
+    match places {
+        0..=63 => Ok(places),
+        _ => Err(shift()),
+    }
 }
 #[inline(always)]
 pub fn add(a: i64, b: i64) -> Q<i64> {

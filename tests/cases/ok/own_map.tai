@@ -3,3 +3,7 @@ fn reduce(xs) = len(xs)
 print(map(1, 2), reduce([1, 2, 3]))
 sort_by = 4
 print(sort_by + 1)
+fn hex(x) = "own"
+fn codes() = 3
+fn bit_and(a, b) = a
+print(hex(1), codes(), bit_and(4, 1))

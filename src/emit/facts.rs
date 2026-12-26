@@ -228,6 +228,19 @@ impl<'e> Facts<'e> {
                 let [a, b] = [&p[0], &p[1]].map(|x| self.limits_in(x, deep - 1));
                 Limits::of(*op, a, b).0
             }
+            Kind::Bits(Bits::And, p) if deep > 0 => {
+                // One that is not below zero has no other bits to give.
+                let both = [&p[0], &p[1]].map(|x| self.limits_in(x, deep - 1));
+                let most = both.iter().filter(|x| x.least >= 0).map(|x| x.most).min();
+                most.map_or(Limits::ALL, |most| Limits { least: 0, most })
+            }
+            Kind::Bits(Bits::Right, p) if deep > 0 => {
+                let x = self.limits_in(&p[0], deep - 1);
+                match x.least >= 0 {
+                    true => Limits { least: 0, ..x },
+                    false => Limits::ALL,
+                }
+            }
             // No memory has room for more.
             Kind::Length(_) => Limits {
                 least: 0,

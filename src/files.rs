@@ -3,7 +3,8 @@
 use super::*;
 use Value::{Bool, String as Text, Unit};
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write as _},
     path::{Path, PathBuf},
 };
 pub fn signature(name: &str) -> Option<(&'static [&'static str], &'static str)> {
@@ -13,6 +14,8 @@ pub fn signature(name: &str) -> Option<(&'static [&'static str], &'static str)> 
         "file_name" | "file_stem" | "file_ext" => (&["String"], "String"),
         "make_dir" => (&["String"], "Unit"),
         "copy_file" | "move_file" | "overwrite_text" => (&["String", "String"], "Unit"),
+        "read_bytes" => (&["String"], "Array<Int>"),
+        "write_bytes" | "overwrite_bytes" => (&["String", "Array"], "Unit"),
         _ => return None,
     })
 }
@@ -202,8 +205,7 @@ fn in_order(file: &fs::File) -> io::Result<()> {
     // Some disks cannot do that.
     file.sync_all()
 }
-fn overwrite(path: &Path, body: &str) -> Step<()> {
-    use std::io::Write as _;
+fn overwrite(path: &Path, body: &[u8]) -> Step<()> {
     // Write through a link instead of replacing the link itself.
     let target = match fs::symlink_metadata(path) {
         Ok(_) => at(path, fs::canonicalize(path))?,
@@ -225,7 +227,7 @@ fn overwrite(path: &Path, body: &str) -> Step<()> {
     let write = || -> io::Result<()> {
         let scratch = Scratch::new(&target)?;
         let mut file = fs::File::create_new(scratch.file())?;
-        file.write_all(body.as_bytes())?;
+        file.write_all(body)?;
         if let Some(old) = &old {
             file.set_permissions(old.permissions())?
         }
@@ -241,8 +243,8 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
     if types.len() != args.len() {
         return Err(format!("{name} expects {} arguments", types.len()));
     }
-    for x in args {
-        x.check("String")?
+    for (x, t) in args.iter().zip(types) {
+        x.check(t)?
     }
     let text = |s: &str| Text(s.into());
     let (Text(first), second) = (&args[0], args.get(1)) else {
@@ -260,8 +262,10 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
         return Err(format!("{name} needs a path, got an empty String"));
     }
     match name {
-        "exists" | "is_dir" | "list_dir" | "list_files" | "copy_file" => allow::read(first)?,
-        "make_dir" | "overwrite_text" => allow::write(first)?,
+        "exists" | "is_dir" | "list_dir" | "list_files" | "copy_file" | "read_bytes" => {
+            allow::read(first)?
+        }
+        "make_dir" | "overwrite_text" | "write_bytes" | "overwrite_bytes" => allow::write(first)?,
         "move_file" => allow::take_away(first)?,
         name => unreachable!("{name} asks for no permission"),
     }
@@ -287,7 +291,16 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
         ("make_dir", _) => at(path, fs::create_dir_all(path)).map(|()| Unit),
         ("copy_file", Some(Text(to))) => copy(path, Path::new(to.as_str())).map(|()| Unit),
         ("move_file", Some(Text(to))) => relocate(path, Path::new(to.as_str())).map(|()| Unit),
-        ("overwrite_text", Some(Text(body))) => overwrite(path, body).map(|()| Unit),
+        ("overwrite_text", Some(Text(body))) => overwrite(path, body.as_bytes()).map(|()| Unit),
+        ("read_bytes", _) => at(path, fs::read(path)).map(|all| bits::of_bytes(&all)),
+        ("write_bytes", Some(Value::Array(all))) => {
+            let all = bits::bytes_of(all)?;
+            let file = fs::File::create_new(path);
+            at(path, file.and_then(|mut f| f.write_all(&all))).map(|()| Unit)
+        }
+        ("overwrite_bytes", Some(Value::Array(all))) => {
+            overwrite(path, &bits::bytes_of(all)?).map(|()| Unit)
+        }
         _ => return Err(format!("invalid arguments for {name}")),
     };
     done.map_err(|(path, why)| format!("{name}: {}: {why}", path.display()))

@@ -123,6 +123,7 @@ pub fn is_kept(x: &Node) -> bool {
         && matches!(
             x.kind,
             Kind::Calc(..)
+                | Kind::Bits(..)
                 | Kind::Float(_)
                 | Kind::Math(..)
                 | Kind::Power(_)

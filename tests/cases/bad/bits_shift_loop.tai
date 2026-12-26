@@ -1,0 +1,2 @@
+var x = 1
+for i in 0..100 { x = shift_right(x, i) }

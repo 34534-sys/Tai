@@ -1,0 +1,12 @@
+print(codes("Aก😀"))
+print(from_codes([72, 105, 3585]))
+print(to_bytes("ก!"))
+print(from_bytes([224, 184, 129, 33]))
+print(from_bytes(to_bytes("สวัสดี")) == "สวัสดี", len(codes("")), len(from_codes([])))
+fn upper_first(s) {
+  c = codes(s)
+  if c[0] >= 97 && c[0] <= 122 { return from_codes(set_at(c, 0, c[0] - 32)) }
+  return s
+}
+print(upper_first("tai"), upper_first("Tai"))
+for i, b in to_bytes("Hi") { print(i, hex(b, 2)) }

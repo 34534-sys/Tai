@@ -1,0 +1,14 @@
+folder = args()[0]
+path = folder + "/a.bin"
+write_bytes(path, [0, 1, 255, 10])
+print(read_bytes(path))
+print(attempt(write_bytes(path, [1])).ok)
+overwrite_bytes(path, push(read_bytes(path), 7))
+print(read_bytes(path), len(read_bytes(path)))
+print(attempt(read_text(path)).ok)
+overwrite_bytes(path, [])
+print(read_bytes(path))
+write_text(folder + "/b.txt", "ก")
+print(read_bytes(folder + "/b.txt"))
+print(attempt(overwrite_bytes(path, [256])).error)
+print(read_bytes(path))

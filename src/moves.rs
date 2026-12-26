@@ -115,6 +115,7 @@ pub fn same(a: &Node, b: &Node) -> bool {
         },
         (Kind::Var(a), Kind::Var(b)) | (Kind::Given(a), Kind::Given(b)) => a == b,
         (Kind::Calc(a, _), Kind::Calc(b, _)) => a == b,
+        (Kind::Bits(a, _), Kind::Bits(b, _)) => a == b,
         (Kind::Compare(a, _), Kind::Compare(b, _)) => a == b,
         (Kind::Field(_, a), Kind::Field(_, b)) => a == b,
         (Kind::Math(a, _), Kind::Math(b, _)) => a == b,

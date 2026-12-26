@@ -1,0 +1,1 @@
+print(bit_and(1.5, 2))

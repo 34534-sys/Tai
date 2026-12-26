@@ -6,7 +6,8 @@
 // A value that is only looked at stays where it is, and the code borrows it from there.
 // `moves` has found the values that nobody reads any more. They move on instead.
 use crate::code::{
-    Act, Checks, Draft, Kind, Look, Node, Program, Root, Step, Structs, Ty, Types, Var, counted,
+    Act, Bits, Checks, Draft, Kind, Look, Node, Program, Root, Step, Structs, Ty, Types, Var,
+    counted,
 };
 use crate::compiler::Needs;
 use crate::ir::{self, Math, Op, Test};
@@ -649,6 +650,16 @@ impl Writer<'_> {
             Kind::Power(p) => {
                 let (a, b) = (self.number(&p[0]), self.number(&p[1]));
                 Got::Number(self.named(format!("t::power({a},{b})")))
+            }
+            Kind::Bits(op, p) => {
+                let (a, b) = (self.number(&p[0]), self.number(&p[1]));
+                Got::Number(match op {
+                    Bits::And => format!("({a} & {b})"),
+                    Bits::Or => format!("({a} | {b})"),
+                    Bits::Xor => format!("({a} ^ {b})"),
+                    Bits::Left => self.named(format!("({a} << t::shifted({b})?)")),
+                    Bits::Right => self.named(format!("({a} >> t::shifted({b})?)")),
+                })
             }
             Kind::Whole(x, nearest) => {
                 let x = self.number(x);

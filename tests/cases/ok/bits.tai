@@ -1,0 +1,25 @@
+print(0xff, 0b1010, 0x7FFFFFFFFFFFFFFF)
+print(bit_and(12, 10), bit_or(12, 10), bit_xor(12, 10), bit_not(0))
+print(shift_left(1, 10), shift_right(-16, 2), shift_right(255, 4), shift_left(3, 63))
+print(hex(255), hex(10, 2), hex(-255), hex(0), hex(0x7fffffffffffffff))
+print(parse_hex("ff"), parse_hex("0xFF"), parse_hex("-10"), parse_hex(hex(123456789)))
+fn mix(x) = bit_xor(bit_and(x * 31, 0xffffffff), shift_right(x, 3))
+var h = 7
+for i in 0..5000 { h = mix(h + i) }
+print(h)
+fn ones(x) {
+  var n = 0
+  var left = x
+  while left != 0 {
+    n += bit_and(left, 1)
+    left = shift_right(left, 1)
+  }
+  return n
+}
+var all = 0
+for i in 0..2000 { all += ones(i) }
+print(all)
+table = [10, 20, 30, 40]
+var sum = 0
+for i in 0..1000 { sum += table[bit_and(i, 3)] }
+print(sum)

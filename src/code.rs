@@ -283,6 +283,25 @@ pub struct Node {
     pub ty: Ty,
     pub kind: Kind,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bits {
+    And,
+    Or,
+    Xor,
+    Left,
+    Right,
+}
+impl Bits {
+    fn named(n: &str) -> Self {
+        match n {
+            "bit_and" => Self::And,
+            "bit_or" => Self::Or,
+            "bit_xor" => Self::Xor,
+            "shift_left" => Self::Left,
+            _ => Self::Right,
+        }
+    }
+}
 pub type Pair = Box<[Node; 2]>;
 /// The type that each value must have, unless it is known to have it.
 pub type Checks = Vec<Option<Rc<str>>>;
@@ -325,6 +344,8 @@ pub enum Kind {
     Dict(Vec<(Rc<str>, Node)>),
     Math(Math, Box<Node>),
     Power(Pair),
+    /// Two Ints as rows of bits.
+    Bits(Bits, Pair),
     /// An Int from a Float: whether to the nearest one.
     Whole(Box<Node>, bool),
     Random,
@@ -1321,6 +1342,14 @@ fn built_in(n: &Rc<str>, mut args: Vec<Node>) -> Node {
             let y = float(args.remove(1));
             return node(Real, Kind::Power(pair(float(args.remove(0)), y)));
         }
+        ("bit_and" | "bit_or" | "bit_xor" | "shift_left" | "shift_right", [Int, Int]) => {
+            let y = args.remove(1);
+            return node(Int, Kind::Bits(Bits::named(n), pair(args.remove(0), y)));
+        }
+        ("bit_not", [Int]) => {
+            let all = constant(Value::Int(-1));
+            return node(Int, Kind::Bits(Bits::Xor, pair(args.remove(0), all)));
+        }
         ("int" | "round", [Int]) => return args.remove(0),
         ("int" | "round", [Real]) => {
             let x = args.remove(0);
@@ -1357,12 +1386,14 @@ fn answer_of(n: &str, args: &[Ty]) -> Ty {
         ("values", [Dict(t)]) => t.clone().list(),
         ("split" | "args" | "keys", _) => Text.list(),
         ("vadd", _) => Real.list(),
+        ("codes" | "to_bytes" | "read_bytes", _) => Int.list(),
         ("csv_decode", _) => Any.list().list(),
         (
-            "print" | "assert" | "assert_eq" | "seed" | "write_text" | "set_workers" | "set_device",
+            "print" | "assert" | "assert_eq" | "seed" | "write_text" | "write_bytes"
+            | "overwrite_bytes" | "set_workers" | "set_device",
             _,
         ) => Unit,
-        ("len" | "parse_int" | "workers" | "cpu_count" | "int" | "round", _) => Int,
+        ("len" | "parse_int" | "parse_hex" | "workers" | "cpu_count" | "int" | "round", _) => Int,
         (
             "parse_float" | "clock_ms" | "random" | "pow" | "dot" | "f64" | "sqrt" | "sin" | "cos"
             | "exp" | "log" | "abs",
@@ -1373,7 +1404,7 @@ fn answer_of(n: &str, args: &[Ty]) -> Ty {
         (
             "read_text" | "trim" | "upper" | "lower" | "str" | "json_encode" | "join"
             | "csv_encode" | "replace" | "fixed" | "input" | "device" | "last_backend"
-            | "await_text",
+            | "await_text" | "hex" | "from_codes" | "from_bytes",
             _,
         ) => Text,
         _ => Any,
@@ -1394,6 +1425,7 @@ macro_rules! inside {
             | Kind::Has(p)
             | Kind::Lookup(p, _)
             | Kind::Power(p)
+            | Kind::Bits(_, p)
             | Kind::AnyCalc(_, p)
             | Kind::AnyTest(_, p)
             | Kind::AnyIndex(p)

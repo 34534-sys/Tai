@@ -1,6 +1,7 @@
 mod allow;
 mod arguments;
 mod autograd;
+mod bits;
 mod bounds;
 mod bytes;
 mod cells;
@@ -385,7 +386,10 @@ impl Vm {
             || stats::signature(n).is_some()
         {
             Callee::Other
-        } else if let Some(f) = text::direct(n).or_else(|| lists::direct(n)) {
+        } else if let Some(f) = text::direct(n)
+            .or_else(|| lists::direct(n))
+            .or_else(|| bits::direct(n))
+        {
             Callee::Direct(f)
         } else if files::signature(n).is_some()
             || process::signature(n).is_some()
