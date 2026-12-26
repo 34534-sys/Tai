@@ -20,7 +20,9 @@ fn routines(start: Dict, steps: Array, mark: String) -> Dict {
             Define(n, params, types, _, result, body) {
                 var gives = result
                 if result == "" && !gives_back(body) { gives = "Unit" }
-                out[mark + n] = Routine(params, types, gives, body, low)
+                // ฟังก์ชันของตัวรันที่รับฟังก์ชันเป็นฟังก์ชันธรรมดาที่ไม่มีบรรทัด
+                plain = !low || contains(types, "fn")
+                if low && plain { out[mark + n] = Routine(params, types, gives, no_lines(body), false) } else { out[mark + n] = Routine(params, types, gives, body, low) }
             }
             Shape(n, keys, types) { out["%" + n] = Fields(keys, types) }
             else {}
@@ -30,6 +32,61 @@ fn routines(start: Dict, steps: Array, mark: String) -> Dict {
 }
 // มีการเรียกชื่อ attempt ที่ใดที่หนึ่ง
 fn has_attempt(x) -> Bool = contains(str(x), "attempt")
+fn no_lines(body: Array) -> Array {
+    var out: Array = []
+    for one in body {
+        var blocks: Array = []
+        for x in step_blocks(one.step) { blocks = push(blocks, no_lines(x)) }
+        out = push(out, Line(0, with_step(one.step, step_values(one.step), blocks)))
+    }
+    return out
+}
+// ฟังก์ชันที่ใช้เป็นค่า taken คือจำนวนค่าที่มันรับจากรอบนอก counts คือจำนวนค่าที่มีการเรียกแบบนั้น
+struct Used { taken: Dict<Int>, counts: Dict<Int> }
+fn used_in(start: Used, body: Array) -> Used {
+    var out = start
+    for one in body {
+        for x in step_values(one.step) { out = used_by(out, x) }
+        for x in step_blocks(one.step) { out = used_in(out, x) }
+    }
+    return out
+}
+fn used_by(start: Used, x: Expr) -> Used {
+    var out = start
+    match x {
+        Global(n) { out = Used(put(out.taken, n, 0), out.counts) }
+        Closure(n, all) { out = Used(put(out.taken, n, len(all)), out.counts) }
+        Apply(_, _, all) { out = Used(out.taken, put(out.counts, str(len(all)), 1)) }
+        else {}
+    }
+    for y in parts(x) { out = used_by(out, y) }
+    return out
+}
+// ส่วนหัวของฟังก์ชันตามที่เขียนไว้ เช่น f(x: Int) -> Int
+fn heading(text: String, name: String) -> String {
+    after = split(text, "fn " + name)
+    if len(after) < 2 { return "" }
+    all = split(join(slice(after, 1, len(after)), "fn " + name), "")
+    var deep = 0
+    var quoted = false
+    var end = 0
+    for i, c in all { if end == 0 {
+        if c == "\"" { quoted = !quoted }
+        if !quoted && c == "(" { deep += 1 }
+        if !quoted && c == ")" {
+            deep -= 1
+            if deep == 0 { end = i + 1 }
+        }
+    } }
+    if end == 0 { return "" }
+    rest = join(slice(all, end, len(all)), "")
+    if !starts_with(trim(rest), "->") { return name + join(slice(all, 0, end), "") }
+    return name + join(slice(all, 0, end), "") + trim_end(split(split(rest, "{")[0], "=")[0])
+}
+fn trim_end(x: String) -> String {
+    all = trim("|" + x)
+    return slice(all, 1, len(all))
+}
 fn gives_back(body: Array) -> Bool {
     for one in body {
         match one.step {
@@ -52,6 +109,7 @@ fn details() -> Array<String> = [
     "", "", "join expects strings", "invalid Int", "expected finite Float64", "", "", "", "", "", "", ""
 ]
 fn code_text(what: Int) -> String {
+    if what == 25 { return " [T102]" }
     if what == 2 || what == 21 { return " [T201]" }
     if what == 1 { return " [T202]" }
     if what == 0 { return " [T203]" }
@@ -68,13 +126,41 @@ fn place_text(line: Int, text: String) -> String {
     for i in 0..len(number) { under = under + " " }
     return f"\n  {number} | {text}\n{under} | {spaces}^\n"
 }
+fn line_text(lines: Array<String>, line: Int) -> String {
+    if line == 0 { return "" }
+    return lines[line - 1]
+}
+// ใต้ชื่อที่ผิด ตัวแรกที่เป็นทั้งคำและไม่อยู่ในข้อความ
+fn word_place(line: Int, text: String, name: String) -> String {
+    all = codes(replace(text, "\t", "    "))
+    word = codes(name)
+    var quoted = false
+    var wide = 0
+    var found = -1
+    for i, c in all { if found < 0 {
+        if c == 34 { quoted = !quoted }
+        if !quoted && (i == 0 || !in_name(all[i - 1])) && i + len(word) <= len(all) {
+            if slice(all, i, i + len(word)) == word && (i + len(word) == len(all) || !in_name(all[i + len(word)])) { found = wide }
+        }
+        // สระและวรรณยุกต์ไทยที่อยู่บนหรือใต้ตัวอื่นไม่กินที่
+        if !(c == 0xe31 || c >= 0xe34 && c <= 0xe3a || c >= 0xe47 && c <= 0xe4e) { wide += 1 }
+    } }
+    if found < 0 { return place_text(line, text) }
+    var spaces = ""
+    for i in 0..found { spaces = spaces + " " }
+    var under = "  "
+    for i in 0..len(str(line)) { under = under + " " }
+    shown = replace(text, "\t", "    ")
+    return f"\n  {line} | {shown}\n{under} | {spaces}^\n"
+}
+fn in_name(c: Int) -> Bool = c == 95 || c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c > 127
 struct Help { line: Int, what: Int, text: String }
 // คำแนะนำที่ขึ้นกับบรรทัดมาก่อน แล้วจึงเป็นของทุกบรรทัด (0)
 fn helps_of(lines: Array<String>, marks: Array<Int>) -> Array {
     var out: Array = []
     var i = 0
     while i < len(marks) {
-        tokens = lex(codes(lines[marks[i] - 1]))
+        tokens = lex(codes(line_text(lines, marks[i])))
         if marks[i + 1] == 2 || marks[i + 1] < 0 { if has_pair(tokens.texts, "[", "-") { out = push(out, Help(marks[i], 2, "The last item is items[len(items) - 1]")) } }
         if marks[i + 1] < 0 { for x in line_helps(tokens.texts) { out = push(out, Help(marks[i], x.what, x.text)) } }
         i += 2
@@ -91,6 +177,7 @@ fn helps_of(lines: Array<String>, marks: Array<Int>) -> Array {
         Help(0, 22, "Fill a list with str(x) for each item first, or use str(items)"),
         Help(0, 23, "The text is not such a number. Check it first with r = attempt(parse_int(text)) and r.ok"),
         Help(0, 24, "The text is not such a number. Check it first with r = attempt(parse_int(text)) and r.ok"),
+        Help(0, 25, "Check the spelling or define a function first, e.g. fn double(x) = x * 2"),
         Help(0, 21, "Keep 0 <= start && start <= end && end <= len(items)"),
         Help(0, expected(3, 2), "Write a decimal such as 5.0, or f64(x)")
     ] { out = push(out, x) }
@@ -133,12 +220,12 @@ fn place_in(words: Array<String>, x: String) -> Int {
     return len(words)
 }
 // ตารางข้อความผิดตามที่ explain ใน run/system.tai อ่าน เริ่มที่ระยะ start
-fn tables(name: String, lines: Array<String>, marks: Array<Int>, start: Int) -> Array<Int> {
+fn tables(name: String, lines: Array<String>, marks: Array<Int>, words: Array<String>, start: Int) -> Array<Int> {
     var seen: Dict<Int> = {}
     var places: Array<Int> = []
     var i = 0
     while i < len(marks) {
-        if !has(seen, str(marks[i])) { places = push(places, marks[i]) }
+        if marks[i] > 0 && !has(seen, str(marks[i])) { places = push(places, marks[i]) }
         seen[str(marks[i])] = 1
         i += 2
     }
@@ -146,7 +233,7 @@ fn tables(name: String, lines: Array<String>, marks: Array<Int>, start: Int) -> 
     all = details()
     first = start + 40
     second = first + len(all) * 48
-    third = second + 8 + len(places) * 24
+    third = second + 8 + (len(places) + len(words)) * 24
     after = third + 8 + len(helps) * 32
     var numbers: Array<Int> = []
     var texts: Array<Int> = []
@@ -158,7 +245,14 @@ fn tables(name: String, lines: Array<String>, marks: Array<Int>, start: Int) -> 
         numbers = push(push(numbers, after + len(texts)), len(bytes))
         for x in bytes { texts = push(texts, x) }
     } }
-    numbers = push(numbers, len(places))
+    numbers = push(numbers, len(places) + len(words))
+    // ชื่อที่ผิดมีที่ของตัวเอง: บรรทัดกับที่ของข้อความผิด
+    for x in words {
+        part = split(x, " ")
+        bytes = to_bytes(word_place(parse_int(part[1]), lines[parse_int(part[1]) - 1], part[3]))
+        numbers = push(push(push(numbers, parse_int(part[2]) * 4294967296 + parse_int(part[1])), after + len(texts)), len(bytes))
+        for y in bytes { texts = push(texts, y) }
+    }
     for line in places {
         bytes = to_bytes(place_text(line, lines[line - 1]))
         numbers = push(push(push(numbers, line), after + len(texts)), len(bytes))
@@ -218,6 +312,22 @@ fn mac_file(cpu: Int, guard: Int, steps: Array, runner: Array, source: String, n
         }
     } }
     if has_attempt(steps) { all["?attempt"] = 1 }
+    used = used_in(Used({}, { "1": 1, "2": 1 }), steps)
+    lines = split(source, "\n")
+    all["?values"] = used.taken
+    if len(used.taken) > 0 {
+        for one in steps { match one.step {
+            Define(n, _, _, given, _, _) {
+                if !contains(n, "#") { all["?heading " + n] = heading(lines[one.line - 1], shown_name(n)) }
+                all["?given " + n] = given
+            }
+            else {}
+        } }
+    }
+    for count in keys(used.counts) { all[chooser(parse_int(count))] = choosing(all, keys(used.taken), parse_int(count)) }
+    // การเรียกหนึ่งชั้นของโปรแกรมอาจผ่าน call_map และตัวเลือกฟังก์ชันด้วย
+    var frames = 10002
+    if len(used.taken) > 0 { frames = 30006 }
     all[""] = Routine([], [], "Unit", steps, false)
     var shared = Shared({ "": 0, "@finish": 1 }, ["", "@finish"], { "mmap": 0 }, ["mmap"], [], [], {})
     var code: Array<Int> = []
@@ -243,7 +353,7 @@ fn mac_file(cpu: Int, guard: Int, steps: Array, runner: Array, source: String, n
         i += 1
     }
     // แต่ละการเรียกใช้ไม่เกิน frame และลึกได้ 10,000 ชั้น stack ของตัวเองจึงพอเสมอ
-    first = entry_of(cpu, round_up(frame * 10002 + 0x10000000, 16384))
+    first = entry_of(cpu, round_up(frame * frames + 0x10000000, 16384))
     entry = len(code)
     calls = moved_calls(calls, first.calls, entry)
     for x in first.bytes { code = push(code, x) }
@@ -273,8 +383,10 @@ fn mac_file(cpu: Int, guard: Int, steps: Array, runner: Array, source: String, n
     data = all_bytes([data, to_bytes("error: memory damage\n"), to_bytes("error: memory leak\n"), shared.texts])
     // ที่ของตารางข้อความผิด อยู่ที่ 40 ในต้นข้อมูล
     table = len(data)
+    var words: Array<String> = []
+    for x in keys(shared.known) { if starts_with(x, from_codes([2]) + "word ") { words = push(words, x) } }
     for k, x in low_bytes(table, 8) { data[40 + k] = x }
-    for x in tables(name, split(source, "\n"), shared.marks, table) { data = push(data, x) }
+    for x in tables(name, lines, shared.marks, words, table) { data = push(data, x) }
     return Built(mac_program(Program(cpu, code, entry, data, 0, [], shared.system, links), name), "")
 }
 fn moved_calls(start: Array<Int>, more: Array<Int>, by: Int) -> Array<Int> {

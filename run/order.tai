@@ -1,0 +1,144 @@
+// ลำดับของค่า: sort, sort_by, max, min และผลรวม
+// 0 น้อยกว่า 1 เท่ากัน 2 มากกว่า 3 เทียบกันไม่ได้
+
+fn text_order(a: Int, b: Int) -> Int {
+    count = min_of(size_of(a), size_of(b))
+    for i in 0..count {
+        x = byte_of(a, i)
+        y = byte_of(b, i)
+        if x != y { return whole_order(x, y) }
+    }
+    return whole_order(size_of(a), size_of(b))
+}
+fn min_of(a: Int, b: Int) -> Int {
+    if a < b { return a }
+    return b
+}
+fn whole_order(x: Int, y: Int) -> Int {
+    if x < y { return 0 }
+    if x == y { return 1 }
+    return 2
+}
+// ค่าที่ไม่ใช่ตัวเลข (NaN) อยู่หลังตัวเลขทั้งหมด
+fn real_order(a: Float64, b: Float64) -> Int {
+    if a < b { return 0 }
+    if a > b { return 2 }
+    if a == b { return 1 }
+    if a == a { return 0 }
+    if b == b { return 2 }
+    return 1
+}
+// เทียบโดยไม่เสียหลักท้าย
+fn mixed_order(x: Int, b: Float64) -> Int {
+    if b == b {
+        if b >= 9223372036854775808.0 { return 0 }
+        if b < 0.0 - 9223372036854775808.0 { return 2 }
+        y = int(b)
+        if x != y { return whole_order(x, y) }
+        return real_order(f64(y), b)
+    }
+    return 0
+}
+fn value_order(t: Int, x: Int, u: Int, y: Int) -> Int {
+    if t == 2 && u == 2 || t == 1 && u == 1 { return whole_order(x, y) }
+    if t == 4 && u == 4 { return text_order(x, y) }
+    if t == 3 && u == 3 { return real_order(memory_as_real(x), memory_as_real(y)) }
+    if t == 2 && u == 3 { return mixed_order(x, memory_as_real(y)) }
+    if t == 3 && u == 2 { return 2 - mixed_order(y, memory_as_real(x)) }
+    return 3
+}
+fn no_order(name: Int, t: Int, x: Int, u: Int, y: Int) -> Int {
+    first = text_append(text_append(text_start(name), " cannot compare "), type_name(t, x))
+    if text_same(type_name(t, x), type_name(u, y)) { return wrong_with(21, first) }
+    return wrong_with(21, text_append(text_append(first, " with "), type_name(u, y)))
+}
+// ค่าที่หายไปอยู่ท้ายสุด
+fn comes_later(keys: Int, i: Int, j: Int) -> Bool {
+    if list_tag(keys, i) == 8 { return list_tag(keys, j) != 8 }
+    if list_tag(keys, j) == 8 { return false }
+    return value_order(list_tag(keys, i), list_item(keys, i), list_tag(keys, j), list_item(keys, j)) == 2
+}
+// รวมสองช่วงที่เรียงแล้ว [from, middle) และ [middle, end) ของ a ไปที่ b ตัวที่เท่ากันอยู่ตามเดิม
+fn merge_places(keys: Int, a: Int, b: Int, from: Int, middle: Int, end: Int) {
+    var i = from
+    var j = middle
+    for k in from..end {
+        var second = i == middle
+        if i < middle && j < end { second = comes_later(keys, list_item(a, i), list_item(a, j)) }
+        if second {
+            list_write(b, k, 2, list_item(a, j))
+            j = j + 1
+        } else {
+            list_write(b, k, 2, list_item(a, i))
+            i = i + 1
+        }
+    }
+}
+// Array ของที่ใน keys จากน้อยไปมาก
+fn places_of(keys: Int) -> Int {
+    count = size_of(keys)
+    var a = list_new(2, count)
+    var b = list_new(2, count)
+    for i in 0..count { list_write(a, i, 2, i) }
+    memory_set(3, a + 8, count)
+    memory_set(3, b + 8, count)
+    var size = 1
+    while size < count {
+        var from = 0
+        while from < count {
+            merge_places(keys, a, b, from, min_of(from + size, count), min_of(from + size + size, count))
+            from = from + size + size
+        }
+        old = a
+        a = b
+        b = old
+        size = size + size
+    }
+    value_drop(5, b)
+    return a
+}
+// items ตามลำดับของ keys ซึ่งยาวเท่ากัน ไม่รับทั้งสองเป็นของตัวเอง
+fn list_sorted(items: Int, keys: Int, name: Int) -> Int {
+    count = size_of(keys)
+    // มีลำดับเมื่อทุกตัวเทียบกับตัวแรกได้
+    var first = 0 - 1
+    for i in 0..count { if list_tag(keys, i) != 8 {
+        if first < 0 { first = i }
+        if value_order(list_tag(keys, first), list_item(keys, first), list_tag(keys, i), list_item(keys, i)) == 3 {
+            return no_order(name, list_tag(keys, first), list_item(keys, first), list_tag(keys, i), list_item(keys, i))
+        }
+    } }
+    places = places_of(keys)
+    out = list_new(memory_get(3, items + 24), count)
+    for i in 0..count {
+        at = list_item(places, i)
+        list_write(out, i, list_tag(items, at), list_item(items, at))
+    }
+    memory_set(3, out + 8, count)
+    list_keep_items(out)
+    value_drop(5, places)
+    return give(5, out)
+}
+// side เป็น 2 คือมากที่สุด 0 คือน้อยที่สุด ตัวแรกของตัวที่เท่ากัน
+fn value_most(tag: Int, a: Int, side: Int, name: Int) -> Int {
+    if tag != 5 { return wrong_with(21, text_append(text_append(text_start(name), " expects an Array or at least two values, got "), type_name(tag, a))) }
+    if size_of(a) == 0 { return wrong_with(21, text_append(text_start(name), " of an empty Array")) }
+    var best = 0
+    for i in 0..size_of(a) {
+        order = value_order(list_tag(a, i), list_item(a, i), list_tag(a, best), list_item(a, best))
+        if order == 3 { return no_order(name, list_tag(a, i), list_item(a, i), list_tag(a, best), list_item(a, best)) }
+        if is_nan(list_tag(a, i), list_item(a, i)) || order == side && !is_nan(list_tag(a, best), list_item(a, best)) { best = i }
+    }
+    return give_kept(list_tag(a, best), list_item(a, best))
+}
+fn is_nan(tag: Int, x: Int) -> Bool = tag == 3 && memory_as_real(x) != memory_as_real(x)
+fn value_sum(tag: Int, a: Int) -> Int {
+    if tag != 5 { return wrong_with(21, text_start("invalid arguments to sum")) }
+    var all = 0.0
+    for i in 0..size_of(a) {
+        code = value_real(list_tag(a, i), list_item(a, i))
+        if code != 0 { return code }
+        all = all + memory_real(memory_here(392))
+    }
+    return give(3, memory_bits(all))
+}

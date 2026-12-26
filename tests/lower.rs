@@ -248,9 +248,9 @@ fn guards_find_mistakes_of_the_runner() {
 #[test]
 fn what_does_not_work_yet_is_said() {
     let d = dir("refused");
-    let o = build(&d, "arm64", &["x = 1\nprint(sort([1, 2]))\n"]);
+    let o = build(&d, "arm64", &["x = 1\nprint(tensor([1.0, 2.0]))\n"]);
     assert_eq!(o.status.code(), Some(1));
-    let wanted = "0.tai: line 2: sort of Array<Int> does not work in the runner written in Tai yet";
+    let wanted = "0.tai: line 2: tensor of Array<Float64> does not work in the runner written in Tai yet";
     assert!(text(&o).contains(wanted), "{}", text(&o));
     assert!(!d.0.join("0").exists())
 }

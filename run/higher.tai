@@ -1,0 +1,21 @@
+// ฟังก์ชันที่เรียกฟังก์ชันอื่นซ้ำ ๆ เขียนด้วย Tai ธรรมดา ต่างจากไฟล์อื่นในโฟลเดอร์นี้
+// บรรทัดของที่ผิดในนี้คือบรรทัดที่โปรแกรมเรียก และไม่นับเป็นชั้นของการเรียก
+
+fn call_map(items: Array, f: fn) -> Array {
+    var out: Array = []
+    for x in items { out = push(out, f(x)) }
+    return out
+}
+fn call_filter(items: Array, f: fn) -> Array {
+    var out: Array = []
+    for x in items {
+        yes: Bool = f(x)
+        if yes { out = push(out, x) }
+    }
+    return out
+}
+fn call_reduce(items: Array, start, f: fn) {
+    var all = start
+    for x in items { all = f(all, x) }
+    return all
+}

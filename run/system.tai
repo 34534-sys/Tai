@@ -76,7 +76,7 @@ fn explain(what: Int, line: Int) {
         if wanted == 0 { say_text("number") } else { say_text(type_name(wanted, 0)) }
         say_text(", got ")
     }
-    if more != 0 && (what >= 32 || what >= 11 && what <= 21) { say_text(more) }
+    if more != 0 && (what >= 32 || what >= 11 && what <= 21 || what == 25) { say_text(more) }
     helps = memory_here(0) + memory_get(3, table + 32)
     var found = false
     for i in 0..memory_get(3, helps) {
@@ -89,7 +89,9 @@ fn explain(what: Int, line: Int) {
     }
     if what < 32 { say(details + what * 48 + 16) } else { say_text(" [T110]") }
     places = memory_here(0) + memory_get(3, table + 24)
-    for i in 0..memory_get(3, places) { if memory_get(3, places + 8 + i * 24) == line { say(places + 16 + i * 24) } }
+    var place = line
+    if what == 25 { place = line + (more - memory_here(0)) * 4294967296 }
+    for i in 0..memory_get(3, places) { if memory_get(3, places + 8 + i * 24) == place { say(places + 16 + i * 24) } }
 }
 
 // ---- attempt ----
@@ -110,10 +112,19 @@ fn attempt_wrong() -> Int {
         t = text_append(t, ", got ")
     }
     if more != 0 {
-        if what >= 32 || what >= 11 && what <= 21 { t = text_append(t, more) }
+        if what >= 32 || what >= 11 && what <= 21 || what == 25 { t = text_append(t, more) }
+        // คำแนะนำที่ติดมากับข้อความไม่ใช่ของ attempt
+        if what == 20 { t = text_before(t, " — help: ") }
         text_drop(more)
         memory_set(3, memory_here(48), 0)
     }
     return attempt_result(t, 0, 0, 0)
 }
+fn text_before(t: Int, part: Int) -> Int {
+    at = text_find(t, part, 0)
+    if at < 0 { return t }
+    return text_until(t, t + 32 + at)
+}
+// ที่ผิดในฟังก์ชันที่ไม่มีบรรทัดของโปรแกรมเป็นของบรรทัดที่เรียก
+fn fault_at(line: Int) { if memory_get(3, memory_here(56)) == 0 { memory_set(3, memory_here(56), line) } }
 fn attempt_result(error: Int, ok: Int, tag: Int, x: Int) -> Int = dict_put(dict_put(dict_put(dict_new(3), "error", 4, error), "ok", 1, ok), "value", tag, x)

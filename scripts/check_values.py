@@ -30,6 +30,10 @@ fn tell(e: E) -> String {
         C(t, more) { return t + str(more) }
     }
 }
+fn twice(h: fn, x) { return h(h(x)) }
+fn once(h, x) { return h(x) }
+fn both(h, x, y) { return h(x, y) }
+fn join_on(k) { return fn(x) = [x, k] }
 fn must(v, n: Int) {
     if len(str(v)) % 5 == n { return fail("no " + str(v)) }
     return v
@@ -38,6 +42,9 @@ fn must(v, n: Int) {
 # What a variable holds. "any" may be everything.
 KINDS = ["Int", "Float64", "Bool", "String", "P", "Q", "E", "Array<Int>", "Array<Float64>", "Array<Bool>",
          "Array<String>", "Array<P>", "Array", "Dict<Int>", "Dict", "any"]
+# Functions of one value and of two.
+ONE = ["same", "upper", "len", "str", "tell", "total", "B", "trim", "keys", "sort", "max", "int", "abs"]
+TWO = ["add", "contains", "has", "push", "split", "max", "move", "grow"]
 
 
 class Program:
@@ -84,6 +91,10 @@ class Program:
             return simple.get(kind) or {"Array": '[1, "m"]'}.get(kind) or \
                 {"Int": "[5, 6]", "Float64": "[0.5]", "Bool": "[true]", "String": '["t"]', "P": "[P(3, 3.0, true)]"}[kind[6:-1]]
         v = lambda k: self.value(k, deep + 1)
+        if r.random() < 0.12:
+            made = self.called(kind, v)
+            if made:
+                return made
         some = lambda k: "[" + ", ".join(v(k) for _ in range(r.randrange(1, 5))) + "]"
         if kind == "Int":
             return self.pick(str(r.randrange(-9, 99)), f"len({v(self.pick('Array', 'Array<Int>', 'Dict', 'String'))})", f"{v('P')}.x",
@@ -119,6 +130,30 @@ class Program:
                              f"put({v(kind)}, {v('String')}, {v(inner or r.choice(KINDS))})")
         k = r.choice(KINDS[:-1])
         return self.pick(f"same({v(k)})", f"same({v(k)})", f"{v('Array')}[0]", f"add({v('Int')}, {v(self.pick('Int', 'Float64'))})", f"add({v('String')}, {v('String')})")
+
+    def called(self, kind, v):
+        """The same kind, by way of a function as a value."""
+        r = self.r
+        any = lambda: v(r.choice(KINDS))
+        if kind == "any":
+            one = self.pick(r.choice(ONE), f"join_on({any()})", f"fn(x) = [x, {any()}]", f"fn(x) = x == {any()}")
+            two = self.pick(r.choice(TWO), "fn(a, b) = [b, a]", f"fn(a, b) = {any()}")
+            return self.pick(f"once({one}, {any()})", f"once({one}, {any()})", f"twice({one}, {any()})", f"both({two}, {any()}, {any()})", f"once({two}, {any()})",
+                             f"reduce({v('Array')}, {any()}, {two})", f"{self.pick('max', 'min')}({v('Array')})", f"{self.pick('max', 'min')}({any()}, {any()})")
+        if kind == "Array":
+            one = self.pick(r.choice(ONE), f"join_on({any()})", f"fn(x) = [x, {any()}]")
+            return self.pick(f"map({v('Array')}, {one})", f"map({v('Array<Int>')}, fn(x) = x + {v('Int')} % 100)", f"map({v('Array<String>')}, upper)",
+                             f"map({v('Array<P>')}, fn(p) = p.x)", f"filter({v('Array')}, fn(x) = x == {any()})", f"sort_by({v('Array')}, str)",
+                             f"sort_by({v('Array')}, {one})", f"sort({v('Array')})", f"[{one}, {one}]")
+        if kind == "Array<Int>":
+            return self.pick(f"filter({v(kind)}, fn(x) = x > {v('Int')})", f"sort({v(kind)})", f"sort_by({v(kind)}, fn(x) = 0 - x)", f"map({v('Array<String>')}, len)")
+        if kind in ("Array<String>", "Array<Float64>", "Array<Bool>"):
+            return f"sort({v(kind)})"
+        if kind == "Int":
+            return self.pick(f"max({v('Array<Int>')})", f"reduce({v('Array<Int>')}, {v('Int')}, fn(a, b) = (a + b) % 1000)", f"min({v('Int')}, {v('Int')})")
+        if kind == "Float64":
+            return self.pick(f"sum({v('Array<Float64>')})", f"sum({v('Array<Int>')})")
+        return ""
 
     def block(self, deep, size):
         out = []

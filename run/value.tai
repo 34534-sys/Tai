@@ -91,7 +91,7 @@ fn value_same(t: Int, x: Int, u: Int, y: Int) -> Bool {
     if x == y && t < 5 { return true }
     if t == 5 { return list_same(x, y) }
     if t == 6 { return dict_same(x, y) }
-    if t == 7 { return shape_same(x, y) }
+    if t == 7 || t == 9 { return shape_same(x, y) }
     return t == 0 || t == 8
 }
 // == ของโปรแกรม: จำนวนเต็มเท่ากับทศนิยมได้
@@ -307,6 +307,7 @@ fn text_add(t: Int, tag: Int, x: Int) -> Int {
     if tag == 5 { return text_add_list(t, x) }
     if tag == 6 { return text_add_dict(t, x) }
     if tag == 7 { return text_add_shape(t, x) }
+    if tag == 9 { return text_append(t, memory_here(0) + memory_get(3, shape_of(x) + 16)) }
     return text_append(t, "NA")
 }
 fn text_add_list(start: Int, a: Int) -> Int {
@@ -327,4 +328,24 @@ fn value_follows(tag: Int, x: Int, u: Int, y: Int) -> Int {
     if tag != 7 { return value_fits(u, y, tag, 0, 0) }
     shape = shape_of(x)
     return value_fits(u, y, 7, memory_get(3, shape), memory_here(0) + memory_get(3, shape + 8))
+}
+// int และ round ของค่าที่รู้ชนิดเมื่อรัน
+fn value_whole(tag: Int, x: Int, nearest: Int, name: Int) -> Int {
+    if tag == 2 { return give(2, x) }
+    if tag != 3 {
+        out = text_append(text_append(text_start(name), " expects a number, got "), type_name(tag, x))
+        if tag != 4 { return wrong_with(21, out) }
+        return wrong_with(21, text_append(out, " — help: Convert text first, e.g. parse_int(\"12\") or parse_float(\"1.5\")"))
+    }
+    a = memory_as_real(x)
+    if a != a || a - a != 0.0 { return 5 }
+    if a >= 9223372036854775808.0 || a < 0.0 - 9223372036854775808.0 { return 1 }
+    y = int(a)
+    if nearest != 0 {
+        // ครึ่งพอดีปัดออกจากศูนย์
+        rest = a - f64(y)
+        if rest >= 0.5 { return give(2, y + 1) }
+        if rest <= 0.0 - 0.5 { return give(2, y - 1) }
+    }
+    return give(2, y)
 }

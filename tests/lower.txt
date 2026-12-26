@@ -832,3 +832,288 @@ print(good, bad)
 fn c(x, y) { return contains(x, y + "c") }
 fn l(x) { return len(x) }
 print(attempt(c(1, "b")), attempt(c("bc", "b")), attempt(l(3)))
+----
+fn f(x) { return x * 2 }
+k = 3
+g = fn(x) = x * k
+h = f
+print(h, g, [h, g], {"a": h}, str(g))
+z = upper
+print(z)
+----
+fn f(x) { return x }
+g = f
+h = f
+print(g == h, [g] == [h], g != h)
+----
+fn f(x: Int) { return x }
+fn g(h) { return h("a") }
+print(g(f))
+----
+fn f(x: Int) { return x }
+fn g(h) { return h(1, 2) }
+print(attempt(g(f)))
+print(g(f))
+----
+fn g(h) { return h(1, 2) }
+print(g(fn(x) = x))
+----
+fn g(h) { return h(1) }
+print(attempt(g(3)))
+print(g(3))
+----
+fn g(h) { return h(1) }
+print(g(upper))
+----
+fn g(h) { return h(1, 2) }
+print(g(upper))
+----
+struct P { x: Int }
+fn g(h) { return h(1) }
+print(g(P))
+fn j(h) { return h("a") }
+print(j(P))
+----
+struct P { x: Int }
+fn g(h) { return h(1, 2) }
+print(g(P))
+----
+struct Q { x: Int, n: String }
+fn g(h) { return h(1, "k") }
+print(g(Q), g(fn(a, b) = [a, b]))
+----
+fn f(x, y = 5) { return x + y }
+fn g(h) { return h(1) }
+print(g(f), g(fn(x, y = 7) = x + y))
+----
+print(map([1, "a"], upper))
+----
+fn f(x: Int) { return x }
+any = [1, "a"]
+print(map(slice(any, 0, 1), f))
+print(map(any, f))
+----
+fn f(x, y) { return x }
+fn h(k) { return map([1, 2], k) }
+print(h(f))
+----
+print(filter([1, 2, 3], fn(x) = x > 1), filter(["a", "b"], fn(s) = s == "a" + ""))
+print(filter([1, 2], fn(x) = x))
+----
+print(reduce([1, 2, 3], 10, fn(a, b) = a + b), reduce([], 1, fn(a, b) = a), reduce(["a", "b"], "", fn(a, b) = a + b), reduce([1, 2], "x", fn(a, b) = [a, b]))
+----
+print(sort_by(["ccc", "a", "bb"], fn(s) = len(s)), sort_by([1, 2, 3], fn(x) = 0 - x))
+print(sort_by([1, 2], fn(s) = [s]))
+----
+fn m(a, b) { return map(a, b) }
+print(m(1, upper))
+----
+fn m(a, b) { return map(a, b) }
+print(m([1], 3))
+----
+fn m(a, b) { return filter(a, b) }
+print(m([1], 3))
+----
+fn m(a, b) { return reduce(a, 0, b) }
+print(m(3, 3))
+----
+fs = [fn(x) = x + 1, fn(x) = x * 2]
+for f in fs { print(f(5)) }
+print(fs[0](3))
+----
+fn make(n) { return fn(x) = x + n }
+print(make(3)(4), make("a")("b"))
+fn a(k) { return fn(x) = x * k }
+print(a(2) == a(2), a(2) == a(3), a("x"))
+----
+struct B { f: fn }
+b = B(fn(x) = x)
+print(b)
+q = b.f
+print(q("s" + "t"))
+----
+fn f(x) { print(x) }
+fn g(h) { h(1) }
+g(f)
+print(map([1], print))
+----
+fn g(h) { return h + 1 }
+any = [upper, 1]
+print(g(any[1]))
+print(g(any[0]))
+----
+fn g(h) { return len(h) }
+any = [upper, 1]
+print(g(any[0]))
+----
+fn g(h: fn) { return h(1) }
+print(g(str))
+fn k(x) { return g(x) }
+print(k(3))
+----
+var f = fn(x) = x
+print(f(1))
+f = fn(y) = y + 1
+print(f(1))
+----
+fn f(x) {
+    var z = upper
+    print(z("a"))
+    z = x
+    return z
+}
+print(f(lower))
+print(f([1][0]))
+----
+print(sort([true, false]), sort([1, 2.5, 0]), sort([]), sort(["b", "a", "ab", ""]), sort([3, 1, 2, 1]))
+print(sort([[1]]))
+----
+print(max(1, 2), max([3, 9]), min("b", "a"), max(1, 2.5, 0), min([2.5, 1]), max("a", "b" + "c"))
+print(max([]))
+----
+fn m(x) { return max(x) }
+print(m([3]))
+print(m(3))
+----
+print(attempt(min([1, "a"])))
+print(max([1, "a"]))
+----
+print(sort([1, "a"]))
+----
+print(sum([1, 2.5]), sum([]), sum([1, 2]), sum([9223372036854775807, 1]))
+print(sum(["a"]))
+----
+fn s(x) { return sum(x) }
+print(s(1))
+----
+fn d(h, n) { if n == 0 { return 0 }
+ return h(h, n - 1) }
+print(d(d, 9990))
+print(d(d, 10001))
+----
+fn m(n) { if n == 0 { return [0] }
+ return map([n - 1], m) }
+print(len(m(5000)))
+print(len(str(m(9000))))
+----
+fn g(h) { return h(1, "a") }
+print(g(bit_and))
+----
+fn g(h) { return h(1) }
+print(g(sqrt), g(f64), g(abs), g(str), g(int), g(fn(x) = x))
+----
+fn g(h) { return h() }
+print(g(print), g(fn() = 5))
+print(g(upper))
+----
+fn f(x: Array<Int>, y = [1, "a"], z = {"k": 1.50}, q = -2, r = true) = x
+fn g(h) { return h() }
+print(g(f))
+----
+struct P { x: Int }
+fn f(x: P, y: fn = upper) -> P = x
+fn g(h) { return h() }
+print(g(f))
+----
+fn f(x) { return parse_int(x) }
+for i in 0..3 { print(attempt(map(["1", "2" + str(i), "x"], f)), attempt(sort_by(["a" + str(i)], f)), attempt(map(["1"], f))) }
+----
+words = ["b" + "1", "a" + "2", "c" + "3"]
+n = "z" + "z"
+print(map(words, fn(w) = w + n), filter(words, fn(w) = w != "a2" + ""), sort(words), max(words))
+print(reduce(words, {}, fn(d, w) = put(d, w, len(w))))
+----
+enum E { A, B(v: Int) }
+g = B
+print(g, g(2), map([1, 2], B))
+----
+print(sort([1, 9007199254740993, 9007199254740992.0, 9007199254740992]))
+----
+fn g(h) { return h("a") }
+print(g(sqrt))
+----
+fn g(h) { return h(true) }
+print(g(sqrt))
+----
+fn g(h) { return h("a") }
+print(g(f64))
+----
+fn g(h) { return h(true) }
+print(g(f64))
+----
+fn g(h) { return h("a") }
+print(g(abs))
+----
+fn g(h) { return h(true) }
+print(g(abs))
+----
+fn g(h) { return h("a") }
+print(g(int))
+----
+fn g(h) { return h(true) }
+print(g(int))
+----
+fn g(h) { return h("a") }
+print(g(round))
+----
+fn g(h) { return h(true) }
+print(g(round))
+----
+fn g(h) { return h("a") }
+print(g(log))
+----
+fn g(h) { return h(true) }
+print(g(log))
+----
+fn g(h) { return h("a") }
+print(g(str))
+----
+fn g(h) { return h(true) }
+print(g(str))
+----
+fn g(h) { return h("a") }
+print(g(bit_not))
+----
+fn g(h) { return h(true) }
+print(g(bit_not))
+----
+fn g(h) { return h("a", "b") }
+print(g(has))
+----
+fn g(h) { return h(true, "b") }
+print(g(has))
+----
+fn g(h) { return h("abc", "b", 1) }
+print(g(slice))
+----
+fn g(h) { return h("abc", "b", 1) }
+print(g(slice))
+----
+fn g(h) { return h("a") }
+print(g(keys))
+----
+fn g(h) { return h(true) }
+print(g(keys))
+----
+fn g(h) { return h("a") }
+print(g(sum))
+----
+fn g(h) { return h(true) }
+print(g(sum))
+----
+fn g(h) { return h("a") }
+print(g(sort))
+----
+fn g(h) { return h(true) }
+print(g(sort))
+----
+fn g(h) { return h("a") }
+print(g(max))
+----
+fn g(h) { return h(true) }
+print(g(max))
+----
+fn g(h, x) { return h(x) }
+for x in [2.5, -2.5, 2.4, -0.5, 0.49999999999999994, 1e18, -9223372036854775808.0, 4503599627370497.5] { print(g(int, x), g(round, x)) }
+print(attempt(g(round, 1e19)))
+print(g(int, 1e300))
