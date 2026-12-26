@@ -275,31 +275,35 @@ impl Flat {
     }
 }
 /// Types, blocks, instructions, pool, and the room for places in the stack.
-type Job = ([Vec<i64>; 4], i64, Sender<R<Done>>);
+type Job = ([Vec<i64>; 4], i64);
 /// Words, calls and the bytes of the frame.
 struct Done([Vec<i64>; 2], usize);
 
 /// The maker has a thread, so its values are never among those of a program.
 fn ask(lists: [Vec<i64>; 4], room: i64) -> R<Done> {
-    static MAKER: OnceLock<Mutex<Option<Sender<Job>>>> = OnceLock::new();
+    type Ways = (Sender<Job>, Receiver<R<Done>>);
+    static MAKER: OnceLock<Mutex<Option<Ways>>> = OnceLock::new();
     let gone = || "the maker in Tai has ended".to_owned();
-    let (answer, answers) = channel();
     let mut maker = MAKER
         .get_or_init(Default::default)
         .lock()
         .map_err(|_| gone())?;
     if maker.is_none() {
-        let (jobs, all) = channel::<Job>();
+        // One way back for all answers. With one for each, the maker could give back its memory
+        // after the answer, while tests count.
+        let (jobs, all) = channel();
+        let (answer, answers) = channel();
         let thread = std::thread::Builder::new().stack_size(64 << 20);
-        thread.spawn(|| work(all)).map_err(|e| e.to_string())?;
-        *maker = Some(jobs)
+        thread
+            .spawn(|| work(all, answer))
+            .map_err(|e| e.to_string())?;
+        *maker = Some((jobs, answers))
     }
-    let jobs = maker.as_ref().expect("it is there");
-    jobs.send((lists, room, answer)).map_err(|_| gone())?;
-    drop(maker);
+    let (jobs, answers) = maker.as_ref().expect("it is there");
+    jobs.send((lists, room)).map_err(|_| gone())?;
     answers.recv().map_err(|_| gone())?
 }
-fn work(all: Receiver<Job>) {
+fn work(all: Receiver<Job>, answer: Sender<R<Done>>) {
     MAKER.set(true);
     // Making machine code of the maker itself takes as long as making this many instructions
     // without it, about a quarter of a second. Most programs are far smaller.
@@ -311,7 +315,7 @@ fn work(all: Receiver<Job>) {
     let mut slow = cfg!(not(test)) || std::env::var_os("TAI_JIT").is_none();
     let mut vm = open(slow);
     let mut made = 0;
-    for (lists, room, answer) in all {
+    for (lists, room) in all {
         made += lists[2].len() / 8;
         if slow && made > WORTH && cfg!(not(debug_assertions)) {
             slow = false;
