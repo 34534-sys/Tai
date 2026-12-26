@@ -1,0 +1,9 @@
+names = ["a", "b", "c"]
+for i, name in names { print(i, name) }
+prices = {"tea": 30, "coffee": 45, "milk": 20}
+for name, price in prices { print(name, price) }
+fn first(xs, x) {
+  for i, y in xs { if y == x { return i } }
+  return -1
+}
+print(first(names, "c"), first(names, "z"))

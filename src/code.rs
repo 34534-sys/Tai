@@ -798,6 +798,7 @@ impl Maker<'_, '_> {
             Stmt::Bind(n, mutable, t, e) => {
                 if !mutable
                     && t.is_empty()
+                    && !n.is_own()
                     && let Some(v) = self.find(&n.name)
                 {
                     return self.change(v, n, e);
@@ -1093,6 +1094,23 @@ impl Maker<'_, '_> {
             "window" | "window_test" | "serve" | "serve_n" | "parallel_map" | "csv_rows"
         ) {
             return self.caller(&n.name, args);
+        }
+        if let (parser::PAIRS | parser::PAIR_KEY | parser::PAIR_VALUE, [all, rest @ ..]) =
+            (&**n, args)
+        {
+            // With a known type nothing is left to do for an Array, and little for a Dict.
+            let x = self.expr(all)?;
+            match (&**n, rest, &x.ty) {
+                (parser::PAIRS, _, List(_)) => return Some(x),
+                (parser::PAIRS, _, Dict(_)) => return Some(built_in(&shared("keys"), vec![x])),
+                (parser::PAIR_KEY, [_, i], List(_)) => return self.expr(i),
+                (parser::PAIR_KEY, [k, _], Dict(_)) => return self.expr(k),
+                (parser::PAIR_VALUE, [x], List(_)) => return self.expr(x),
+                (parser::PAIR_VALUE, [k], Dict(_)) => {
+                    return self.expr(&Expr::Index(Box::new(all.clone()), Box::new(k.clone())));
+                }
+                _ => {}
+            }
         }
         if n == "attempt" {
             let [e] = args else { return None };

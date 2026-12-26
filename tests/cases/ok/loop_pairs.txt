@@ -1,0 +1,7 @@
+0 a
+1 b
+2 c
+coffee 45
+milk 20
+tea 30
+2 -1

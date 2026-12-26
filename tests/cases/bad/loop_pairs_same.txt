@@ -1,0 +1,3 @@
+line 1: duplicate variable 'i' [T100]
+  1 | for i, i in [1] { print(i) }
+    | ^

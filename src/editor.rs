@@ -273,7 +273,7 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
             "strip" => "Write trim(text)",
             "sorted" => "Write sort(items)",
             "length" | "size" => "Write len(items)",
-            "enumerate" => "Write for i in 0..len(items) { print(i, items[i]) }",
+            "enumerate" => "Write for i, item in items { print(i, item) }",
             "string" => "Write str(value)",
             "open" => r#"Write read_text("file.txt") or write_text("file.txt", text)"#,
             "format" => "Write fixed(3.14159, 2) for a number with 2 decimals",

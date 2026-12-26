@@ -716,12 +716,46 @@ fn basic(n: &str) -> Option<Direct> {
         "push" => |v| changed("push", v),
         "set_at" => |v| changed("set_at", v),
         SET_ITEM => |v| changed(SET_ITEM, v),
+        "$pairs" => pairs,
+        "$key" => pair_key,
+        "$value" => pair_value,
         _ => return None,
     })
 }
 fn print(v: &[Value]) -> R<Value> {
     print_values(v).map_err(|e| e.to_string())?;
     Ok(Value::Unit)
+}
+// What a loop with two names does. An Array gives its items, a Dict its names from a to z.
+fn pairs(v: &[Value]) -> R<Value> {
+    match v {
+        [Value::Array(_)] => Ok(v[0].clone()),
+        [x @ Value::Dict(d)] => {
+            let names = x.parts().into_iter().flatten();
+            let mut all = Vec::with_capacity(d.len());
+            all.extend(names.map(|(k, _)| Value::String(k.into())));
+            Ok(Value::Array(Rc::new(all.into())))
+        }
+        [x] => Err(x.unexpected("Array")),
+        _ => Err("invalid arguments to for".into()),
+    }
+}
+fn pair_key(v: &[Value]) -> R<Value> {
+    match v {
+        [Value::Dict(_), name, _] => Ok(name.clone()),
+        [_, _, place] => Ok(place.clone()),
+        _ => Err("invalid arguments to for".into()),
+    }
+}
+fn pair_value(v: &[Value]) -> R<Value> {
+    match v {
+        [x @ Value::Dict(_), Value::String(name)] => {
+            let known = x.part(name).cloned();
+            known.ok_or_else(|| format!("missing key {name}"))
+        }
+        [_, item] => Ok(item.clone()),
+        _ => Err("invalid arguments to for".into()),
+    }
 }
 fn length(v: &[Value]) -> R<Value> {
     match v {

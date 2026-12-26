@@ -171,6 +171,24 @@ fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
     if let (SET_ITEM, [all, place, _]) = (n, args) {
         return set_item(all, place);
     }
+    match (n, args) {
+        (parser::PAIRS, [all]) => {
+            return Ok(match collection(all).0 {
+                "Array" | "" => "Array",
+                "Dict" => "Array<String>",
+                t => return Err(format!("expected Array, got {t}")),
+            });
+        }
+        (parser::PAIR_KEY, [all, ..]) => {
+            return Ok(match collection(all).0 {
+                "Array" => "Int",
+                "Dict" => "String",
+                _ => "",
+            });
+        }
+        (parser::PAIR_VALUE, _) => return Ok(""),
+        _ => {}
+    }
     let (signature, result): (&[&str], &str) = if let Some(known) = higher::signature(n, args) {
         known
     } else if n == "predict" && args.first().is_some_and(|a| *a == "Model" || a.is_empty()) {
@@ -676,7 +694,12 @@ impl<'a> Checker<'a> {
             }
             return Ok(match n {
                 "slice" => collection(types[0]).0,
-                "filter" | "sort_by" if ty == "Array" => ty,
+                "filter" | "sort_by" | parser::PAIRS
+                    if ty == "Array" && collection(types[0]).0 == "Array" =>
+                {
+                    types[0]
+                }
+                parser::PAIR_VALUE => collection(types[0]).1,
                 "attempt" => "Dict",
                 _ => ty,
             });
@@ -905,7 +928,7 @@ impl<'a> Checker<'a> {
             Struct(..) | Def(..) => unreachable!("definitions are top level"),
             Bind(n, mutable, ty, e) => {
                 self.valid(ty)?;
-                if !mutable && ty.is_empty() && self.var(n).is_some() {
+                if !mutable && ty.is_empty() && !n.is_own() && self.var(n).is_some() {
                     return self.assign(n, e);
                 }
                 let t = self.expression(e)?;

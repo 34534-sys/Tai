@@ -1,0 +1,18 @@
+var xs = [3, 1, 2]
+for i, x in xs { xs[i] = x * 10 }
+print(xs)
+var d = {"a": 1, "b": 2}
+for k, v in d { d[k] = v + 1 }
+print(d["a"], d["b"])
+var total = 0
+var places = 0
+for i in 0..300 {
+  for j, y in xs { total += y; places += j }
+}
+print(total, places)
+fn show(all) {
+  var out = ""
+  for a, b in all { out = out + str(a) + "=" + str(b) + ";" }
+  return out
+}
+print(show(xs), show(d), show(["x", 1.5, true]))

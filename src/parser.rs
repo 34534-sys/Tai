@@ -107,6 +107,18 @@ impl Word {
     pub const UNKNOWN: usize = usize::MAX / 2;
     /// The statement always makes a new variable.
     pub const NEW: usize = Self::UNKNOWN + 1;
+    /// The same, even if there is a variable with the name around it. The parser says so.
+    const OWN: usize = Self::NEW + 1;
+    /// A name that a loop makes.
+    fn own(name: &str) -> Self {
+        Self {
+            name: shared(name),
+            at: Cell::new(Self::OWN),
+        }
+    }
+    pub fn is_own(&self) -> bool {
+        self.at.get() == Self::OWN
+    }
 }
 impl From<&str> for Word {
     fn from(name: &str) -> Self {
@@ -167,6 +179,11 @@ struct Inside {
     /// The variables around it that it uses.
     takes: Vec<Rc<str>>,
 }
+/// What `for a, b in all` goes through, and what `a` and `b` are for one item of that. No
+/// program can write these names.
+pub const PAIRS: &str = "$pairs";
+pub const PAIR_KEY: &str = "$key";
+pub const PAIR_VALUE: &str = "$value";
 /// These look at how their arguments are written, so a variable never stands for them.
 pub fn looks_at_arguments(n: &str) -> bool {
     matches!(
@@ -513,13 +530,57 @@ impl Parser {
         self.depth -= 1;
         result
     }
-    fn looped(&mut self, item: Option<&Rc<str>>) -> R<Block> {
+    fn looped(&mut self, items: &[&Rc<str>]) -> R<Block> {
         self.loops += 1;
-        self.scopes.push(item.into_iter().cloned().collect());
+        self.scopes.push(items.iter().map(|&n| n.clone()).collect());
         let result = self.body();
         self.scopes.pop();
         self.loops -= 1;
         result
+    }
+    /// `for i, x in xs { ... }` counts the items of an Array, and `for key, value in d { ... }`
+    /// goes through a Dict from a to z. Only the program knows which of both it is.
+    fn pairs(&mut self, line: usize, a: &Rc<str>, b: &Rc<str>, source: Expr) -> R<Stmt> {
+        if a == b {
+            return Err(format!("duplicate variable '{a}'"));
+        }
+        if self.peek() == ".." {
+            return Err(format!(
+                "numbers have no '{b}', write for {a} in 0..3 {{ ... }}"
+            ));
+        }
+        // No other loop around has the same place.
+        let id = self.i;
+        let [all, item, count] = ["all", "item", "count"].map(|n| format!("${n}{id}"));
+        let name = |n: &str| Expr::Name(n.into());
+        let call = |n: &str, args: &[&str]| {
+            let args = args.iter().map(|&n| name(n)).collect();
+            Expr::Call(n.into(), args)
+        };
+        let int = |n| Expr::Lit(Value::Int(n));
+        let own = |n: &str, e| (line, Stmt::Bind(Word::own(n), false, String::new(), e));
+        let start = Stmt::Bind(count.as_str().into(), true, String::new(), int(-1));
+        let next = Operator::Calc(Op::Add);
+        let next = Expr::Binary(next, Box::new(name(&count)), Box::new(int(1)));
+        let next = (line, Stmt::Set(count.as_str().into(), next));
+        let body = self.looped(&[a, b])?;
+        let around = |first, item, source, before: Vec<_>| {
+            let each = Stmt::Each(Loop::new(), item, source, [before, body].concat());
+            let all: Block = [first, vec![(line, start), (line, each)]].concat();
+            Stmt::If(Expr::Lit(Value::Bool(true)), all, vec![])
+        };
+        // A file is read row by row, and has no more than one kind of rows.
+        if source.csv_path()?.is_some() {
+            let before = vec![next, own(a, name(&count))];
+            return Ok(around(vec![], b.clone(), source, before));
+        }
+        let before = vec![
+            next,
+            own(a, call(PAIR_KEY, &[&all, &item, &count])),
+            own(b, call(PAIR_VALUE, &[&all, &item])),
+        ];
+        let first = vec![own(&all, source)];
+        Ok(around(first, shared(&item), call(PAIRS, &[&all]), before))
     }
     // `else if` is an `if` alone in the else block, so scopes, return checks and
     // both backends need no extra rule. Each link counts toward the nesting limit.
@@ -594,16 +655,22 @@ impl Parser {
             } else if self.take("if") {
                 self.conditional()?
             } else if self.take("while") {
-                Stmt::While(Loop::new(), self.expr(0)?, self.looped(None)?)
+                Stmt::While(Loop::new(), self.expr(0)?, self.looped(&[])?)
             } else if self.take("for") {
                 let name = shared(&self.name()?);
+                let second = match self.take(",") {
+                    true => Some(shared(&self.name()?)),
+                    false => None,
+                };
                 self.need("in")?;
                 let a = self.expr(0)?;
-                if self.take("..") {
-                    let (end, body) = (self.expr(0)?, self.looped(Some(&name))?);
+                if let Some(second) = second {
+                    self.pairs(line, &name, &second, a)?
+                } else if self.take("..") {
+                    let (end, body) = (self.expr(0)?, self.looped(&[&name])?);
                     Stmt::For(Loop::new(), name, a, end, body)
                 } else {
-                    let body = self.looped(Some(&name))?;
+                    let body = self.looped(&[&name])?;
                     Stmt::Each(Loop::new(), name, a, body)
                 }
             } else if self.take("return") {

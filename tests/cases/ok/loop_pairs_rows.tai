@@ -1,0 +1,9 @@
+for i, row in csv_rows("data.csv") {
+  if i < 2 { print(i, row) }
+}
+fn count(path) {
+  var n = 0
+  for i, row in csv_rows(path) { n = i }
+  return n
+}
+print(count("data.csv") > 0)

@@ -1,0 +1,3 @@
+line 2: unknown variable 'x' — help: Define the name before using it, e.g. total = 0 [T101]
+  2 | print(x)
+    |       ^

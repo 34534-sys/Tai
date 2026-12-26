@@ -97,6 +97,9 @@ impl Needs {
         match n {
             "put" | "push" | "set_at" | SET_ITEM => format!("changed({n:?},{args})"),
             "len" => format!("length({args})"),
+            parser::PAIRS => format!("pairs({args})"),
+            parser::PAIR_KEY => format!("pair_key({args})"),
+            parser::PAIR_VALUE => format!("pair_value({args})"),
             "has" => format!("has({args})"),
             n => {
                 self.large.set(true);

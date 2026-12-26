@@ -1,0 +1,19 @@
+i = 100
+var x = 5
+grid = [[1, 2], [3, 4]]
+for i, row in grid {
+  for j, x in row {
+    if x == 3 { continue }
+    print(i, j, x)
+  }
+}
+print(i, x)
+for k, v in {"a": [1, 2], "b": []} {
+  for n, item in v { print(k, n, item) }
+}
+none: Array<Int> = []
+for a, b in none { print(a, b) }
+for i, x in [1, 2, 3, 4] {
+  if i == 2 { break }
+  print(x * 10)
+}

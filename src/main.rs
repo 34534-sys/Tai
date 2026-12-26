@@ -732,7 +732,7 @@ impl Vm {
             }
             Bind(n, m, t, e) => {
                 // Without `var` or a type this changes a variable that is already there.
-                let set = !m && t.is_empty() && n.at.get() != Word::NEW;
+                let set = !m && t.is_empty() && n.at.get() != Word::NEW && !n.is_own();
                 if set && self.update_binding(n, e)? {
                     return Ok(Flow::Next);
                 }
@@ -888,7 +888,7 @@ impl Vm {
         } else {
             t.contains('<').then(|| Rc::from(t))
         };
-        if n.at.get() != Word::NEW {
+        if n.at.get() != Word::NEW && !n.is_own() {
             if self.stack[self.scope..].iter().any(|(k, _)| **k == **n) {
                 return Err(format!("duplicate variable '{n}'"));
             }
