@@ -423,9 +423,9 @@ fn batches(
     let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
     let length = file.metadata().map_or(0, |x| x.len() as usize);
     // Several cores need large blocks. For batches a block is one of the few things in
-    // memory.
+    // memory, and for a small file it is a large part of it.
     let most = match plan {
-        None => 1 << 22,
+        None => (length / 16).clamp(1 << 19, 1 << 21),
         Some(_) if parallel::limit(workers) > 1 => 1 << 20,
         Some(_) => 1 << 17,
     };
