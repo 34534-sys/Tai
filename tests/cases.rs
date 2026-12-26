@@ -102,10 +102,19 @@ fn programs_that_native_cannot_build_agree_in_the_others() {
             s.spawn(move || {
                 for case in files.iter().skip(worker).step_by(4) {
                     let stem = case.file_stem().unwrap().to_str().unwrap();
-                    let run = passed(case, tai().arg("run").arg(case).output().unwrap());
+                    let folder = |mode: &str| {
+                        let path = dir.join(format!("{stem}-{mode}-files"));
+                        fs::create_dir(&path).unwrap();
+                        path
+                    };
+                    let mut first = tai();
+                    first.arg("run").arg(case).arg(folder("run"));
+                    let run = passed(case, first.output().unwrap());
                     expect(case, &run);
                     for mode in ["off", "always"] {
-                        let out = tai().arg("run").arg(case).env("TAI_JIT", mode).output();
+                        let mut again = tai();
+                        again.arg("run").arg(case).arg(folder(mode));
+                        let out = again.env("TAI_JIT", mode).output();
                         assert_eq!(passed(case, out.unwrap()), run, "{case:?} {mode}");
                     }
                     passed(case, tai().arg("check").arg(case).output().unwrap());
@@ -116,7 +125,7 @@ fn programs_that_native_cannot_build_agree_in_the_others() {
                         build.output().unwrap()
                     };
                     passed(case, build(&[]));
-                    let out = passed(case, command(&exe).output().unwrap());
+                    let out = passed(case, command(&exe).arg(folder("built")).output().unwrap());
                     assert_eq!(out, run, "{case:?} built");
                     fs::remove_file(&exe).unwrap();
                     let native = build(&["--native"]);

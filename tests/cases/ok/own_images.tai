@@ -1,0 +1,6 @@
+// ฟังก์ชันของโปรแกรมชนะชื่อที่เพิ่มใน 1.4
+fn read_image(x) = x + 1
+fn write_image(x) = x + 2
+fn overwrite_image(x) = x + 3
+fn resize_image(x) = x + 4
+print(read_image(1), write_image(1), overwrite_image(1), resize_image(1))

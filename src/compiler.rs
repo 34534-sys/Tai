@@ -180,6 +180,11 @@ fn source(block: &Block, release: bool, rules: Option<allow::Rules>) -> R<Native
     if block.iter().any(|(_, s)| case(s)) {
         return Err("--native cannot use enum yet, build it without --native".into());
     }
+    // What reads them is a crate, and native programs have none.
+    let pictures = |n: &str| pictures::direct(n).is_some() && !functions.contains_key(n);
+    if calls_where(block, &mut { pictures }) {
+        return Err("--native cannot use pictures yet, build it without --native".into());
+    }
     let needs = Needs::default();
     let program = rust::write(block, &functions, &structs, &needs).ok_or_else(|| {
         match has(block, &mut |e| matches!(e, Expr::Fn(..) | Expr::Apply(..))) {

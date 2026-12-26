@@ -534,3 +534,29 @@ fn from_another_folder() {
     };
     assert_eq!(run(&d.0, "app/src/main.tai"), "false true\n");
 }
+#[test]
+fn pictures_are_files_like_others() {
+    let d = Dir::new("pictures");
+    d.write("app/data/a.txt", "a");
+    let mut src = String::from(
+        "p = tensor([[[0, 1]]])\nwrite_image(\"out/a.png\", p)\nprint(read_image(\"out/a.png\") == p)\n",
+    );
+    for call in [
+        "read_image(\"../secret.png\")",
+        "write_image(\"../new.png\", p)",
+        "write_image(\"data/new.png\", p)",
+        "overwrite_image(\"../new.png\", p)",
+        "overwrite_image(\"out/../../new.png\", p)",
+    ] {
+        src += &format!("print(contains(attempt({call}).error, \"no permission\"))\n")
+    }
+    d.write("secret.png", "secret");
+    d.app(RULES, &src);
+    let reset = || {
+        let out = d.0.join("app/out");
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir(out).unwrap()
+    };
+    assert_eq!(everywhere(&d, false, &reset), "true\n".repeat(6));
+    assert!(!d.0.join("new.png").exists());
+}

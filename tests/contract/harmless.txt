@@ -105,6 +105,7 @@ reduce
 relu
 replace
 reshape
+resize_image
 reveal
 round
 same_secret

@@ -361,6 +361,35 @@ fn models() {
     });
 }
 #[test]
+fn images() {
+    let file = File::new("picture.png");
+    let path = file.0.to_str().unwrap().to_owned();
+    let mut all = vec![];
+    for (end, channels) in [("png", 1), ("png", 3), ("jpg", 1), ("jpg", 3)] {
+        let path = path.replace("png", end);
+        let data = (0..channels * 9 * 11)
+            .map(|i| (i % 17) as f32 / 17.)
+            .collect();
+        let picture = tensor::make(vec![channels, 9, 11], data);
+        pictures::overwrite_image(&[Value::String(path.as_str().into()), picture]).unwrap();
+        all.push(fs::read(&path).unwrap());
+        fs::remove_file(&path).unwrap()
+    }
+    let words = [
+        "IHDR",
+        "IDAT",
+        "IEND",
+        "PLTE",
+        "tRNS",
+        "eXIf",
+        "\0\0\0\u{1}",
+        "\u{7f}\u{7f}",
+    ];
+    rounds(all, &words, 10_000, |x| {
+        pictures::decode(std::io::Cursor::new(x)).is_ok()
+    });
+}
+#[test]
 fn projects() {
     let all = [
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\ntai = \"1.0\"\n",

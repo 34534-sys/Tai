@@ -661,3 +661,31 @@ this model takes pictures: a Tensor of [count, channels, rows, columns]
   โมเดลนี้รับภาพ: Tensor ขนาด [จำนวน, ช่องสี, สูง, กว้าง]
 this model takes pictures of [count, channels, rows, columns], got …
   โมเดลนี้รับภาพขนาด [จำนวน, ช่องสี, สูง, กว้าง] แต่ได้ …
+the picture is … x …, no side may be longer than …
+  ภาพขนาด …1 x …2 แต่ละด้านยาวได้ไม่เกิน …3
+a picture is a Tensor of [channels, rows, columns], got …
+  ภาพเป็น Tensor ขนาด [ช่องสี, สูง, กว้าง] แต่ได้ …
+a side of a picture is from 1 to …
+  ด้านของภาพยาวได้ตั้งแต่ 1 ถึง …
+…: is not a PNG or JPEG picture
+  …: ไม่ใช่ภาพ PNG หรือ JPEG
+…: is not a file
+  …: ไม่ใช่ไฟล์
+…: the picture is too large
+  …: ภาพใหญ่เกินไป
+…: the picture is damaged or uses something Tai cannot read
+  …: ภาพเสียหรือใช้รูปแบบที่ Tai อ่านไม่ได้
+…: the name of a picture ends in .png, .jpg or .jpeg
+  …: ชื่อไฟล์ภาพต้องลงท้ายด้วย .png, .jpg หรือ .jpeg
+…: a picture has 1 or 3 channels, got …
+  …1: ภาพมี 1 หรือ 3 ช่องสี แต่ได้ …2
+…: the picture has a value that is not a number
+  …: ภาพมีค่าที่ไม่ใช่ตัวเลข
+…: the picture cannot be written
+  …: เขียนภาพไม่ได้
+…: a web page reads no pictures
+  …: หน้าเว็บอ่านภาพไม่ได้
+…: a web page writes no pictures
+  …: หน้าเว็บเขียนภาพไม่ได้
+--native cannot use pictures yet, build it without --native
+  --native ยังใช้กับคำสั่งรูปภาพไม่ได้ ให้ build โดยไม่ใส่ --native

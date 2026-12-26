@@ -40,6 +40,7 @@ mod names;
 mod nn;
 mod notebook;
 mod parallel;
+mod pictures;
 #[cfg(target_arch = "wasm32")]
 mod playground;
 mod pool;
@@ -405,6 +406,7 @@ impl Vm {
             .or_else(|| bits::direct(n))
             .or_else(|| chart::direct(n))
             .or_else(|| secret::direct(n))
+            .or_else(|| pictures::direct(n))
         {
             Callee::Direct(f)
         } else if files::signature(n).is_some()

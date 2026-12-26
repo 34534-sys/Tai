@@ -1,0 +1,13 @@
+Tensor[3, 2, 2] [[[0, 1], [0.2, 0.4]], [[1, 0], [0.2, 0.4]], [[0, 0], [1, 1]]]
+false
+[3, 1, 4]
+Tensor[1, 1, 2] [[[3.7142859, 5.285714]]]
+[1, 9, 12] true
+c.gif: the name of a picture ends in .png, .jpg or .jpeg
+c.png: a picture has 1 or 3 channels, got 2
+c.png: a picture is a Tensor of [channels, rows, columns], got [2]
+false
+d.png: is not a PNG or JPEG picture
+e.png: the picture is damaged or uses something Tai cannot read
+none.png: no such file or folder
+a side of a picture is from 1 to 16384

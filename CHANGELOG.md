@@ -7,6 +7,7 @@
 ### ใหม่
 
 - **โมเดลสำหรับภาพ:** ชั้น `conv`, `max_pool`, `batch_norm`, `dropout` และ `flatten()` ใช้ใน `sequential` ได้ ไฟล์โมเดลที่มีเพียงชั้นเดิมไม่เปลี่ยน
+- **รูปภาพ:** `read_image`, `write_image`, `overwrite_image` และ `resize_image` สำหรับ PNG และ JPEG
 
 ## 1.3 (กำลังพัฒนา)
 

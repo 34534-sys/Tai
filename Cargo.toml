@@ -20,6 +20,8 @@ toml_edit = "0.22"
 # The page to try Tai in builds no programs and has no databases.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libsui = "0.16.4"
+# It comes with libsui, which turns on PNG. MIT or Apache 2.0.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 
 [target.'cfg(not(any(target_os = "macos", target_arch = "wasm32")))'.dependencies]
 libsqlite3-sys = { version = "0.41", features = ["bundled"] }
