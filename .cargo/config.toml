@@ -1,3 +1,5 @@
 # Tests compare the English text of errors, on every computer.
 [env]
 TAI_LANG = "en"
+# Programs that run inside of a test have as much room for calls as `tai` gives them.
+RUST_MIN_STACK = "536870912"

@@ -45,6 +45,7 @@ mod rust;
 mod small;
 mod speak;
 mod sqlite;
+mod stack;
 mod support;
 mod tensor;
 mod ui;
@@ -147,6 +148,7 @@ struct Vm {
     attempts: usize,
     rng: u64,
     start: Option<std::time::Instant>,
+    end: stack::End,
 }
 // Finding what a name means takes many comparisons, so calls do it once per name.
 #[derive(Clone)]
@@ -535,7 +537,7 @@ impl Vm {
         self.create(schema, &all)
     }
     fn enter(&mut self, f: &Function, args: impl IntoIterator<Item = Value>) -> R<Value> {
-        if self.depth >= 128 {
+        if self.depth >= stack::DEEPEST || self.end.near() {
             return Err("call depth exceeded".into());
         }
         let start = self.stack.len();
@@ -1097,20 +1099,8 @@ fn cli() -> R<()> {
     }
     Ok(())
 }
-// Debug VM frames are larger than optimized frames. Linux has no portable
-// linker flag for increasing the initial thread stack.
-#[cfg(all(target_os = "linux", debug_assertions))]
 fn main() {
-    std::thread::Builder::new()
-        .stack_size(64 << 20)
-        .spawn(start)
-        .unwrap()
-        .join()
-        .unwrap();
-}
-#[cfg(not(all(target_os = "linux", debug_assertions)))]
-fn main() {
-    start()
+    stack::run(start)
 }
 fn start() {
     pool::own();

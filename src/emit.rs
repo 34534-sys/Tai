@@ -251,10 +251,15 @@ const CELL: usize = size_of::<Value>();
 impl Engine {
     /// The code of the first unit, together with all units it needs. A loop is a `LoopEntry`
     /// and a function a `CallEntry`.
-    pub fn program(&mut self, program: &Program, shared: &mut Shared) -> Option<*const u8> {
+    pub fn program(
+        &mut self,
+        program: &Program,
+        shared: &mut Shared,
+    ) -> Option<(*const u8, jit::Room)> {
         let _writing = memory::Writing::start();
         let units: Vec<_> = program.units.iter().map(|u| &u.unit).collect();
         let plan = Plan::new(&units, program.types);
+        self.frame = 0;
         // All others are in place of their calls.
         let own = plan.order.iter().copied().filter(|u| !plan.short[*u]);
         let own: Vec<_> = own.collect();
@@ -302,7 +307,15 @@ impl Engine {
         } else {
             self.entry(units[0], ids[0]?)?
         };
-        self.finish(entry)
+        let room = jit::Room {
+            calls: if plan.again {
+                fast::DEEPEST
+            } else {
+                units.len()
+            },
+            frame: self.frame,
+        };
+        Some((self.finish(entry)?, room))
     }
     /// Some words in, and one word out.
     fn outer_signature(&self, count: usize) -> Option<Signature> {

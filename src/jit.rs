@@ -452,6 +452,20 @@ impl Jit {
     }
 }
 
+/// What a call of code from outside may take of the stack.
+#[derive(Clone, Copy)]
+pub struct Room {
+    /// The most calls inside each other, and the bytes for each.
+    pub calls: usize,
+    pub frame: usize,
+}
+impl Room {
+    /// Whether there is so much for code that is called at this depth.
+    pub fn is_there(self, vm: &Vm) -> bool {
+        let calls = self.calls.min(fast::DEEPEST.saturating_sub(vm.depth));
+        vm.end.after(calls, self.frame)
+    }
+}
 #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
 pub mod engine {
     use super::*;
@@ -466,7 +480,7 @@ pub mod engine {
         pub fn function(&mut self, _: &ir::Plan) -> Option<CallCode> {
             match *self {}
         }
-        pub fn program(&mut self, _: &code::Program, _: &mut Shared) -> Option<*const u8> {
+        pub fn program(&mut self, _: &code::Program, _: &mut Shared) -> Option<(*const u8, Room)> {
             match *self {}
         }
     }
@@ -671,6 +685,8 @@ pub mod engine {
         /// A function could not be made, for example because there is no room for more code.
         /// Another one may call it, so nothing new can be finished. Older code still runs.
         pub full: bool,
+        /// The bytes that the largest frame since the last look takes.
+        pub frame: usize,
         /// The functions there is room for.
         #[cfg(test)]
         pub most: usize,
@@ -683,6 +699,13 @@ pub mod engine {
                 unsafe { module.free_memory() }
             }
         }
+    }
+    /// About how many bytes a call of this code takes.
+    fn frame(made: &Context) -> usize {
+        let layout = made.compiled_code().and_then(|c| c.buffer.frame_layout());
+        let own = layout.map_or(0, |x| x.frame_to_fp_offset as usize);
+        // Where it returns to, and arguments that found no register.
+        own + 64 + 16 * made.func.signature.params.len()
     }
     impl Engine {
         pub fn new() -> Option<Self> {
@@ -711,6 +734,7 @@ pub mod engine {
                 builder: FunctionBuilderContext::new(),
                 count: 0,
                 full: false,
+                frame: 0,
                 #[cfg(test)]
                 most: usize::MAX,
             })
@@ -760,7 +784,8 @@ pub mod engine {
                     "{done:?}\n{}",
                     self.context.func.display()
                 );
-                self.full = done.is_err()
+                self.full = done.is_err();
+                self.frame = self.frame.max(frame(&self.context));
             }
             module.clear_context(&mut self.context);
             (!self.full).then_some(())
@@ -882,6 +907,7 @@ pub mod engine {
             sig.params = kinds.iter().map(|&t| AbiParam::new(t)).collect();
             sig.params.push(AbiParam::new(I64));
             sig.returns = vec![AbiParam::new(ty(answer)), AbiParam::new(I32)];
+            self.frame = 0;
             let inner = self.define(sig, |body, module, id| {
                 let own = module.declare_func_in_func(id, body.b.func);
                 let given = body.b.block_params(body.entry).to_vec();
@@ -904,6 +930,9 @@ pub mod engine {
                 let zero = body.zero(answer);
                 body.answer(zero, 1)
             })?;
+            if self.frame > fast::FRAME {
+                return None;
+            }
             let sig = self.entry_signature()?;
             let id = self.define(sig, |body, module, _| {
                 let inner = module.declare_func_in_func(inner, body.b.func);
@@ -1366,7 +1395,7 @@ mod tests {
     }
     fn watch(src: &str, mode: Mode, limit: u64, names: &[&str]) -> (Vec<String>, [usize; 2]) {
         // Test threads have less stack than the program.
-        let deep = std::thread::Builder::new().stack_size(64 << 20);
+        let deep = std::thread::Builder::new().stack_size(512 << 20);
         std::thread::scope(|s| {
             let all = deep.spawn_scoped(s, || state(src, mode, limit, names));
             all.unwrap().join().unwrap()
@@ -1597,7 +1626,7 @@ mod tests {
             ),
         ] {
             let mut limit = None;
-            for n in (120 / each..135 / each).chain([0, 1, 2]) {
+            for n in (9997 / each..10003 / each).chain([0, 1, 2]) {
                 let src = format!("{f}z = f({n})");
                 let (seen, _) = agree(&src, &["z"]);
                 assert!(observe(&src, Mode::Always, &[]).1[1] > 0);

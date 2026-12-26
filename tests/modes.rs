@@ -39,7 +39,7 @@ const STOPS: &[(&str, &str)] = &[
         "var n = 1\nfor i in 0..100 { n *= 3 }\nprint(n)",
         "integer overflow",
     ),
-    ("print(down(500))", "call depth exceeded"),
+    ("print(down(50000))", "call depth exceeded"),
     ("var x = 1\nx = any(2.5)", "expected Int, got Float64"),
     ("print(whole(any(\"a\")))", "expected Int, got String"),
     ("print(result(any(true)))", "expected Int, got Bool"),

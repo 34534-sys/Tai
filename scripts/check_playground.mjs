@@ -45,10 +45,11 @@ for (const [file, answer] of programs) {
     console.log(`${file}\n--- wanted\n${wanted}--- got\n${got}\n`);
   }
 }
-// Errors in Thai, and a program that calls itself without end.
+// Errors in Thai, and a program that calls itself without end,
+// which the browser may stop first.
 const thai = await run(module, "print(x)", true, () => {});
 const deep = await run(module, "fn f(n) = f(n + 1) + 1\nprint(f(1))", false, () => {});
-for (const [got, wanted] of [[thai, "บรรทัด 1: ไม่รู้จักชื่อ 'x'"], [deep, "call depth exceeded"]]) {
+for (const [got, wanted] of [[thai, "บรรทัด 1: ไม่รู้จักชื่อ 'x'"], [deep.replace("functions call each other too deeply", "call depth exceeded"), "call depth exceeded"]]) {
   if (!got.includes(wanted)) {
     count.wrong += 1;
     console.log(`wanted ${wanted}, got ${got}`);

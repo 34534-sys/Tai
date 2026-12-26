@@ -1,8 +1,9 @@
 // Functions from numbers to a number, or to a Bool, as machine code when called often.
 use super::*;
+pub use stack::DEEPEST;
 use std::cell::{Cell, RefCell};
-/// The most calls inside each other.
-pub const DEEPEST: usize = 128;
+/// The most bytes that a call of machine code for numbers may take.
+pub const FRAME: usize = 4096;
 const MOST_PARAMETERS: usize = 8;
 // How often the plan is made again for arguments of other kinds.
 const MOST_PLANS: u32 = 4;
@@ -92,6 +93,9 @@ impl Vm {
         let jit::Code::Ready(code) = pure.code.get() else {
             return None;
         };
+        if !self.end.after(DEEPEST.saturating_sub(self.depth), FRAME) {
+            return None;
+        }
         let mut answer = 0;
         // SAFETY: the code was made for this plan, `words` holds an argument for each of its
         // parameters, `answer` outlives the call, and the engine that owns the code lives in

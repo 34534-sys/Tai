@@ -82,6 +82,7 @@ struct LoopForm {
     /// The variables around the loop, in the order in which the code has them.
     around: Vec<(Word, Ty)>,
     code: LoopEntry,
+    room: jit::Room,
 }
 /// The code of a loop, and who wants to know how long it takes, if anybody does.
 type Found = (Rc<LoopForm>, Option<Rc<Warm<LoopForm>>>);
@@ -91,6 +92,7 @@ struct CallForm {
     /// Whether the answer always has the type that the program says.
     good: bool,
     code: CallEntry,
+    room: jit::Room,
 }
 /// A function of the program.
 pub struct Own {
@@ -344,6 +346,9 @@ impl Vm {
         };
         let most = warm.most(rounds);
         if let Some((form, much)) = self.known_loop(&warm, list, most) {
+            if !form.room.is_there(self) {
+                return Err(i64::MAX);
+            }
             return Ok((form, much.then_some(warm)));
         }
         let count = warm.forms.borrow().len();
@@ -359,6 +364,9 @@ impl Vm {
             Some(form) => {
                 let form = Rc::new(form);
                 warm.forms.borrow_mut().push(form.clone());
+                if !form.room.is_there(self) {
+                    return Err(i64::MAX);
+                }
                 Ok((form, Some(warm)))
             }
             None => {
@@ -391,7 +399,7 @@ impl Vm {
         let around = |n: &str| self.read(n);
         let root = Root::Loop(through, body, &around, self.depth > 0);
         let program = Program::new(root, &self.functions, &self.structs, &mut hot.types, look)?;
-        let code = engine
+        let (code, room) = engine
             .get()?
             .program(&program, shared_by(&mut hot.shared)?)?;
         let vars = program.units[0].unit.vars.iter().filter(|v| v.outer);
@@ -402,7 +410,7 @@ impl Vm {
         }
         // SAFETY: the first unit is a loop, which has this signature.
         let code = unsafe { std::mem::transmute::<*const u8, LoopEntry>(code) };
-        Some(LoopForm { around, code })
+        Some(LoopForm { around, code, room })
     }
     fn run_loop(&mut self, found: &Found, list: Option<Value>, range: Range<i64>) -> Fast {
         let (form, warm) = found;
@@ -474,6 +482,9 @@ impl Vm {
             return None;
         }
         let (form, much) = self.call_form(own, args)?;
+        if !form.room.is_there(self) {
+            return None;
+        }
         let mut answer = MaybeUninit::uninit();
         let depth = self.depth as i64 + 1;
         let ctx = self.context();
@@ -543,7 +554,7 @@ impl Vm {
         let types: Vec<_> = known.iter().map(|x| x.0.clone()).collect();
         let root = Root::Function(&own.name, &types);
         let program = Program::new(root, &self.functions, structs, &mut hot.types, look)?;
-        let code = engine
+        let (code, room) = engine
             .get()?
             .program(&program, shared_by(&mut hot.shared)?)?;
         let result = &program.units[0].unit.result;
@@ -556,6 +567,7 @@ impl Vm {
             good: program.types.passes(result, &own.f.1) == Some(true),
             // SAFETY: the first unit is a function, whose entry has this signature.
             code: unsafe { std::mem::transmute::<*const u8, CallEntry>(code) },
+            room,
         })
     }
 }

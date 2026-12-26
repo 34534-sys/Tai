@@ -1342,7 +1342,10 @@ impl Writer<'_> {
                 all.push((got, keys))
             }
         }
-        put!(self, "if depth>=128{{return Err(t::deep());}}");
+        put!(
+            self,
+            "if depth>=stack::DEEPEST||vm.end.near(){{return Err(t::deep());}}"
+        );
         for (((got, _), x), t) in all.iter().zip(args).zip(checks) {
             if let Some(t) = t {
                 let value = self.value(got, &x.ty);

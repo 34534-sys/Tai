@@ -287,11 +287,11 @@ mixed = same([1, 2.5, 3, 4.5, 5, 6, 7])
 short = same([7, 8])
 "#;
     source += &calls;
-    for depth in [0, 100, 124, 125, 126, 127, 128] {
+    for depth in [0, 128, 9996, 9997, 9998, 9999, 10000] {
         writeln!(source, "print(attempt(below({depth}, 9)))").unwrap()
     }
     // Two functions that call each other reach the limit in half as many steps.
-    for depth in [1, 2, 63, 64, 65, 66, 127, 128, 129] {
+    for depth in [1, 2, 128, 4999, 5000, 5001, 9999, 10000, 10001] {
         writeln!(
             source,
             "print(attempt(odd({depth})), attempt(even({depth})))"

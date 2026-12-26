@@ -130,8 +130,8 @@ print(step(parse_int(args()[0]),parse_int(args()[1])))
         ("0", "0", "division by zero"),
         ("-1", "5", "division by zero"),
         ("64", "1", "integer overflow"),
-        ("128", "0", "call depth exceeded"),
-        ("127", "0", "division by zero"),
+        ("10000", "0", "call depth exceeded"),
+        ("9999", "0", "division by zero"),
     ] {
         let out = Command::new(&binary).args([n, x]).output().unwrap();
         if msg == "5" {

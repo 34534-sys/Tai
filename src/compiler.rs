@@ -199,7 +199,7 @@ fn source(block: &Block, release: bool, rules: Option<allow::Rules>) -> R<Native
         r#"#![allow(dead_code,unused,unreachable_code)]
 use std::rc::Rc;
 #[derive(Default)]
-struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant>,c:&'static [Str],k:&'static [Rc<str>]}
+struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant>,end:stack::End,c:&'static [Str],k:&'static [Rc<str>]}
 #[global_allocator] static MEMORY:pool::Pool=pool::Pool;
 "#,
     );
@@ -225,6 +225,7 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
         ("allow", full, include_str!("allow.rs")),
         ("pool", true, include_str!("pool.rs")),
         ("t", true, &types),
+        ("stack", true, include_str!("stack.rs")),
         ("small", true, include_str!("small.rs")),
         ("frame", tables, include_str!("frame.rs")),
         ("formula", tables, include_str!("formula.rs")),
@@ -291,7 +292,7 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
         _ => "Ok::<(),String>(())".into(),
     };
     code += &format!(
-        "fn main(){{pool::own();let done={limits}.and_then(|()|run(&mut Vm{{args:{args},..Vm::default()}},0));\
+        "fn main(){{stack::run(start)}}fn start(){{pool::own();let done={limits}.and_then(|()|run(&mut Vm{{args:{args},..Vm::default()}},0));\
          if let Err(e)=done.and(printed().map_err(|e|e.to_string())){{\
          eprintln!(\"error: {{e}}\");std::process::exit(1)}}}}\n"
     );
@@ -563,12 +564,14 @@ impl Native {
                 .arg("-C")
                 .arg(format!("link-arg={}", object.display()));
         }
-        // Reserve extra stack for nested calls in generated Windows binaries.
-        #[cfg(windows)]
-        command.arg(if cfg!(target_env = "msvc") {
-            "-Clink-arg=/STACK:8388608"
+        // As much for nested calls as `tai` itself has, see `stack.rs`.
+        #[cfg(any(windows, target_os = "macos"))]
+        command.arg(if cfg!(target_os = "macos") {
+            "-Clink-arg=-Wl,-stack_size,0x20000000"
+        } else if cfg!(target_env = "msvc") {
+            "-Clink-arg=/STACK:536870912"
         } else {
-            "-Clink-arg=-Wl,--stack,8388608"
+            "-Clink-arg=-Wl,--stack,536870912"
         });
         // The tests of Tai also check what the runtime takes for granted.
         if cfg!(debug_assertions) && !self.release {

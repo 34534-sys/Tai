@@ -3,16 +3,16 @@ fn main() {
     // Reserve stack address space for nested VM calls without spawning a CLI thread.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let flag = if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-            "/STACK:67108864"
+            "/STACK:536870912"
         } else {
-            "-Wl,--stack,67108864"
+            "-Wl,--stack,536870912"
         };
         println!("cargo:rustc-link-arg-bin=tai={flag}");
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
-    println!("cargo:rustc-link-arg-bin=tai=-Wl,-stack_size,0x4000000");
+    println!("cargo:rustc-link-arg-bin=tai=-Wl,-stack_size,0x20000000");
     // Embedding adds a segment and section to the Mach-O load commands.
     // Reserve space so a release link cannot place __text under those commands.
     println!("cargo:rustc-link-arg=-Wl,-headerpad,0x1000");

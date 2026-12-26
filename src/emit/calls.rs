@@ -15,6 +15,8 @@ use crate::uses::{self, Keeps, Uses};
 pub(super) struct Plan {
     /// All that the first one needs, each after those that it calls.
     pub(super) order: Vec<usize>,
+    /// Whether one of them may call itself, maybe through others.
+    pub(super) again: bool,
     pub(super) keeps: Keeps,
     /// By unit and variable.
     pub(super) uses: Vec<Vec<Uses>>,
@@ -73,6 +75,7 @@ impl Plan {
             apart[u] = apart::find(u, units, &short, &apart, types)
         }
         Self {
+            again: again.contains(&true),
             order,
             keeps,
             uses,
