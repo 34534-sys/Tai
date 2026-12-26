@@ -74,7 +74,7 @@ impl Operator {
         ("&&", Self::And),
         ("||", Self::Or),
     ];
-    fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         Self::ALL.iter().find(|x| x.0 == text).map(|x| x.1)
     }
     pub fn text(self) -> &'static str {
@@ -130,7 +130,7 @@ impl Word {
     /// The same, even if there is a variable with the name around it. The parser says so.
     const OWN: usize = Self::NEW + 1;
     /// A name that a loop makes.
-    fn own(name: &str) -> Self {
+    pub fn own(name: &str) -> Self {
         Self {
             name: shared(name),
             at: Cell::new(Self::OWN),
@@ -161,6 +161,9 @@ impl PartialEq<str> for Word {
 }
 impl std::fmt::Debug for Word {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.is_own() {
+            f.write_str("own ")?
+        }
         write!(f, "{:?}", self.name)
     }
 }
@@ -173,7 +176,7 @@ impl std::fmt::Display for Word {
 #[derive(Clone, Copy, Debug)]
 pub struct Loop(pub usize);
 impl Loop {
-    fn new() -> Self {
+    pub fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
@@ -217,6 +220,12 @@ pub const AS_CASE: &str = "$as";
 /// The `enum` and the case that the name of a struct stands for. No program can write it.
 pub fn case_of(n: &str) -> Option<(&str, &str)> {
     n.split_once("::")
+}
+/// What a function without a name is called. No other has the same.
+pub fn new_name(parameters: &[&str]) -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("fn({})#{id}", parameters.join(", "))
 }
 /// These look at how their arguments are written, so a variable never stands for them.
 pub fn looks_at_arguments(n: &str) -> bool {
@@ -545,7 +554,6 @@ impl Parser {
     /// `fn(x) = x * 2` becomes a function like all others. The variables around it that it uses
     /// are its first parameters.
     fn without_name(&mut self) -> R<Expr> {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
         let line = self.line();
         self.need("fn")?;
         let (args, given) = self.parameters()?;
@@ -562,8 +570,7 @@ impl Parser {
         self.scopes.pop();
         let takes = self.inside.pop().expect("this function").takes;
         let names: Vec<_> = args.iter().map(|(a, _)| &**a).collect();
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("fn({})#{id}", names.join(", "));
+        let name = new_name(&names);
         let taken = takes.iter().map(|n| (n.clone(), String::new()));
         let all = taken.chain(args).collect();
         let f = Function(all, ty, body, None, given);
@@ -1373,7 +1380,8 @@ impl Parser {
                 && matches!(self.tokens[self.i - 1].1.as_str(), ")" | "]" | "}")
                 && self.tokens[self.i - 1].0 == self.line()
             {
-                self.pop();
+                // It stays there for `unclosed`.
+                self.i += 1;
                 let args = self.list(")")?;
                 a = Expr::Apply(Box::new(a), "".into(), args);
                 continue;

@@ -111,8 +111,7 @@ impl Parser {
             && !matches!(next, "." | "[" | "(")
             && !(self.peek() == "f" && next.starts_with('"'));
         if self.peek() == "is_na" && next == "(" {
-            self.pop();
-            self.pop();
+            self.i += 2;
             let a = self.row(0, false)?;
             self.need(")")?;
             return Ok(match a {

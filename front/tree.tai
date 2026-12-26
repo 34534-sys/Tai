@@ -1,0 +1,147 @@
+// โครงของโปรแกรมที่ parse.tai สร้าง ตรงกับ Expr และ Stmt ของแกน Rust
+
+enum Expr {
+    Nothing,
+    Whole(value: Int),
+    // เก็บเป็นข้อความ เพราะ 1e999 คือ inf ซึ่ง parse_float ไม่รับ
+    Real(text: String),
+    Words(text: String),
+    Truth(value: Bool),
+    // level คือชั้นของฟังก์ชันไม่มีชื่อที่สร้างตัวแปร at คือที่ที่ใช้
+    Variable(name: String, level: Int, at: Int),
+    // ชื่อของฟังก์ชันหรือแบบของ enum ที่ไม่ได้ถูกเรียก
+    Global(name: String),
+    Lambda(line: Int, params: Array<String>, types: Array<String>, given: Array, result: String, body: Array, takes: Array),
+    Object(keys: Array<String>, values: Array),
+    Field(of: Expr, name: String),
+    Opposite(of: Expr),
+    Invoke(name: String, args: Array),
+    // name คือชื่อของตัวแปรที่ถูกเรียก หรือว่างถ้าเรียกค่าอื่น
+    Apply(of: Expr, name: String, args: Array),
+    Labelled(name: String, value: Expr),
+    Items(all: Array),
+    Place(of: Expr, at: Expr),
+    Both(op: String, left: Expr, right: Expr)
+}
+enum Step {
+    Import(name: String),
+    Shape(name: String, keys: Array<String>, types: Array<String>),
+    Define(name: String, params: Array<String>, types: Array<String>, given: Array, result: String, body: Array),
+    // own: สร้างตัวแปรใหม่เสมอ แม้มีชื่อนี้อยู่รอบนอก
+    Put(name: String, own: Bool, changes: Bool, type: String, value: Expr),
+    Change(name: String, value: Expr),
+    Choose(test: Expr, yes: Array, no: Array),
+    Repeat(test: Expr, body: Array),
+    Each(item: String, source: Expr, body: Array),
+    Count(name: String, from: Expr, to: Expr, body: Array),
+    Give(value: Expr),
+    Stop,
+    Next,
+    Do(value: Expr)
+}
+struct Line { line: Int, step: Step }
+
+// ไม่ใช้ตัวแปรและไม่เรียกอะไร
+fn is_constant(x: Expr) -> Bool {
+    match x {
+        Whole, Real, Words, Truth, Global { return true }
+        Lambda(_, _, _, _, _, _, takes) { return len(takes) == 0 }
+        Opposite(a) { return is_constant(a) }
+        Both(_, a, b) { return is_constant(a) && is_constant(b) }
+        Items(all) { return all_constant(all) }
+        Object(_, all) { return all_constant(all) }
+        else { return false }
+    }
+}
+fn all_constant(all: Array) -> Bool {
+    for x in all { if !is_constant(x) { return false } }
+    return true
+}
+fn is_small(x: Expr) -> Bool {
+    match x {
+        Whole, Real, Words, Truth, Variable { return true }
+        else { return false }
+    }
+}
+// คำนวณสองครั้งได้โดยไม่เสียหายและไม่เสียเวลา
+fn is_simple(x: Expr) -> Bool {
+    match x {
+        Both(_, a, b) { return is_small(a) && is_small(b) }
+        else { return is_small(x) }
+    }
+}
+
+// ตัวแปรที่สร้างนอกชั้น level ตามลำดับในโครง
+fn outside(x: Expr, level: Int, found: Array) -> Array {
+    match x {
+        Variable(_, own, _) {
+            if own < level { return push(found, x) }
+            return found
+        }
+        Lambda(_, _, _, _, _, _, takes) { return outside_all(takes, level, found) }
+        Object(_, all) { return outside_all(all, level, found) }
+        Field(a, _) { return outside(a, level, found) }
+        Opposite(a) { return outside(a, level, found) }
+        Invoke(_, all) { return outside_all(all, level, found) }
+        Apply(a, _, all) { return outside_all(all, level, outside(a, level, found)) }
+        Labelled(_, a) { return outside(a, level, found) }
+        Items(all) { return outside_all(all, level, found) }
+        Place(a, b) { return outside(b, level, outside(a, level, found)) }
+        Both(_, a, b) { return outside(b, level, outside(a, level, found)) }
+        else { return found }
+    }
+}
+fn outside_all(all: Array, level: Int, start: Array) -> Array {
+    var found = start
+    for x in all { found = outside(x, level, found) }
+    return found
+}
+fn outside_body(all: Array, level: Int, start: Array) -> Array {
+    var found = start
+    for one in all {
+        match one.step {
+            Put(_, _, _, _, x) { found = outside(x, level, found) }
+            Change(_, x) { found = outside(x, level, found) }
+            Choose(x, yes, no) { found = outside_body(no, level, outside_body(yes, level, outside(x, level, found))) }
+            Repeat(x, body) { found = outside_body(body, level, outside(x, level, found)) }
+            Each(_, x, body) { found = outside_body(body, level, outside(x, level, found)) }
+            Count(_, a, b, body) { found = outside_body(body, level, outside(b, level, outside(a, level, found))) }
+            Give(x) { found = outside(x, level, found) }
+            Do(x) { found = outside(x, level, found) }
+            else {}
+        }
+    }
+    return found
+}
+fn place_of(x: Expr) -> Int {
+    match x {
+        Variable(_, _, at) { return at }
+        else { return 0 }
+    }
+}
+fn name_of(x: Expr) -> String {
+    match x {
+        Variable(name, _, _) { return name }
+        else { return "" }
+    }
+}
+// ชื่อละครั้ง ตามลำดับที่เขียนในโปรแกรม
+fn taken(body: Array, level: Int) -> Array {
+    var all = outside_body(body, level, [])
+    for i in 1..len(all) {
+        var k = i
+        while k > 0 && place_of(all[k - 1]) > place_of(all[k]) {
+            x = all[k]
+            all[k] = all[k - 1]
+            all[k - 1] = x
+            k -= 1
+        }
+    }
+    var seen: Dict<Int> = {}
+    var out: Array = []
+    for x in all {
+        if !has(seen, name_of(x)) { out = push(out, x) }
+        seen[name_of(x)] = 1
+    }
+    return out
+}

@@ -1,0 +1,1329 @@
+// ตัวอ่านโปรแกรมของ Tai ทุกฟังก์ชันรับที่ที่จะอ่านต่อ (at) แล้วคืนสิ่งที่อ่านได้กับที่ต่อไป
+// error ที่ไม่ว่างคืออ่านไม่ได้ และ at คือคำที่ผิด
+//
+//   names  ตัวแปรที่เห็นได้ตรงนี้ กับชั้นของฟังก์ชันไม่มีชื่อที่สร้างมัน
+//   level  ชั้นของฟังก์ชันไม่มีชื่อตรงนี้ ศูนย์คือไม่อยู่ในฟังก์ชันแบบนั้น
+//   depth  วงเล็บและบล็อกที่ซ้อนอยู่ ไม่เกิน 64
+import letters
+import lex
+import tree
+import known
+
+// base คือที่ของข้อความ f"..." เมื่อคำเหล่านี้มาจากในปีกกาของมัน นอกนั้นคือ -1
+struct Source { kinds: Array<Int>, texts: Array<String>, lines: Array<Int>, modules: Dict<Int>, ranges: Array<Int>, base: Int }
+
+struct GotExpr { value: Expr, at: Int, error: String }
+struct GotSteps { all: Array, at: Int, error: String }
+struct GotStep { step: Step, at: Int, error: String }
+struct GotText { text: String, at: Int, error: String }
+// equal: คำที่ at คือ >= ซึ่ง > ปิดชนิดไปแล้ว เหลือ =
+struct GotType { text: String, at: Int, equal: Bool, error: String }
+struct GotParams { names: Array<String>, types: Array<String>, given: Array, at: Int, error: String }
+struct GotResult { type: String, body: Array, at: Int, error: String }
+
+fn no_expr(error: String, at: Int) -> GotExpr = GotExpr(Nothing, at, error)
+fn no_steps(error: String, at: Int) -> GotSteps = GotSteps([], at, error)
+fn no_step(error: String, at: Int) -> GotStep = GotStep(Stop, at, error)
+fn no_text(error: String, at: Int) -> GotText = GotText("", at, error)
+fn no_type(error: String, at: Int) -> GotType = GotType("", at, false, error)
+fn no_params(error: String, at: Int) -> GotParams = GotParams([], [], [], at, error)
+fn no_result(error: String, at: Int) -> GotResult = GotResult("", [], at, error)
+
+fn too_deep() -> String = "syntax nesting exceeds 64 levels"
+
+// ---- คำ ----
+
+fn is_word(kind: Int) -> Bool = kind >= 1 && kind <= 16
+fn is_change(kind: Int) -> Bool = kind >= 26 && kind <= 29
+fn is_close(kind: Int) -> Bool = kind == 41 || kind == 93 || kind == 125
+
+// วงเล็บในสุดที่ยังเปิดอยู่ก่อนคำที่ at คืนที่ของมัน หรือ -1
+fn unclosed(t: Source, at: Int) -> Int {
+    var closed = 0
+    var i = at - 1
+    while i >= 0 {
+        k = t.kinds[i]
+        if is_close(k) {
+            closed += 1
+        } else if k == 40 || k == 91 || k == 123 {
+            if closed == 0 { return i }
+            closed -= 1
+        }
+        i -= 1
+    }
+    return -1
+}
+fn closing(kind: Int) -> String {
+    if kind == 40 { return ")" }
+    if kind == 91 { return "]" }
+    return "}"
+}
+fn expected(t: Source, at: Int, sign: String, found: String) -> String {
+    open = unclosed(t, at)
+    if open >= 0 {
+        if closing(t.kinds[open]) == sign && t.lines[open] != t.lines[at] {
+            return f"expected '{sign}', opened at line {t.lines[open]}, found '{found}'"
+        }
+    }
+    return f"expected '{sign}', found '{found}'"
+}
+fn missing(t: Source, at: Int, sign: String) -> String = expected(t, at, sign, t.texts[at])
+
+// ว่างเมื่อคำที่ at ใช้เป็นชื่อได้
+fn name_error(t: Source, at: Int) -> String {
+    k = t.kinds[at]
+    if k == 1 { return "" }
+    if k == 15 || k == 16 { return f"'{t.texts[at]}' is a reserved word, choose another name" }
+    return "expected identifier"
+}
+fn is_next(t: Source, at: Int, kind: Int) -> Bool = at + 1 < len(t.kinds) && t.kinds[at + 1] == kind
+
+// ---- ชื่อและชนิด ----
+
+fn variable(t: Source, names: Dict<Int>, name: String, at: Int) -> Expr {
+    var place = at
+    if t.base >= 0 { place = t.base }
+    // ชื่อที่ยังไม่มีไม่ได้มาจากนอกฟังก์ชันใด
+    if !has(names, name) { return Variable(name, 1000, place) }
+    return Variable(name, names[name], place)
+}
+fn hidden(name: String) -> Expr = Variable(name, 1000, 0)
+// ชื่อที่ไม่ได้ถูกเรียก
+fn named(t: Source, names: Dict<Int>, name: String, at: Int) -> Expr {
+    if has(names, name) { return variable(t, names, name, at) }
+    return Global(name)
+}
+// ฟังก์ชันไม่มีชื่อได้เพียงสำเนาของตัวแปรรอบนอก
+fn change_error(names: Dict<Int>, level: Int, name: String) -> String {
+    if !has(names, name) { return "" }
+    if names[name] >= level { return "" }
+    return f"'{name}' is outside of this function, which cannot change it"
+}
+fn with_names(names: Dict<Int>, more: Array<String>, level: Int) -> Dict<Int> {
+    var out = names
+    for n in more { out[n] = level }
+    return out
+}
+// ส่วนที่เหลือของ square.area หลังชื่อแรก เว้นแต่ชื่อแรกเป็นตัวแปร
+fn of_module(t: Source, names: Dict<Int>, first: String, at: Int) -> GotText {
+    if t.kinds[at] != 46 || has(names, first) { return GotText(first, at, "") }
+    e = name_error(t, at + 1)
+    if e != "" { return no_text(e, at + 1) }
+    n = f"{first}.{t.texts[at + 1]}"
+    if has(t.modules, first) && t.kinds[at + 2] == 46 {
+        e2 = name_error(t, at + 3)
+        if e2 != "" { return no_text(e2, at + 3) }
+        return GotText(f"{n}.{t.texts[at + 3]}", at + 4, "")
+    }
+    return GotText(n, at + 2, "")
+}
+fn own_type(t: Source, at: Int) -> GotText {
+    e = name_error(t, at)
+    if e != "" { return no_text(e, at) }
+    n = t.texts[at]
+    if has(t.modules, n) && t.kinds[at + 1] == 46 {
+        e2 = name_error(t, at + 2)
+        if e2 != "" { return no_text(e2, at + 2) }
+        return GotText(f"{n}.{t.texts[at + 2]}", at + 3, "")
+    }
+    return GotText(n, at + 1, "")
+}
+fn read_type(t: Source, at: Int) -> GotType {
+    if t.kinds[at] == 4 { return GotType("fn", at + 1, false, "") }
+    whole = own_type(t, at)
+    if whole.error != "" { return no_type(whole.error, whole.at) }
+    if t.kinds[whole.at] != 60 || whole.text != "Array" && whole.text != "Dict" { return GotType(whole.text, whole.at, false, "") }
+    var item = GotText("fn", whole.at + 2, "")
+    if t.kinds[whole.at + 1] != 4 { item = own_type(t, whole.at + 1) }
+    if item.error != "" { return no_type(item.error, item.at) }
+    text = f"{whole.text}<{item.text}>"
+    if t.kinds[item.at] == 25 { return GotType(text, item.at, true, "") }
+    if t.kinds[item.at] != 62 { return no_type(missing(t, item.at, ">"), item.at) }
+    return GotType(text, item.at + 1, false, "")
+}
+
+// ---- ฟังก์ชัน ----
+
+fn parameters(t: Source, names: Dict<Int>, level: Int, depth: Int, at: Int) -> GotParams {
+    if t.kinds[at] != 40 { return no_params(missing(t, at, "("), at) }
+    var out: Array<String> = []
+    var types: Array<String> = []
+    var given: Array = []
+    var p = at + 1
+    while t.kinds[p] != 41 {
+        e = name_error(t, p)
+        if e != "" { return no_params(e, p) }
+        name = t.texts[p]
+        p += 1
+        var type = ""
+        var equal = false
+        if t.kinds[p] == 58 {
+            got = read_type(t, p + 1)
+            if got.error != "" { return no_params(got.error, got.at) }
+            type = got.text
+            equal = got.equal
+            p = got.at
+        }
+        if contains(out, name) { return no_params("duplicate parameter", p) }
+        if equal || t.kinds[p] == 61 {
+            x = expression(t, names, level, depth, 0, p + 1)
+            if x.error != "" { return no_params(x.error, x.at) }
+            p = x.at
+            if !is_constant(x.value) { return no_params(f"the value for '{name}' must be a constant, such as 10, \"text\" or []", p) }
+            given = push(given, x.value)
+        } else if len(given) > 0 {
+            return no_params(f"'{name}' needs a value too, because the parameter before it has one", p)
+        }
+        out = push(out, name)
+        types = push(types, type)
+        if t.kinds[p] == 44 {
+            p += 1
+        } else if t.kinds[p] != 41 {
+            return no_params(missing(t, p, ")"), p)
+        }
+    }
+    return GotParams(out, types, given, p + 1, "")
+}
+// ชนิดของผลและเนื้อของฟังก์ชัน
+fn result(t: Source, names: Dict<Int>, level: Int, depth: Int, at: Int) -> GotResult {
+    var type = ""
+    var equal = false
+    var p = at
+    if t.kinds[p] == 17 {
+        got = read_type(t, p + 1)
+        if got.error != "" { return no_result(got.error, got.at) }
+        type = got.text
+        equal = got.equal
+        p = got.at
+    }
+    if equal || t.kinds[p] == 61 {
+        x = expression(t, names, level, depth, 0, p + 1)
+        if x.error != "" { return no_result(x.error, x.at) }
+        return GotResult(type, [Line(t.lines[p + 1], Give(x.value))], x.at, "")
+    }
+    b = body(t, names, level, depth, false, p)
+    return GotResult(type, b.all, b.at, b.error)
+}
+// fn(x) = x * 2
+fn without_name(t: Source, names: Dict<Int>, level: Int, depth: Int, at: Int) -> GotExpr {
+    head = parameters(t, names, level, depth, at + 1)
+    if head.error != "" { return no_expr(head.error, head.at) }
+    own = level + 1
+    rest = result(t, with_names(names, head.names, own), own, depth, head.at)
+    if rest.error != "" { return no_expr(rest.error, rest.at) }
+    f = Lambda(t.lines[at], head.names, head.types, head.given, rest.type, rest.body, taken(rest.body, own))
+    return GotExpr(f, rest.at, "")
+}
+
+// ---- นิพจน์ ----
+
+// ยิ่งมากยิ่งจับกันแน่น ศูนย์คือไม่ใช่เครื่องหมายระหว่างสองค่า
+fn strength(kind: Int) -> Int {
+    if kind == 21 { return 1 }
+    if kind == 20 { return 2 }
+    if kind == 22 || kind == 23 { return 3 }
+    if kind == 60 || kind == 62 || kind == 24 || kind == 25 { return 4 }
+    if kind == 43 || kind == 45 { return 5 }
+    if kind == 42 || kind == 47 || kind == 37 || kind == 64 { return 6 }
+    return 0
+}
+fn expression(t: Source, names: Dict<Int>, level: Int, depth: Int, least: Int, at: Int) -> GotExpr {
+    if depth >= 64 { return no_expr(too_deep(), at) }
+    inner = depth + 1
+    first = value(t, names, level, inner, at)
+    if first.error != "" { return first }
+    var a = first.value
+    var p = first.at
+    var links = 0
+    while true {
+        if links >= 128 { return no_expr("expression too long, split it into variables", p) }
+        links += 1
+        k = t.kinds[p]
+        if k == 46 {
+            e = name_error(t, p + 1)
+            if e != "" { return no_expr(e, p + 1) }
+            a = Field(a, t.texts[p + 1])
+            p += 2
+        } else if k == 91 {
+            x = expression(t, names, level, inner, 0, p + 1)
+            if x.error != "" { return x }
+            if t.kinds[x.at] != 93 { return no_expr(missing(t, x.at, "]"), x.at) }
+            a = Place(a, x.value)
+            p = x.at + 1
+        } else if k == 40 && is_close(t.kinds[p - 1]) && t.lines[p - 1] == t.lines[p] {
+            // วงเล็บที่ขึ้นบรรทัดใหม่คือสิ่งใหม่
+            all = list(t, names, level, inner, 41, p + 1)
+            if all.error != "" { return no_expr(all.error, all.at) }
+            a = Apply(a, "", all.all)
+            p = all.at
+        } else if k == 18 && least == 0 {
+            x = pipe(t, names, level, inner, a, p + 1)
+            if x.error != "" { return x }
+            a = x.value
+            p = x.at
+        } else {
+            s = strength(k)
+            if s == 0 || s < least { return GotExpr(a, p, "") }
+            if k == 43 && t.kinds[p + 1] == 43 { return no_expr("expected a value after '+', found '+'", p + 1) }
+            b = expression(t, names, level, inner, s + 1, p + 1)
+            if b.error != "" { return b }
+            if k == 64 { a = Invoke("matmul", [a, b.value]) } else { a = Both(t.texts[p], a, b.value) }
+            p = b.at
+        }
+    }
+    return no_expr("", p)
+}
+// ค่าที่คั่นด้วยจุลภาคจนถึงวงเล็บปิด
+fn list(t: Source, names: Dict<Int>, level: Int, depth: Int, end: Int, at: Int) -> GotSteps {
+    var out: Array = []
+    var p = at
+    while t.kinds[p] != end {
+        x = expression(t, names, level, depth, 0, p)
+        if x.error != "" { return no_steps(x.error, x.at) }
+        out = push(out, x.value)
+        p = x.at
+        if t.kinds[p] == 44 {
+            p += 1
+        } else if t.kinds[p] != end {
+            return no_steps(missing(t, p, from_codes([end])), p)
+        }
+    }
+    return GotSteps(out, p + 1, "")
+}
+fn whole_number(text: String) -> GotExpr {
+    all = codes(text)
+    var x = 0
+    for c in all {
+        digit = c - 48
+        if x > (9223372036854775807 - digit) / 10 { return no_expr("integer out of range", 0) }
+        x = x * 10 + digit
+    }
+    return GotExpr(Whole(x), 0, "")
+}
+fn short_number(text: String) -> GotExpr {
+    all = codes(text)
+    var x = 0
+    var base = 16
+    if all[1] == 98 { base = 2 }
+    for i in 2..len(all) {
+        c = all[i]
+        var digit = c - 48
+        if c >= 97 { digit = c - 87 } else if c >= 65 { digit = c - 55 }
+        if x > (9223372036854775807 - digit) / base { return no_expr("an Int has room for 0x7fffffffffffffff at most", 0) }
+        x = x * base + digit
+    }
+    return GotExpr(Whole(x), 0, "")
+}
+fn number(text: String) -> GotExpr {
+    all = codes(text)
+    if len(all) > 1 && all[0] == 48 && (all[1] == 120 || all[1] == 98) { return short_number(text) }
+    var real = false
+    for c in all { if !is_digit(c) { real = true } }
+    if !real { return whole_number(text) }
+    if !is_digit(all[len(all) - 1]) { return no_expr("invalid float", 0) }
+    return GotExpr(Real(text), 0, "")
+}
+fn without_mark(text: String) -> String {
+    all = codes(text)
+    return from_codes(slice(all, 1, len(all)))
+}
+// ค่าก่อนเครื่องหมายใด ๆ
+fn value(t: Source, names: Dict<Int>, level: Int, depth: Int, at: Int) -> GotExpr {
+    k = t.kinds[at]
+    if k == 1 {
+        if t.texts[at] == "f" && t.kinds[at + 1] == 34 && t.lines[at + 1] == t.lines[at] {
+            return interpolated(t, names, level, depth, at + 1)
+        }
+        n = of_module(t, names, t.texts[at], at + 1)
+        if n.error != "" { return no_expr(n.error, n.at) }
+        if t.kinds[n.at] != 40 { return GotExpr(named(t, names, n.text, n.at), n.at, "") }
+        args = arguments(t, names, level, depth, n.text, 0, n.at + 1)
+        if args.error != "" { return no_expr(args.error, args.at) }
+        if has(names, n.text) && !looks_at_arguments(n.text) {
+            return GotExpr(Apply(variable(t, names, n.text, args.at), n.text, args.all), args.at, "")
+        }
+        return GotExpr(Invoke(n.text, args.all), args.at, "")
+    }
+    if k == 34 { return GotExpr(Words(without_mark(t.texts[at])), at + 1, "") }
+    if k == 48 {
+        x = number(t.texts[at])
+        return GotExpr(x.value, at + 1, x.error)
+    }
+    if k == 2 || k == 3 { return GotExpr(Truth(k == 2), at + 1, "") }
+    if k == 40 {
+        x = expression(t, names, level, depth, 0, at + 1)
+        if x.error != "" { return x }
+        if t.kinds[x.at] != 41 { return no_expr(missing(t, x.at, ")"), x.at) }
+        return GotExpr(x.value, x.at + 1, "")
+    }
+    if k == 91 {
+        all = list(t, names, level, depth, 93, at + 1)
+        return GotExpr(Items(all.all), all.at, all.error)
+    }
+    if k == 123 { return dictionary(t, names, level, depth, at + 1) }
+    if k == 33 {
+        x = expression(t, names, level, depth, 7, at + 1)
+        return GotExpr(Opposite(x.value), x.at, x.error)
+    }
+    if k == 45 {
+        x = expression(t, names, level, depth, 7, at + 1)
+        return GotExpr(Both("-", Whole(0), x.value), x.at, x.error)
+    }
+    if k == 0 {
+        // ไฟล์จบในวงเล็บ
+        open = unclosed(t, at)
+        if open >= 0 { return no_expr(missing(t, at, closing(t.kinds[open])), at) }
+    }
+    if k == 4 && t.kinds[at + 1] == 40 { return without_name(t, names, level, depth, at) }
+    return no_expr(name_error(t, at), at)
+}
+fn dictionary(t: Source, names: Dict<Int>, level: Int, depth: Int, at: Int) -> GotExpr {
+    var keys: Array<String> = []
+    var values: Array = []
+    var p = at
+    while t.kinds[p] != 125 {
+        if t.kinds[p] != 34 { return no_expr("expected string key", p) }
+        if t.kinds[p + 1] != 58 { return no_expr(missing(t, p + 1, ":"), p + 1) }
+        x = expression(t, names, level, depth, 0, p + 2)
+        if x.error != "" { return x }
+        keys = push(keys, without_mark(t.texts[p]))
+        values = push(values, x.value)
+        p = x.at
+        if t.kinds[p] == 44 {
+            p += 1
+        } else if t.kinds[p] != 125 {
+            return no_expr(missing(t, p, "}"), p)
+        }
+    }
+    return GotExpr(Object(keys, values), p + 1, "")
+}
+
+// ---- f"..." ----
+
+fn interpolated(t: Source, names: Dict<Int>, level: Int, depth: Int, at: Int) -> GotExpr {
+    all = codes(t.texts[at])
+    var pieces: Array = []
+    var text: Array<Int> = []
+    var i = 1
+    while i < len(all) {
+        c = all[i]
+        i += 1
+        if c != 123 && c != 125 {
+            text = push(text, c)
+        } else if i < len(all) && all[min(i, len(all) - 1)] == c {
+            text = push(text, c)
+            i += 1
+        } else if c == 125 {
+            return no_expr("unexpected '}' in formatted string", at)
+        } else {
+            if len(text) > 0 { pieces = push(pieces, Words(from_codes(text))) }
+            text = []
+            start = i
+            var open = 0
+            var quoted = false
+            var inside = true
+            while inside {
+                if i == len(all) { return no_expr("unclosed placeholder in formatted string", at) }
+                x = all[i]
+                if x == 34 { quoted = !quoted }
+                if x == 123 && !quoted { open += 1 }
+                if x == 125 && !quoted {
+                    if open == 0 { inside = false }
+                    open -= 1
+                }
+                i += 1
+            }
+            x = placeholder(t, names, level, depth, slice(all, start, i - 1), at)
+            if x.error != "" { return x }
+            pieces = push(pieces, Invoke("str", [x.value]))
+            if len(pieces) > 96 { return no_expr("too many formatted string parts", at) }
+        }
+    }
+    if len(text) > 0 || len(pieces) == 0 { pieces = push(pieces, Words(from_codes(text))) }
+    var out: Expr = pieces[0]
+    for i in 1..len(pieces) { out = Both("+", out, pieces[i]) }
+    return GotExpr(out, at + 1, "")
+}
+fn placeholder(t: Source, names: Dict<Int>, level: Int, depth: Int, text: Array<Int>, at: Int) -> GotExpr {
+    wrong = no_expr("invalid placeholder in formatted string", at)
+    if len(text) > 0 {
+        var name = is_start(text[0], t.ranges)
+        for c in text { if !is_part(c, t.ranges) { name = false } }
+        if name { return GotExpr(named(t, names, from_codes(text), at), at, "") }
+    }
+    for c in text { if c == 10 || c == 35 { return wrong } }
+    all = lex(text)
+    if all.error != "" || len(all.kinds) < 2 { return wrong }
+    var lines: Array<Int> = []
+    for x in all.kinds { lines = push(lines, t.lines[at]) }
+    var base = at
+    if t.base >= 0 { base = t.base }
+    x = expression(Source(all.kinds, all.texts, lines, t.modules, t.ranges, base), names, level, depth, 0, 0)
+    if x.error != "" { return wrong }
+    if all.kinds[x.at] != 0 { return wrong }
+    return GotExpr(x.value, at, "")
+}
+
+// ---- ค่าที่ส่งให้ฟังก์ชัน ----
+
+// ดูว่าค่าที่รับเขียนอย่างไร ตัวแปรจึงแทนไม่ได้
+fn looks_at_arguments(n: String) -> Bool = knows_by_name(n) || n == "attempt" || n == "csv_rows"
+fn knows_by_name(n: String) -> Bool {
+    return n == "window" || n == "window_test" || n == "serve" || n == "serve_n" || n == "parallel_map"
+}
+fn label_of(x: Expr) -> String {
+    match x {
+        Labelled(name, _) { return name }
+        else { return "" }
+    }
+}
+fn arguments(t: Source, names: Dict<Int>, level: Int, depth: Int, n: String, before: Int, at: Int) -> GotSteps {
+    if n == "train" { return training(t, names, level, depth, before, at) }
+    var out: Array = []
+    var label = ""
+    var p = at
+    while t.kinds[p] != 41 {
+        if is_next(t, p, 61) {
+            e = name_error(t, p)
+            if e != "" { return no_steps(e, p) }
+            label = t.texts[p]
+            for x in out { if label_of(x) == label { return no_steps(f"'{label}' has a value already", p + 1) } }
+            x = expression(t, names, level, depth, 0, p + 2)
+            if x.error != "" { return no_steps(x.error, x.at) }
+            out = push(out, Labelled(label, x.value))
+            p = x.at
+        } else {
+            if label != "" { return no_steps(f"a value without a name comes after '{label} ='", p) }
+            x = expression(t, names, level, depth, 0, p)
+            if x.error != "" { return no_steps(x.error, x.at) }
+            out = push(out, x.value)
+            p = x.at
+        }
+        if t.kinds[p] == 44 {
+            p += 1
+        } else if t.kinds[p] != 41 {
+            return no_steps(missing(t, p, ")"), p)
+        }
+    }
+    if len(out) > 0 && knows_by_name(n) {
+        last: Expr = out[len(out) - 1]
+        match last {
+            Global(f) { out[len(out) - 1] = hidden(f) }
+            else {}
+        }
+    }
+    return GotSteps(out, p + 1, "")
+}
+fn training(t: Source, names: Dict<Int>, level: Int, depth: Int, before: Int, at: Int) -> GotSteps {
+    var out: Array = []
+    var keys: Array<String> = []
+    var values: Array = []
+    var p = at
+    while t.kinds[p] != 41 {
+        if is_next(t, p, 61) {
+            if len(out) + before != 3 { return no_steps("expected train(model, inputs, targets, options...)", p) }
+            e = name_error(t, p)
+            if e != "" { return no_steps(e, p) }
+            key = t.texts[p]
+            if contains(keys, key) { return no_steps(f"duplicate training option '{key}'", p + 1) }
+            x = expression(t, names, level, depth, 0, p + 2)
+            if x.error != "" { return no_steps(x.error, x.at) }
+            keys = push(keys, key)
+            values = push(values, x.value)
+            p = x.at
+        } else {
+            if len(keys) > 0 { return no_steps("positional argument after training option", p) }
+            x = expression(t, names, level, depth, 0, p)
+            if x.error != "" { return no_steps(x.error, x.at) }
+            out = push(out, x.value)
+            p = x.at
+        }
+        if t.kinds[p] == 44 {
+            p += 1
+        } else if t.kinds[p] != 41 {
+            return no_steps(missing(t, p, ")"), p)
+        }
+    }
+    if len(keys) > 0 { out = push(out, Object(keys, values)) }
+    return GotSteps(out, p + 1, "")
+}
+
+// ---- |> ----
+
+fn column(t: Source, at: Int) -> GotExpr {
+    if t.kinds[at] == 34 { return GotExpr(Words(without_mark(t.texts[at])), at + 1, "") }
+    e = name_error(t, at)
+    if e != "" { return no_expr(e, at) }
+    return GotExpr(Words(t.texts[at]), at + 1, "")
+}
+fn columns(t: Source, at: Int) -> GotSteps {
+    var out: Array = []
+    var p = at
+    while true {
+        x = column(t, p)
+        if x.error != "" { return no_steps(x.error, x.at) }
+        out = push(out, x.value)
+        if t.kinds[x.at] != 44 { return GotSteps(out, x.at, "") }
+        p = x.at + 1
+    }
+    return no_steps("", p)
+}
+fn is_text(x: Expr, wanted: String) -> Bool {
+    match x {
+        Words(text) { return text == wanted }
+        else { return false }
+    }
+}
+fn arranged(t: Source, names: Dict<Int>, level: Int, depth: Int, at: Int) -> GotSteps {
+    var out: Array = []
+    var p = at
+    while true {
+        if t.texts[p] == "order" && is_next(t, p, 61) {
+            x = expression(t, names, level, depth, 0, p + 2)
+            if x.error != "" { return no_steps(x.error, x.at) }
+            return GotSteps(push(out, Items([Words(""), x.value])), x.at, "")
+        }
+        x = column(t, p)
+        if x.error != "" { return no_steps(x.error, x.at) }
+        p = x.at
+        if t.kinds[p] == 40 && is_text(x.value, "desc") {
+            down = column(t, p + 1)
+            if down.error != "" { return no_steps(down.error, down.at) }
+            if t.kinds[down.at] != 41 { return no_steps(missing(t, down.at, ")"), down.at) }
+            out = push(out, Items([down.value]))
+            p = down.at + 1
+        } else {
+            out = push(out, x.value)
+        }
+        if t.kinds[p] != 44 { return GotSteps(out, p, "") }
+        p += 1
+    }
+    return no_steps("", p)
+}
+fn summaries(t: Source, at: Int) -> GotSteps {
+    var out: Array = []
+    var p = at
+    while true {
+        alias = column(t, p)
+        if alias.error != "" { return no_steps(alias.error, alias.at) }
+        p = alias.at
+        if t.kinds[p] != 61 { return no_steps(missing(t, p, "="), p) }
+        e = name_error(t, p + 1)
+        if e != "" { return no_steps(e, p + 1) }
+        fun = t.texts[p + 1]
+        p += 2
+        if fun != "count" && fun != "sum" && fun != "mean" && fun != "min" && fun != "max" {
+            return no_steps(f"unknown aggregation '{fun}', use count, sum, mean, min or max", p)
+        }
+        if t.kinds[p] != 40 { return no_steps(missing(t, p, "("), p) }
+        var key = GotExpr(Words(""), p + 1, "")
+        if fun != "count" { key = column(t, p + 1) }
+        if key.error != "" { return no_steps(key.error, key.at) }
+        p = key.at
+        if t.kinds[p] != 41 { return no_steps(missing(t, p, ")"), p) }
+        out = push(out, Items([alias.value, Words(fun), key.value]))
+        p += 1
+        if t.kinds[p] != 44 { return GotSteps(out, p, "") }
+        p += 1
+    }
+    return no_steps("", p)
+}
+fn pipe(t: Source, names: Dict<Int>, level: Int, depth: Int, input: Expr, at: Int) -> GotExpr {
+    e = name_error(t, at)
+    if e != "" { return no_expr(e, at) }
+    op = of_module(t, names, t.texts[at], at + 1)
+    if op.error != "" { return no_expr(op.error, op.at) }
+    if t.kinds[op.at] != 40 { return no_expr(missing(t, op.at, "("), op.at) }
+    n = op.text
+    var args = [input]
+    var p = op.at + 1
+    if n == "inner_join" || n == "left_join" || n == "semi_join" || n == "anti_join" {
+        x = expression(t, names, level, depth, 0, p)
+        if x.error != "" { return x }
+        if t.kinds[x.at] != 44 { return no_expr(missing(t, x.at, ","), x.at) }
+        keys = columns(t, x.at + 1)
+        if keys.error != "" { return no_expr(keys.error, keys.at) }
+        args = [input, x.value, Items(keys.all)]
+        p = keys.at
+    } else if n == "drop_na" {
+        x = column(t, p)
+        if x.error != "" { return x }
+        args = push(args, x.value)
+        p = x.at
+    } else if n == "fill_na" {
+        x = column(t, p)
+        if x.error != "" { return x }
+        if t.kinds[x.at] != 44 { return no_expr(missing(t, x.at, ","), x.at) }
+        new = expression(t, names, level, depth, 0, x.at + 1)
+        if new.error != "" { return new }
+        args = [input, x.value, new.value]
+        p = new.at
+    } else if n == "select" || n == "group_by" {
+        all = columns(t, p)
+        if all.error != "" { return no_expr(all.error, all.at) }
+        if n == "group_by" && len(all.all) == 1 { args = push(args, all.all[0]) } else { args = push(args, Items(all.all)) }
+        p = all.at
+    } else if n == "arrange" {
+        all = arranged(t, names, level, depth, p)
+        if all.error != "" { return no_expr(all.error, all.at) }
+        if len(all.all) == 1 && is_small(all.all[0]) { args = push(args, all.all[0]) } else { args = push(args, Items(all.all)) }
+        p = all.at
+    } else if n == "filter" && t.kinds[p] == 4 && is_next(t, p, 40) {
+        x = expression(t, names, level, depth, 0, p)
+        if x.error != "" { return x }
+        args = push(args, x.value)
+        p = x.at
+    } else if n == "filter" {
+        all = condition(t, names, level, depth, p)
+        if all.error != "" { return no_expr(all.error, all.at) }
+        for x in all.all { args = push(args, x) }
+        p = all.at
+    } else if n == "mutate" {
+        x = column(t, p)
+        if x.error != "" { return x }
+        if t.kinds[x.at] != 61 { return no_expr(missing(t, x.at, "="), x.at) }
+        all = calculation(t, names, level, depth, x.at + 1)
+        if all.error != "" { return no_expr(all.error, all.at) }
+        args = push(args, x.value)
+        for x in all.all { args = push(args, x) }
+        p = all.at
+    } else if n == "summarize" {
+        all = summaries(t, p)
+        if all.error != "" { return no_expr(all.error, all.at) }
+        args = push(args, Items(all.all))
+        p = all.at
+    } else {
+        all = arguments(t, names, level, depth, n, 1, p)
+        if all.error != "" { return no_expr(all.error, all.at) }
+        for x in all.all { args = push(args, x) }
+        return GotExpr(Invoke(n, args), all.at, "")
+    }
+    if t.kinds[p] != 41 { return no_expr(missing(t, p, ")"), p) }
+    return GotExpr(Invoke(n, args), p + 1, "")
+}
+
+// ---- เงื่อนไขของ filter และการคำนวณของ mutate ซึ่งชื่ออาจเป็นคอลัมน์ ----
+
+enum Row {
+    Column(name: Expr),
+    // คอลัมน์ชื่อนี้ถ้าตารางมี นอกนั้นคือตัวแปร
+    Either(name: Expr, other: Expr),
+    // ค่าเดียวกันทุกแถว
+    Same(value: Expr),
+    One(op: String, of: Row),
+    Pair(op: String, left: Row, right: Row)
+}
+struct GotRow { row: Row, at: Int, error: String }
+fn no_row(error: String, at: Int) -> GotRow = GotRow(Same(Nothing), at, error)
+
+fn row_tree(r: Row) -> Expr {
+    match r {
+        Column(name) { return Items([Words("column"), name]) }
+        Either(name, x) { return Items([Words("either"), name, x]) }
+        Same(x) { return Items([Words("value"), x]) }
+        One(op, a) { return Items([Words(op), row_tree(a)]) }
+        Pair(op, a, b) { return Items([Words(op), row_tree(a), row_tree(b)]) }
+    }
+}
+fn is_test(op: String) -> Bool = op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">="
+fn is_calculation(op: String) -> Bool = op == "+" || op == "-" || op == "*" || op == "/" || op == "%"
+
+// คอลัมน์เดียวเทียบกับค่าเดียวพบบ่อยที่สุด จึงเป็นแค่สามค่า
+fn condition(t: Source, names: Dict<Int>, level: Int, depth: Int, at: Int) -> GotSteps {
+    got = read_row(t, names, level, depth, 0, false, at)
+    if got.error != "" { return no_steps(got.error, got.at) }
+    wrong = no_steps("expected comparison after filter column", got.at)
+    match got.row {
+        Same(_) { return wrong }
+        Pair(op, a, b) {
+            if is_calculation(op) { return wrong }
+            if is_test(op) {
+                match b {
+                    Same(x) {
+                        match a {
+                            Column(name) { return GotSteps([name, Words(op), x], got.at, "") }
+                            Either(name, _) { return GotSteps([name, Words(op), x], got.at, "") }
+                            else {}
+                        }
+                    }
+                    else {}
+                }
+            }
+        }
+        else {}
+    }
+    return GotSteps([row_tree(got.row)], got.at, "")
+}
+fn calculation(t: Source, names: Dict<Int>, level: Int, depth: Int, at: Int) -> GotSteps {
+    // ข้อความเดี่ยวคือค่าของทุกแถว
+    alone = t.kinds[at] == 34 && t.kinds[at + 1] == 41
+    got = read_row(t, names, level, depth, 0, alone, at)
+    if got.error != "" { return no_steps(got.error, got.at) }
+    match got.row {
+        Pair(op, a, b) {
+            if is_calculation(op) {
+                match a {
+                    Column(name) {
+                        match b {
+                            Column(x) { return GotSteps([name, Words(op), x], got.at, "") }
+                            Same(x) { return GotSteps([name, Words(op), x], got.at, "") }
+                            else {}
+                        }
+                    }
+                    else {}
+                }
+            }
+        }
+        else {}
+    }
+    return GotSteps([row_tree(got.row)], got.at, "")
+}
+fn joined_rows(op: String, a: Row, b: Row) -> Row {
+    match a {
+        Same(x) {
+            match b {
+                Same(y) { return Same(Both(op, x, y)) }
+                else {}
+            }
+        }
+        else {}
+    }
+    return Pair(op, a, b)
+}
+// right: อยู่ขวาของการเทียบ ชื่อคือตัวแปรถ้ามี และข้อความไม่ใช่ชื่อคอลัมน์
+fn read_row(t: Source, names: Dict<Int>, level: Int, depth: Int, least: Int, right: Bool, at: Int) -> GotRow {
+    if depth >= 64 { return no_row(too_deep(), at) }
+    inner = depth + 1
+    first = row_start(t, names, level, inner, right, at)
+    if first.error != "" { return first }
+    var a = first.row
+    var p = first.at
+    var s = strength(t.kinds[p])
+    while s > 0 && s >= least {
+        op = t.texts[p]
+        if op == "@" { return no_row("expected arithmetic operator", p + 1) }
+        b = read_row(t, names, level, inner, s + 1, right || is_test(op), p + 1)
+        if b.error != "" { return b }
+        a = joined_rows(op, a, b.row)
+        p = b.at
+        s = strength(t.kinds[p])
+    }
+    return GotRow(a, p, "")
+}
+fn row_start(t: Source, names: Dict<Int>, level: Int, depth: Int, right: Bool, at: Int) -> GotRow {
+    k = t.kinds[at]
+    if k == 40 {
+        a = read_row(t, names, level, depth, 0, right, at + 1)
+        if a.error != "" { return a }
+        if t.kinds[a.at] != 41 { return no_row(missing(t, a.at, ")"), a.at) }
+        return GotRow(a.row, a.at + 1, "")
+    }
+    if k == 33 {
+        a = read_row(t, names, level, depth, 7, right, at + 1)
+        match a.row {
+            Same(x) { return GotRow(Same(Opposite(x)), a.at, a.error) }
+            else { return GotRow(One("!", a.row), a.at, a.error) }
+        }
+    }
+    if k == 45 {
+        a = read_row(t, names, level, depth, 7, right, at + 1)
+        return GotRow(joined_rows("-", Same(Whole(0)), a.row), a.at, a.error)
+    }
+    var next = 0
+    if at + 1 < len(t.kinds) { next = t.kinds[at + 1] }
+    if k == 1 && t.texts[at] == "is_na" && next == 40 {
+        a = read_row(t, names, level, depth, 0, false, at + 2)
+        if a.error != "" { return a }
+        if t.kinds[a.at] != 41 { return no_row(missing(t, a.at, ")"), a.at) }
+        match a.row {
+            Same(x) { return GotRow(Same(Invoke("is_na", [x])), a.at + 1, "") }
+            else { return GotRow(One("is_na", a.row), a.at + 1, "") }
+        }
+    }
+    is_column = is_word(k) && k != 2 && k != 3 && next != 46 && next != 91 && next != 40 && !(t.texts[at] == "f" && next == 34)
+    if !is_column && (k != 34 || right) {
+        x = expression(t, names, level, depth, 7, at)
+        return GotRow(Same(x.value), x.at, x.error)
+    }
+    name = column(t, at)
+    if name.error != "" { return no_row(name.error, name.at) }
+    if !is_column || !has(names, t.texts[at]) { return GotRow(Column(name.value), name.at, "") }
+    x = variable(t, names, t.texts[at], at)
+    if right { return GotRow(Same(x), name.at, "") }
+    return GotRow(Either(name.value, x), name.at, "")
+}
+
+// ---- คำสั่ง ----
+
+fn followed(first: Array, rest: Array) -> Array {
+    var out = first
+    for x in rest { out = push(out, x) }
+    return out
+}
+fn always(body: Array) -> Step = Choose(Truth(true), body, [])
+
+fn body(t: Source, names: Dict<Int>, level: Int, depth: Int, loops: Bool, at: Int) -> GotSteps {
+    if t.kinds[at] != 123 { return no_steps(missing(t, at, "{"), at) }
+    if depth >= 64 { return no_steps(too_deep(), at + 1) }
+    return block(t, names, level, depth + 1, loops, true, at + 1)
+}
+fn conditional(t: Source, names: Dict<Int>, level: Int, depth: Int, loops: Bool, at: Int) -> GotStep {
+    test = expression(t, names, level, depth, 0, at)
+    if test.error != "" { return no_step(test.error, test.at) }
+    yes = body(t, names, level, depth, loops, test.at)
+    if yes.error != "" { return no_step(yes.error, yes.at) }
+    p = yes.at
+    line = t.lines[p]
+    if t.kinds[p] != 9 {
+        word = t.texts[p]
+        if word == "elif" || word == "elseif" {
+            next = t.kinds[p + 1]
+            starts = is_word(next) || next == 48 || next == 33
+            if t.lines[p - 1] == line || t.lines[p + 1] == line && starts { return no_step(f"expected 'else if', found '{word}'", p) }
+        }
+        return GotStep(Choose(test.value, yes.all, []), p, "")
+    }
+    if t.kinds[p + 1] != 6 {
+        no = body(t, names, level, depth, loops, p + 1)
+        return GotStep(Choose(test.value, yes.all, no.all), no.at, no.error)
+    }
+    if depth >= 64 { return no_step(too_deep(), p + 2) }
+    no = conditional(t, names, level, depth + 1, loops, p + 2)
+    if no.error != "" { return no }
+    return GotStep(Choose(test.value, yes.all, [Line(t.lines[p + 1], no.step)]), no.at, "")
+}
+// for i, x in xs { ... } นับสิ่งใน Array หรือไล่ Dict ตามชื่อ ตอนรันเท่านั้นจึงรู้ว่าเป็นอย่างไหน
+fn pairs(t: Source, names: Dict<Int>, level: Int, depth: Int, line: Int, a: String, b: String, source: Expr, at: Int) -> GotStep {
+    if a == b { return no_step(f"duplicate variable '{a}'", at) }
+    if t.kinds[at] == 19 { return no_step(f"numbers have no '{b}', write for {a} in 0..3 {{ ... }}", at) }
+    all = f"$all{at}"
+    item = f"$item{at}"
+    count = f"$count{at}"
+    start = Line(line, Put(count, false, true, "", Whole(-1)))
+    next = Line(line, Change(count, Both("+", hidden(count), Whole(1))))
+    got = body(t, with_names(names, [a, b], level), level, depth, true, at)
+    if got.error != "" { return no_step(got.error, got.at) }
+    match source {
+        Invoke(n, args) {
+            if n == "csv_rows" {
+                if len(args) != 1 { return no_step("csv_rows expects one path", got.at) }
+                rows = followed([next, Line(line, Put(a, true, false, "", hidden(count)))], got.all)
+                return GotStep(always([start, Line(line, Each(b, source, rows))]), got.at, "")
+            }
+        }
+        else {}
+    }
+    key = Line(line, Put(a, true, false, "", Invoke("$key", [hidden(all), hidden(item), hidden(count)])))
+    part = Line(line, Put(b, true, false, "", Invoke("$value", [hidden(all), hidden(item)])))
+    each = Line(line, Each(item, Invoke("$pairs", [hidden(all)]), followed([next, key, part], got.all)))
+    return GotStep(always([Line(line, Put(all, true, false, "", source)), start, each]), got.at, "")
+}
+fn each_of(t: Source, names: Dict<Int>, level: Int, depth: Int, line: Int, at: Int) -> GotStep {
+    e = name_error(t, at)
+    if e != "" { return no_step(e, at) }
+    name = t.texts[at]
+    var p = at + 1
+    var second = ""
+    if t.kinds[p] == 44 {
+        e2 = name_error(t, p + 1)
+        if e2 != "" { return no_step(e2, p + 1) }
+        second = t.texts[p + 1]
+        p += 2
+    }
+    if t.kinds[p] != 10 { return no_step(missing(t, p, "in"), p) }
+    a = expression(t, names, level, depth, 0, p + 1)
+    if a.error != "" { return no_step(a.error, a.at) }
+    if second != "" { return pairs(t, names, level, depth, line, name, second, a.value, a.at) }
+    inside = with_names(names, [name], level)
+    if t.kinds[a.at] == 19 {
+        b = expression(t, names, level, depth, 0, a.at + 1)
+        if b.error != "" { return no_step(b.error, b.at) }
+        got = body(t, inside, level, depth, true, b.at)
+        return GotStep(Count(name, a.value, b.value, got.all), got.at, got.error)
+    }
+    got = body(t, inside, level, depth, true, a.at)
+    return GotStep(Each(name, a.value, got.all), got.at, got.error)
+}
+
+// ช่องของ struct หรือของแบบหนึ่งใน enum จนถึงวงเล็บปิด
+struct GotFields { keys: Array<String>, types: Array<String>, at: Int, error: String }
+fn fields(t: Source, end: Int, at: Int) -> GotFields {
+    var keys: Array<String> = []
+    var types: Array<String> = []
+    var p = at
+    while t.kinds[p] != end {
+        e = name_error(t, p)
+        if e != "" { return GotFields([], [], p, e) }
+        key = t.texts[p]
+        p += 1
+        if contains(keys, key) { return GotFields([], [], p, "duplicate field") }
+        if t.kinds[p] != 58 { return GotFields([], [], p, missing(t, p, ":")) }
+        type = read_type(t, p + 1)
+        if type.error != "" { return GotFields([], [], type.at, type.error) }
+        keys = push(keys, key)
+        types = push(types, type.text)
+        p = type.at
+        if type.equal {
+            // = ที่เหลือจาก >= ไม่ใช่ทั้งจุลภาคและวงเล็บปิด
+            if end == 41 { return GotFields([], [], p, expected(t, p, ")", "=")) }
+            return GotFields([], [], p, "expected identifier")
+        }
+        if t.kinds[p] == 44 {
+            p += 1
+        } else if end == 41 && t.kinds[p] != 41 {
+            return GotFields([], [], p, missing(t, p, ")"))
+        }
+    }
+    return GotFields(keys, types, p + 1, "")
+}
+// enum แต่ละแบบคือ struct ของตัวเอง
+fn cases(t: Source, enums: Array<String>, line: Int, at: Int) -> GotSteps {
+    e = name_error(t, at)
+    if e != "" { return no_steps(e, at) }
+    n = t.texts[at]
+    if is_type_name(n) { return no_steps(f"'{n}' is a built-in type, choose another name", at + 1) }
+    if contains(enums, n) { return no_steps(f"duplicate enum '{n}'", at + 1) }
+    var seen: Array<String> = []
+    var out: Array = []
+    var p = at + 2
+    while t.kinds[p] != 125 {
+        e2 = name_error(t, p)
+        if e2 != "" { return no_steps(e2, p) }
+        case = t.texts[p]
+        p += 1
+        if is_reserved(case) { return no_steps(f"'{case}' is a built-in function, choose another name", p) }
+        if contains(seen, case) { return no_steps(f"duplicate case '{case}'", p) }
+        seen = push(seen, case)
+        var got = GotFields([], [], p, "")
+        if t.kinds[p] == 40 { got = fields(t, 41, p + 1) }
+        if got.error != "" { return no_steps(got.error, got.at) }
+        out = push(out, Line(line, Shape(f"{n}::{case}", got.keys, got.types)))
+        p = got.at
+        if t.kinds[p] == 44 { p += 1 }
+    }
+    if len(out) == 0 { return no_steps(f"enum {n} needs a case, such as Empty", p + 1) }
+    return GotSteps(out, p + 1, "")
+}
+
+// match x { ... } ไม่ใช่ตัวแปรหรือฟังก์ชันที่ชื่อ match
+fn is_match(t: Source, at: Int) -> Bool {
+    line = t.lines[at]
+    var open = 0
+    var last = 0
+    var p = at + 1
+    while p < len(t.kinds) && t.lines[p] == line {
+        k = t.kinds[p]
+        if k == 123 && open == 0 { return last == 41 || last == 93 || is_word(last) || last == 34 || last == 48 }
+        if k == 61 && open == 0 { return false }
+        if k == 40 || k == 91 || k == 123 { open += 1 }
+        if is_close(k) { open -= 1 }
+        last = k
+        p += 1
+    }
+    return false
+}
+struct Arm { line: Int, test: Expr, body: Array }
+// match กลายเป็น if ต่อกัน
+fn matching(t: Source, names: Dict<Int>, level: Int, depth: Int, loops: Bool, line: Int, at: Int) -> GotStep {
+    all = f"$match{at}"
+    case = f"$case{at}"
+    of = expression(t, names, level, depth, 0, at)
+    if of.error != "" { return no_step(of.error, of.at) }
+    if t.kinds[of.at] != 123 { return no_step(missing(t, of.at, "{"), of.at) }
+    var p = of.at + 1
+    if depth >= 64 { return no_step(too_deep(), p) }
+    inner = depth + 1
+    var arms: Array = []
+    var seen: Array<String> = []
+    var rest: Array = []
+    var has_rest = false
+    while t.kinds[p] != 125 && !has_rest {
+        arm_line = t.lines[p]
+        if t.kinds[p] == 9 {
+            got = body(t, names, level, inner, loops, p + 1)
+            if got.error != "" { return no_step(got.error, got.at) }
+            if t.kinds[got.at] != 125 { return no_step(missing(t, got.at, "}"), got.at) }
+            rest = got.all
+            has_rest = true
+            p = got.at
+        } else {
+            var test: Expr = Nothing
+            var first: Array = []
+            var given: Array<String> = []
+            var several = false
+            var more = true
+            while more {
+                e = name_error(t, p)
+                if e != "" { return no_step(e, p) }
+                var n = t.texts[p]
+                p += 1
+                while t.kinds[p] == 46 {
+                    e2 = name_error(t, p + 1)
+                    if e2 != "" { return no_step(e2, p + 1) }
+                    n = f"{n}.{t.texts[p + 1]}"
+                    p += 2
+                }
+                if contains(seen, n) { return no_step(f"'{n}' is there already", p) }
+                var count = -1
+                if t.kinds[p] == 40 {
+                    first = push(first, Line(arm_line, Put(case, true, false, "", Invoke("$as", [hidden(all), Global(n)]))))
+                    count = 0
+                    p += 1
+                    while t.kinds[p] != 41 {
+                        e3 = name_error(t, p)
+                        if e3 != "" { return no_step(e3, p) }
+                        part = t.texts[p]
+                        p += 1
+                        if part != "_" {
+                            if contains(given, part) { return no_step(f"duplicate variable '{part}'", p) }
+                            given = push(given, part)
+                            part_value = Invoke("$part", [hidden(case), Global(n), Whole(count)])
+                            first = push(first, Line(arm_line, Put(part, true, false, "", part_value)))
+                        }
+                        count += 1
+                        if t.kinds[p] == 44 {
+                            p += 1
+                        } else if t.kinds[p] != 41 {
+                            return no_step(missing(t, p, ")"), p)
+                        }
+                    }
+                    p += 1
+                }
+                is = Invoke("$is", [hidden(all), Global(n), Whole(count)])
+                seen = push(seen, n)
+                if several { test = Both("||", test, is) } else { test = is }
+                more = t.kinds[p] == 44
+                if more { p += 1 }
+                if (several || more) && count >= 0 { return no_step("cases that share a block have no values, write only their names", p) }
+                several = true
+            }
+            got = body(t, with_names(names, given, level), level, inner, loops, p)
+            if got.error != "" { return no_step(got.error, got.at) }
+            arms = push(arms, Arm(arm_line, test, followed(first, got.all)))
+            p = got.at
+        }
+    }
+    if len(arms) == 0 { return no_step("match needs a case, such as Empty { ... }", p + 1) }
+    if !has_rest {
+        var args = [hidden(all)]
+        for n in seen { args = push(args, Global(n)) }
+        rest = [Line(line, Do(Invoke("$missed", args)))]
+    }
+    var i = len(arms) - 1
+    while i >= 0 {
+        arm: Arm = arms[i]
+        rest = [Line(arm.line, Choose(arm.test, arm.body, rest))]
+        i -= 1
+    }
+    return GotStep(always(followed([Line(line, Put(all, true, false, "", of.value))], rest)), p + 1, "")
+}
+
+// คำสั่งแบบ xs[i] = 5 หรือ grid[y][x] += 1
+fn sets_item(t: Source, at: Int) -> Bool {
+    if !is_word(t.kinds[at]) || !is_next(t, at, 91) { return false }
+    var p = at + 1
+    while t.kinds[p] == 91 {
+        var open = 1
+        p += 1
+        while open > 0 {
+            k = t.kinds[p]
+            if k == 0 { return false }
+            if k == 91 { open += 1 }
+            if k == 93 { open -= 1 }
+            p += 1
+        }
+    }
+    return t.kinds[p] == 61 || is_change(t.kinds[p])
+}
+// ให้ค่าใหม่กับตัวแปร โดยต่างจากเดิมหนึ่งที่
+fn set_item(t: Source, names: Dict<Int>, level: Int, depth: Int, line: Int, at: Int) -> GotStep {
+    e = name_error(t, at)
+    if e != "" { return no_step(e, at) }
+    name = t.texts[at]
+    e2 = change_error(names, level, name)
+    if e2 != "" { return no_step(e2, at + 1) }
+    var places: Array = []
+    var p = at + 1
+    while t.kinds[p] == 91 {
+        if len(places) == 8 { return no_step("expected at most 8 places in one change", p + 1) }
+        x = expression(t, names, level, depth, 0, p + 1)
+        if x.error != "" { return no_step(x.error, x.at) }
+        if t.kinds[x.at] != 93 { return no_step(missing(t, x.at, "]"), x.at) }
+        places = push(places, x.value)
+        p = x.at + 1
+    }
+    kind = t.kinds[p]
+    op = t.texts[p]
+    got = expression(t, names, level, depth, 0, p + 1)
+    if got.error != "" { return no_step(got.error, got.at) }
+    var x = got.value
+    // สิ่งที่ใช้สองครั้งคำนวณครั้งเดียว
+    var twice = len(places)
+    if kind == 61 { twice -= 1 }
+    var first: Array = []
+    for i in 0..twice {
+        if !is_simple(places[i]) {
+            first = push(first, Line(line, Put(f"${i}", false, false, "", places[i])))
+            places[i] = hidden(f"${i}")
+        }
+    }
+    // ค่าก่อนเปลี่ยนของทุกชั้นที่อยู่รอบที่นั้น
+    var around = [variable(t, names, name, at)]
+    for i in 0..twice { around = push(around, Place(around[i], places[i])) }
+    if kind != 61 {
+        if !is_change(kind) { return no_step("invalid operator", got.at) }
+        x = Both(from_codes([codes(op)[0]]), around[len(places)], x)
+    }
+    var i = len(places) - 1
+    while i >= 0 {
+        x = Invoke("[]=", [around[i], places[i], x])
+        i -= 1
+    }
+    if len(first) == 0 { return GotStep(Change(name, x), got.at, "") }
+    return GotStep(always(push(first, Line(line, Change(name, x)))), got.at, "")
+}
+fn definition(t: Source, names: Dict<Int>, depth: Int, at: Int) -> GotStep {
+    e = name_error(t, at)
+    if e != "" { return no_step(e, at) }
+    head = parameters(t, names, 0, depth, at + 1)
+    if head.error != "" { return no_step(head.error, head.at) }
+    // ฟังก์ชันไม่เห็นตัวแปรข้างนอก
+    rest = result(t, with_names({}, head.names, 0), 0, depth, head.at)
+    if rest.error != "" { return no_step(rest.error, rest.at) }
+    return GotStep(Define(t.texts[at], head.names, head.types, head.given, rest.type, rest.body), rest.at, "")
+}
+// name = x, var name: Int = x และ name += x ชื่อที่สร้างใหม่อยู่ที่ made
+struct GotBind { step: Step, made: String, at: Int, error: String }
+fn binding(t: Source, names: Dict<Int>, level: Int, depth: Int, at: Int) -> GotBind {
+    changes = t.kinds[at] == 8
+    var p = at
+    if changes { p += 1 }
+    e = name_error(t, p)
+    if e != "" { return GotBind(Stop, "", p, e) }
+    name = t.texts[p]
+    wrong = change_error(names, level, name)
+    here = p
+    p += 1
+    if !changes && is_change(t.kinds[p]) {
+        if wrong != "" { return GotBind(Stop, "", p, wrong) }
+        x = expression(t, names, level, depth, 0, p + 1)
+        op = from_codes([codes(t.texts[p])[0]])
+        return GotBind(Change(name, Both(op, variable(t, names, name, here), x.value)), "", x.at, x.error)
+    }
+    var type = ""
+    var equal = false
+    if t.kinds[p] == 58 {
+        got = read_type(t, p + 1)
+        if got.error != "" { return GotBind(Stop, "", got.at, got.error) }
+        type = got.text
+        equal = got.equal
+        p = got.at
+    }
+    if !changes && type == "" && wrong != "" { return GotBind(Stop, "", p, wrong) }
+    if !equal && t.kinds[p] != 61 { return GotBind(Stop, "", p, missing(t, p, "=")) }
+    x = expression(t, names, level, depth, 0, p + 1)
+    return GotBind(Put(name, false, changes, type, x.value), name, x.at, x.error)
+}
+fn of_expr(x: GotExpr, gives: Bool) -> GotStep {
+    if gives { return GotStep(Give(x.value), x.at, x.error) }
+    return GotStep(Do(x.value), x.at, x.error)
+}
+// คำสั่งที่ไม่สร้างชื่อและอยู่ในบล็อกได้
+fn step(t: Source, names: Dict<Int>, level: Int, depth: Int, loops: Bool, line: Int, at: Int) -> GotStep {
+    k = t.kinds[at]
+    if k == 6 { return conditional(t, names, level, depth, loops, at + 1) }
+    if k == 11 {
+        test = expression(t, names, level, depth, 0, at + 1)
+        if test.error != "" { return no_step(test.error, test.at) }
+        got = body(t, names, level, depth, true, test.at)
+        return GotStep(Repeat(test.value, got.all), got.at, got.error)
+    }
+    if k == 7 { return each_of(t, names, level, depth, line, at + 1) }
+    if k == 5 { return of_expr(expression(t, names, level, depth, 0, at + 1), true) }
+    if k == 1 && t.texts[at] == "match" && is_match(t, at) { return matching(t, names, level, depth, loops, line, at + 1) }
+    if sets_item(t, at) { return set_item(t, names, level, depth, line, at) }
+    if k == 15 || k == 16 {
+        if !loops { return no_step(f"{t.texts[at]} outside a loop", at) }
+        if k == 15 { return GotStep(Stop, at + 1, "") }
+        return GotStep(Next, at + 1, "")
+    }
+    return of_expr(expression(t, names, level, depth, 0, at), false)
+}
+fn is_enum(t: Source, at: Int) -> Bool {
+    if t.texts[at] != "enum" || t.kinds[at] != 1 { return false }
+    return is_word(t.kinds[at + 1]) && t.kinds[at + 2] == 123
+}
+fn block(t: Source, outer: Dict<Int>, level: Int, depth: Int, loops: Bool, nested: Bool, at: Int) -> GotSteps {
+    var names = outer
+    var enums: Array<String> = []
+    var out: Array = []
+    var p = at
+    while t.kinds[p] != 0 && t.kinds[p] != 125 {
+        line = t.lines[p]
+        k = t.kinds[p]
+        next = t.kinds[p + 1]
+        var got = GotStep(Stop, p, "")
+        if k == 12 || k == 13 {
+            if nested { return no_steps("imports must be top level", p + 1) }
+            got = GotStep(Import(t.texts[p + 1]), p + 2, name_error(t, p + 1))
+            if got.error != "" { return no_steps(got.error, p + 1) }
+        } else if k == 14 {
+            if nested { return no_steps("structs must be top level", p + 1) }
+            e = name_error(t, p + 1)
+            if e != "" { return no_steps(e, p + 1) }
+            if t.kinds[p + 2] != 123 { return no_steps(missing(t, p + 2, "{"), p + 2) }
+            all = fields(t, 125, p + 3)
+            got = GotStep(Shape(t.texts[p + 1], all.keys, all.types), all.at, all.error)
+        } else if is_enum(t, p) {
+            if nested { return no_steps("enums must be top level", p + 1) }
+            all = cases(t, enums, line, p + 1)
+            if all.error != "" { return no_steps(all.error, all.at) }
+            enums = push(enums, t.texts[p + 1])
+            for i in 0..len(all.all) - 1 { out = push(out, all.all[i]) }
+            last: Line = all.all[len(all.all) - 1]
+            got = GotStep(last.step, all.at, "")
+        } else if k == 1 && t.texts[p] == "match" && is_match(t, p) {
+            got = step(t, names, level, depth, loops, line, p)
+        } else if k == 4 && next != 40 {
+            if nested { return no_steps("functions must be top level", p + 1) }
+            got = definition(t, names, depth, p + 1)
+        } else if k == 8 || !is_control(k) && (next == 61 || next == 58 || is_change(next)) {
+            made = binding(t, names, level, depth, p)
+            got = GotStep(made.step, made.at, made.error)
+            if made.error == "" && made.made != "" { names[made.made] = level }
+        } else {
+            got = step(t, names, level, depth, loops, line, p)
+        }
+        if got.error != "" { return no_steps(got.error, got.at) }
+        p = got.at
+        if t.kinds[p] == 59 {
+            p += 1
+        } else if t.kinds[p] != 0 && t.kinds[p] != 125 && t.lines[p - 1] == t.lines[p] && t.kinds[p - 1] != 125 {
+            return no_steps("expected newline or ';'", p)
+        }
+        out = push(out, Line(line, got.step))
+    }
+    if nested && t.kinds[p] != 125 { return no_steps(missing(t, p, "}"), p) }
+    if !nested && t.kinds[p] == 125 { return no_steps("unexpected '}'", p) }
+    return GotSteps(out, p + 1, "")
+}
+// if, while, for และ return อ่านก่อนดูคำถัดไป
+fn is_control(kind: Int) -> Bool = kind == 6 || kind == 11 || kind == 7 || kind == 5
+
+struct Program { steps: Array, error: String }
+// known คือตัวแปรที่โปรแกรมก่อนหน้าสร้างไว้
+fn parse_program(src: String, known: Array<String>) -> Program {
+    all = codes(src)
+    words = lex(all)
+    if words.error != "" { return Program([], words.error) }
+    var ranges: Array<Int> = []
+    for c in all { if c > 127 && !is_thai(c) && len(ranges) == 0 { ranges = letter_ranges() } }
+    var modules: Dict<Int> = {}
+    for i in 0..len(words.kinds) - 1 {
+        if words.kinds[i] == 12 || words.kinds[i] == 13 { modules[words.texts[i + 1]] = 1 }
+    }
+    t = Source(words.kinds, words.texts, words.lines, modules, ranges, -1)
+    got = block(t, with_names({}, known, 0), 0, 0, false, false, 0)
+    if got.error != "" { return Program([], f"line {t.lines[got.at]}: {got.error}") }
+    return Program(got.all, "")
+}
