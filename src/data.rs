@@ -53,6 +53,15 @@ pub fn result(r: R<Value>) -> Value {
     ]))
 }
 // Pick the per-user data folder for the running OS from the environment values.
+/// The folder of an application, which may not be there yet.
+pub fn app_folder(name: &str) -> R<std::path::PathBuf> {
+    let odd = name.trim().is_empty() || name.contains(['/', '\\', '\0']);
+    if odd || matches!(name, "." | "..") {
+        return Err("expected an application name".into());
+    }
+    let of = std::env::var_os;
+    data_dir(name, of("HOME"), of("XDG_DATA_HOME"), of("APPDATA"))
+}
 fn data_dir(
     name: &str,
     home: Option<std::ffi::OsString>,
@@ -267,19 +276,9 @@ pub fn call(n: &str, v: &[Value], args: &[String]) -> R<Value> {
         ("read_async", [Text(path)]) => Ok(Value::Task(Rc::new(parallel::ReadTask::start(path)?))),
         ("await_text", [Value::Task(job)]) => job.wait().map(text),
         ("app_data_dir", [Text(name)]) => {
-            if name.trim().is_empty()
-                || name.contains(['/', '\\', '\0'])
-                || matches!(name.as_str(), "." | "..")
-            {
-                return Err("expected an application name".into());
-            }
+            app_folder(name)?;
             allow::app_data(name)?;
-            let path = data_dir(
-                name,
-                std::env::var_os("HOME"),
-                std::env::var_os("XDG_DATA_HOME"),
-                std::env::var_os("APPDATA"),
-            )?;
+            let path = app_folder(name)?;
             std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
             allow::now_own(&path)?;
             Ok(text(path.to_str().ok_or("invalid application path")?))

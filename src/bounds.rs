@@ -11,6 +11,8 @@ pub struct Bounds {
     time: Option<f64>,
     /// Millions of bytes.
     memory: Option<f64>,
+    /// Whether the operating system limits the program too.
+    pub sandbox: bool,
 }
 /// Takes the options out of `tai run [OPTIONS] ...`, where they come first.
 pub fn take(args: &mut Vec<String>) -> R<Bounds> {
@@ -20,6 +22,11 @@ pub fn take(args: &mut Vec<String>) -> R<Bounds> {
     }
     while let Some(name) = args.get(1).cloned() {
         let (place, what) = match name.as_str() {
+            "--sandbox" => {
+                all.sandbox = true;
+                args.remove(1);
+                continue;
+            }
             "--max-time" => (&mut all.time, "seconds, such as 10"),
             "--max-memory" => (&mut all.memory, "MB, such as 500"),
             _ => break,
@@ -34,7 +41,7 @@ pub fn take(args: &mut Vec<String>) -> R<Bounds> {
 impl Bounds {
     /// Starts to look. The time counts from now.
     pub fn watch(self) -> R<()> {
-        if self == Self::default() {
+        if self.time.is_none() && self.memory.is_none() {
             return Ok(());
         }
         let start = Instant::now();

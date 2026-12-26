@@ -515,6 +515,10 @@ fn forms_and_built_programs() {
     ];
     let files = files.map(|(n, s)| (n.to_owned(), s.to_owned())).to_vec();
     let limited = embed::with_rules(
+        embed::Options {
+            sandbox: true,
+            no_jit: true,
+        },
         Some("[permissions]\n".into()),
         (files.clone(), vec![names::File::default(); files.len()]),
     );
@@ -528,6 +532,7 @@ fn forms_and_built_programs() {
         &[
             "\0\0\0\0\0\0\0\0",
             "\u{1}\0\0\0\0\0\0\0",
+            "[options]",
             "[permissions]",
             "[imports]",
             "a\t0\t1\n",

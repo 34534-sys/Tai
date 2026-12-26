@@ -46,6 +46,7 @@ mod pictures;
 mod playground;
 mod pool;
 mod rust;
+mod sandbox;
 mod secret;
 mod small;
 mod speak;
@@ -1066,14 +1067,18 @@ fn cli() -> R<()> {
         Some("run") if args.len() >= 2 => {
             let path = &args[1];
             let block = compiler::load(path)?;
-            project::confine(path.as_ref())?;
+            if bounds.sandbox {
+                sandbox::enter(project::limits(path.as_ref())?, &block)?
+            } else {
+                project::confine(path.as_ref())?
+            }
             bounds.watch()?;
             run_block(&block, args[2..].to_vec(), path).map_err(|e| editor::explain(path, e))?;
         }
         Some("--version" | "-V") => println!("Tai Core {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => {
             println!(
-                "Tai Core {}\n  tai FILE.tai [ARGS...]\n  tai new NAME [--lib | --studio]\n  tai add PATH | add URL --tag TAG | fetch | audit | remove NAME\n  tai list | tree | lock [--check] | vendor [DIR]\n  tai run [--max-time SECONDS] [--max-memory MB] [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai compare FILE.tai FILE.tai... [--min-score N] [--runs N] [-- ARGS...]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl [--json] | --version",
+                "Tai Core {}\n  tai FILE.tai [ARGS...]\n  tai new NAME [--lib | --studio]\n  tai add PATH | add URL --tag TAG | fetch | audit | remove NAME\n  tai list | tree | lock [--check] | vendor [DIR]\n  tai run [--sandbox] [--max-time SECONDS] [--max-memory MB] [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai compare FILE.tai FILE.tai... [--min-score N] [--runs N] [-- ARGS...]\n  tai build [FILE.tai] [--native [--release]] [--app] [--sandbox] [--no-jit] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl [--json] | --version",
                 env!("CARGO_PKG_VERSION")
             );
         }

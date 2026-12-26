@@ -235,6 +235,17 @@ fn setting() -> &'static R<Mode> {
         parse(value.map(|s| s.to_string_lossy().into_owned()).as_deref())
     })
 }
+static FORBIDDEN: OnceLock<()> = OnceLock::new();
+/// No machine code in this process from now on, whatever TAI_JIT says.
+pub fn forbid() {
+    let _ = FORBIDDEN.set(());
+}
+fn chosen() -> Mode {
+    match FORBIDDEN.get() {
+        Some(()) => Mode::Off,
+        None => setting().clone().unwrap_or(Mode::Off),
+    }
+}
 /// Reports a mistyped TAI_JIT once, before anything runs.
 pub fn check() -> R<()> {
     setting().clone().map(|_| ())
@@ -283,7 +294,7 @@ pub struct Jit {
 }
 impl Default for Jit {
     fn default() -> Self {
-        Self::new(setting().clone().unwrap_or(Mode::Off))
+        Self::new(chosen())
     }
 }
 impl Jit {

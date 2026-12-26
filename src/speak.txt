@@ -731,3 +731,13 @@ the signature of … is wrong, do not use this package
   …1 …2 ลงลายเซ็นด้วยคีย์ …3 แต่เดิมเป็น …4 ถามผู้เขียนก่อนใช้
 … … has no signature, and it had one with the key … before. Ask its author why
   …1 …2 ไม่มีลายเซ็น แต่เดิมลงด้วยคีย์ …3 ถามผู้เขียนก่อนใช้
+--sandbox does not work on this system yet, only on a Mac
+  --sandbox ยังใช้กับระบบนี้ไม่ได้ ใช้ได้เฉพาะ Mac
+--sandbox cannot start other programs, remove run from [permissions]
+  --sandbox เปิดโปรแกรมอื่นไม่ได้ เอา run ออกจาก [permissions]
+--sandbox cannot open windows yet, run it without --sandbox
+  --sandbox ยังเปิดหน้าต่างไม่ได้ ให้รันโดยไม่ใส่ --sandbox
+--sandbox and --native do not work together, build it without --native
+  ใช้ --sandbox คู่กับ --native ไม่ได้ ให้สร้างโดยไม่ใส่ --native
+the system refused --sandbox: …
+  ระบบปฏิบัติการไม่ยอมรับ --sandbox: …

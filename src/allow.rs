@@ -25,11 +25,47 @@ pub struct Rules {
 struct Limits {
     read: Vec<PathBuf>,
     write: Vec<PathBuf>,
+    /// Those two, not resolved.
+    written: Vec<PathBuf>,
     rules: Rules,
     /// Folders of applications that the program asked for.
     own: Mutex<Vec<PathBuf>>,
 }
 static LIMITS: OnceLock<Limits> = OnceLock::new();
+/// Set once the operating system refuses too, see `sandbox.rs`: the folder where the program
+/// started, because behind that wall nobody can ask for it.
+static WALLED: OnceLock<PathBuf> = OnceLock::new();
+pub fn walled(here: PathBuf) {
+    let _ = WALLED.set(here);
+}
+/// What the operating system has to let through.
+pub struct Places {
+    pub read: Vec<PathBuf>,
+    pub write: Vec<PathBuf>,
+    /// The same as somebody wrote them, maybe with links in them.
+    pub written: Vec<PathBuf>,
+    pub serve: bool,
+}
+/// `folder` gives the folder of an application.
+pub fn places(folder: fn(&str) -> R<PathBuf>) -> R<Places> {
+    let limits = LIMITS.get().ok_or("this program has no limits")?;
+    let (mut read, mut write) = (limits.read.clone(), limits.write.clone());
+    let mut written = limits.written.clone();
+    for name in &limits.rules.app_data {
+        let folder = folder(name)?;
+        written.push(folder.clone());
+        let folder = real(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        read.push(folder.clone());
+        write.push(folder)
+    }
+    let serve = limits.rules.serve;
+    Ok(Places {
+        read,
+        write,
+        written,
+        serve,
+    })
+}
 
 /// Limits this process from now on. There is no way back. `base` is the folder in which the
 /// names in the rules begin.
@@ -43,15 +79,34 @@ pub fn limit(rules: Rules, base: &Path) -> R<()> {
     let new = Limits {
         read: real(&rules.read)?,
         write: real(&rules.write)?,
+        written: rules
+            .read
+            .iter()
+            .chain(&rules.write)
+            .map(|x| base.join(x))
+            .collect(),
         rules,
         own: Mutex::default(),
     };
     let twice = "the permissions of this program are already set";
     LIMITS.set(new).map_err(|_| twice.into())
 }
+/// The whole name of a database for SQLite, which asks where the program is. None if it can.
+pub fn whole(name: &str) -> Option<String> {
+    let here = WALLED.get()?;
+    let file = !matches!(name, "" | ":memory:");
+    file.then(|| here.join(name).to_string_lossy().into_owned())
+}
+/// `fs::canonicalize`, also behind the wall.
+pub fn resolve(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+    match WALLED.get() {
+        Some(here) => fs::canonicalize(here.join(path)),
+        None => fs::canonicalize(path),
+    }
+}
 /// Where a file is, or would be, without links and `..`.
 fn real(path: &Path) -> io::Result<PathBuf> {
-    match fs::canonicalize(path) {
+    match resolve(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             // A link to nothing: a new file would be somewhere else.
             if fs::symlink_metadata(path).is_ok() {
@@ -100,8 +155,12 @@ impl Limits {
         all.iter().chain(own.iter()).any(|x| path.starts_with(x))
     }
 }
-fn place(name: &str) -> R<PathBuf> {
-    real(Path::new(name)).map_err(|e| format!("{name}: {e}"))
+fn place(name: &str, what: &str, key: &str) -> R<PathBuf> {
+    real(Path::new(name)).map_err(|e| match e.kind() {
+        // Behind the wall not even the place of a file outside can be found.
+        io::ErrorKind::PermissionDenied if WALLED.get().is_some() => refused(what, name, key),
+        _ => format!("{name}: {e}"),
+    })
 }
 /// Whether the program has limits at all.
 pub fn limited() -> bool {
@@ -111,7 +170,7 @@ pub fn read(name: &str) -> R<()> {
     let Some(limits) = LIMITS.get() else {
         return Ok(());
     };
-    if limits.covers(&limits.read, &place(name)?) {
+    if limits.covers(&limits.read, &place(name, "read this", "read")?) {
         return Ok(());
     }
     Err(refused("read this", name, "read"))
@@ -119,7 +178,7 @@ pub fn read(name: &str) -> R<()> {
 pub fn write(name: &str) -> R<()> {
     match LIMITS.get() {
         None => Ok(()),
-        Some(limits) => may_write(limits, name, &place(name)?),
+        Some(limits) => may_write(limits, name, &place(name, "write this", "write")?),
     }
 }
 fn may_write(limits: &Limits, name: &str, path: &Path) -> R<()> {

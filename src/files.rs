@@ -143,7 +143,7 @@ fn rename_new(from: &Path, to: &Path, _folder: bool) -> io::Result<()> {
     // Canonical parents carry the prefix that lifts the 260 character limit.
     let wide = |p: &Path| -> io::Result<Vec<u16>> {
         let name = p.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-        let full = fs::canonicalize(parent(p))?.join(name);
+        let full = allow::resolve(parent(p))?.join(name);
         Ok(full.as_os_str().encode_wide().chain([0]).collect())
     };
     let (from, to) = (wide(from)?, wide(to)?);
@@ -180,8 +180,8 @@ fn copy(from: &Path, to: &Path) -> Step<()> {
 fn relocate(from: &Path, to: &Path) -> Step<()> {
     let folder = at(from, fs::symlink_metadata(from))?.is_dir();
     vacant(to)?;
-    let home = at(to, fs::canonicalize(parent(to)))?;
-    if folder && home.starts_with(at(from, fs::canonicalize(from))?) {
+    let home = at(to, allow::resolve(parent(to)))?;
+    if folder && home.starts_with(at(from, allow::resolve(from))?) {
         return refuse(to, "is inside the folder being moved");
     }
     at(to, rename_new(from, to, folder))
@@ -208,7 +208,7 @@ fn in_order(file: &fs::File) -> io::Result<()> {
 fn overwrite(path: &Path, body: &[u8]) -> Step<()> {
     // Write through a link instead of replacing the link itself.
     let target = match fs::symlink_metadata(path) {
-        Ok(_) => at(path, fs::canonicalize(path))?,
+        Ok(_) => at(path, allow::resolve(path))?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => path.to_owned(),
         Err(e) => return at(path, Err(e)),
     };

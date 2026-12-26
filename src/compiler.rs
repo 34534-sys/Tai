@@ -351,6 +351,7 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
     let mut native = false;
     let mut app = false;
     let mut release = false;
+    let mut options = embed::Options::default();
     let mut dst = PathBuf::from(file).with_extension("");
     let mut iter = args[2..].iter();
     while let Some(arg) = iter.next() {
@@ -359,9 +360,17 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
             // Embed mode reuses this runtime as built, so --release only affects --native.
             "--release" => release = true,
             "--app" => app = true,
+            "--sandbox" => options.sandbox = true,
+            // Programs from Rust make no code while they run in any case.
+            "--no-jit" => options.no_jit = true,
             "-o" => dst = iter.next().ok_or("missing output path")?.into(),
             _ => return Err(format!("unknown option {arg}")),
         }
+    }
+    if native && options.sandbox {
+        return Err(
+            "--sandbox and --native do not work together, build it without --native".into(),
+        );
     }
     if native && !has_rust() {
         eprintln!("note: no rustc here, so the program makes its machine code while it runs");
@@ -381,8 +390,12 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
         // The runtime would only meet these errors when the program runs.
         let explained = |e| format!("{file}: {}", editor::explain(file, e));
         let rules = project::rules_text(file.as_ref())?;
-        let files = embed::with_rules(rules.clone(), files);
+        let files = embed::with_rules(options, rules.clone(), files);
         let block = embed::block(&files).map_err(explained)?;
+        if options.sandbox {
+            let rules = rules.as_deref().map(project::rules_from).transpose()?;
+            sandbox::possible(&rules.unwrap_or_default(), &block)?
+        }
         check::notes(&block, rules.is_some()).map_err(explained)?;
         Job::Embed {
             runtime: runtime()?,

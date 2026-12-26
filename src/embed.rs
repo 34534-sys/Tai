@@ -28,14 +28,46 @@ pub fn encode(files: &[(String, String)]) -> Vec<u8> {
 const RULES: &str = "[permissions]";
 /// The same for what the files import, see `names::written`.
 const IMPORTS: &str = "[imports]";
-/// Puts the permissions, as they are written in tai.toml, and the imports before the files of
-/// a program.
-pub fn with_rules(rules: Option<String>, (files, imports): Sources) -> Vec<(String, String)> {
+/// The same for how it runs, one word in a line.
+const OPTIONS: &str = "[options]";
+/// How a built program runs.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Options {
+    pub sandbox: bool,
+    pub no_jit: bool,
+}
+impl Options {
+    fn written(self) -> Option<(String, String)> {
+        let words = [(self.sandbox, "sandbox\n"), (self.no_jit, "no-jit\n")];
+        let text: String = words.iter().filter(|x| x.0).map(|x| x.1).collect();
+        (!text.is_empty()).then(|| (OPTIONS.to_owned(), text))
+    }
+    fn read(text: Option<&str>) -> R<Self> {
+        let mut all = Self::default();
+        for word in text.unwrap_or_default().lines() {
+            match word {
+                "sandbox" => all.sandbox = true,
+                "no-jit" => all.no_jit = true,
+                _ => return Err("payload has unknown options".into()),
+            }
+        }
+        Ok(all)
+    }
+}
+/// Puts the options, the permissions, as they are written in tai.toml, and the imports before
+/// the files of a program.
+pub fn with_rules(
+    options: Options,
+    rules: Option<String>,
+    (files, imports): Sources,
+) -> Vec<(String, String)> {
     let rules = rules.map(|text| (RULES.to_owned(), text));
     let imports = (files.len() > 1).then(|| (IMPORTS.to_owned(), names::written(&imports)));
-    rules.into_iter().chain(imports).chain(files).collect()
+    let first = options.written().into_iter().chain(rules);
+    first.chain(imports).chain(files).collect()
 }
 struct Parts<'a> {
+    options: Option<&'a str>,
     rules: Option<&'a str>,
     imports: Option<&'a str>,
     files: &'a [(String, String)],
@@ -48,8 +80,9 @@ fn parts(mut files: &[(String, String)]) -> Parts<'_> {
         }
         _ => None,
     };
-    let (rules, imports) = (first(RULES), first(IMPORTS));
+    let (options, rules, imports) = (first(OPTIONS), first(RULES), first(IMPORTS));
     Parts {
+        options,
         rules,
         imports,
         files,
@@ -206,10 +239,19 @@ pub fn inject(exe: Vec<u8>, payload: Vec<u8>) -> R<Vec<u8>> {
 pub fn run(files: &[(String, String)], args: Vec<String>) -> R<()> {
     let main = files.last().map_or("main.tai", |(name, _)| name.as_str());
     // The names in the permissions begin where the program starts.
-    if let Some(rules) = parts(files).rules {
-        allow::limit(project::rules_from(rules)?, "".as_ref())?
+    let Parts { options, rules, .. } = parts(files);
+    let options = Options::read(options)?;
+    if options.no_jit {
+        jit::forbid()
     }
-    run_block(&block(files)?, args, main).map_err(|e| match files.last() {
+    let block = block(files)?;
+    let rules = rules.map(project::rules_from).transpose()?;
+    match rules {
+        rules if options.sandbox => sandbox::enter(rules.map(|x| (x, "".into())), &block)?,
+        Some(rules) => allow::limit(rules, "".as_ref())?,
+        None => {}
+    }
+    run_block(&block, args, main).map_err(|e| match files.last() {
         Some((_, src)) => editor::render(src, e),
         None => e,
     })
@@ -372,7 +414,8 @@ mod tests {
         let names: Vec<&str> = src.0.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["util.tai", "shapes.tai", "คำ.tai", "app.tai"]);
         assert_eq!(src.0[0].1, "fn twice(x) = x * 2\n");
-        let embedded = block(&decode(&encode(&with_rules(None, src))).unwrap()).unwrap();
+        let embedded =
+            block(&decode(&encode(&with_rules(Options::default(), None, src))).unwrap()).unwrap();
         assert_eq!(
             format!("{embedded:?}"),
             format!("{:?}", modules::load(main).unwrap())
@@ -421,7 +464,10 @@ mod tests {
         let again = again.to_str().unwrap();
         let src = modules::sources(again).unwrap();
         assert_eq!(
-            format!("{:?}", block(&with_rules(None, src)).unwrap()),
+            format!(
+                "{:?}",
+                block(&with_rules(Options::default(), None, src)).unwrap()
+            ),
             format!("{:?}", modules::load(again).unwrap())
         );
     }

@@ -1055,7 +1055,7 @@ fn replace_file(
     let fail = |e: std::io::Error| format!("{path}: {}", reason(&e));
     // Through a link instead of replacing the link itself.
     let target = match fs::symlink_metadata(path) {
-        Ok(_) => fs::canonicalize(path).map_err(fail)?,
+        Ok(_) => allow::resolve(path).map_err(fail)?,
         Err(_) => path.into(),
     };
     let old = fs::metadata(&target).ok();

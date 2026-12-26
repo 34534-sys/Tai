@@ -150,6 +150,8 @@ fn verb(sql: &str) -> String {
 }
 impl Connection {
     fn open(path: &str) -> R<Self> {
+        let whole = super::allow::whole(path);
+        let path = whole.as_deref().unwrap_or(path);
         let path = CString::new(path).map_err(|_| "NUL in database path")?;
         let mut raw = ptr::null_mut();
         // SAFETY: terminated pathname, initialized output pointer.
@@ -163,6 +165,10 @@ impl Connection {
         };
         db.check(rc)?;
         db.command("PRAGMA foreign_keys = ON")?;
+        if whole.is_some() {
+            // The folder for temporary files is on the other side of the wall.
+            db.command("PRAGMA temp_store = MEMORY")?
+        }
         if super::allow::limited() {
             // SAFETY: the connection is open, and `stay` needs no data.
             db.check(unsafe { sqlite3_set_authorizer(db.raw, Some(stay), ptr::null_mut()) })?
