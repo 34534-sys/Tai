@@ -98,6 +98,13 @@ fn copy_bytes(to: Int, from: Int, count: Int) {
 }
 // จำนวนไบต์ของข้อความ หรือจำนวนสมาชิกของ Array และ Dict
 fn size_of(x: Int) -> Int = memory_get(3, x + 8)
+fn word_at(at: Int) -> Int = memory_get(3, at)
+fn half_at(at: Int) -> Int = memory_get(2, at)
+fn put_word(at: Int, x: Int) { memory_set(3, at, x) }
+fn put_half(at: Int, x: Int) { memory_set(2, at, x) }
+// ค่าที่ n ในต้นข้อมูล ซึ่ง system.tai บอกความหมาย
+fn cell_at(n: Int) -> Int = word_at(memory_here(0) + n)
+fn put_cell(n: Int, x: Int) { put_word(memory_here(0) + n, x) }
 fn byte_at(p: Int) -> Int = memory_get(0, p)
 fn set_size(x: Int, count: Int) { memory_set(3, x + 8, count) }
 // ไบต์ที่ i ของข้อความ

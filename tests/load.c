@@ -3,6 +3,7 @@
 // runs it. That is too long for thousands of random programs.
 // Functions of the system are those of the Mac, or small ones below with the calls of Windows.
 // It stops at everything in the file that is not as the format says.
+#include <crt_externs.h>
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -192,9 +193,13 @@ static void mac(void) {
 }
 int main(int n, char **args) {
     FILE *f = fopen(args[1], "rb");
-    CHECK(n == 2 && f);
+    CHECK(n >= 2 && f);
     file = malloc(1 << 24);
     size = fread(file, 1, 1 << 24, f);
+    fclose(f);
+    // The program gets its own name first and what follows it, as if it had been started itself.
+    --*_NSGetArgc();
+    ++*_NSGetArgv();
     if (get(0, 4) == 0x464c457f) elf();
     else if (get(0, 2) == 0x5a4d) pe();
     else if (get(0, 4) == 0xfeedfacf) mac();

@@ -352,3 +352,10 @@ fn value_whole(tag: Int, x: Int, nearest: Int, name: Int) -> Int {
     }
     return give(2, y)
 }
+fn values_equal(t: Int, x: Int, u: Int, y: Int) -> Int {
+    if value_same(t, x, u, y) { return 0 }
+    var why = text_append(text_add(text_start("assertion failed: "), t, x), " (")
+    why = text_append(text_append(why, type_name(t, x)), ") != ")
+    why = text_append(text_add(why, u, y), " (")
+    return wrong_with(21, text_append(text_append(why, type_name(u, y)), ")"))
+}

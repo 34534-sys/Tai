@@ -192,6 +192,137 @@ fn values_of_every_kind() {
         .collect();
     same("values", &all.iter().map(|x| &**x).collect::<Vec<_>>())
 }
+/// A folder with files, links and names that do not exist. What is in it afterwards.
+fn files(d: &Path) {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    fs::create_dir_all(d.join("d/sub/deep")).unwrap();
+    for (name, body) in [
+        ("f.txt", "x"),
+        ("d/one.txt", "ก\n"),
+        ("d/sub/two.csv", "1"),
+        ("d/sub/deep/.z", "3"),
+        ("ro.txt", "r"),
+        ("p.txt", "p"),
+    ] {
+        fs::write(d.join(name), body).unwrap()
+    }
+    fs::write(d.join("bad.txt"), b"\xff").unwrap();
+    for (to, name) in [("nowhere", "l"), ("d/one.txt", "good"), ("d", "dl")] {
+        symlink(to, d.join(name)).unwrap()
+    }
+    for (name, mode) in [("ro.txt", 0o444), ("p.txt", 0o600)] {
+        fs::set_permissions(d.join(name), fs::Permissions::from_mode(mode)).unwrap()
+    }
+}
+fn what_is_in(d: &Path, all: &mut Vec<String>) {
+    use std::os::unix::fs::MetadataExt;
+    for f in fs::read_dir(d).unwrap() {
+        let f = f.unwrap().path();
+        let about = fs::symlink_metadata(&f).unwrap();
+        let body = match about.is_file() {
+            true => fs::read(&f).unwrap(),
+            false => vec![],
+        };
+        all.push(format!("{f:?} {:o} {body:?}", about.mode()));
+        if about.is_dir() {
+            what_is_in(&f, all)
+        }
+    }
+    all.sort()
+}
+/// What `[permissions]` says in tai.toml, if the first line gives it, and the same as JSON.
+fn rules_of(src: &str) -> Option<(String, String)> {
+    let (rules, _) = src.strip_prefix("//rules ")?.split_once('\n').unwrap();
+    let mut toml = String::from("[package]\nname = \"a\"\nversion = \"0.1.0\"\n[permissions]\n");
+    let json = ["read", "write", "run", "app_data"].map(|key| {
+        let found = rules.split_once(&format!("\"{key}\": "));
+        let list = found.map_or("[]", |(_, x)| &x[..=x.find(']').unwrap()]);
+        toml += &format!("{key} = {list}\n");
+        format!("\"{key}\": {list}")
+    });
+    Some((toml, format!("{{{}}}", json.join(", "))))
+}
+/// Files, other programs, the keyboard and `[permissions]`, which a program gives in its first
+/// line. Each program finds the same folder, and must leave the same one behind.
+#[test]
+fn files_and_programs() {
+    let all: Vec<_> = include_str!("lower_files.txt")
+        .split("\n----\n")
+        .map(|x| format!("{}\n", x.trim_end()))
+        .collect();
+    let all: Vec<_> = all.iter().map(|x| &**x).collect();
+    std::thread::scope(|s| {
+        for cpu in ["arm64", "arm64-guard"] {
+            for (part, all) in all.chunks(all.len().div_ceil(3)).enumerate() {
+                s.spawn(move || same_with_files(&format!("files-{cpu}-{part}"), cpu, all));
+            }
+        }
+    })
+}
+fn same_with_files(name: &str, cpu: &str, all: &[&str]) {
+    let d = dir(name);
+    for (i, src) in all.iter().enumerate() {
+        if let Some((_, json)) = rules_of(src) {
+            fs::write(d.0.join(format!("{i}.tai.rules")), json).unwrap()
+        }
+    }
+    let o = build(&d, cpu, all);
+    assert!(o.status.success(), "{}", text(&o));
+    loader(&d, "arm64");
+    for (i, src) in all.iter().enumerate() {
+        let file = format!("{i}.tai");
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
+        c.args(["run", &file]);
+        let known = in_place(&d, &file, src, c);
+        let mut c = Command::new(d.0.join("load"));
+        c.arg(d.0.join(i.to_string()));
+        let own = in_place(&d, &file, src, c);
+        assert_eq!(own.0, known.0, "{cpu}\n{src}");
+        assert_eq!(own.1, known.1, "{cpu}\n{src}");
+        let new: Vec<_> = own.2.iter().filter(|x| !known.2.contains(x)).collect();
+        let gone: Vec<_> = known.2.iter().filter(|x| !own.2.contains(x)).collect();
+        let same = new.is_empty() && gone.is_empty();
+        assert!(same, "{cpu}\n{src}\n{new:?}\n{gone:?}");
+    }
+}
+/// The output, the exit code and what is left of a program in a folder made for it.
+fn in_place(d: &Dir, file: &str, src: &str, mut c: Command) -> (String, Option<i32>, Vec<String>) {
+    use std::{io::Write as _, process::Stdio};
+    let place = d.0.join("place");
+    files(&place);
+    fs::write(place.join(file), src).unwrap();
+    if let Some((toml, _)) = rules_of(src) {
+        fs::write(place.join("tai.toml"), toml).unwrap()
+    }
+    c.args(["A", "ข"]).current_dir(&place);
+    c.env("HOME", place.join("home"));
+    c.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut c = c.spawn().unwrap();
+    // A program that reads nothing may be gone already.
+    let _ = c.stdin.take().unwrap().write_all("ann\nก\n".as_bytes());
+    let o = c.wait_with_output().unwrap();
+    let mut left = vec![];
+    what_is_in(&place, &mut left);
+    fs::remove_dir_all(&place).unwrap();
+    (text(&o), o.status.code(), left)
+}
+/// A program with `[permissions]` never becomes one without limits by mistake.
+#[test]
+fn limits_are_not_forgotten() {
+    let d = dir("limits");
+    fs::create_dir(d.0.join("app")).unwrap();
+    fs::write(d.0.join("app/tai.toml"), "[permissions]\nread = []\n").unwrap();
+    fs::write(d.0.join("app/a.tai"), "print(1)\n").unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
+    c.current_dir(&d.0).env("TAI_JIT", "off");
+    c.args(["run", "tool.tai"]).arg(home().join("run"));
+    let o = c.args(["arm64", "app/a.tai", "made"]).output().unwrap();
+    let said = text(&o);
+    assert!(said.contains("has [permissions] in tai.toml"), "{said}");
+    assert!(!o.status.success() && !d.0.join("made").exists());
+}
 /// Mistakes in the runner that the mode with guards must find.
 #[test]
 fn guards_find_mistakes_of_the_runner() {

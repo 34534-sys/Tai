@@ -1,0 +1,234 @@
+// โปรแกรมอื่น อาร์กิวเมนต์ แป้นพิมพ์ เวลา และเลขสุ่ม กติกาเดียวกับ src/process.rs และ src/small.rs
+
+fn arguments() -> Int {
+    count = half_at(system_call("_NSGetArgc"))
+    all = word_at(system_call("_NSGetArgv"))
+    var out = list_new(0, count)
+    for i in 1..count { out = list_push(out, 4, text_lossy(text_until_zero(word_at(all + i * 8)))) }
+    return out
+}
+// มิลลิวินาทีนับจากการเรียกครั้งแรก
+fn clock_now() -> Float64 {
+    now = system_call("clock_gettime_nsec_np", 8)
+    start = memory_here(416)
+    if word_at(start) == 0 { put_word(start, now) }
+    return f64(now - word_at(start)) / 1000000.0
+}
+// SplitMix64 เลขชุดเดียวกับแกนเดิม
+fn random_next() -> Float64 {
+    x = cell_at(408) - 0x61c8864680b583eb
+    random_from(x)
+    var z = bit_xor(x, high_bits(x, 30)) * (0 - 0x40a7b892e31b1a47)
+    z = bit_xor(z, high_bits(z, 27)) * (0 - 0x6b2fb644ecceee15)
+    return f64(high_bits(bit_xor(z, high_bits(z, 31)), 11)) / 9007199254740992.0
+}
+fn high_bits(x: Int, places: Int) -> Int = bit_and(shift_right(x, places), shift_right(0x7fffffffffffffff, places - 1))
+fn random_from(x: Int) { put_cell(408, x) }
+
+// ---- แป้นพิมพ์ ----
+
+// ไบต์ถัดไป -1 เมื่อหมด หรือ -2 ลบเลขข้อผิดพลาด ที่พักอยู่ที่ 424 และ 432 คือไบต์ที่อ่านแล้วกับที่มี
+fn next_byte() -> Int {
+    at = cell_at(424)
+    place = memory_here(432)
+    if half_at(place) == half_at(place + 4) {
+        if at == 0 { put_cell(424, system_memory(65536)) }
+        got = system_call("read", 0, cell_at(424), 65536)
+        if got < 0 {
+            why = system_wrong()
+            if why == 4 { return next_byte() }
+            return 0 - 2 - why
+        }
+        if got == 0 { return 0 - 1 }
+        put_half(place, 0)
+        put_half(place + 4, got)
+    }
+    i = half_at(place)
+    put_half(place, i + 1)
+    return byte_at(cell_at(424) + i)
+}
+fn system_memory(size: Int) -> Int {
+    at = system_call("malloc", size)
+    if at == 0 { no_memory() }
+    return at
+}
+fn ask_nothing() -> Int = ask_for("")
+fn ask_for(question: Int) -> Int {
+    text_print(question)
+    send()
+    var t = text_new(64)
+    var c = next_byte()
+    first = c
+    while c >= 0 && c != 10 {
+        t = text_room(t, 1)
+        text_until(t, put_byte(t + 32 + size_of(t), c))
+        c = next_byte()
+    }
+    count = size_of(t)
+    if c < 0 - 1 {
+        text_drop(t)
+        return wrong_with(21, text_add_own(text_start("input: "), system_reason(0 - 2 - c)))
+    }
+    if first == 0 - 1 {
+        text_drop(t)
+        // สิ่งที่พิมพ์ต่อไปได้บรรทัดของตัวเอง
+        if size_of(question) > 0 {
+            print_byte(10)
+            send()
+        }
+        return wrong_with(21, text_start("input: there is nothing more to read"))
+    }
+    if text_valid(t + 32, count) >= 0 {
+        text_drop(t)
+        return wrong_with(20, text_start("input: expected UTF-8 text"))
+    }
+    if count > 0 && byte_of(t, count - 1) == 13 { set_size(t, count - 1) }
+    return give(4, t)
+}
+
+// ---- โปรแกรมอื่น ----
+
+fn run_wrong(name: Int, program: Int, why: Int) -> Int {
+    t = text_append(text_append(text_append(text_start(name), ": "), program), ": ")
+    if why == 2 { return wrong_with(28, text_append(t, "program not found — help: Check the spelling, or give the full path of the program")) }
+    if why == 1 || why == 13 { return wrong_with(28, text_append(t, "permission denied")) }
+    if why == 0 - 1 { return wrong_with(28, text_append(t, "nul byte found in provided data")) }
+    if why == 0 - 2 { return wrong_with(28, text_append(t, "output is larger than 64 MB, use run_live or write to a file")) }
+    return wrong_with(28, text_add_own(t, system_reason(why)))
+}
+// ตารางที่อยู่ของชื่อและอาร์กิวเมนต์ ข้อความอยู่ใน keep ให้เลขข้อผิดพลาดหรือ 0
+fn words_for(name: Int, program: Int, list: Int) -> Int {
+    no = may_run(program)
+    if no != 0 { return no }
+    for i in 0..size_of(list) { if list_tag(list, i) != 4 {
+        t = text_append(text_start(name), " expects String arguments, got ")
+        return wrong_with(21, text_append(t, type_name(list_tag(list, i), list_item(list, i))))
+    } }
+    var zero = has_zero(program)
+    var keep = list_push(list_new(0, size_of(list) + 1), 4, for_system(program))
+    for i in 0..size_of(list) {
+        if has_zero(list_item(list, i)) { zero = true }
+        keep = list_push(keep, 4, for_system(list_item(list, i)))
+    }
+    if zero {
+        value_drop(5, keep)
+        return run_wrong(name, program, 0 - 1)
+    }
+    return give(5, keep)
+}
+// เริ่มโปรแกรม ให้เลขของมัน หรือลบเลขข้อผิดพลาด actions คือสิ่งที่ทำกับไฟล์ก่อนเริ่ม หรือ 0
+fn started(keep: Int, actions: Int) -> Int {
+    count = size_of(keep)
+    size = count * 8 + 16
+    at = allocate(size)
+    for i in 0..count { put_word(at + 8 + i * 8, list_item(keep, i) + 32) }
+    put_word(at + 8 + count * 8, 0)
+    why = system_call("posix_spawnp", at, list_item(keep, 0) + 32, actions, 0, at + 8, word_at(system_call("_NSGetEnviron")))
+    var id = half_at(at)
+    if bit_and(why, 0xffffffff) != 0 { id = 0 - bit_and(why, 0xffffffff) }
+    give_back(at, size)
+    return id
+}
+// รอจนจบ แล้วให้ exit code ซึ่งเป็น 128 บวกเลขสัญญาณเมื่อถูกหยุด
+fn waited(id: Int) -> Int {
+    at = allocate(16)
+    while is_minus(system_call("waitpid", id, at, 0)) && system_wrong() == 4 { }
+    status = half_at(at)
+    give_back(at, 16)
+    if bit_and(status, 127) != 0 { return 128 + bit_and(status, 127) }
+    return bit_and(shift_right(status, 8), 255)
+}
+fn run_shown(program: Int, list: Int) -> Int {
+    code = words_for("run_live", program, list)
+    if code != 0 { return code }
+    keep = given_item()
+    send()
+    id = started(keep, 0)
+    value_drop(5, keep)
+    if id < 0 { return run_wrong("run_live", program, 0 - id) }
+    return give(2, waited(id))
+}
+fn run_kept(program: Int, list: Int) -> Int {
+    code = words_for("run", program, list)
+    if code != 0 { return code }
+    keep = given_item()
+    send()
+    // ท่อสองเส้นที่ 0 และ 8 รายการของระบบที่ 16 และ poll ที่ 24
+    at = allocate(48)
+    var why = system_done(system_call("pipe", at))
+    if why == 0 {
+        why = system_done(system_call("pipe", at + 8))
+        if why != 0 { close_pipe(at) }
+    }
+    var id = 0 - why
+    if why == 0 {
+        actions = at + 16
+        system_call("posix_spawn_file_actions_init", actions)
+        // ท่อที่ได้เลข 0 ถึง 2 เกิดเมื่อโปรแกรมนี้เริ่มโดยไม่มีไฟล์เหล่านั้น
+        system_call("posix_spawn_file_actions_addopen", actions, 0, bytes_of("/dev/null"), 0, 0)
+        system_call("posix_spawn_file_actions_adddup2", actions, half_at(at + 4), 1)
+        system_call("posix_spawn_file_actions_adddup2", actions, half_at(at + 12), 2)
+        for i in 0..4 { if half_at(at + i * 4) > 2 { system_call("posix_spawn_file_actions_addclose", actions, half_at(at + i * 4)) } }
+        id = started(keep, actions)
+        system_call("posix_spawn_file_actions_destroy", actions)
+        close(half_at(at + 4))
+        close(half_at(at + 12))
+    }
+    value_drop(5, keep)
+    var out = 0
+    if id >= 0 { out = both_texts(at, id) }
+    if why == 0 {
+        close(half_at(at))
+        close(half_at(at + 8))
+    }
+    give_back(at, 48)
+    if id < 0 { return run_wrong("run", program, 0 - id) }
+    if out < 0 { return run_wrong("run", program, 0 - out - 10) }
+    return give(6, out)
+}
+fn close_pipe(at: Int) {
+    close(half_at(at))
+    close(half_at(at + 4))
+}
+// อ่านสองท่อพร้อมกัน เพราะโปรแกรมนั้นหยุดรอเมื่อท่อใดเต็ม ให้ Dict หรือ -10 ลบเลขข้อผิดพลาด
+fn both_texts(at: Int, id: Int) -> Int {
+    var one = text_new(65536)
+    var two = text_new(65536)
+    // แต่ละช่องของ poll: เลขไฟล์ แล้วสิ่งที่รอสองไบต์กับสิ่งที่เกิดสองไบต์ เลข -1 คือไม่รอ
+    put_half(at + 24, half_at(at))
+    put_half(at + 32, half_at(at + 8))
+    var wrong = 0
+    var open = 2
+    while open > 0 {
+        put_half(at + 28, 1)
+        put_half(at + 36, 1)
+        system_call("poll", at + 24, 2, 0 - 1)
+        for side in 0..2 {
+            place = at + 24 + side * 8
+            if wrong == 0 && !is_minus(half_at(place)) && half_at(place + 4) > 65535 {
+                var t = one
+                if side == 1 { t = two }
+                t = text_room(t, 65536)
+                got = system_call("read", half_at(place), t + 32 + size_of(t), 65536)
+                if got > 0 { set_size(t, size_of(t) + got) }
+                if side == 1 { two = t } else { one = t }
+                if got < 0 && system_wrong() != 4 { wrong = system_wrong() }
+                if size_of(t) > 0x4000000 { wrong = 0 - 2 }
+                if got == 0 {
+                    put_half(place, 0 - 1)
+                    open = open - 1
+                }
+            }
+        }
+        if wrong != 0 { open = 0 }
+    }
+    if wrong != 0 {
+        system_call("kill", id, 9)
+        waited(id)
+        text_drop(one)
+        text_drop(two)
+        return 0 - 10 - wrong
+    }
+    code = waited(id)
+    return dict_put(dict_put(dict_put(dict_new(3), "code", 2, code), "error", 4, text_lossy(two)), "output", 4, text_lossy(one))
+}

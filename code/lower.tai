@@ -1213,6 +1213,10 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         if has(w.all, "@" + n) { return own_call_of(w, b, "@" + n, args) }
         return memory_call(w, b, n, args)
     }
+    if n == "@rules_from" {
+        text = evaluate(w, b, args[0])
+        return of_words(w, text.b, n, "@rules_from ?Unit String", [Kept(text.v, text.type, text.own, text.tag, text.parts)])
+    }
     if has(w.all, n) { return own_call_of(w, b, n, args) }
     if has(w.all, "%" + n) { return shape_made(w, b, n, args) }
     if starts_with(n, "$") { return question(w, b, n, args) }
@@ -1248,7 +1252,11 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     }
     checked_there = any_call(n, len(all))
     if checked_there != "" { return of_any(w, c, checked_there, n, all) }
-    if word_call(n) != "" && len(all) == len(split(word_call(n), " ")) - 2 { return of_words(w, c, n, all) }
+    if n == "input" && len(all) < 2 {
+        if len(all) == 0 { return of_words(w, c, n, "@ask_nothing ?String", all) }
+        return of_words(w, c, n, "@ask_for ?String !String", all)
+    }
+    if word_call(n) != "" && len(all) == len(split(word_call(n), " ")) - 2 { return of_words(w, c, n, word_call(n), all) }
     if contains(" len contains slice keys values has ", f" {n} ") && (texts < len(all) || in_words(n, " has keys values ")) { return of_values(w, c, n, all) }
     if (n == "int" || n == "round") && len(all) == 1 && !in_words(all[0].type, " Int Float64 ") {
         x: Kept = all[0]
@@ -1307,6 +1315,7 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
 // ฟังก์ชันที่ตัวรันตรวจชนิดของทุกค่าเอง: ชื่อในตัวรันแล้วผล
 fn any_call(n: String, count: Int) -> String {
     if n == "hex" && (count == 1 || count == 2) { return "@whole_hex String" }
+    if n == "assert_eq" && count == 2 { return "@values_equal Unit" }
     if n == "json_encode" && count == 1 { return "@json_encode_value String" }
     if n == "json_decode" && count == 1 { return "@json_decode_text " }
     if n == "parse_hex" && count == 1 { return "@text_parse_hex Int" }
@@ -1348,6 +1357,11 @@ fn of_any(w: Around, b: Body, call: String, n: String, all: Array) -> Got {
         if base_of(x.type) == "Array" { type = x.type }
     }
     done = low_call(w, c, how[0], values)
+    if type == "Unit" {
+        c = fault_code(done.b, done.v)
+        for y in parts { c = dropped(w, c, Got(c, y.v, y.type, y.own, y.tag, y.parts)) }
+        return plain(c, -1, "Unit")
+    }
     cells = from_cells(fault_code(done.b, done.v), type == "" || is_owned(type))
     out = opened(cells.b, cells, type)
     c = out.b
@@ -1371,10 +1385,28 @@ fn word_call(n: String) -> String {
     if n == "from_bytes" { return "@text_from_bytes ?String Array" }
     if n == "starts_with" { return "@text_starts Bool String String" }
     if n == "ends_with" { return "@text_ends Bool String String" }
+    if n == "read_text" { return "@read_whole_text ?String !String" }
+    if n == "write_text" { return "@write_new_text ?Unit !String !String" }
+    if in_words(n, " file_name file_stem file_ext ") { return f"@{n} String String" }
+    if n == "exists" || n == "is_dir" { return f"@file_{n} ?Bool String" }
+    if n == "list_dir" || n == "list_files" { return f"@file_{n} ?Array<String> String" }
+    if n == "make_dir" { return "@file_make_dir ?Unit String" }
+    if in_words(n, " copy_file move_file overwrite_text ") { return f"@file_{n} ?Unit String String" }
+    if n == "read_bytes" { return "@file_read_bytes ?Array<Int> String" }
+    if n == "write_bytes" || n == "overwrite_bytes" { return f"@file_{n} ?Unit String Array" }
+    if n == "app_data_dir" { return "@app_folder ?String !String" }
+    if n == "csv_decode" { return "@csv_read ?Array<Array> !String" }
+    if n == "csv_encode" { return "@csv_text ?String !Array" }
+    if n == "run" { return "@run_kept ?Dict String Array" }
+    if n == "run_live" { return "@run_shown ?Int String Array" }
+    if n == "args" { return "@arguments Array<String>" }
+    if n == "clock_ms" { return "@clock_now Float64" }
+    if n == "random" { return "@random_next Float64" }
+    if n == "seed" { return "@random_from Unit !Int" }
     return ""
 }
-fn of_words(w: Around, b: Body, n: String, all: Array) -> Got {
-    how = split(word_call(n), " ")
+fn of_words(w: Around, b: Body, n: String, call: String, all: Array) -> Got {
+    how = split(call, " ")
     var c = b
     var values: Array<Int> = []
     var parts: Array = []
@@ -1404,8 +1436,11 @@ fn of_words(w: Around, b: Body, n: String, all: Array) -> Got {
     var out = Got(done.b, done.v, type, is_owned(type), -1, [])
     if can_fail {
         type = slice(type, 1, len(type))
-        cells = from_cells(fault_code(done.b, done.v), true)
-        out = opened(cells.b, cells, type)
+        out = plain(fault_code(done.b, done.v), -1, "Unit")
+        if type != "Unit" {
+            cells = from_cells(out.b, is_owned(type))
+            out = opened(cells.b, cells, type)
+        }
     }
     c = out.b
     for y in parts { c = dropped(w, c, Got(c, y.v, y.type, y.own, y.tag, y.parts)) }

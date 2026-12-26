@@ -71,44 +71,44 @@ fn write_down(at: Int, end: Int, x: Int) {
 fn big(k: Int) -> Int = scratch() + 512 + k * 512
 fn big_set(a: Int, x: Int, places: Int) {
     first = places / 32
-    for i in 0..first { memory_set(3, a + 8 + i * 8, 0) }
+    for i in 0..first { put_word(a + 8 + i * 8, 0) }
     // x ไม่เกิน 54 บิต จึงแบ่งครึ่งก่อนเลื่อน
     by = places % 32
     low = shift_left(bit_and(x, 0xffffffff), by)
     high = shift_left(shift_right(x, 32), by) + shift_right(low, 32)
-    memory_set(3, a + 8 + first * 8, bit_and(low, 0xffffffff))
-    memory_set(3, a + 16 + first * 8, bit_and(high, 0xffffffff))
-    memory_set(3, a + 24 + first * 8, shift_right(high, 32))
-    memory_set(3, a, first + 3)
+    put_word(a + 8 + first * 8, bit_and(low, 0xffffffff))
+    put_word(a + 16 + first * 8, bit_and(high, 0xffffffff))
+    put_word(a + 24 + first * 8, shift_right(high, 32))
+    put_word(a, first + 3)
     big_trim(a)
 }
 fn big_trim(a: Int) {
-    var n = memory_get(3, a)
-    while n > 0 && memory_get(3, a + n * 8) == 0 { n = n - 1 }
-    memory_set(3, a, n)
+    var n = word_at(a)
+    while n > 0 && word_at(a + n * 8) == 0 { n = n - 1 }
+    put_word(a, n)
 }
 fn big_times(a: Int, by: Int) {
-    n = memory_get(3, a)
+    n = word_at(a)
     var more = 0
     for i in 0..n {
-        x = memory_get(3, a + 8 + i * 8) * by + more
-        memory_set(3, a + 8 + i * 8, bit_and(x, 0xffffffff))
+        x = word_at(a + 8 + i * 8) * by + more
+        put_word(a + 8 + i * 8, bit_and(x, 0xffffffff))
         more = shift_right(x, 32)
     }
     if more != 0 {
-        memory_set(3, a + 8 + n * 8, more)
-        memory_set(3, a, n + 1)
+        put_word(a + 8 + n * 8, more)
+        put_word(a, n + 1)
     }
 }
 fn big_digit(a: Int, i: Int) -> Int {
-    if i < memory_get(3, a) { return memory_get(3, a + 8 + i * 8) }
+    if i < word_at(a) { return word_at(a + 8 + i * 8) }
     return 0
 }
 // เครื่องหมายของ a + b - c
 fn big_test(a: Int, b: Int, c: Int) -> Int {
-    var i = memory_get(3, a)
-    if memory_get(3, b) > i { i = memory_get(3, b) }
-    if memory_get(3, c) > i { i = memory_get(3, c) }
+    var i = word_at(a)
+    if word_at(b) > i { i = word_at(b) }
+    if word_at(c) > i { i = word_at(c) }
     // ผลต่างของหลักบน เกิน 2 แล้วหลักล่างกลับเครื่องหมายไม่ได้
     var d = 0
     while i > 0 {
@@ -123,14 +123,14 @@ fn big_test(a: Int, b: Int, c: Int) -> Int {
 }
 fn big_less(a: Int, b: Int) {
     var under = 0
-    for i in 0..memory_get(3, a) {
-        var x = memory_get(3, a + 8 + i * 8) - big_digit(b, i) - under
+    for i in 0..word_at(a) {
+        var x = word_at(a + 8 + i * 8) - big_digit(b, i) - under
         under = 0
         if x < 0 {
             x = x + 4294967296
             under = 1
         }
-        memory_set(3, a + 8 + i * 8, x)
+        put_word(a + 8 + i * 8, x)
     }
     big_trim(a)
 }
@@ -190,7 +190,7 @@ fn write_shortest(start: Int, m: Int, e: Int, edge: Bool) -> Int {
     up = big(2)
     down = big(3)
     none = big(4)
-    memory_set(3, none, 0)
+    put_word(none, 0)
     var more = 1
     if edge { more = 2 }
     var above = 0

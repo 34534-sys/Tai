@@ -1,4 +1,5 @@
 // สร้างไฟล์โปรแกรมด้วยส่วนหน้า ตัวแปลง ตัวสร้าง และตัวรันที่เขียนด้วย Tai
+// โปรแกรม a.tai ที่มี [permissions] ต้องมีไฟล์ a.tai.rules ซึ่งเป็น JSON ของข้อเหล่านั้น
 // อาร์กิวเมนต์: โฟลเดอร์ run, CPU (arm64 หรือ x86_64 ต่อท้ายด้วย -guard คือโหมดเฝ้า) แล้วโปรแกรมกับไฟล์ที่สร้างทีละคู่
 import parse
 import flat
@@ -9,15 +10,39 @@ import lower
 import program
 fn runner_of(folder: String) -> Array {
     var runner: Array = []
-    for name in ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json"] {
+    for name in ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json", "files", "process", "csv", "allow"] {
         part = read_file(read_text(f"{folder}/{name}.tai"), 0)
         if part.error != "" { fail(f"{name}: {part.error}") }
         for x in part.steps { runner = push(runner, x) }
     }
     return runner
 }
+// โปรแกรมที่ควรมีข้อจำกัดต้องไม่ถูกสร้างแบบไม่จำกัดโดยไม่มีใครรู้
+fn has_permissions(path: String) -> Bool {
+    parts = split(path, "/")
+    for i in 0..len(parts) {
+        file = join(push(slice(parts, 0, i), "tai.toml"), "/")
+        if exists(file) { if contains(read_text(file), "[permissions]") { return true } }
+    }
+    return false
+}
 // ข้อผิดพลาด หรือว่าง
+fn rules_text(file: String) -> String {
+    given = json_decode(read_text(file))
+    var out = ""
+    for pair in [["read", "r"], ["write", "w"], ["run", "x"], ["app_data", "a"]] {
+        for name in given[pair[0]] {
+            // ไบต์ศูนย์คั่นแต่ละข้อ
+            if contains(name, from_codes([0])) { fail("a name in [permissions] has a zero byte in it") }
+            out = out + pair[1] + name + from_codes([0])
+        }
+    }
+    return out
+}
 fn build_with_tai(cpu: Int, guard: Int, runner: Array, path: String, out: String) -> String {
+    limited = exists(path + ".rules")
+    var rules = ""
+    if limited { rules = rules_text(path + ".rules") } else if has_permissions(path) { return f"this program has [permissions] in tai.toml, they must be in {path}.rules" }
     source = read_text(path)
     read = read_file(source, 0)
     if read.error != "" { return read.error }
@@ -31,7 +56,7 @@ fn build_with_tai(cpu: Int, guard: Int, runner: Array, path: String, out: String
     if settled.error != "" { return settled.error }
     checked = check_program(settled.steps, modules, false)
     if checked.error != "" { return checked.error }
-    done = mac_file(cpu, guard, settled.steps, runner, source, file_name(path))
+    done = mac_file(cpu, guard, limited, rules, settled.steps, runner, source, file_name(path))
     if done.error == "" { overwrite_bytes(out, done.bytes) }
     return done.error
 }

@@ -135,9 +135,9 @@ fn json_encode_value(tag: Int, x: Int) -> Int {
 // ---- อ่าน ----
 
 // s คือที่ถัดไป ท้าย และต้น ฟังก์ชันที่อ่านให้เลขข้อผิดพลาดหรือ 0 และวางค่าที่ผู้เรียกเป็นเจ้าของ
-fn json_here(s: Int) -> Int = memory_get(3, s)
-fn json_to(s: Int, p: Int) { memory_set(3, s, p) }
-fn json_end(s: Int) -> Int = memory_get(3, s + 8)
+fn json_here(s: Int) -> Int = word_at(s)
+fn json_to(s: Int, p: Int) { put_word(s, p) }
+fn json_end(s: Int) -> Int = word_at(s + 8)
 fn json_byte(s: Int) -> Int {
     if json_here(s) >= json_end(s) { return 0 - 1 }
     return byte_at(json_here(s))
@@ -322,13 +322,13 @@ fn json_decode_text(tag: Int, t: Int) -> Int {
     if tag != 4 { return json_wrong("invalid arguments to json_decode") }
     s = allocate(16)
     json_to(s, t + 32)
-    memory_set(3, s + 8, t + 32 + size_of(t))
+    put_word(s + 8, t + 32 + size_of(t))
     code = json_value(s, 0)
     if code == 0 { json_space(s) }
     at = json_here(s)
     give_back(s, 16)
     if code != 0 {
-        why = text_append(text_append(text_add_whole(text_start("JSON byte "), at - t - 31), ": "), memory_get(3, memory_here(48)))
+        why = text_append(text_append(text_add_whole(text_start("JSON byte "), at - t - 31), ": "), cell_at(48))
         return wrong_with(code, why)
     }
     if at == t + 32 + size_of(t) { return 0 }

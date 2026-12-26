@@ -259,6 +259,16 @@ fn text_from_codes(a: Int) -> Int {
     return give(4, text_until(out, at))
 }
 fn text_from_bytes(a: Int) -> Int {
+    code = text_of_bytes(a)
+    if code != 0 { return code }
+    out = given_item()
+    at = text_valid(out + 32, size_of(out))
+    if at < 0 { return 0 }
+    text_drop(out)
+    return wrong_with(21, text_add_whole(text_start("no text in UTF-8, look at byte "), at))
+}
+// ไบต์ตามรายการ ซึ่งอาจไม่ใช่ UTF-8
+fn text_of_bytes(a: Int) -> Int {
     count = size_of(a)
     out = text_new(count)
     for i in 0..count {
@@ -269,20 +279,53 @@ fn text_from_bytes(a: Int) -> Int {
             text_drop(out)
             return code
         }
-        memory_set(0, out + 32 + i, x)
-    }
-    var at = 0
-    while at < count {
-        size = whole_char(out + 32 + at, count - at)
-        if size == 0 {
-            text_drop(out)
-            return wrong_with(21, text_add_whole(text_start("no text in UTF-8, look at byte "), at))
-        }
-        at = at + size
+        put_byte(out + 32 + i, x)
     }
     return give(4, text_until(out, out + 32 + count))
 }
-// ขนาดของตัวอักษรที่ถูกต้องที่ p หรือ 0
+// ที่ของไบต์แรกที่ไม่ใช่ UTF-8 หรือ -1
+fn text_valid(p: Int, count: Int) -> Int {
+    var at = 0
+    while at < count {
+        // แปดตัวอักษรอังกฤษพร้อมกัน
+        if at + 8 <= count && bit_and(memory_get(3, p + at), 0 - 0x7f7f7f7f7f7f7f80) == 0 { at = at + 8 } else {
+            size = whole_char(p + at, count - at)
+            if size == 0 { return at }
+            at = at + size
+        }
+    }
+    return 0 - 1
+}
+// รับ t ไป แต่ละช่วงที่ไม่ใช่ UTF-8 กลายเป็น U+FFFD
+fn text_lossy(t: Int) -> Int {
+    count = size_of(t)
+    var from = 0
+    var at = text_valid(t + 32, count)
+    if at < 0 { return t }
+    var out = text_new(count + 16)
+    while at >= 0 {
+        out = text_append(text_add_bytes(out, t + 32 + from, at), "�")
+        from = from + at + broken_size(t + 32 + from + at, count - from - at)
+        at = text_valid(t + 32 + from, count - from)
+    }
+    out = text_add_bytes(out, t + 32 + from, count - from)
+    text_drop(t)
+    return out
+}
+// จำนวนไบต์ที่เริ่มเหมือนตัวอักษรก่อนจะผิด อย่างน้อยหนึ่ง
+fn broken_size(p: Int, left: Int) -> Int {
+    first = byte_at(p)
+    if first < 194 || first > 244 || left < 2 { return 1 }
+    var low = 128
+    var high = 191
+    if first == 224 { low = 160 }
+    if first == 237 { high = 159 }
+    if first == 240 { low = 144 }
+    if first == 244 { high = 143 }
+    if byte_at(p + 1) < low || byte_at(p + 1) > high { return 1 }
+    if left > 2 && first >= 240 && bit_and(byte_at(p + 2), 192) == 128 { return 3 }
+    return 2
+}
 fn whole_char(p: Int, left: Int) -> Int {
     first = byte_at(p)
     if first < 128 { return 1 }

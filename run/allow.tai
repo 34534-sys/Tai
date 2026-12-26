@@ -1,0 +1,177 @@
+// สิ่งที่โปรแกรมทำนอกตัวเองได้ คือ [permissions] ใน tai.toml กติกาเดียวกับ src/allow.rs
+//
+// 440 ในต้นข้อมูลคือรายการข้อ หรือ 0 เมื่อไม่จำกัด แต่ละข้อขึ้นต้นด้วยอักษรบอกชนิด:
+// r อ่าน w เขียน x โปรแกรมอื่น a โฟลเดอร์ของแอป ที่ของ r และ w เป็นที่อยู่เต็ม
+// ทุกฟังก์ชันที่ใช้ไฟล์หรือโปรแกรมอื่นต้องถามที่นี่ก่อน
+
+// all คือทุกข้อ แต่ละข้อจบด้วยไบต์ศูนย์ โปรแกรมไม่เริ่มเมื่อใช้ข้อใดไม่ได้
+fn rules_from(all: Int) -> Int {
+    var rules = list_new(0, 8)
+    var from = 0
+    for i in 0..size_of(all) { if byte_of(all, i) == 0 {
+        kind = byte_of(all, from)
+        name = text_part(all, from + 1, i)
+        if kind == 114 || kind == 119 {
+            full = real_place(name)
+            if full < 0 {
+                why = json_quote(text_start("error: [permissions] cannot use "), name)
+                end = text_append(text_add_own(text_append(why, ": "), place_reason(full)), "\n")
+                say_and_end(end + 32, size_of(end), 1)
+            }
+            rules = list_push(rules, 4, rule_text(kind, full))
+            text_drop(full)
+        } else { rules = list_push(rules, 4, rule_text(kind, name)) }
+        text_drop(name)
+        from = i + 1
+    } }
+    put_cell(440, rules)
+    return 0
+}
+fn rule_text(kind: Int, name: Int) -> Int {
+    t = text_new(size_of(name) + 1)
+    return text_append(text_until(t, put_byte(t + 32, kind)), name)
+}
+fn forget_rules() {
+    rules = cell_at(440)
+    if rules != 0 { value_drop(5, rules) }
+}
+// ที่อยู่เต็มของไฟล์ที่มีหรือจะมี โดยไม่มีลิงก์และ .. หรือลบเลขข้อผิดพลาด
+fn real_place(name: Int) -> Int {
+    if has_zero(name) { return 0 - 1001 }
+    p = for_system(name)
+    var out = real_path(p)
+    if out == 0 - 2 { if mode_of(p, true) >= 0 { out = 0 - 1006 } else { out = new_place(name) } }
+    text_drop(p)
+    return out
+}
+fn new_place(name: Int) -> Int {
+    end = plain_end(name)
+    from = name_start(name, end)
+    if end == from || end - from == 2 && byte_of(name, from) == 46 && byte_of(name, from + 1) == 46 { return 0 - 2 }
+    short = text_part(name, 0, end)
+    home = parent_of(short)
+    text_drop(short)
+    full = real_place(home)
+    text_drop(home)
+    if full < 0 { return full }
+    last = text_part(name, from, end)
+    out = below(full, last)
+    text_drop(full)
+    text_drop(last)
+    return out
+}
+// ท้ายของชื่อโดยไม่นับ / และ /. ที่ต่อท้าย
+fn plain_end(t: Int) -> Int {
+    var end = without_slashes(t, size_of(t))
+    while end > 1 && byte_of(t, end - 1) == 46 && is_slash(t, end - 2) { end = without_slashes(t, end - 1) }
+    return end
+}
+fn place_reason(full: Int) -> Int {
+    if full == 0 - 1001 { return reason(0 - 1) }
+    if full == 0 - 1006 { return text_start("a link that leads nowhere") }
+    return system_reason(0 - full)
+}
+fn refused(name: Int, what: Int, key: Int) -> Int {
+    t = text_append(text_append(text_start(name), ": no permission to "), what)
+    more = text_append(text_append(text_append(t, ", `"), key), "` under [permissions] in tai.toml does not allow it")
+    return wrong_with(21, more)
+}
+fn covers(kind: Int, path: Int) -> Bool {
+    rules = cell_at(440)
+    for i in 0..size_of(rules) {
+        rule = list_item(rules, i)
+        if byte_of(rule, 0) == kind {
+            folder = text_part(rule, 1, size_of(rule))
+            inside = is_below(path, folder)
+            text_drop(folder)
+            if inside { return true }
+        }
+    }
+    return false
+}
+fn may_read(name: Int) -> Int {
+    if cell_at(440) == 0 { return 0 }
+    path = real_place(name)
+    if path < 0 { return no_place(name, path) }
+    fine = covers(114, path)
+    text_drop(path)
+    if fine { return 0 }
+    return refused(name, "read this", "read")
+}
+fn no_place(name: Int, path: Int) -> Int = wrong_with(21, text_add_own(text_append(text_start(name), ": "), place_reason(path)))
+fn may_write(name: Int) -> Int {
+    if cell_at(440) == 0 { return 0 }
+    path = real_place(name)
+    if path < 0 { return no_place(name, path) }
+    code = may_change(name, path)
+    text_drop(path)
+    return code
+}
+fn may_change(name: Int, path: Int) -> Int {
+    if !covers(119, path) { return refused(name, "write this", "write") }
+    if steers(path) { return wrong_with(21, text_append(text_start(name), ": a program with [permissions] cannot change Tai programs or tai.toml")) }
+    return 0
+}
+// ไฟล์ที่บอกว่าการรันครั้งต่อไปทำอะไรได้
+fn steers(path: Int) -> Bool {
+    last = file_name(path)
+    small = text_lower(last)
+    text_drop(last)
+    out = text_same(small, "tai.toml") || text_same(small, "tai.lock") || text_ends(small, ".tai") || text_ends(small, ".nora")
+    text_drop(small)
+    return out
+}
+// ไฟล์ที่จะได้ชื่ออื่น ลิงก์ถูกย้ายเอง ไม่ใช่สิ่งที่มันชี้
+fn may_take(name: Int) -> Int {
+    if cell_at(440) == 0 { return 0 }
+    var code = may_read(name)
+    if code == 0 { code = may_write(name) }
+    if code != 0 { return code }
+    end = plain_end(name)
+    from = name_start(name, end)
+    if end == from || end - from == 2 && byte_of(name, from) == 46 && byte_of(name, from + 1) == 46 {
+        return wrong_with(21, text_append(text_start(name), ": expected the name of a file or folder"))
+    }
+    short = text_part(name, 0, end)
+    near = parent_of(short)
+    text_drop(short)
+    home = real_place(near)
+    text_drop(near)
+    if home < 0 { return no_place(name, home) }
+    last = text_part(name, from, end)
+    path = below(home, last)
+    text_drop(home)
+    text_drop(last)
+    code = may_change(name, path)
+    text_drop(path)
+    return code
+}
+fn is_listed(kind: Int, name: Int) -> Bool {
+    rules = cell_at(440)
+    if rules == 0 { return true }
+    rule = rule_text(kind, name)
+    var found = false
+    for i in 0..size_of(rules) { if text_same(list_item(rules, i), rule) { found = true } }
+    text_drop(rule)
+    return found
+}
+fn may_run(name: Int) -> Int {
+    if is_listed(120, name) { return 0 }
+    return refused(name, "start this program", "run")
+}
+fn may_have_folder(name: Int) -> Int {
+    if is_listed(97, name) { return 0 }
+    return refused(name, "use the folder of this application", "app_data")
+}
+// โปรแกรมได้โฟลเดอร์นี้แล้ว จึงใช้สิ่งที่อยู่ข้างในได้
+fn now_own(folder: Int) -> Int {
+    rules = cell_at(440)
+    if rules == 0 { return 0 }
+    full = real_place(folder)
+    if full < 0 { return no_place(folder, full) }
+    more = rule_text(114, full)
+    if is_listed(114, full) { text_drop(more) } else { put_cell(440, list_push(rules, 4, more)) }
+    if !is_listed(119, full) { put_cell(440, list_push(cell_at(440), 4, rule_text(119, full))) }
+    text_drop(full)
+    return 0
+}

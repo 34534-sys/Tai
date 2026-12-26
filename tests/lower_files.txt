@@ -1,0 +1,276 @@
+print(attempt(read_text("none.txt")).error)
+print(attempt(read_text("d")).error)
+print(attempt(read_text("f.txt/a")).error)
+print(attempt(read_text("bad.txt")).error)
+print(attempt(read_text("")).error, attempt(exists("")).error)
+print(attempt(read_text(from_codes([97, 0]))).error)
+print(attempt(write_text("f.txt", "a")).error, attempt(write_text("d/x/y", "a")).error, attempt(write_text("l", "a")).error)
+print(attempt(list_dir("none")).error, attempt(list_dir("f.txt")).error, attempt(make_dir("f.txt")).error, attempt(make_dir("f.txt/a")).error)
+print(attempt(copy_file("d", "e")).error, attempt(copy_file("f.txt", "d")).error, attempt(copy_file("none", "d2")).error, attempt(copy_file("f.txt", "no/x")).error)
+print(attempt(move_file("d", "d/e")).error, attempt(move_file("none", "x")).error, attempt(move_file("f.txt", "bad.txt")).error, attempt(move_file("f.txt", "no/x")).error)
+print(attempt(overwrite_text("d", "x")).error, attempt(overwrite_text("no/x", "a")).error, attempt(overwrite_text("l", "a")).error, attempt(overwrite_text("ro.txt", "a")).error)
+print(attempt(write_bytes("zz", [300])).error, attempt(write_bytes("zz", ["a"])).error, exists("zz"), exists("l"), is_dir("l"), is_dir("dl"), exists("f.txt/x"))
+for p in ["a/b.txt", "/", "a/.env", "x.tar.gz", "a/b/", "..", ".a.b", "", "ก.ข", "a.", "..."] { print([file_name(p), file_stem(p), file_ext(p)]) }
+print(attempt(read_bytes("d")).error, read_bytes("f.txt"), attempt(read_text("/etc/sudoers")).error, attempt(read_bytes(from_codes([97, 0]))).error, attempt(exists(from_codes([97, 0]))).error)
+print(list_dir("."), list_files("."), list_files("d/"), list_dir("dl"), read_text("good"))
+print(args())
+----
+m = [5, "q", 2.5]
+print(random(), random())
+seed(5)
+print(random())
+f = fn(x, y) { assert_eq(x, y) }
+print(attempt(f([1, "a"], [1, "b"])).error, attempt(f(1, "1")).error)
+print(csv_decode("a,b\n1,\"x\"\"y\"\r\n\nq"), csv_encode([["a", "b,c"], [1, 2.5], ["x\"", true], ["l\nm"]]))
+print(attempt(csv_encode([1])).error, attempt(csv_encode([[[1]]])).error, csv_decode(""), csv_encode([]), attempt(csv_encode([[]])).error)
+n = 1
+fn g(p) { return read_text(p) }
+print(attempt(g(m[0])).error, args())
+
+print(attempt(read_text(m[0])).error, attempt(write_text(m[0], m[2])).error, attempt(file_name(m[0])).error, attempt(exists(m[0])).error, attempt(write_bytes(m[1], m[0])).error, attempt(run(m[0], m[0])).error, attempt(csv_decode(m[0])).error, attempt(csv_encode(m[0])).error, attempt(app_data_dir(m[0])).error)
+print(attempt(app_data_dir(" ")).error, attempt(run("nope", [])).error, attempt(run("ls", ["a", m[0]])).error, attempt(run("./f.txt", [])).error, attempt(run("", [])).error)
+r = run("sh", ["-c", "echo hi; echo no >&2; exit 3"])
+print(r, run_live("sh", ["-c", "echo live; kill -9 $$"]))
+print(clock_ms() < 5.0, clock_ms() >= 0.0)
+print(attempt(seed(m[1])).error)
+print(attempt(input("name? ")))
+print(attempt(input()))
+print(attempt(input("more? ")))
+----
+write_text("n.txt", "สวัสดี")
+print(read_text("n.txt"), read_bytes("n.txt"))
+overwrite_text("n.txt", "")
+print([read_text("n.txt")])
+overwrite_text("p.txt", "private")
+overwrite_text("good", "through a link")
+print(read_text("d/one.txt"))
+overwrite_bytes("new.bin", [0, 255, 10])
+write_bytes("new2.bin", to_bytes("ก"))
+print(read_bytes("new.bin"), read_text("new2.bin"))
+make_dir("x/y/z")
+make_dir("x/y/z")
+make_dir("x/y/w/")
+copy_file("p.txt", "x/y/p2")
+copy_file("good", "x/g2")
+move_file("x/y", "moved")
+move_file("good", "l2")
+move_file("f.txt", "moved/f")
+print(list_files("."), list_dir("moved"), list_files("moved/"), exists("x/y"), len(list_dir("/usr")) > 3)
+----
+print(attempt(copy_file("bad.txt", "bad.txt")).error, attempt(copy_file("/dev/null", "q")).error, attempt(overwrite_text("/dev/null", "q")).error, attempt(overwrite_text("dl", "q")).error, attempt(overwrite_text("f.txt/a", "q")).error)
+print(attempt(move_file("f.txt", "f.txt/x")).error, attempt(move_file("d", "d")).error, attempt(copy_file("f.txt", "f.txt/x")).error, attempt(copy_file("", "x")).error, attempt(copy_file("f.txt", "")).error, attempt(move_file("f.txt", "")).error)
+print(attempt(make_dir("dl")).error, attempt(make_dir("l")).error, attempt(make_dir("good")).error, attempt(make_dir("/x/y")).error, attempt(make_dir("ro.txt/a/b")).error, attempt(write_text("/x", "")).error)
+print(attempt(read_text("l")).error, attempt(list_dir("dl/sub/two.csv")).error, attempt(is_dir("")).error, attempt(list_files("")).error, attempt(copy_file("l", "q")).error)
+long = join(split("a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,", ","), "")
+print(attempt(read_text(long)).error, attempt(write_text(long, "")).error, attempt(exists(long)).error, attempt(make_dir(long)).error)
+----
+r = run("sh", ["-c", "head -c 3000000 /dev/zero | tr '\\0' a; head -c 2000000 /dev/zero | tr '\\0' b >&2"])
+print(len(r.output), len(r.error), r.code)
+print(run("printf", ["a\\377b\\340\\270z\\360\\237\\230"]).output)
+print(run("cat", []).output, run("echo", ["a b", "*", "ก"]).output)
+x = run_live("cat", [])
+print(x, input())
+----
+seed(7)
+var s = 0.0
+for i in 0..1000 { s += random() }
+print(s)
+seed(-3)
+print(random(), [random(), 1])
+fn f() -> Float64 { return random() }
+print(f() + f())
+----
+csv_decode("a\"b")
+
+----
+print(csv_decode("ok\n\"b"))
+----
+print(csv_decode("ok\n\"b\"c"))
+----
+print(csv_decode("\"a\"\"\r\n\",b,\n,\n\"\"\n"), csv_decode("a\rb"), csv_decode(from_codes([65279]) + "x,y"), csv_encode([[from_codes([65279]) + "x", "", 1.5, -3]]))
+----
+assert_eq(1, 1.0)
+assert_eq([1], [1])
+assert_eq({"a": 1}, {"a": 2})
+----
+print(app_data_dir("../x"))
+----
+x = app_data_dir("")
+----
+f = "d"
+for n in list_dir(f) { p = f + "/" + n
+ if !is_dir(p) { print(n, len(read_text(p))) } }
+xs = args()
+print(xs[0] + "!", len(xs))
+----
+data = json_decode("{\"a\": [1, 2]}")
+overwrite_text("o.json", json_encode(data))
+print(read_text("o.json"))
+fail("done")
+----
+write_text("no/x", "a")
+----
+read_text("none")
+----
+read_text("f.txt/x")
+----
+write_text("d", "")
+----
+exists("")
+----
+run("./f.txt", [])
+----
+run("nope", ["a"])
+----
+run(from_codes([97, 0]), [])
+----
+make_dir(from_codes([97, 0]))
+----
+copy_file("bad.txt", from_codes([97, 0]))
+----
+make_dir("f.txt/a")
+----
+list_dir("f.txt")
+----
+overwrite_text("d", "a")
+----
+copy_file("f.txt", "d")
+----
+read_bytes("a: b/c")
+----
+m = [1, "a"]
+read_text(m[0])
+----
+m = [1, "a"]
+make_dir(m[0])
+----
+x = [1, "a"]
+seed(x[1])
+----
+input()
+input()
+x = input("last ")
+----
+//rules {"read": ["d", "new"], "write": ["d/sub", "new", "out"], "run": ["echo"], "app_data": ["mine"]}
+print(attempt(read_text("f.txt")).error)
+print(attempt(read_text("d/one.txt")).error)
+print(attempt(read_text("./d/../f.txt")).error)
+print(attempt(read_text("d/../d/one.txt")).error)
+print(attempt(read_text("good")).error)
+print(attempt(read_text("dl/one.txt")).error)
+print(attempt(read_text("none")).error)
+print(attempt(read_text("d/none")).error)
+print(attempt(read_text("/etc/hosts")).error)
+print(attempt(read_text("")).error)
+print(attempt(read_text("l")).error)
+print(attempt(read_text("d/none/../../f.txt")).error)
+print(attempt(write_text("d/a", "")).error)
+print(attempt(write_text("d/sub/a", "")).error)
+print(attempt(write_text("d/sub/a.tai", "")).error)
+print(attempt(write_text("d/sub/A.TAI", "")).error)
+print(attempt(write_text("d/sub/tai.toml", "")).error)
+print(attempt(write_text("d/sub/Tai.Lock", "")).error)
+print(attempt(write_text("d/sub/x.nora", "")).error)
+print(attempt(write_text("d/sub/../b", "")).error)
+print(attempt(write_text("d/subx", "")).error)
+print(attempt(write_text("out/x", "")).error)
+print(attempt(write_text("d/sub/", "")).error)
+print(attempt(write_text("d/sub/q/.", "")).error)
+print(attempt(exists("f.txt")).error)
+print(attempt(exists("d/none")).error)
+print(attempt(exists("..")).error)
+print(attempt(is_dir("d")).error)
+print(attempt(is_dir(".")).error)
+print(attempt(list_dir("d")).error)
+print(attempt(list_dir(".")).error)
+print(attempt(list_files("d/sub")).error)
+print(attempt(list_files("")).error)
+print(attempt(read_bytes("p.txt")).error)
+print(attempt(read_bytes("d/one.txt")).error)
+print(attempt(make_dir("out")).error)
+print(attempt(make_dir("out/x/y")).error)
+print(attempt(make_dir("out2")).error)
+print(attempt(make_dir("d/sub/new/deep")).error)
+print(attempt(write_text("out/x/k", "v")).error)
+print(attempt(write_bytes("out/b", [1, 300])).error)
+print(attempt(write_bytes("f2", [1, 300])).error)
+print(attempt(overwrite_text("out/x/k", "w")).error)
+print(attempt(overwrite_text("d/one.txt", "w")).error)
+print(attempt(overwrite_bytes("out/x/k2", [65])).error)
+print(attempt(copy_file("d/one.txt", "out/c")).error)
+print(attempt(copy_file("f.txt", "out/c2")).error)
+print(attempt(copy_file("d/one.txt", "c3")).error)
+print(attempt(copy_file("d/one.txt", "out/m.tai")).error)
+print(attempt(move_file("d/one.txt", "out/o")).error)
+print(attempt(move_file("d/sub/two.csv", "out/o")).error)
+print(attempt(move_file("d/sub/deep", "new")).error)
+print(attempt(move_file("d/sub/..", "out/zz")).error)
+print(attempt(move_file("d/sub/new/", "out/n2")).error)
+print(attempt(move_file("new/.z", "out/z")).error)
+print(attempt(run("echo", ["a"])).error)
+print(attempt(run("ls", [])).error)
+print(attempt(run("/bin/echo", ["a"])).error)
+print(attempt(run_live("sh", [])).error)
+print(attempt(run("ls", [1])).error)
+print(attempt(read_text(from_codes([97, 0]))).error)
+print(attempt(write_text(from_codes([97, 0]), "")).error)
+print(attempt(copy_file("d/one.txt", from_codes([97, 0]))).error)
+print(attempt(move_file("", "out/a")).error)
+print(attempt(app_data_dir("theirs")).error)
+print(attempt(app_data_dir("")).error)
+print(attempt(read_text("d/one.txt/x")).error)
+print(attempt(read_text("fb.tai")).error)
+print(list_files("d"), list_files("new"))
+----
+//rules {"read": ["d", "new"], "write": ["d/sub", "new", "out"], "run": ["echo"], "app_data": ["mine"]}
+p = app_data_dir("mine")
+overwrite_text(p + "/x", "1")
+print(read_text(p + "/x"), list_dir(app_data_dir("mine")), attempt(write_text(p + "/../y", "")).error)
+print(attempt(read_text(p + "/../x")).error)
+----
+//rules {"read": ["d", "new"], "write": ["d/sub", "new", "out"], "run": ["echo"], "app_data": ["mine"]}
+read_text("f.txt")
+----
+//rules {"read": ["d", "new"], "write": ["d/sub", "new", "out"], "run": ["echo"], "app_data": ["mine"]}
+read_text("d/one.txt")
+----
+//rules {"read": ["d", "new"], "write": ["d/sub", "new", "out"], "run": ["echo"], "app_data": ["mine"]}
+read_text("./d/../f.txt")
+----
+//rules {"read": ["d", "new"], "write": ["d/sub", "new", "out"], "run": ["echo"], "app_data": ["mine"]}
+write_text("d/a", "")
+----
+//rules {"read": ["d", "new"], "write": ["d/sub", "new", "out"], "run": ["echo"], "app_data": ["mine"]}
+write_text("d/sub/a.tai", "")
+----
+//rules {"read": ["d", "new"], "write": ["d/sub", "new", "out"], "run": ["echo"], "app_data": ["mine"]}
+run("ls", [])
+----
+//rules {"read": ["d", "new"], "write": ["d/sub", "new", "out"], "run": ["echo"], "app_data": ["mine"]}
+app_data_dir("theirs")
+----
+//rules {"read": ["d", "new"], "write": ["d/sub", "new", "out"], "run": ["echo"], "app_data": ["mine"]}
+run_live("echo", ["ok"])
+----
+//rules {"read": ["l"]}
+print(1)
+----
+//rules {"write": ["f.txt/x"]}
+print(1)
+----
+//rules {}
+print(attempt(read_text("f.txt")).error, attempt(exists("d")).error)
+print(1)
+----
+//rules {"read": ["."], "write": ["."]}
+print(list_files("."))
+move_file("d", "e")
+print(attempt(move_file("fb.tai", "x")).error, attempt(copy_file("fb.tai", "x")).error, attempt(copy_file("x", "y.tai")).error, attempt(move_file("x", "tai.toml")).error)
+print(list_dir("."))
+----
+//rules {"read": ["/"], "write": ["d/one.txt"]}
+print(len(read_text("/etc/hosts")) > 3, exists("/etc"), attempt(overwrite_text("d/one.txt", "b")), attempt(overwrite_text("good", "c")), attempt(overwrite_text("d/two.txt", "b")).error, attempt(move_file("d/one.txt", "d/one.txt")).error)
+----
+//rules {"read": ["ก \"x\""], "write": ["none/deep"]}
+make_dir("none/deep/er")
+print(attempt(make_dir("none/x")).error, attempt(read_text("ก \"x\"/y")).error)

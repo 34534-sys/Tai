@@ -110,6 +110,8 @@ fn details() -> Array<String> = [
 ]
 fn code_text(what: Int) -> String {
     if what == 25 { return " [T102]" }
+    if what == 26 { return " [T401]" }
+    if what == 27 { return " [T402]" }
     if what == 2 || what == 21 { return " [T201]" }
     if what == 1 { return " [T202]" }
     if what == 0 { return " [T203]" }
@@ -301,7 +303,8 @@ fn machine_code(cpu: Int, body: Body, done: Ordered) -> Machine {
     return Machine(code.bytes, code.calls, code.frame, code.error)
 }
 // steps คือโปรแกรมที่ตรวจแล้ว runner คือคำสั่งของทุกไฟล์ในโฟลเดอร์ run guard เป็น 1 คือโหมดเฝ้า
-fn mac_file(cpu: Int, guard: Int, steps: Array, runner: Array, source: String, name: String) -> Built {
+// limited คือโปรแกรมมี [permissions] ซึ่ง rules บอกทุกข้อตามที่ run/allow.tai อธิบาย
+fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, runner: Array, source: String, name: String) -> Built {
     var all = routines(routines({}, runner, "@"), steps, "")
     for n in keys(all) { if !starts_with(n, "%") && !starts_with(n, "?") {
         f: Routine = all[n]
@@ -328,7 +331,13 @@ fn mac_file(cpu: Int, guard: Int, steps: Array, runner: Array, source: String, n
     // การเรียกหนึ่งชั้นของโปรแกรมอาจผ่าน call_map และตัวเลือกฟังก์ชันด้วย
     var frames = 10002
     if len(used.taken) > 0 { frames = 30006 }
-    all[""] = Routine([], [], "Unit", steps, false)
+    var begun = steps
+    if limited {
+        // ก่อนขั้นแรกของโปรแกรม
+        begun = [Line(1, Do(Invoke("@rules_from", [Words(rules)])))]
+        for x in steps { begun = push(begun, x) }
+    }
+    all[""] = Routine([], [], "Unit", begun, false)
     var shared = Shared({ "": 0, "@finish": 1 }, ["", "@finish"], { "mmap": 0 }, ["mmap"], [], [], {})
     var code: Array<Int> = []
     var starts: Array<Int> = []
@@ -387,7 +396,16 @@ fn mac_file(cpu: Int, guard: Int, steps: Array, runner: Array, source: String, n
     for x in keys(shared.known) { if starts_with(x, from_codes([2]) + "word ") { words = push(words, x) } }
     for k, x in low_bytes(table, 8) { data[40 + k] = x }
     for x in tables(name, lines, shared.marks, words, table) { data = push(data, x) }
-    return Built(mac_program(Program(cpu, code, entry, data, 0, [], shared.system, links), name), "")
+    return Built(mac_program(Program(cpu, code, entry, data, 0, [], system_names(cpu, shared.system), links), name), "")
+}
+// บน x86-64 ฟังก์ชันเหล่านี้ที่ชื่อสั้นเป็นรุ่นเก่า ซึ่งวางข้อมูลต่างกัน
+fn system_names(cpu: Int, all: Array<String>) -> Array<String> {
+    if cpu == 0 { return all }
+    var out: Array<String> = []
+    for n in all {
+        if in_words(n, " stat lstat opendir readdir ") { out = push(out, n + "$INODE64") } else if n == "realpath" { out = push(out, "realpath$DARWIN_EXTSN") } else { out = push(out, n) }
+    }
+    return out
 }
 fn moved_calls(start: Array<Int>, more: Array<Int>, by: Int) -> Array<Int> {
     var out = start
