@@ -828,17 +828,39 @@ fn sort(c: &Buffer, down: bool, ids: &mut Vec<usize>) {
         }
         Buffer::Mixed(v) => {
             let whole = ids.iter().all(|&i| matches!(v[i], Int(_) | Value::Missing));
+            let mut exact = false;
             let mut other = vec![];
             for &i in ids.iter() {
                 match &v[i] {
                     Value::Missing => missing.push(i),
                     Int(x) if whole => rows.push((int(*x), i)),
+                    Int(x) => {
+                        exact |= x.unsigned_abs() > (1 << 53);
+                        rows.push((real(*x as f64), i))
+                    }
                     x => match x.num() {
                         Ok(x) if x.is_nan() => missing.push(i),
                         Ok(x) => rows.push((real(x), i)),
                         Err(_) => other.push(i),
                     },
                 }
+            }
+            // An integer may round to its neighbour's key in a mixed column.
+            // Refine only ties, leaving equal values stable and missing rows last.
+            if exact {
+                rows.sort_by(|&(a, i), &(b, j)| {
+                    let order = a.cmp(&b).then_with(|| match (&v[i], &v[j]) {
+                        (Int(x), Int(y)) => x.cmp(y),
+                        (Int(x), y) => math::whole_and_real(*x, y.num().unwrap()),
+                        (x, Int(y)) => math::whole_and_real(*y, x.num().unwrap()).reverse(),
+                        _ => std::cmp::Ordering::Equal,
+                    });
+                    if down { order.reverse() } else { order }
+                });
+                ids.clear();
+                ids.extend(rows.into_iter().map(|(_, i)| i));
+                ids.extend(missing);
+                return;
             }
             if !other.is_empty() {
                 other.sort_by(|&i, &j| {

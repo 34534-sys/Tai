@@ -2,6 +2,7 @@
 // by the interpreter and native programs. A program's own function of the same name wins.
 use super::*;
 use Value::{Array, Bool, F32, F64, Int, Missing, String as Text};
+use math::whole_and_real;
 use std::cmp::Ordering::{self, Equal, Greater, Less};
 /// How many values `max` and `min` compare when they are not in an Array.
 const MOST: usize = 16;
@@ -37,23 +38,6 @@ fn misused(name: &str, args: &[Value]) -> String {
     }
     let wrong = args.iter().zip(types).find_map(|(x, t)| x.check(t).err());
     wrong.unwrap_or_else(|| format!("invalid arguments for {name}"))
-}
-/// Compares exactly, also numbers that no decimal can hold.
-fn whole_and_real(a: i64, b: f64) -> Ordering {
-    if b >= 9223372036854775808.0 {
-        Less
-    } else if b < -9223372036854775808.0 {
-        Greater
-    } else {
-        let rest = b.fract();
-        a.cmp(&(b as i64)).then(if rest > 0. {
-            Less
-        } else if rest < 0. {
-            Greater
-        } else {
-            Equal
-        })
-    }
 }
 /// What is not a number comes after all numbers.
 fn reals(a: f64, b: f64) -> Ordering {
