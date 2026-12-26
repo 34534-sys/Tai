@@ -86,19 +86,13 @@ fn the_sum_is_the_known_one() {
 #[test]
 fn the_smallest_program_only_ends() {
     let src = format!(
-        "import arm64\nimport file\np = Program(fours([a_movz(0, 7, 0), a_ret()]), 0, [], 0, [], [], []){END}"
+        "import arm64\nimport file\np = Program(0, fours([a_movz(0, 7, 0), a_ret()]), 0, [], 0, [], [], []){END}"
     );
     let o = written(&dir("small", &src), &[]);
     assert_eq!(o.status.code(), Some(7), "{}", text(&o));
 }
-/// `fib` goes through the maker. The rest calls functions of the system, reads an address in
-/// the data, and writes to memory that is not in the file.
-#[test]
-fn a_program_with_data_and_functions_of_the_system() {
-    let src = r#"import arm64
-import make
-import file
-// n < 2, fib(n - 1), fib(n - 2) and the sum; the numbers are those of code/body.tai
+/// n < 2, fib(n - 1), fib(n - 2) and the sum; the numbers are those of code/body.tai.
+const FIB: &str = "\
 types = [3, 3, 0, 3, 3, 3, 3, 3, 3]
 blocks = [0, 3, 0, 1, 0, 3, 4, 0, 0, 0, 4, 11, 0, 0, 0]
 insts = [
@@ -115,6 +109,15 @@ insts = [
     40, 3, -1, -1, -1, -1, 0, 13
 ]
 pool = [1, 0, 2, 0, 1, 0, 0, 1, 4, 1, 1, 6, 1, 1, 8, 0]
+";
+/// `fib` goes through the maker. The rest calls functions of the system, reads an address in
+/// the data, and writes to memory that is not in the file.
+#[test]
+fn a_program_with_data_and_functions_of_the_system() {
+    let src = r#"import arm64
+import make
+import file
+FIB
 fib = make_code(types, blocks, insts, pool, 0)
 if fib.error != "" { fail(fib.error) }
 var words = fib.words
@@ -151,8 +154,56 @@ words = push(words, a_blr(15))
 var data = eights([24])
 data = padded(data, 24)
 data = push(all_bytes([data, to_bytes("fib %ld สวัสดี\n")]), 0)
-p = Program(fours(words), 4 * start, data, 50000, [0], ["exit", "printf"], links)"#;
-    let o = written(&dir("data", &format!("{src}{END}")), &[]);
+p = Program(0, fours(words), 4 * start, data, 50000, [0], ["exit", "printf"], links)"#;
+    let o = written(
+        &dir("data", &format!("{}{END}", src.replace("FIB\n", FIB))),
+        &[],
+    );
+    assert_eq!(text(&o), "fib 196418 สวัสดี\n");
+    assert_eq!(o.status.code(), Some(3));
+}
+/// The same for x86-64. Rosetta runs it, which not every Mac has.
+#[test]
+fn a_program_for_the_other_cpu() {
+    let mut c = Command::new("arch");
+    if !c
+        .args(["-x86_64", "/usr/bin/true"])
+        .status()
+        .unwrap()
+        .success()
+    {
+        eprintln!("not tried: this Mac has no Rosetta");
+        return;
+    }
+    let src = r#"import x64
+import make64
+import file
+FIB
+fib = make_code64(types, blocks, insts, pool, 0)
+if fib.error != "" { fail(fib.error) }
+var code = fib.bytes
+for i in 0..len(fib.calls) / 2 { for k, b in some_bytes(0 - fib.calls[2 * i] - 4, 4) { code[fib.calls[2 * i] + k] = b } }
+start = len(code)
+var links: Array<Int> = []
+code = all_bytes([code, x_push(3), x_constant(7, 27)])
+code = all_bytes([code, x_call(0 - len(code) - 5), x_mov(1, 3, 0)])
+// ที่ว่างท้ายข้อมูลเริ่มเป็นศูนย์ เขียนแล้วอ่านกลับ
+code = all_bytes([code, x_lea_near(1, 0)])
+links = all_bytes([links, [len(code) - 4, 3, 40000]])
+code = all_bytes([code, x_load(3, 6, 1, -1, 0, 0), x_add(1, 6, 3), x_store(3, 6, 1, -1, 0, 0), x_load(3, 6, 1, -1, 0, 0)])
+// ที่อยู่ของข้อความอ่านจากข้อมูล ไม่ได้เขียนในโค้ด
+code = all_bytes([code, x_load_near(7, 0)])
+links = all_bytes([links, [len(code) - 4, 3, 0]])
+code = all_bytes([code, x_constant(0, 0), x_load_near(11, 0)])
+links = all_bytes([links, [len(code) - 4, 4, 1]])
+code = all_bytes([code, x_call_at(11), x_constant(7, 3), x_load_near(11, 0)])
+links = all_bytes([links, [len(code) - 4, 4, 0]])
+code = all_bytes([code, x_call_at(11)])
+var data = padded(eights([24]), 24)
+data = push(all_bytes([data, to_bytes("fib %ld สวัสดี\n")]), 0)
+p = Program(1, code, start, data, 50000, [0], ["exit", "printf"], links)"#;
+    let src = src.replace("FIB\n", FIB);
+    let o = written(&dir("other", &format!("{src}{END}")), &[]);
     assert_eq!(text(&o), "fib 196418 สวัสดี\n");
     assert_eq!(o.status.code(), Some(3));
 }

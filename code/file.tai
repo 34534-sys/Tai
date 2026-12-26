@@ -3,6 +3,7 @@
 // ที่ในหน่วยความจำของ Mac: หัวไฟล์, โค้ด, ที่อยู่ของฟังก์ชันของระบบ (got), ข้อมูล, ที่ว่าง
 import sha256
 
+// cpu       0 ARM64 1 x86-64
 // code      ไบต์ของโค้ด
 // start     ไบต์ที่เริ่มรัน นับจากต้นโค้ด
 // data      ไบต์ของข้อมูล และ empty คือไบต์ที่เป็นศูนย์ซึ่งต่อท้ายตอนรัน แต่ไม่อยู่ในไฟล์
@@ -11,7 +12,8 @@ import sha256
 // links     ของที่ต้องเติมในโค้ด ทีละสามตัว: ไบต์ในโค้ด, แบบ, เป้าหมาย
 //   แบบ 1 adrp แล้ว add ให้เป็นที่อยู่ของข้อมูล
 //   แบบ 2 adrp แล้ว ldr ให้เป็นฟังก์ชันของระบบลำดับนั้น
-struct Program { code: Array<Int>, start: Int, data: Array<Int>, empty: Int, pointers: Array<Int>, imports: Array<String>, links: Array<Int> }
+//   แบบ 3 และ 4 อย่างเดียวกันของ x86-64: สี่ไบต์สุดท้ายของคำสั่งคือระยะจากท้ายคำสั่ง
+struct Program { cpu: Int, code: Array<Int>, start: Int, data: Array<Int>, empty: Int, pointers: Array<Int>, imports: Array<String>, links: Array<Int> }
 
 fn low_bytes(x: Int, count: Int) -> Array<Int> {
     var out: Array<Int> = []
@@ -110,10 +112,13 @@ fn mac_program(p: Program, name: String) -> Array<Int> {
     while i < len(p.links) {
         at = p.links[i]
         kind = p.links[i + 1]
-        if kind != 1 && kind != 2 { fail("mac_program: a link of kind " + str(kind) + " is not known") }
+        if (kind + 1) / 2 != p.cpu + 1 { fail("mac_program: a link of kind " + str(kind) + " is not of this CPU") }
         var to = data + p.links[i + 2]
-        if kind == 2 { to = got + 8 * p.links[i + 2] }
-        for k, b in m_linked(code, at, m_base() + m_code() + at, to, kind == 2) { code[at + k] = b }
+        if kind % 2 == 0 { to = got + 8 * p.links[i + 2] }
+        here = m_base() + m_code() + at
+        var filled_in = low_bytes(to - here - 4, 4)
+        if p.cpu == 0 { filled_in = m_linked(code, at, here, to, kind == 2) }
+        for k, b in filled_in { code[at + k] = b }
         i += 3
     }
     var filled = p.data
@@ -166,7 +171,9 @@ fn mac_program(p: Program, name: String) -> Array<Int> {
         fours([29, 16, signature_at, signature])
     ] { parts = push(parts, x) }
     body = all_bytes(parts)
-    top = fours([0xfeedfacf, 0x0100000c, 0, 2, len(parts), len(body), 0x200085, 0])
+    var cpu = [0x0100000c, 0]
+    if p.cpu == 1 { cpu = [0x01000007, 3] }
+    top = fours([0xfeedfacf, cpu[0], cpu[1], 2, len(parts), len(body), 0x200085, 0])
     var out = padded(all_bytes([padded(all_bytes([top, body]), m_code()), code]), text)
     if has_data { out = padded(padded(all_bytes([padded(out, text + before), filled]), linked), linked) }
     out = padded(all_bytes([out, moves, names]), signature_at)

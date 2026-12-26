@@ -150,7 +150,7 @@ def arm64(pick):
 LONG = "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15".split()
 SHORT = "eax ecx edx ebx esp ebp esi edi".split() + [f"r{i}d" for i in range(8, 16)]
 BYTE = "al cl dl bl spl bpl sil dil".split() + [f"r{i}b" for i in range(8, 16)]
-FLAGS = "e ne ae b s ns o no a be ge l g le".split()
+FLAGS = "e ne ae b s ns o no a be ge l g le p np".split()
 
 
 def x64(pick):
@@ -166,7 +166,7 @@ def x64(pick):
         d, m, base = (pick.randrange(16) for _ in range(3))
         index = pick.choice([-1] + [i for i in range(16) if i != 4])
         times = pick.randrange(4) if index >= 0 else 0
-        c = pick.randrange(14)
+        c = pick.randrange(16)
         k = pick.choice([pick.randrange(-128, 128), pick.randrange(-(2**31), 2**31), 127, 128, -128, -129])
         for name in ("mov", "add", "or", "and", "sub", "xor", "cmp", "test"):
             add(f"x_{name}({w}, {d}, {m})", f"{name}{end} %{R[m]}, %{R[d]}")
@@ -199,6 +199,11 @@ def x64(pick):
         ):
             add(f"x_load({kind}, {all_})", f"{load} {where}, %{name[0][d]}")
             add(f"x_store({kind}, {all_})", f"{store} %{name[1][d]}, {where}")
+            if kind < 4:
+                small = pick.choice([k, pick.randrange(-128, 128)]) if kind else pick.randrange(-128, 128)
+                add(f"x_store_by({kind}, {base}, {index}, {times}, {at}, {small})", f"mov{'b_lq'[kind]} ${small}, {where}")
+        big = pick.choice([-1, 1]) * pick.randrange(1000, 2**31)
+        add(f"x_add_to({base}, {at}, {big})", f"addq ${big}, {at if at else ''}(%{LONG[base]})")
         add(f"x_lea({all_})", f"leaq {where}, %{LONG[d]}")
         far = pick.randrange(-(2**30), 2**30)
         add(f"x_lea_near({d}, {far})", f"leaq {far}(%rip), %{LONG[d]}")

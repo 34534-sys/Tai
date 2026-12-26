@@ -157,12 +157,17 @@ fn slimmed(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array
     return Slim(kinds, slim, out, more)
 }
 
-// จำนวนเต็มที่ใส่รีจิสเตอร์ได้ด้วยคำสั่งเดียว
-fn is_cheap(x: Int) -> Bool = x >= -65536 && x < 65536 || mask_bits(x) >= 0
+// cpu: 0 ARM64 1 x86-64 ที่เรียกฟังก์ชันแบบ System V (Mac และ Linux)
+// จำนวนเต็มที่ใส่รีจิสเตอร์ได้ด้วยคำสั่งเดียว หรือเขียนในคำสั่งที่ใช้มันได้
+fn is_cheap(cpu: Int, x: Int) -> Bool {
+    if cpu == 1 { return x >= -2147483648 && x < 2147483648 }
+    return x >= -65536 && x < 65536 || mask_bits(x) >= 0
+}
+fn is_cheap_real(cpu: Int, x: Int) -> Bool = x == 0 || cpu == 0 && real_bits(x) >= 0
 
 // วิธีเขียนแต่ละคำสั่ง: 0 ตามปกติ 1 รวมในคำสั่งที่ใช้มัน 2 ค่าคงที่ที่สร้างใหม่ทุกครั้งที่ใช้
 //   3 ตามปกติ แต่คำสั่งถัดไปรู้เองว่าล้น 4 ไม่มีใครใช้
-fn ways(insts: Array<Int>, pool: Array<Int>, blocks: Array<Int>, order: Array<Int>, makers: Array<Int>, counts: Array<Int>, inside: Array<Int>) -> Array<Int> {
+fn ways(cpu: Int, insts: Array<Int>, pool: Array<Int>, blocks: Array<Int>, order: Array<Int>, makers: Array<Int>, counts: Array<Int>, inside: Array<Int>) -> Array<Int> {
     var way: Array<Int> = []
     for i in 0..len(insts) / 8 { way = push(way, 4) }
     for b in order {
@@ -174,8 +179,8 @@ fn ways(insts: Array<Int>, pool: Array<Int>, blocks: Array<Int>, order: Array<In
             if !is_quiet(op) || counts[v] > 0 || two && counts[v + 1] > 0 {
                 way[i] = 0
                 if op == 21 { way[i] = 2 }
-                if op == 1 && is_cheap(insts[at + 6]) { way[i] = 2 }
-                if op == 2 && (insts[at + 6] == 0 || real_bits(insts[at + 6]) >= 0) { way[i] = 2 }
+                if op == 1 && is_cheap(cpu, insts[at + 6]) { way[i] = 2 }
+                if op == 2 && is_cheap_real(cpu, insts[at + 6]) { way[i] = 2 }
             }
         }
     }
@@ -205,10 +210,14 @@ fn ways(insts: Array<Int>, pool: Array<Int>, blocks: Array<Int>, order: Array<In
                 } else if op == 19 {
                     one = insts[at + 4]
                     kinds = [3]
-                } else if op == 3 || op == 4 {
-                    one = insts[at + 4]
+                } else if op == 3 || op == 4 && cpu == 0 {
+                    // ค่าคงที่ทางซ้ายจะย้ายมาทางขวา แล้วเลื่อนอีกตัวในคำสั่งเดียวกันไม่ได้
+                    left = makers[insts[at + 3]]
+                    var fixed = false
+                    if left >= 0 { fixed = insts[left * 8] == 1 && way[left] == 2 }
+                    if !fixed { one = insts[at + 4] }
                     kinds = [12]
-                } else if op == 15 {
+                } else if op == 15 && cpu == 0 {
                     one = insts[at + 4]
                     kinds = [14]
                 }
@@ -221,7 +230,7 @@ fn ways(insts: Array<Int>, pool: Array<Int>, blocks: Array<Int>, order: Array<In
                                 if k == 12 || k == 14 {
                                     // เลื่อนได้ด้วยจำนวนคงที่เท่านั้น
                                     by = makers[insts[d * 8 + 4]]
-                                    if by >= 0 { if insts[by * 8] == 1 { way[d] = 1 } }
+                                    if by >= 0 { if insts[by * 8] == 1 && (cpu == 0 || bit_and(insts[by * 8 + 6], 63) <= 3) { way[d] = 1 } }
                                 } else { way[d] = 1 }
                             }
                         }

@@ -1,0 +1,13 @@
+// ค่าคงที่ทางซ้ายของค่าที่เลื่อนบิต ทั้งที่รวมในคำสั่งเดียวได้และไม่ได้
+fn near(x: Int) -> Int = 88 + shift_left(x, 3)
+fn far(x: Int) -> Int = 123456789012 + shift_left(x, 7)
+fn less(x: Int) -> Int = 88 - shift_left(x, 3)
+fn below(x: Int) -> Bool = 5 < shift_right(x, 2)
+var total = 0
+for i in 0..3000 {
+    total = (total + near(i) + far(i) - less(i)) % 1000003
+    if below(i) { total += 1 }
+    total += 7 + shift_left(i, 2)
+}
+print(total)
+print(near(5), far(5), less(5), below(23), below(24))

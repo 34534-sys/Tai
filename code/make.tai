@@ -433,52 +433,10 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
     insts = slim.insts
     pool = slim.pool
     values = len(types)
-    many = len(insts) / 8
-    var makers = filled(values, -1)
-    var inside = filled(many, -1)
-    for b in order {
-        for i in blocks[b * 5]..blocks[b * 5 + 1] {
-            inside[i] = b
-            op = insts[i * 8]
-            v = insts[i * 8 + 2]
-            if v >= 0 {
-                makers[v] = i
-                if op >= 31 && op <= 33 { makers[v + 1] = i }
-                if op == 36 || op == 37 {
-                    at = insts[i * 8 + 7]
-                    for k in 0..pool[at + 1 + pool[at]] { makers[v + k] = i }
-                }
-            }
-        }
-    }
-    // จำนวนครั้งที่ใช้ นับเฉพาะจากคำสั่งที่ต้องมี
-    var counts = filled(values, 0)
-    var needed = filled(many, 0)
-    var open: Array<Int> = []
-    for b in order {
-        for i in blocks[b * 5]..blocks[b * 5 + 1] {
-            if !is_quiet(insts[i * 8]) {
-                needed[i] = 1
-                open = push(open, i)
-            }
-        }
-    }
-    while len(open) > 0 {
-        i = open[len(open) - 1]
-        open = slice(open, 0, len(open) - 1)
-        for v in inputs(insts, pool, i) {
-            counts[v] += 1
-            d = makers[v]
-            if d >= 0 {
-                if needed[d] == 0 {
-                    needed[d] = 1
-                    open = push(open, d)
-                }
-            }
-        }
-    }
-    way = ways(insts, pool, blocks, order, makers, counts, inside)
-    places = place_all(types, blocks, insts, pool, order, makers, counts, inside, way)
+    known = uses(types, blocks, insts, pool, order)
+    makers = known.makers
+    way = ways(0, insts, pool, blocks, order, makers, known.counts, known.inside)
+    places = place_all(0, types, blocks, insts, pool, order, makers, known.counts, known.inside, way)
 
     var fixed = filled(values, 0)
     var numbers = filled(values, 0)
@@ -497,7 +455,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
             if op == 36 || op == 37 {
                 calls_others = true
                 at = insts[i * 8 + 7]
-                for to in passing(types, slice(pool, at + 1, at + 1 + pool[at])) { outside = max(outside, to - 63) }
+                for to in passing(0, types, slice(pool, at + 1, at + 1 + pool[at])) { outside = max(outside, to - 63) }
             }
         }
     }
@@ -519,7 +477,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
     var taken = filled(64, 0)
     for home in places.homes { if home >= 0 && home < 64 { taken[home] = 1 } }
     for r in 0..64 {
-        if taken[r] == 1 && is_kept(r) {
+        if taken[r] == 1 && is_kept(0, r) {
             if r < 32 { kept_whole = push(kept_whole, r) } else { kept_real = push(kept_real, r - 32) }
         }
     }
@@ -562,7 +520,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
     for k in 0..blocks[3] { given = push(given, blocks[2] + k) }
     var from: Array<Int> = []
     var to: Array<Int> = []
-    arrive = passing(types, given)
+    arrive = passing(0, types, given)
     for k in 0..len(given) {
         if places.homes[given[k]] >= 0 {
             var s = arrive[k]
@@ -636,7 +594,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
                     }
                     args = slice(pool, more + 1, more + 1 + pool[more])
                     var targets: Array<Int> = []
-                    for t in passing(types, args) {
+                    for t in passing(0, types, args) {
                         if t < 64 { targets = push(targets, t) } else { targets = push(targets, 64 + (t - 64) * 8) }
                     }
                     for word in pass(w, args, targets) { out = push(out, word) }
@@ -644,7 +602,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
                         calls = push(push(calls, len(out)), insts[at + 6])
                         out = push(out, a_bl(0))
                     } else { out = push(out, a_blr(15)) }
-                    answers = passing(types, results)
+                    answers = answering(0, types, results)
                     var sources: Array<Int> = []
                     targets = []
                     for k in 0..len(results) {
@@ -711,7 +669,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
                 } else if op == 40 {
                     more = insts[at + 7]
                     args = slice(pool, more + 1, more + 1 + pool[more])
-                    for word in pass(w, args, passing(types, args)) { out = push(out, word) }
+                    for word in pass(w, args, passing(0, types, args)) { out = push(out, word) }
                     for word in goodbye { out = push(out, word) }
                 } else if op == 41 { out = push(out, a_brk()) } else {
                     for word in calculated(w, insts, makers, way, i) { out = push(out, word) }

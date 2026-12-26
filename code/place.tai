@@ -2,7 +2,9 @@
 //
 // ที่ของค่า: 0 ถึง 31 รีจิสเตอร์จำนวนเต็ม 32 ถึง 63 รีจิสเตอร์ทศนิยม ตั้งแต่ 64 คือช่องใน stack ลำดับที่ลบ 64
 //   -1 ไม่มีที่ เพราะไม่มีใครใช้หรือสร้างใหม่ทุกครั้ง
-// x15, x16, x17, d30 และ d31 เป็นที่พักของคำสั่งเดียว x18 เป็นของระบบ x29 ไม่แตะ x30 คือที่กลับ
+// cpu ใช้เลขเดียวกับ code/body.tai
+// ARM64: x15, x16, x17, d30 และ d31 เป็นที่พักของคำสั่งเดียว x18 เป็นของระบบ x29 ไม่แตะ x30 คือที่กลับ
+// x86-64: rax, rcx, rdx, xmm14 และ xmm15 เป็นที่พัก เพราะการหารและการเลื่อนบิตบังคับให้ใช้สามตัวแรก rsp คือ stack
 import arm64
 import body
 
@@ -13,9 +15,19 @@ fn filled(count: Int, x: Int) -> Array<Int> {
     for i in 0..count { out = push(out, x) }
     return out
 }
-// ฟังก์ชันที่ถูกเรียกคืนค่าเดิมให้: x19 ถึง x28 และ d8 ถึง d15
-fn is_kept(home: Int) -> Bool = home >= 19 && home <= 28 || home >= 40 && home <= 47
-fn free_order(real: Bool, kept: Bool) -> Array<Int> {
+// ฟังก์ชันที่ถูกเรียกคืนค่าเดิมให้: x19 ถึง x28 และ d8 ถึง d15 หรือ rbx, rbp และ r12 ถึง r15
+fn is_kept(cpu: Int, home: Int) -> Bool {
+    if cpu == 1 { return home == 3 || home == 5 || home >= 12 && home <= 15 }
+    return home >= 19 && home <= 28 || home >= 40 && home <= 47
+}
+// ค่าอยู่ที่นี่นาน ๆ ได้ ไม่ใช่ที่พัก
+fn is_home(cpu: Int, r: Int) -> Bool = cpu == 0 || r == 3 || r >= 5 && r <= 15 || r >= 32 && r <= 45
+fn free_order(cpu: Int, real: Bool, kept: Bool) -> Array<Int> {
+    if cpu == 1 {
+        if real { return [40, 41, 42, 43, 44, 45, 39, 38, 37, 36, 35, 34, 33, 32] }
+        if kept { return [3, 5, 12, 13, 14, 15, 10, 11, 9, 8, 7, 6] }
+        return [10, 11, 9, 8, 7, 6, 3, 5, 12, 13, 14, 15]
+    }
     if real {
         if kept { return [40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 39, 38, 37, 36, 35, 34, 33, 32] }
         return [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 39, 38, 37, 36, 35, 34, 33, 32, 40, 41, 42, 43, 44, 45, 46, 47]
@@ -23,8 +35,8 @@ fn free_order(real: Bool, kept: Bool) -> Array<Int> {
     if kept { return [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 8, 9, 10, 11, 12, 13, 14, 7, 6, 5, 4, 3, 2, 1, 0] }
     return [8, 9, 10, 11, 12, 13, 14, 7, 6, 5, 4, 3, 2, 1, 0, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
 }
-// ที่ที่ค่าลำดับต่าง ๆ ผ่านเข้าออกฟังก์ชัน เกินแปดตัวของชนิดเดียวกันให้ 64 ขึ้นไป
-fn passing(types: Array<Int>, values: Array<Int>) -> Array<Int> {
+// ค่าลำดับต่าง ๆ อยู่ใน whole ถ้าเป็นจำนวนเต็ม และ xmm หรือ d ลำดับแรก ๆ ถ้าเป็นทศนิยม ที่เหลือให้ 64 ขึ้นไป
+fn in_order(types: Array<Int>, values: Array<Int>, wholes: Array<Int>) -> Array<Int> {
     var out: Array<Int> = []
     var whole = 0
     var real = 0
@@ -33,8 +45,8 @@ fn passing(types: Array<Int>, values: Array<Int>) -> Array<Int> {
         if types[v] == 4 && real < 8 {
             out = push(out, 32 + real)
             real += 1
-        } else if types[v] != 4 && whole < 8 {
-            out = push(out, whole)
+        } else if types[v] != 4 && whole < len(wholes) {
+            out = push(out, wholes[whole])
             whole += 1
         } else {
             out = push(out, more)
@@ -43,8 +55,68 @@ fn passing(types: Array<Int>, values: Array<Int>) -> Array<Int> {
     }
     return out
 }
+// ที่ที่ค่าผ่านเข้าฟังก์ชัน
+fn passing(cpu: Int, types: Array<Int>, values: Array<Int>) -> Array<Int> {
+    if cpu == 1 { return in_order(types, values, [7, 6, 2, 1, 8, 9]) }
+    return in_order(types, values, [0, 1, 2, 3, 4, 5, 6, 7])
+}
+// ที่ที่ค่าผ่านออก ระบบใช้สองที่แรก ที่เหลือใช้ระหว่างฟังก์ชันที่ตัวสร้างนี้ทำเอง
+fn answering(cpu: Int, types: Array<Int>, values: Array<Int>) -> Array<Int> {
+    if cpu == 1 { return in_order(types, values, [0, 2, 1, 6, 7, 8, 9, 10]) }
+    return passing(cpu, types, values)
+}
 
-fn place_all(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, order: Array<Int>, makers: Array<Int>, counts: Array<Int>, inside: Array<Int>, way: Array<Int>) -> Places {
+// คำสั่งที่ให้แต่ละค่า จำนวนครั้งที่ใช้ และช่องของแต่ละคำสั่ง
+struct Uses { makers: Array<Int>, counts: Array<Int>, inside: Array<Int> }
+fn uses(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, order: Array<Int>) -> Uses {
+    many = len(insts) / 8
+    var makers = filled(len(types), -1)
+    var inside = filled(many, -1)
+    for b in order {
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            inside[i] = b
+            op = insts[i * 8]
+            v = insts[i * 8 + 2]
+            if v >= 0 {
+                makers[v] = i
+                if op >= 31 && op <= 33 { makers[v + 1] = i }
+                if op == 36 || op == 37 {
+                    at = insts[i * 8 + 7]
+                    for k in 0..pool[at + 1 + pool[at]] { makers[v + k] = i }
+                }
+            }
+        }
+    }
+    // จำนวนครั้งที่ใช้ นับเฉพาะจากคำสั่งที่ต้องมี
+    var counts = filled(len(types), 0)
+    var needed = filled(many, 0)
+    var open: Array<Int> = []
+    for b in order {
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            if !is_quiet(insts[i * 8]) {
+                needed[i] = 1
+                open = push(open, i)
+            }
+        }
+    }
+    while len(open) > 0 {
+        i = open[len(open) - 1]
+        open = slice(open, 0, len(open) - 1)
+        for v in inputs(insts, pool, i) {
+            counts[v] += 1
+            d = makers[v]
+            if d >= 0 {
+                if needed[d] == 0 {
+                    needed[d] = 1
+                    open = push(open, d)
+                }
+            }
+        }
+    }
+    return Uses(makers, counts, inside)
+}
+
+fn place_all(cpu: Int, types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, order: Array<Int>, makers: Array<Int>, counts: Array<Int>, inside: Array<Int>, way: Array<Int>) -> Places {
     values = len(types)
     many = len(blocks) / 5
     // ช่องที่ค่าเกิด และช่องที่มาถึงแต่ละช่อง
@@ -192,15 +264,16 @@ fn place_all(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Arr
             if op == 36 || op == 37 || op == 40 {
                 at = insts[i * 8 + 7]
                 all = slice(pool, at + 1, at + 1 + pool[at])
-                to = passing(types, all)
-                for k in 0..len(all) { if crosses[all[k]] == 0 && to[k] < 64 { hint[all[k]] = to[k] } }
+                var to = passing(cpu, types, all)
+                if op == 40 { to = answering(cpu, types, all) }
+                for k in 0..len(all) { if crosses[all[k]] == 0 && to[k] < 64 && is_home(cpu, to[k]) { hint[all[k]] = to[k] } }
             }
         }
     }
     var first: Array<Int> = []
     for k in 0..blocks[3] { first = push(first, blocks[2] + k) }
-    given = passing(types, first)
-    for k in 0..len(first) { if given[k] < 64 { hint[first[k]] = given[k] } }
+    given = passing(cpu, types, first)
+    for k in 0..len(first) { if given[k] < 64 && is_home(cpu, given[k]) { hint[first[k]] = given[k] } }
 
     var slots = 0
     var saved_first = filled(len(insts) / 8, -1)
@@ -256,7 +329,7 @@ fn place_all(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Arr
                 v = insts[i * 8 + 2]
                 if op == 36 || op == 37 {
                     for r in 0..64 {
-                        if owner[r] >= 0 && !is_kept(r) {
+                        if owner[r] >= 0 && !is_kept(cpu, r) {
                             saved_next = push(saved_next, saved_first[i])
                             saved_first[i] = len(saved)
                             saved = push(saved, r)
@@ -264,10 +337,10 @@ fn place_all(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Arr
                     }
                     var all: Array<Int> = []
                     for k in 0..pool[insts[i * 8 + 7] + 1 + pool[insts[i * 8 + 7]]] { all = push(all, v + k) }
-                    at = passing(types, all)
+                    at = answering(cpu, types, all)
                     for k in 0..len(all) {
                         if counts[all[k]] > 0 { new = push(new, all[k]) }
-                        if hint[all[k]] < 0 && at[k] < 64 { hint[all[k]] = at[k] }
+                        if hint[all[k]] < 0 && at[k] < 64 && is_home(cpu, at[k]) { hint[all[k]] = at[k] }
                     }
                 } else if v >= 0 && (way[i] == 0 || way[i] == 3) {
                     if counts[v] > 0 { new = push(new, v) }
@@ -276,12 +349,12 @@ fn place_all(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Arr
             }
             for v in new {
                 var best = -1
-                if hint[v] >= 0 { if owner[hint[v]] < 0 && (crosses[v] == 0 || is_kept(hint[v])) { best = hint[v] } }
-                if best < 0 { for r in free_order(types[v] == 4, crosses[v] == 1) { if best < 0 && owner[r] < 0 { best = r } } }
+                if hint[v] >= 0 { if owner[hint[v]] < 0 && (crosses[v] == 0 || is_kept(cpu, hint[v])) { best = hint[v] } }
+                if best < 0 { for r in free_order(cpu, types[v] == 4, crosses[v] == 1) { if best < 0 && owner[r] < 0 { best = r } } }
                 if best < 0 {
                     // ตัวที่ใช้น้อยที่สุดไปอยู่ใน stack ตลอดชีวิต คำสั่งยังไม่ได้เขียน จึงเปลี่ยนที่ของตัวเก่าได้
                     var least = v
-                    for r in free_order(types[v] == 4, false) { if weight[owner[r]] < weight[least] { least = owner[r] } }
+                    for r in free_order(cpu, types[v] == 4, false) { if weight[owner[r]] < weight[least] { least = owner[r] } }
                     if least != v { best = homes[least] }
                     homes[least] = 64 + slots
                     slots += 1
