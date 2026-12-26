@@ -1,0 +1,3 @@
+line 2: cases that share a block have no values, write only their names [T100]
+  2 | match Empty { Circle(r), Empty { print(1) } }
+    | ^

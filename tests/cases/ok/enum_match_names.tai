@@ -1,0 +1,17 @@
+# enum และ match ยังเป็นชื่อธรรมดาได้
+fn match(a, b = 2) = a * b
+print(match(3), match(3, 5))
+match(4)
+enum = 5
+print(enum + 1)
+fn count(enum: Int) {
+    var match = enum
+    match += 1
+    match = match * 2
+    return match
+}
+print(count(3))
+if match(1) == 2 { print("สอง") }
+var all = [1, 2]
+all[0] = match(9)
+print(all)

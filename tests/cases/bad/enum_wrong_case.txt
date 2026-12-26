@@ -1,0 +1,3 @@
+line 2: Shape has no case 'Square', it has Circle, Empty [T100]
+  2 | print(Shape.Square)
+    | ^

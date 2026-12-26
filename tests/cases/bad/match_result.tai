@@ -1,0 +1,3 @@
+enum Shape { Circle(r: Float64), Empty }
+fn f(s: Shape) -> Int { match s { Circle { return 1 } Empty { print(1) } } }
+print(f(Empty))

@@ -1,0 +1,3 @@
+line 3: match leaves out Empty — help: Add Empty { ... }, or else { ... } for all others [T100]
+  3 | match s { Circle(r) { print(r) } }
+    | ^

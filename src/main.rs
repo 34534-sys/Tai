@@ -86,7 +86,9 @@ struct Schema {
 impl Schema {
     fn new(name: &str, fields: &[(Rc<str>, String)]) -> Self {
         let mut names: Vec<_> = fields.iter().map(|f| &*f.0).collect();
-        names.sort_unstable();
+        if parser::case_of(name).is_none() {
+            names.sort_unstable()
+        }
         let shape = Shape::find(name, &names);
         let place = |f: &(Rc<str>, String)| shape.place(&f.0).expect("the name is there");
         Self {
@@ -108,6 +110,7 @@ impl Shape {
         let fields: Vec<_> = fields.iter().map(|f| kept(f)).collect();
         let new = Box::leak(Box::new(Self {
             name: kept(name),
+            kind: kept(parser::case_of(name).map_or(name, |x| x.0)),
             fields: Vec::leak(fields),
         }));
         all.push(new);
@@ -509,7 +512,7 @@ impl Vm {
     fn create(&mut self, schema: &Schema, args: &[Expr]) -> R<Value> {
         if args.len() != schema.fields.len() {
             self.values(args)?;
-            let name = schema.shape.name;
+            let name = called(schema.shape.name);
             return Err(format!("{name} expects {} fields", schema.fields.len()));
         }
         let mut new = Struct::new(schema.shape, []);
@@ -961,6 +964,8 @@ impl Vm {
     fn execute(&mut self, src: &str, echo: bool) -> R<()> {
         let known = self.stack.iter().map(|(n, _)| n.clone()).collect();
         let mut block = parser::parse_after(src, known)?;
+        let old = self.structs.iter();
+        names::alone(&mut block, old.map(|(n, s)| (n.as_str(), &s.fields[..])))?;
         arguments::settle(&mut block, &|n| {
             let own = self.functions.get(n).map(|f| arguments::Shape::function(f));
             own.or_else(|| Some(arguments::Shape::fields(&self.structs.get(n)?.fields)))

@@ -1,0 +1,3 @@
+line 2: Shape is an enum, write one of its cases, such as Shape.Circle [T100]
+  2 | print(Shape)
+    | ^

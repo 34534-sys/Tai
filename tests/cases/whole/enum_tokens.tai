@@ -1,0 +1,37 @@
+# เครื่องคิดเลขเล็ก ๆ: match ซ้อนกัน และกรณีที่มีค่าหลายชนิด
+enum Token { Number(value: Int), Sign(text: String), End }
+enum Answer { Good(value: Int), Bad(why: String) }
+fn token(word: String) -> Token {
+    r = attempt(parse_int(word))
+    if r.ok { return Number(r.value) }
+    return Sign(word)
+}
+fn change(sum: Int, sign: Token, n: Int) -> Answer {
+    match sign {
+        Sign(s) {
+            if s == "+" { return Good(sum + n) }
+            if s == "-" { return Good(sum - n) }
+            return Bad(f"ไม่รู้จัก {s}")
+        }
+        Number, End { return Bad("ต้องมีเครื่องหมายก่อนตัวเลข") }
+    }
+}
+fn work(text: String) -> Answer {
+    var sum = 0
+    var last: Token = Sign("+")
+    for t in push(map(split(text, " "), token), End) {
+        match t {
+            Number(n) {
+                match change(sum, last, n) {
+                    Good(x) { sum = x }
+                    Bad(why) { return Bad(why) }
+                }
+                last = End
+            }
+            Sign(_) { last = t }
+            End { break }
+        }
+    }
+    return Good(sum)
+}
+for text in ["1 + 2 - 5", "7", "1 2", "3 * 4"] { print(text, "=", work(text)) }

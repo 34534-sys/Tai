@@ -1,0 +1,3 @@
+line 2: JSON cannot encode Shape, which is an enum. Make a Dict of it with match [T100]
+  2 | print(json_encode([Empty]))
+    | ^

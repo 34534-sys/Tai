@@ -1,0 +1,3 @@
+line 2: duplicate name 'Shape' [T100]
+  2 | struct Shape { x: Int }
+    | ^

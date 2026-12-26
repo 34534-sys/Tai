@@ -1,0 +1,3 @@
+line 1: 'print' is a built-in function, choose another name [T100]
+  1 | enum Shape { print }
+    | ^

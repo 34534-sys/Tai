@@ -41,15 +41,56 @@ struct Names<'a> {
     files: &'a [File],
     /// Which files define a name, and what it is called in the whole program.
     known: HashMap<String, Vec<(usize, Rc<str>)>>,
+    /// The cases of every `enum` with that name.
+    cases: HashMap<String, Vec<Case>>,
+}
+type Fields = [(Rc<str>, String)];
+/// A case of an `enum`, which is a struct.
+#[derive(Clone)]
+struct Case {
+    file: usize,
+    /// Its `enum` in that file.
+    of: String,
+    whole: Rc<str>,
+    fields: Vec<Rc<str>>,
+}
+/// The same for one file, which goes on after others that made some structs.
+pub fn alone<'a>(b: &mut Block, old: impl Iterator<Item = (&'a str, &'a Fields)>) -> R<()> {
+    let mut old: Vec<_> = old.collect();
+    old.sort_by_key(|x| x.0);
+    for (line, s) in b.iter() {
+        if let Stmt::Struct(n, _) = s
+            && let Some((of, _)) = parser::case_of(n)
+            && old
+                .iter()
+                .any(|x| parser::case_of(x.0).is_some_and(|x| x.0 == of))
+        {
+            return Err(at_line(line, format!("duplicate enum '{of}'")));
+        }
+    }
+    let count = b.len();
+    let old = old.into_iter().filter(|x| parser::case_of(x.0).is_some());
+    b.extend(old.map(|(n, fields)| (0, Stmt::Struct(n.to_owned(), fields.to_vec()))));
+    let done = settle(b, &[File::default()], &vec![0; b.len()]);
+    b.truncate(count);
+    done
 }
 /// Gives every name of the program its place. `owners` has the file of each statement.
 pub fn settle(b: &mut Block, files: &[File], owners: &[usize]) -> R<()> {
     let mut known: HashMap<String, Vec<(usize, Rc<str>)>> = HashMap::new();
-    for ((_, s), &at) in b.iter().zip(owners) {
+    let mut enums = HashSet::new();
+    for ((line, s), &at) in b.iter().zip(owners) {
         if let Stmt::Def(n, _) | Stmt::Struct(n, _) = s
             && !n.contains('#')
         {
-            let all = known.entry(n.clone()).or_default();
+            let of = parser::case_of(n).map(|x| x.0);
+            let first = of.is_some_and(|of| enums.insert((at, of)));
+            let n = of.unwrap_or(n);
+            let all = known.entry(n.to_owned()).or_default();
+            if enums.contains(&(at, n)) && (of.is_none() || first && all.iter().any(|x| x.0 == at))
+            {
+                return Err(at_line(line, format!("duplicate name '{n}'")));
+            }
             // Twice in one file is a mistake that is found later.
             if all.iter().all(|x| x.0 != at) {
                 all.push((at, shared(n)))
@@ -76,7 +117,26 @@ pub fn settle(b: &mut Block, files: &[File], owners: &[usize]) -> R<()> {
             *whole = shared(&new)
         }
     }
-    let names = Names { files, known };
+    let mut cases: HashMap<String, Vec<Case>> = HashMap::new();
+    for ((_, s), &at) in b.iter().zip(owners) {
+        if let Stmt::Struct(n, fields) = s
+            && let Some((of, case)) = parser::case_of(n)
+        {
+            let whole = known[of].iter().find(|x| x.0 == at).map(|x| &x.1);
+            let whole = format!("{}::{case}", whole.expect("seen before"));
+            cases.entry(case.to_owned()).or_default().push(Case {
+                file: at,
+                of: of.to_owned(),
+                whole: shared(&whole),
+                fields: fields.iter().map(|f| f.0.clone()).collect(),
+            })
+        }
+    }
+    let names = Names {
+        files,
+        known,
+        cases,
+    };
     for ((line, s), &at) in b.iter_mut().zip(owners) {
         names.statement(at, line, s)?
     }
@@ -87,11 +147,99 @@ impl Names<'_> {
         let all = self.known.get(n)?;
         all.iter().find(|x| x.0 == at).map(|x| &x.1)
     }
+    fn module(&self, at: usize, n: &str) -> Option<usize> {
+        let found = self.files[at].imports.iter().find(|x| x.0 == n);
+        found.map(|x| x.1)
+    }
+    /// The case of an `enum` that a name in this file means. None: it is no case.
+    fn case(&self, at: usize, n: &str) -> R<Option<&Case>> {
+        let Some((before, case)) = n.rsplit_once('.') else {
+            let Some(all) = self.cases.get(n) else {
+                return Ok(None);
+            };
+            if let [only] = &all[..] {
+                return Ok(Some(only));
+            }
+            let own = all.iter().filter(|x| x.file == at).collect::<Vec<_>>();
+            let near = || {
+                let near = all.iter().filter(|x| self.imported(at, x.file).is_some());
+                near.collect()
+            };
+            let near = if own.is_empty() { near() } else { own };
+            return match &near[..] {
+                [one] => Ok(Some(one)),
+                near => {
+                    let all: Vec<_> = if near.is_empty() {
+                        all.iter().collect()
+                    } else {
+                        near.to_vec()
+                    };
+                    let whole = |x: &&Case| match self.imported(at, x.file) {
+                        Some(module) => format!("{module}.{}", x.of),
+                        None => x.of.clone(),
+                    };
+                    let whole: Vec<_> = all.iter().map(whole).collect();
+                    Err(format!(
+                        "'{n}' is in {}, write {}.{n}",
+                        whole.join(" and "),
+                        whole[0]
+                    ))
+                }
+            };
+        };
+        let of = match before.split_once('.') {
+            Some((module, of)) => self.module(at, module).and_then(|at| self.defined(at, of)),
+            None => match self.module(at, before) {
+                // A module may give its cases without the name of the `enum`.
+                Some(file) => {
+                    let all = self.cases.get(case).into_iter().flatten();
+                    let all: Vec<_> = all.filter(|x| x.file == file).collect();
+                    return match all[..] {
+                        [] => Ok(None),
+                        [one] => Ok(Some(one)),
+                        [one, ..] => Err(format!("write {before}.{}.{case}", one.of)),
+                    };
+                }
+                None => self.find(at, before)?.and_then(|n| {
+                    let mut all = self.known.values().flatten().map(|x| &x.1);
+                    all.find(|x| **x == n)
+                }),
+            },
+        };
+        let Some(of) = of else { return Ok(None) };
+        let is = |x: &&Case| parser::case_of(&x.whole).is_some_and(|x| x.0 == &**of);
+        if let Some(x) = self.cases.get(case).into_iter().flatten().find(is) {
+            return Ok(Some(x));
+        }
+        let all = self.cases.values().flatten().filter(is);
+        let all = all.filter_map(|x| Some(parser::case_of(&x.whole)?.1));
+        let mut all: Vec<_> = all.collect();
+        all.sort_unstable();
+        if all.is_empty() {
+            return Ok(None);
+        }
+        Err(format!(
+            "{before} has no case '{case}', it has {}",
+            all.join(", ")
+        ))
+    }
+    /// What this file calls another one.
+    fn imported(&self, at: usize, file: usize) -> Option<&str> {
+        let found = self.files[at].imports.iter().find(|x| x.1 == file);
+        found.map(|x| x.0.as_str())
+    }
+    /// The same, for a place where nothing else can be.
+    fn sure_case(&self, at: usize, e: &Expr) -> R<&Case> {
+        let Expr::Fn(n, _) = e else {
+            unreachable!("the parser puts the name here")
+        };
+        self.case(at, n)?
+            .ok_or_else(|| format!("'{}' is no case of an enum", &**n))
+    }
     /// What a name in this file means. None: it stays as it is.
     fn find(&self, at: usize, n: &str) -> R<Option<Rc<str>>> {
         if let Some((module, name)) = n.split_once('.') {
-            let file = self.files[at].imports.iter().find(|x| x.0 == module);
-            let file = file.ok_or_else(|| unknown(module))?.1;
+            let file = self.module(at, module).ok_or_else(|| unknown(module))?;
             return match self.defined(file, name) {
                 Some(n) => Ok(Some(n.clone())),
                 None => Err(self.missing(file, module, name)),
@@ -141,6 +289,13 @@ impl Names<'_> {
         let near = near.map(|x| format!(" — did you mean '{module}.{x}'?"));
         format!("module '{module}' has no '{n}'{}", near.unwrap_or_default())
     }
+    /// Whether the name is a case and nothing in this file has the same one.
+    fn value(&self, at: usize, n: &str) -> R<Option<&Case>> {
+        if self.defined(at, n).is_some() {
+            return Ok(None);
+        }
+        self.case(at, n)
+    }
     fn word(&self, at: usize, n: &mut Word) -> R<()> {
         if let Some(new) = self.find(at, n)?
             && *new != **n
@@ -177,7 +332,11 @@ impl Names<'_> {
         match s {
             Stmt::Import(_) | Stmt::Break | Stmt::Continue => Ok(()),
             Stmt::Struct(n, fields) => {
-                if let Some(new) = self.defined(at, n) {
+                if let Some((of, case)) = parser::case_of(n) {
+                    if let Some(new) = self.defined(at, of) {
+                        *n = format!("{new}::{case}")
+                    }
+                } else if let Some(new) = self.defined(at, n) {
                     *n = (**new).to_owned()
                 }
                 fields.iter_mut().try_for_each(|(_, ty)| self.ty(at, ty))
@@ -193,6 +352,13 @@ impl Names<'_> {
                     Err(e) => Err(f.annotate(e)),
                     done => done,
                 }
+            }
+            Stmt::Bind(_, _, ty, Expr::Call(n, args)) if n == parser::AS_CASE => {
+                *ty = (*self.sure_case(at, &args[1])?.whole).to_owned();
+                let value = args.swap_remove(0);
+                let Stmt::Bind(.., x) = s else { unreachable!() };
+                *x = value;
+                Ok(())
             }
             Stmt::Bind(_, _, ty, x) => self.ty(at, ty).and_then(|()| self.expr(at, x)),
             Stmt::Set(_, x) | Stmt::Return(x) | Stmt::Eval(x) => self.expr(at, x),
@@ -225,6 +391,23 @@ impl Names<'_> {
                 self.expr(at, b)
             }
             Fn(n, taken) => {
+                if let Some(case) = self.value(at, n)? {
+                    let n = Word::from(&*case.whole);
+                    *e = match case.fields.is_empty() {
+                        true => Call(n, vec![]),
+                        false => Fn(n, vec![]),
+                    };
+                    return Ok(());
+                }
+                let of = |x: &&Case| x.of == **n && x.file == at;
+                let mut cases = self.cases.values().flatten().filter(of);
+                if let Some(first) = cases.next() {
+                    let least = cases.fold(first, |a, b| if a.whole < b.whole { a } else { b });
+                    return Err(format!(
+                        "{n} is an enum, write one of its cases, such as {n}.{}",
+                        called(&least.whole)
+                    ));
+                }
                 self.word(at, n)?;
                 all(taken)
             }
@@ -236,7 +419,41 @@ impl Names<'_> {
                 self.expr(at, f)?;
                 all(args)
             }
+            Call(n, args) if matches!(&**n, parser::IS_CASE | parser::PART | parser::MISSED) => {
+                let text = |s: &str| Lit(Value::String(s.into()));
+                if n == parser::MISSED {
+                    for x in &mut args[1..] {
+                        *x = text(&self.sure_case(at, x)?.whole)
+                    }
+                    return Ok(());
+                }
+                let case = self.sure_case(at, &args[1])?;
+                let Some(Lit(Value::Int(count))) = args.pop() else {
+                    unreachable!("the parser puts a number here")
+                };
+                args[1] = if n == parser::IS_CASE {
+                    if count >= 0 && count as usize != case.fields.len() {
+                        let shown = called(&case.whole);
+                        return Err(match case.fields.len() {
+                            0 => format!("{shown} has no values, write only its name"),
+                            _ => format!(
+                                "{shown} has {}, not {count} values",
+                                case.fields.join(", ")
+                            ),
+                        });
+                    }
+                    text(&case.whole)
+                } else {
+                    // Too many are reported at the test, which is there after this.
+                    text(case.fields.get(count as usize).map_or("", |k| &**k))
+                };
+                Ok(())
+            }
             Call(n, args) => {
+                if let Some(case) = self.value(at, n)? {
+                    *n = Word::from(&*case.whole);
+                    return all(args);
+                }
                 if parser::knows_by_name(n)
                     && let Some(Name(f)) = args.last_mut()
                 {

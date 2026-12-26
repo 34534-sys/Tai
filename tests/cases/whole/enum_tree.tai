@@ -1,0 +1,23 @@
+enum Tree {
+    Leaf
+    Node(left: Tree, value: Int, right: Tree)
+}
+fn add(t: Tree, x: Int) -> Tree {
+    match t {
+        Leaf { return Node(Leaf, x, Leaf) }
+        Node(l, v, r) {
+            if x < v { return Node(add(l, x), v, r) }
+            return Node(l, v, add(r, x))
+        }
+    }
+}
+fn items(t: Tree, start: Array<Int>) -> Array<Int> {
+    match t {
+        Leaf { return start }
+        Node(l, v, r) { return items(r, push(items(l, start), v)) }
+    }
+}
+var t: Tree = Leaf
+for x in [5, 2, 8, 1, 9, 3] { t = add(t, x) }
+print(items(t, []))
+print(t)

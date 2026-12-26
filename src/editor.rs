@@ -167,17 +167,53 @@ pub fn symbols(src: &str) -> Symbols {
             },
         );
     }
-    for name in "fn return if else while for in break continue var struct import use true false Int Bool String Array Dict Unit Model Layer Tensor Matrix Float32 Float64 ReadTask Database DataFrame CsvScan Missing".split_whitespace(){
+    for name in "fn return if else match while for in break continue var struct enum import use true false Int Bool String Array Dict Unit Model Layer Tensor Matrix Float32 Float64 ReadTask Database DataFrame CsvScan Missing".split_whitespace(){
         out.insert(name.into(),Symbol{detail:name.into(),kind:14,def:None});
     }
+    let mut inside: Option<i32> = None;
     for (line, raw) in src.lines().enumerate() {
         let Ok(tokens) = lex(raw) else { continue };
         let Ok(parts) = fmt::spans(raw, &tokens[..tokens.len() - 1]) else {
             continue;
         };
+        // The cases of an `enum`: a name after `{`, `,` or `)`, or at the start of a line.
+        if matches!(parts.as_slice(), [(_, "enum"), _, (_, "{"), ..]) {
+            inside = Some(0)
+        }
+        if let Some(open) = &mut inside {
+            for (i, (offset, name)) in parts.iter().enumerate() {
+                match *name {
+                    "{" | "(" => *open += 1,
+                    "}" | ")" => *open -= 1,
+                    name if *open == 1 && name.starts_with(name_start) => {
+                        let end = parts[i..].iter().find(|x| x.1 == ")");
+                        let end = match parts.get(i + 1) {
+                            Some((_, "(")) => end.map_or(raw.len(), |x| x.0 + 1),
+                            _ => offset + name.len(),
+                        };
+                        let detail = raw[*offset..end].to_owned();
+                        let def = Some((line, raw[..*offset].encode_utf16().count()));
+                        out.insert(
+                            name.to_owned(),
+                            Symbol {
+                                kind: 20,
+                                detail,
+                                def,
+                            },
+                        );
+                    }
+                    _ => {}
+                }
+                if *open == 0 && *name == "}" {
+                    inside = None;
+                    break;
+                }
+            }
+        }
         let (i, kind) = match parts.as_slice() {
             [(_, "fn"), _, ..] => (1, 3),
             [(_, "struct"), _, ..] => (1, 22),
+            [(_, "enum"), _, (_, "{"), ..] => (1, 13),
             [(_, "var" | "for"), _, ..] => (1, 6),
             [(_, name), (_, "=" | ":"), ..] if name.starts_with(name_start) => (0, 6),
             _ => continue,
@@ -286,12 +322,18 @@ fn outer(src: &str, line: usize, name: &str) -> bool {
 /// Help for what people bring from other languages, found in the line of the error. It uses
 /// the names in that line where it can.
 fn habit(raw: &str, detail: &str) -> Option<String> {
+    const PARTS: &str = "Nothing to import, write the function itself, e.g. sqrt(2) or random()";
     let help = |text: &str| Some(text.to_owned());
     if let Some((_, rest)) = detail
         .split_once("unknown function '")
         .or_else(|| detail.split_once("unknown variable '"))
     {
         return help(match rest.split('\'').next()? {
+            n @ ("math" | "random" | "json" | "csv" | "os" | "sys" | "io")
+                if raw.contains(&format!("{n}.")) =>
+            {
+                PARTS
+            }
             "count" => "Write nrow(df) for the number of rows, or summarize(n = count())",
             "println" | "printf" | "puts" | "echo" | "console" | "printn" => {
                 r#"Write print("Hello")"#
@@ -329,7 +371,7 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
     {
         return help(match name {
             "math" | "random" | "json" | "csv" | "os" | "sys" | "io" | "statistics" | "sqlite3" => {
-                "Nothing to import, write the function itself, e.g. sqrt(2) or random()"
+                PARTS
             }
             "numpy" | "np" | "pandas" | "pd" | "torch" | "sklearn" | "tensorflow" => {
                 r#"Tables and models are part of Tai, e.g. read_csv("data.csv")"#
@@ -486,6 +528,12 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
     }
     if detail == "reduce expects 3 arguments" {
         return help("Say what to start with, e.g. reduce(items, 0, fn(sum, x) = sum + x)");
+    }
+    if let Some(rest) = detail.strip_prefix("match leaves out ") {
+        let first = rest.split(", ").next().unwrap_or(rest);
+        return Some(format!(
+            "Add {first} {{ ... }}, or else {{ ... }} for all others"
+        ));
     }
     if detail.ends_with(" is outside of this function, which cannot change it") {
         return help("Give the new value back, e.g. add = fn(n, x) = n + x and n = add(n, 1)");
@@ -753,7 +801,9 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
                 };
                 let mut candidates = items
                     .iter()
-                    .filter(|(s, sym)| sym.kind == kind && s.len() <= 128 && s.as_str() != word)
+                    .filter(|(s, sym)| {
+                        (sym.kind == kind || sym.kind == 20) && s.len() <= 128 && s.as_str() != word
+                    })
                     .map(|(s, _)| (distance(word, s), s))
                     .filter(|(d, _)| *d <= limit)
                     .collect::<Vec<_>>();

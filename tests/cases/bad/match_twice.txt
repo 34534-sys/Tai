@@ -1,0 +1,3 @@
+line 2: 'Empty' is there already [T100]
+  2 | match Empty { Empty { print(1) } Empty { print(2) } else { print(3) } }
+    | ^

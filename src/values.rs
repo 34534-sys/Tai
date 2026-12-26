@@ -44,8 +44,10 @@ impl PartialEq for Closure {
     }
 }
 /// The name of a function in messages. One without a name has a number after the `#`.
+/// A case of an `enum` has that in front.
 fn called(name: &str) -> &str {
-    name.split_once('#').map_or(name, |(shown, _)| shown)
+    let name = name.split_once('#').map_or(name, |(shown, _)| shown);
+    name.split_once("::").map_or(name, |(_, case)| case)
 }
 // Tracking is execution metadata. Equality sees the same numeric value
 // through tensor literals, aliases, frozen snapshots and nested arrays.
@@ -500,7 +502,7 @@ impl Value {
             Self::Database(_)=>"Database",
             Self::Task(_) => "ReadTask",
             Self::Dict(_) => "Dict",
-            Self::Struct(x) => x.shape().name,
+            Self::Struct(x) => x.shape().kind,
             Self::F32(_) => "Float32",
             Self::F64(_) => "Float64",
             Self::Matrix(_) => "Matrix",
@@ -520,6 +522,12 @@ impl Value {
     }
     fn check(&self, t: &str) -> R<()> {
         if t.is_empty() || t == self.ty() {
+            return Ok(());
+        }
+        // Only `match` asks for a case.
+        if let Self::Struct(x) = self
+            && x.shape().name == t
+        {
             return Ok(());
         }
         let (base, elem) = collection(t);
@@ -636,9 +644,14 @@ fn integers(a: i64, op: &str, b: i64) -> R<Value> {
     }
     .ok_or("integer overflow")?))
 }
+/// The program must look at the case first.
+fn no_field(ty: &str, key: &str) -> String {
+    format!("{ty} is an enum, so ask for its case with match before you read {key}")
+}
 fn field(a: &Value, key: &str) -> R<Value> {
     match a {
         Value::Frame(df) => df.extract(key),
+        Value::Struct(s) if s.shape().is_case() => Err(no_field(a.ty(), key)),
         Value::Dict(_) | Value::Struct(_) => {
             let x = a.part(key).cloned();
             x.ok_or_else(|| format!("missing field {key}"))
@@ -652,6 +665,9 @@ fn index(a: &Value, key: &Value) -> R<Value> {
             return Err("expected column name".into());
         };
         return df.extract(key);
+    }
+    if a.is_case() {
+        return Err(format!("cannot index {}", a.ty()));
     }
     if let Value::Dict(_) | Value::Struct(_) = a {
         let Value::String(k) = key else {
@@ -672,11 +688,15 @@ fn dict(fields: Fields) -> Value {
     Value::Dict(Rc::new(fields))
 }
 impl Value {
+    /// Whether it is a value of an `enum`.
+    fn is_case(&self) -> bool {
+        matches!(self, Self::Struct(s) if s.shape().is_case())
+    }
     /// The value of a name in a Dict or struct.
     fn part(&self, name: &str) -> Option<&Value> {
         match self {
             Self::Dict(d) => d.get(name),
-            Self::Struct(s) => s.get(name),
+            Self::Struct(s) if !s.shape().is_case() => s.get(name),
             _ => None,
         }
     }
@@ -719,6 +739,9 @@ fn basic(n: &str) -> Option<Direct> {
         "$pairs" => pairs,
         "$key" => pair_key,
         "$value" => pair_value,
+        "$is" => is_case,
+        "$part" => part_of_case,
+        "$missed" => missed,
         _ => return None,
     })
 }
@@ -757,6 +780,35 @@ fn pair_value(v: &[Value]) -> R<Value> {
         _ => Err("invalid arguments to for".into()),
     }
 }
+// What `match` does. A value that has nothing to do with the cases is a mistake.
+fn is_case(v: &[Value]) -> R<Value> {
+    let [x, Value::String(case)] = v else {
+        return Err("invalid arguments to match".into());
+    };
+    if let Value::Struct(s) = x
+        && s.shape().name == case.as_str()
+    {
+        return Ok(Value::Bool(true));
+    }
+    let of = case.split_once("::").map_or("", |(of, _)| of);
+    match x.ty() == of {
+        true => Ok(Value::Bool(false)),
+        false => Err(x.unexpected(of)),
+    }
+}
+fn part_of_case(v: &[Value]) -> R<Value> {
+    match v {
+        [Value::Struct(s), Value::String(key)] => {
+            let x = s.get(key).cloned();
+            x.ok_or_else(|| format!("missing field {key}"))
+        }
+        _ => Err("invalid arguments to match".into()),
+    }
+}
+fn missed(v: &[Value]) -> R<Value> {
+    let x = v.first().map(Value::to_string);
+    Err(format!("match has no case for {}", x.unwrap_or_default()))
+}
 fn length(v: &[Value]) -> R<Value> {
     match v {
         [x] => Ok(Value::Int(count(x)?)),
@@ -768,7 +820,7 @@ fn count(x: &Value) -> R<i64> {
         Value::String(s) => s.count(),
         Value::Array(a) => a.len(),
         Value::Dict(d) => d.len(),
-        Value::Struct(s) => s.values().len(),
+        Value::Struct(s) if !s.shape().is_case() => s.values().len(),
         Value::Frame(df) => df.len(),
         x => return Err(format!("len cannot accept {}", x.ty())),
     };
@@ -783,7 +835,7 @@ fn has(v: &[Value]) -> R<Value> {
 /// Whether a Dict or struct has a name.
 fn holds(x: &Value, key: &Value) -> R<bool> {
     match (x, key) {
-        (Value::Dict(_) | Value::Struct(_), Value::String(key)) => Ok(x.part(key).is_some()),
+        (Value::Dict(_) | Value::Struct(_), Value::String(key)) if !x.is_case() => Ok(x.part(key).is_some()),
         _ => Err("invalid dictionary arguments".into()),
     }
 }
@@ -842,6 +894,14 @@ impl std::fmt::Display for Value {
         match self {
             Self::Database(_)=>f.write_str("<Database>"),
             Self::Task(_) => f.write_str("<ReadTask>"),
+            Self::Struct(x) if x.shape().is_case() => {
+                f.write_str(called(x.shape().name))?;
+                for (i, x) in x.values().iter().enumerate() {
+                    f.write_str(if i == 0 { "(" } else { ", " })?;
+                    x.fmt(f)?
+                }
+                f.write_str(if x.values().is_empty() { "" } else { ")" })
+            }
             Self::Dict(_) | Self::Struct(_) => {
                 write!(f, "{}{{", self.ty())?;
                 for (i, (key, val)) in self.parts().into_iter().flatten().enumerate() {
@@ -866,7 +926,7 @@ impl std::fmt::Display for Value {
             Self::Unit => f.write_str("()"),
             Self::Function(x) => match x.name.split_once('#') {
                 Some((shown, _)) => f.write_str(shown),
-                None => write!(f, "fn {}", x.name),
+                None => write!(f, "fn {}", called(&x.name)),
             },
             Self::Model(m) => write!(f, "{m}"),
             Self::Layer(k) => write!(f, "{k:?}"),

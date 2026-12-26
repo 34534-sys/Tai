@@ -1,0 +1,3 @@
+enum Shape { Circle(r: Float64), Empty }
+enum Color { Red }
+match Empty { Empty { print(1) } Red { print(2) } else { print(3) } }

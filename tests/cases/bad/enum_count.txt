@@ -1,0 +1,3 @@
+line 2: Circle has r, not 2 values [T100]
+  2 | match Empty { Circle(a, b) { print(a) } else { print(2) } }
+    | ^

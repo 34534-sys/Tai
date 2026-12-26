@@ -81,6 +81,8 @@ struct Checker<'a> {
     /// Functions, and structs with their fields.
     defs: HashMap<&'a str, Signature<'a>>,
     schemas: HashMap<&'a str, &'a [(Rc<str>, String)]>,
+    /// The cases of each `enum`.
+    enums: HashMap<&'a str, Vec<&'a str>>,
     /// How many arguments functions need whose last ones have a value already.
     least: HashMap<&'a str, usize>,
     /// Functions of one expression without calls.
@@ -145,6 +147,7 @@ fn fits(t: &str, expected: &str) -> R<()> {
     if t.is_empty()
         || expected.is_empty()
         || t == expected
+        || parser::case_of(expected).is_some_and(|x| x.0 == t)
         || (collection(t).0 == collection(expected).0
             && (!t.contains('<') || !expected.contains('<')))
         || (expected == "number" && matches!(t, "Int" | "Float32" | "Float64"))
@@ -363,7 +366,11 @@ impl<'a> Checker<'a> {
         if t.contains('<') {
             return self.valid(collection(t).1);
         }
-        if t.is_empty() || built_in_type(t) || self.schemas.contains_key(t) {
+        if t.is_empty()
+            || built_in_type(t)
+            || self.schemas.contains_key(t)
+            || self.enums.contains_key(t)
+        {
             Ok(())
         } else {
             Err(format!("unknown type {t}"))
@@ -427,6 +434,9 @@ impl<'a> Checker<'a> {
                 let t = self.expression(a)?;
                 if t.is_empty() || t == "DataFrame" || collection(t).0 == "Dict" {
                     return Ok(collection(t).1);
+                }
+                if self.enums.contains_key(t) {
+                    return Err(no_field(t, k));
                 }
                 let schema = self.schemas.get(t);
                 let field = schema.and_then(|s| s.iter().find(|(n, _)| **n == **k));
@@ -620,9 +630,42 @@ impl<'a> Checker<'a> {
         }
         Ok(())
     }
+    /// What `match` asks, see `parser::IS_CASE`.
+    fn case(&self, n: &str, args: &'a [Expr]) -> R<&'a str> {
+        let t = self.expression(&args[0])?;
+        let cases = args[1..].iter().filter_map(|x| match x {
+            Expr::Lit(Value::String(s)) => Some(s.as_str()),
+            _ => None,
+        });
+        let cases: Vec<_> = cases.collect();
+        if n == parser::PART {
+            let schema = self.schemas.get(t).copied().unwrap_or_default();
+            let field = schema.iter().find(|f| *f.0 == *cases[0]);
+            return Ok(field.map_or("", |f| &f.1));
+        }
+        let of = parser::case_of(cases[0]).map_or("", |x| x.0);
+        for x in &cases {
+            let own = parser::case_of(x).map_or("", |x| x.0);
+            if own != of {
+                return Err(format!("{} is a case of {own}, not of {of}", called(x)));
+            }
+        }
+        fits(t, of)?;
+        if n == parser::IS_CASE {
+            return Ok("Bool");
+        }
+        let all = self.enums.get(of).into_iter().flatten();
+        let missing = all.filter(|x| !cases.contains(*x)).map(|x| called(x));
+        let missing: Vec<_> = missing.collect();
+        match missing.is_empty() {
+            true => Ok("Unit"),
+            false => Err(format!("match leaves out {}", missing.join(", "))),
+        }
+    }
     fn call(&self, n: &'a Word, args: &'a [Expr]) -> R<&'a str> {
         let n = &*n.name;
         match n {
+            parser::IS_CASE | parser::PART | parser::MISSED => return self.case(n, args),
             "window" | "window_test" => {
                 let (config, events, key) = window_args(n, args)?;
                 self.handler(key, "window", "event")?;
@@ -713,7 +756,7 @@ impl<'a> Checker<'a> {
             fits(t, wanted)?
         }
         if self.schemas.contains_key(n) {
-            return Ok(n);
+            return Ok(parser::case_of(n).map_or(n, |x| x.0));
         }
         let found = match self.formulas.get(n) {
             Some(f) => result_type(f, &types).map_err(|e| format!("in {n}: {e}"))?,
@@ -764,6 +807,9 @@ impl<'a> Checker<'a> {
                 }
                 Stmt::Struct(_, fields) => {
                     self.schemas.insert(n, fields);
+                    if let Some((of, _)) = parser::case_of(n) {
+                        self.enums.entry(of).or_default().push(n)
+                    }
                     (fields.iter().map(|p| p.1.as_str()).collect(), n.as_str())
                 }
                 _ => unreachable!(),
@@ -1071,6 +1117,9 @@ pub fn reserved(n: &str) -> bool {
 fn returns(b: &Block) -> bool {
     b.iter().any(|(_, s)| match s {
         Stmt::Return(_) => true,
+        Stmt::Eval(Expr::Call(n, _)) => n == parser::MISSED,
+        // What `match` becomes.
+        Stmt::If(Expr::Lit(Value::Bool(true)), a, _) => returns(a),
         Stmt::If(_, a, b) => returns(a) && returns(b),
         _ => false,
     })

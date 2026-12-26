@@ -254,8 +254,8 @@ impl<'a> Writer<'a> {
         for (i, record) in self.types.records.iter().enumerate() {
             let shape = record.schema.shape;
             all += &format!(
-                "static S{i}:Shape=Shape{{name:{:?},fields:&{:?}}};\n",
-                shape.name, shape.fields
+                "static S{i}:Shape=Shape{{name:{:?},kind:{:?},fields:&{:?}}};\n",
+                shape.name, shape.kind, shape.fields
             )
         }
         all

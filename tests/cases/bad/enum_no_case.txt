@@ -1,0 +1,3 @@
+line 2: 'Square' is no case of an enum [T100]
+  2 | match Empty { Square { print(1) } else { print(2) } }
+    | ^

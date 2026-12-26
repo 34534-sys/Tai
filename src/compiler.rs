@@ -166,6 +166,10 @@ fn source(block: &Block, release: bool, rules: Option<allow::Rules>) -> R<Native
             _ => {}
         }
     }
+    let case = |s: &Stmt| matches!(s, Stmt::Struct(n, _) if parser::case_of(n).is_some());
+    if block.iter().any(|(_, s)| case(s)) {
+        return Err("--native cannot use enum yet, build it without --native".into());
+    }
     let needs = Needs::default();
     let program = rust::write(block, &functions, &structs, &needs).ok_or_else(|| {
         match has(block, &mut |e| matches!(e, Expr::Fn(..) | Expr::Apply(..))) {

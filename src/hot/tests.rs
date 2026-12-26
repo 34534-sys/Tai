@@ -3028,7 +3028,7 @@ impl Small {
         }
         let d = deep - 1;
         let (a, b) = (self.number(d, names), self.number(d, names));
-        match self.0.next(15) {
+        match self.0.next(16) {
             0 => format!("(({a} + {b}) % 9973)"),
             1 => format!("({a} - {b}) % 9973"),
             2 => format!("(({a} % 90) * ({b} % 90))"),
@@ -3045,6 +3045,7 @@ impl Small {
             11 => format!("area({a})"),
             12 => format!("twice({}, {a})", self.function(d, names)),
             13 => format!("fs[abs_int({a}) % len(fs)]({b})"),
+            14 => format!("worth(figure({a}))"),
             _ => {
                 let (f, list) = (self.function(d, names), self.list(d, names));
                 let start = self.0.pick(&["reduce", "map", "filter"]);
@@ -3083,7 +3084,12 @@ impl Small {
             "fn upto(n) {\nvar out = []\nfor i in 0..n { out = push(out, i) }\nreturn out\n}\n\
              fn abs_int(x: Int) -> Int { if x < 0 { return -x }\nreturn x }\nfn add_one(x) = x + 1\nfn twice(f, x) = f(f(x))\nfn adder(n) = fn(x) = x + n\n\
              fn area(wide, tall = 3, more = 0) = wide % 90 * (tall % 90) + more\n\
-             var xs = [5, 3, 8, 1]\nvar fs = [add_one, fn(x) = x % 100 * 2]\nvar t = 1\nvar n = 2\n",
+             enum Shape { Empty, Round(r: Int), Rect(w: Int, h: Int), Many(all: Array<Int>, last: Shape) }\n\
+             fn figure(x: Int) -> Shape {\nn = x % 4\nif n == 1 { return Round(x) }\nif n == 2 { return Rect(h = x, w = 3) }\n\
+             if n == 3 { return Many([x, 2], figure(x / 4)) }\nreturn Empty\n}\n\
+             fn worth(s) -> Int {\nmatch s {\nRound(r) { return r % 99 }\nMany(all, last) { return all[0] % 99 + worth(last) }\n\
+             Rect(w, h) { return w * (h % 99) }\nEmpty { return 0 }\n}\n}\n\
+             var s = Round(4)\nvar xs = [5, 3, 8, 1]\nvar fs = [add_one, fn(x) = x % 100 * 2]\nvar t = 1\nvar n = 2\n",
         );
         let names = ["t", "n"].map(String::from).to_vec();
         let mut inside = names.clone();
@@ -3098,8 +3104,24 @@ impl Small {
             out += &head;
             out.push('\n');
             for _ in 0..1 + self.0.next(3) {
-                let line = match self.0.next(5) {
+                let line = match self.0.next(7) {
                     0 => format!("n = ({}) % 9973", self.number(3, &inside)),
+                    5 => format!("s = figure({})", self.number(2, &inside)),
+                    6 => {
+                        let mut more = inside.clone();
+                        more.extend(["p".into(), "q".into()]);
+                        format!(
+                            "match {} {{\nRect(p, q) {{ t = (t + {}) % 9973 }}\nMany(all, _) {{ xs = all }}\n\
+                             {} }}",
+                            self.0.pick(&["s", "figure(i)", "figure(t)"]),
+                            self.number(2, &more),
+                            self.0.pick(&[
+                                "else { n = n + 1 }",
+                                "Round, Empty { continue }",
+                                "Round { n = worth(s) }\nEmpty { break }"
+                            ])
+                        )
+                    }
                     1 => format!(
                         "if len(fs) < 6 {{ fs = push(fs, {}) }}",
                         self.function(2, &inside)

@@ -1,0 +1,3 @@
+line 2: duplicate enum 'Shape' [T100]
+  2 | enum Shape { A }
+    | ^

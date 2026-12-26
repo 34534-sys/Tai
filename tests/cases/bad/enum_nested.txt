@@ -1,0 +1,3 @@
+line 2: enums must be top level [T100]
+  2 |     enum A { B }
+    |     ^

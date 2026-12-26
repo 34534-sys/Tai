@@ -1,0 +1,3 @@
+line 3: expected Color, got Shape [T110]
+  3 | match Empty { Empty { print(1) } Red { print(2) } }
+    | ^

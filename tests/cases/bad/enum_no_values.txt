@@ -1,0 +1,3 @@
+line 2: Empty has no values, write only its name [T100]
+  2 | match Empty { Empty(a) { print(a) } else { print(2) } }
+    | ^

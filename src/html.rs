@@ -180,7 +180,7 @@ impl Page {
                 }
                 Ok(())
             }
-            Dict(_) | Struct(_) => {
+            Dict(_) | Struct(_) if !v.is_case() => {
                 let (Some(Text(tag)), Some(attrs), Some(children)) =
                     (v.part("tag"), v.part("attrs"), v.part("children"))
                 else {
@@ -260,7 +260,7 @@ impl Page {
                 self.add("<")?;
                 self.add(tag)?;
                 match attrs {
-                    Dict(_) | Struct(_) => self.attrs(attrs)?,
+                    Dict(_) | Struct(_) if !attrs.is_case() => self.attrs(attrs)?,
                     Text(_) => {}
                     _ => return Err("invalid attributes".into()),
                 }

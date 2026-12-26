@@ -246,12 +246,17 @@ impl Types {
             Text => "String",
             List(_) => "Array",
             Dict(_) => "Dict",
-            Struct(i) => self.records[*i].schema.shape.name,
+            Struct(i) => self.records[*i].schema.shape.kind,
         })
     }
     /// Whether values of the type pass `Value::check`. None: it depends on the value.
     pub fn passes(&self, ty: &Ty, wanted: &str) -> Option<bool> {
         if wanted.is_empty() || *ty == Never {
+            return Some(true);
+        }
+        if let Struct(i) = ty
+            && self.records[*i].schema.shape.name == wanted
+        {
             return Some(true);
         }
         let name = self.name(ty)?;
@@ -1055,7 +1060,8 @@ impl Maker<'_, '_> {
                 let a = self.expr(a)?;
                 let name = constant(Value::String((&**k).into()));
                 match &a.ty {
-                    Struct(id) => {
+                    // Only `match` reads what is in a case of an `enum`.
+                    Struct(id) if !self.all.types.records[*id].schema.shape.is_case() => {
                         let record = &self.all.types.records[*id];
                         let field = record.schema.fields.iter().position(|f| f.0 == *k);
                         match field {
@@ -1132,6 +1138,33 @@ impl Maker<'_, '_> {
                 }
                 _ => {}
             }
+        }
+        if n == parser::PART
+            && let [a, Expr::Lit(Value::String(key))] = args
+        {
+            let a = self.expr(a)?;
+            if let Struct(id) = a.ty {
+                let record = &self.all.types.records[id];
+                let mut fields = record.schema.fields.iter();
+                let i = fields.position(|f| *f.0 == *key.as_str())?;
+                return Some(node(record.fields[i].clone(), Kind::Field(Box::new(a), i)));
+            }
+            let key = constant(Value::String(key.clone()));
+            return Some(built_in(&n.name, vec![a, key]));
+        }
+        if n == parser::IS_CASE
+            && let [a, Expr::Lit(Value::String(case))] = args
+        {
+            let a = self.expr(a)?;
+            if let Struct(id) = a.ty {
+                let shape = self.all.types.records[id].schema.shape;
+                let of = parser::case_of(case).map(|x| x.0);
+                if Some(shape.kind) == of && matches!(a.kind, Kind::Var(_)) {
+                    return Some(constant(Value::Bool(shape.name == case.as_str())));
+                }
+            }
+            let case = constant(Value::String(case.clone()));
+            return Some(built_in(&n.name, vec![a, case]));
         }
         if n == "attempt" {
             let [e] = args else { return None };
@@ -1372,7 +1405,8 @@ fn built_in(n: &Rc<str>, mut args: Vec<Node>) -> Node {
 /// sure that it is true.
 fn answer_of(n: &str, args: &[Ty]) -> Ty {
     match (n, args) {
-        ("fail", _) => Never,
+        ("fail" | parser::MISSED, _) => Never,
+        (parser::IS_CASE, _) => Bool,
         ("slice", [t @ (Text | List(_)), ..]) => t.clone(),
         ("push", [List(t), x]) | ("set_at", [List(t), _, x]) => t.clone().join(x).list(),
         ("put", [Dict(t), _, x]) => t.clone().join(x).dict(),

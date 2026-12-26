@@ -531,6 +531,12 @@ fn encode(v: &Value, out: &mut String, d: usize) -> R<()> {
             })?;
             out.push(']')
         }
+        Struct(_) if v.is_case() => {
+            return Err(format!(
+                "JSON cannot encode {}, which is an enum. Make a Dict of it with match",
+                v.ty()
+            ));
+        }
         Dict(_) | Struct(_) => {
             out.push('{');
             for (i, (k, x)) in v.parts().into_iter().flatten().enumerate() {

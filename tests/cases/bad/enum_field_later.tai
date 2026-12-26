@@ -1,0 +1,3 @@
+enum Shape { Circle(r: Float64), Empty }
+fn f(s) = s.r
+print(f(Circle(1.0)))

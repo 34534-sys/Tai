@@ -1,0 +1,3 @@
+line 2: expected Shape, got Int [T110]
+  2 | match 5 { Empty { print(1) } else { print(2) } }
+    | ^

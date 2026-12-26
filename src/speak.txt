@@ -240,6 +240,8 @@ assertion failed
   ตรวจแล้วไม่เป็นจริง
 join expects strings
   join ต้องได้รายการของข้อความ
+JSON cannot encode …, which is an enum. Make a Dict of it with match
+  JSON เก็บ … ซึ่งเป็น enum ไม่ได้ ใช้ match ทำเป็น Dict ก่อน
 JSON cannot encode …
   ทำ … เป็น JSON ไม่ได้
 expression too long, split it into variables
@@ -503,3 +505,41 @@ Write …, e.g. …
   เขียน …1 เช่น …2
 Write …
   เขียน …
+… has no case '…', it has …
+  …1 ไม่มีแบบ '…2' มีแค่ …3
+'…' is no case of an enum
+  '…' ไม่ใช่แบบของ enum ใด
+… has no values, write only its name
+  … ไม่มีค่าข้างใน เขียนแค่ชื่อ
+… has …, not … values
+  …1 มี …2 ไม่ใช่ …3 ค่า
+… is a case of …, not of …
+  …1 เป็นแบบของ …2 ไม่ใช่ของ …3
+match leaves out …
+  match ยังไม่ครบ ขาด …
+match needs a case, such as Empty { ... }
+  match ต้องมีอย่างน้อยหนึ่งแบบ เช่น Empty { ... }
+match has no case for …
+  match ไม่มีแบบสำหรับ …
+Add …, or else { ... } for all others
+  เพิ่ม … หรือใช้ else { ... } สำหรับแบบที่เหลือ
+cases that share a block have no values, write only their names
+  แบบที่ใช้บล็อกร่วมกันรับค่าไม่ได้ เขียนแค่ชื่อ
+'…' is there already
+  มี '…' อยู่แล้ว
+… is an enum, so ask for its case with match before you read …
+  …1 เป็น enum ต้องใช้ match ดูก่อนว่าเป็นแบบไหน จึงอ่าน …2 ได้
+… is an enum, write one of its cases, such as …
+  …1 เป็น enum เขียนแบบใดแบบหนึ่ง เช่น …2
+enums must be top level
+  enum ต้องอยู่นอกบล็อก
+enum … needs a case, such as Empty
+  enum … ต้องมีอย่างน้อยหนึ่งแบบ เช่น Empty
+duplicate enum '…'
+  มี enum ชื่อ '…' อยู่แล้ว
+duplicate case '…'
+  มีแบบชื่อ '…' อยู่แล้ว
+duplicate name '…'
+  มีชื่อ '…' อยู่แล้ว
+--native cannot use enum yet, build it without --native
+  --native ยังใช้ enum ไม่ได้ ให้ build โดยไม่ใส่ --native

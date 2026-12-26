@@ -1,0 +1,3 @@
+line 2: Shape is an enum, so ask for its case with match before you read r [T100]
+  2 | fn f(s) = s.r
+    | ^

@@ -31,6 +31,18 @@ fn text(x: &[u8]) -> String {
     String::from_utf8_lossy(x).replace("\r\n", "\n")
 }
 fn good(name: &str, files: &[(&str, &str)], wanted: &str) {
+    agree(
+        name,
+        files,
+        wanted,
+        &[("build", None), ("native", Some("--native"))],
+    )
+}
+/// The same without --native, which cannot do all of it yet.
+fn embedded(name: &str, files: &[(&str, &str)], wanted: &str) {
+    agree(name, files, wanted, &[("build", None)])
+}
+fn agree(name: &str, files: &[(&str, &str)], wanted: &str, ways: &[(&str, Option<&str>)]) {
     let d = Dir::new(name, files);
     let same = |what: &str, o: Output| {
         assert_eq!(
@@ -42,7 +54,7 @@ fn good(name: &str, files: &[(&str, &str)], wanted: &str) {
         assert!(o.status.success(), "{name} {what}")
     };
     same("run", d.tai(&["run", "main.tai"]));
-    for (what, more) in [("build", None), ("native", Some("--native"))] {
+    for &(what, more) in ways {
         let exe = d.0.join(format!("{what}.exe"));
         let path = exe.to_str().unwrap();
         let args = ["build", "main.tai", "-o", path].into_iter().chain(more);
@@ -204,4 +216,44 @@ fn mistakes_name_the_modules() {
         ],
         "both.tai: line 4: 'area' is in square and circle",
     );
+}
+
+#[test]
+fn enums_of_modules() {
+    let shapes = "enum Shape { Circle(r: Float64), Empty }\nfn area(s: Shape) -> Float64 { match s { Circle(r) { return r * r } Empty { return 0.0 } } }\n";
+    let main = "import shapes
+import colors
+enum Light { On, Off }
+fn size(s: shapes.Shape) {
+    match s {
+        shapes.Shape.Circle(r) { return r }
+        shapes.Shape.Empty { return 0.0 }
+    }
+}
+fn name(c: Color) {
+    match c { Red { return \"red\" } Color.Empty { return \"none\" } }
+}
+c = shapes.Shape.Circle(3.0)
+print(c, shapes.area(c), size(Circle(2.0)), name(Red), name(colors.Empty), On)
+print(shapes.Empty == Shape.Empty, shapes.Shape.Empty == colors.Shape.Square)
+match colors.Shape.Square { colors.Shape.Square { print(\"square\") } }
+";
+    let colors = "enum Color { Red, Empty }\nenum Shape { Square }\n";
+    // Two files have a `Shape`, so its name alone does not say which.
+    let files = [
+        ("main.tai", main),
+        ("shapes.tai", shapes),
+        ("colors.tai", colors),
+    ];
+    let wanted = "'Shape' is in shapes and colors, write shapes.Shape";
+    bad("enum-two", &files, wanted);
+    let main = main.replace("== Shape.Empty", "== shapes.Shape.Empty");
+    let wanted = "Circle(3) 9 2 red Empty On\ntrue false\nsquare\n";
+    let wanted = wanted.replace("red Empty", "red none");
+    let files = [
+        ("main.tai", main.as_str()),
+        ("shapes.tai", shapes),
+        ("colors.tai", colors),
+    ];
+    embedded("enum", &files, &wanted);
 }

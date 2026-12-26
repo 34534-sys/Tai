@@ -1,0 +1,7 @@
+0 Circle(2) 12 กลม
+1 Rect(2, 3.5) 7 ไม่กลม
+2 Empty 0 ไม่กลม
+[Circle(2), Rect(2, 3.5), Empty] [Circle(1), Circle(2)]
+true false true
+รัศมี 1.5
+6000

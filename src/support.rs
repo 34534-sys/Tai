@@ -114,6 +114,7 @@ impl Layout {
             && Rc::as_ptr(&dict).addr() == block(&dict) + COUNTS;
         static SHAPE: Shape = Shape {
             name: "",
+            kind: "",
             fields: &[],
         };
         fn first<T>(x: &T) -> i64 {

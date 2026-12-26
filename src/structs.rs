@@ -5,10 +5,16 @@
 #[derive(PartialEq, Debug)]
 struct Shape {
     name: &'static str,
-    /// The names of the fields, in order.
+    /// The type, which for a case of an `enum` is that.
+    kind: &'static str,
+    /// The names of the fields, in order. Those of a case are as the program has them.
     fields: &'static [&'static str],
 }
 impl Shape {
+    /// Whether it is a case of an `enum`.
+    fn is_case(&self) -> bool {
+        self.kind.len() < self.name.len()
+    }
     fn place(&self, field: &str) -> Option<usize> {
         self.fields.iter().position(|f| *f == field)
     }

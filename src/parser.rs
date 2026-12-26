@@ -187,6 +187,8 @@ struct Parser {
     scopes: Vec<HashSet<Rc<str>>>,
     /// The modules of this file. Their names come before a dot.
     modules: HashSet<String>,
+    /// The `enum`s so far.
+    enums: HashSet<String>,
     /// The functions without a name around this place.
     inside: Vec<Inside>,
     /// Those that are done, with names that no program can write.
@@ -206,6 +208,16 @@ struct Inside {
 pub const PAIRS: &str = "$pairs";
 pub const PAIR_KEY: &str = "$key";
 pub const PAIR_VALUE: &str = "$value";
+/// What `match` asks: whether a value of an `enum` is this case, what a part of it is, and
+/// what to say when it is none of the cases. `AS_CASE` is only there until `names::settle`.
+pub const IS_CASE: &str = "$is";
+pub const PART: &str = "$part";
+pub const MISSED: &str = "$missed";
+pub const AS_CASE: &str = "$as";
+/// The `enum` and the case that the name of a struct stands for. No program can write it.
+pub fn case_of(n: &str) -> Option<(&str, &str)> {
+    n.split_once("::")
+}
 /// These look at how their arguments are written, so a variable never stands for them.
 pub fn looks_at_arguments(n: &str) -> bool {
     matches!(
@@ -339,6 +351,7 @@ pub fn parse_after(src: &str, known: HashSet<Rc<str>>) -> R<Block> {
     let mut p = Parser {
         tokens,
         modules,
+        enums: HashSet::new(),
         i: 0,
         depth: 0,
         loops: 0,
@@ -436,13 +449,19 @@ impl Parser {
             Err("expected identifier".into())
         }
     }
-    /// The rest of `square.area` after the first name, if that is a module and no variable.
+    /// The rest of `square.area`, `Shape.Circle` or `square.Shape.Circle` after the first name,
+    /// unless that is a variable.
     fn of_module(&mut self, n: String) -> R<String> {
-        if !self.modules.contains(&n) || self.peek() != "." || self.uses(&n) {
+        if self.peek() != "." || self.uses(&n) {
             return Ok(n);
         }
         self.pop();
-        Ok(format!("{n}.{}", self.name()?))
+        let module = self.modules.contains(&n);
+        let n = format!("{n}.{}", self.name()?);
+        if module && self.take(".") {
+            return Ok(format!("{n}.{}", self.name()?));
+        }
+        Ok(n)
     }
     /// Whether a variable has the name. A function without a name then takes its value along.
     fn uses(&mut self, name: &str) -> bool {
@@ -670,6 +689,165 @@ impl Parser {
         };
         Ok(Stmt::If(test, yes, no))
     }
+    /// `enum Shape { Circle(r: Float64), Empty }`. Each case is a struct of its own.
+    fn cases(&mut self, line: usize) -> R<Block> {
+        let n = self.name()?;
+        if check::built_in_type(&n) {
+            return Err(format!("'{n}' is a built-in type, choose another name"));
+        }
+        if !self.enums.insert(n.clone()) {
+            return Err(format!("duplicate enum '{n}'"));
+        }
+        self.need("{")?;
+        let mut all: Block = vec![];
+        while !self.take("}") {
+            let case = self.name()?;
+            if check::reserved(&case) {
+                return Err(check::built_in(&case));
+            }
+            let whole = format!("{n}::{case}");
+            if all
+                .iter()
+                .any(|(_, s)| matches!(s, Stmt::Struct(x, _) if *x == whole))
+            {
+                return Err(format!("duplicate case '{case}'"));
+            }
+            let mut fields = vec![];
+            if self.take("(") {
+                while !self.take(")") {
+                    let key = self.name()?;
+                    if fields.iter().any(|(k, _): &(Rc<str>, _)| **k == *key) {
+                        return Err("duplicate field".into());
+                    }
+                    self.need(":")?;
+                    fields.push((shared(&key), self.ty()?));
+                    if !self.take(",") {
+                        self.need(")")?;
+                        break;
+                    }
+                }
+            }
+            all.push((line, Stmt::Struct(whole, fields)));
+            self.take(",");
+        }
+        if all.is_empty() {
+            return Err(format!("enum {n} needs a case, such as Empty"));
+        }
+        Ok(all)
+    }
+    /// Whether this is `match x { ... }` and not a variable or function with that name.
+    fn matches(&self) -> bool {
+        let line = self.line();
+        let mut open = 0;
+        let mut last = "";
+        let rest = self.tokens[self.i + 1..].iter();
+        for (_, t) in rest.take_while(|t| t.0 == line) {
+            match t.as_str() {
+                "{" if open == 0 => {
+                    return last == ")" || last == "]" || last.starts_with(name_start) || {
+                        last.starts_with(|c: char| c == '"' || c.is_ascii_digit())
+                    };
+                }
+                "=" if open == 0 => return false,
+                "(" | "[" | "{" => open += 1,
+                ")" | "]" | "}" => open -= 1,
+                _ => {}
+            }
+            last = t
+        }
+        false
+    }
+    /// `match` becomes one `if` after another. `names::settle` knows what the cases are.
+    fn matching(&mut self, line: usize) -> R<Stmt> {
+        let id = self.i;
+        let (all, case) = (format!("$match{id}"), format!("$case{id}"));
+        let value = self.expr(0)?;
+        self.need("{")?;
+        self.enter()?;
+        let name = |n: &str| Expr::Name(n.into());
+        let whole = |n: &str| Expr::Fn(n.into(), vec![]);
+        let int = |n: i64| Expr::Lit(Value::Int(n));
+        let own = |n: &str, e| Stmt::Bind(Word::own(n), false, String::new(), e);
+        let (mut arms, mut seen) = (vec![], vec![]);
+        let mut rest = None;
+        while !self.take("}") {
+            let line = self.line();
+            if self.take("else") {
+                rest = Some(self.body()?);
+                self.need("}")?;
+                break;
+            }
+            let (mut test, mut first) = (None, vec![]);
+            let mut given = HashSet::new();
+            loop {
+                let mut n = self.name()?;
+                while self.take(".") {
+                    n = format!("{n}.{}", self.name()?)
+                }
+                if seen.contains(&n) {
+                    return Err(format!("'{n}' is there already"));
+                }
+                let mut count = -1;
+                if self.take("(") {
+                    first.push((
+                        line,
+                        own(&case, {
+                            let args = vec![name(&all), whole(&n)];
+                            Expr::Call(AS_CASE.into(), args)
+                        }),
+                    ));
+                    count = 0;
+                    while !self.take(")") {
+                        let part = self.name()?;
+                        if part != "_" {
+                            if !given.insert(shared(&part)) {
+                                return Err(format!("duplicate variable '{part}'"));
+                            }
+                            let args = vec![name(&case), whole(&n), int(count)];
+                            first.push((line, own(&part, Expr::Call(PART.into(), args))))
+                        }
+                        count += 1;
+                        if !self.take(",") {
+                            self.need(")")?;
+                            break;
+                        }
+                    }
+                }
+                let is = Expr::Call(IS_CASE.into(), vec![name(&all), whole(&n), int(count)]);
+                seen.push(n);
+                let several = test.is_some();
+                test = Some(match test.take() {
+                    None => is,
+                    Some(test) => Expr::Binary(Operator::Or, Box::new(test), Box::new(is)),
+                });
+                let more = self.take(",");
+                if (several || more) && count >= 0 {
+                    return Err(
+                        "cases that share a block have no values, write only their names".into(),
+                    );
+                }
+                if !more {
+                    break;
+                }
+            }
+            self.scopes.push(given);
+            let body = self.body();
+            self.scopes.pop();
+            arms.push((line, test.expect("a case"), [first, body?].concat()))
+        }
+        self.depth -= 1;
+        if arms.is_empty() {
+            return Err("match needs a case, such as Empty { ... }".into());
+        }
+        let args = std::iter::once(name(&all)).chain(seen.iter().map(|n| whole(n)));
+        let missed = Expr::Call(MISSED.into(), args.collect());
+        let mut rest = rest.unwrap_or_else(|| vec![(line, Stmt::Eval(missed))]);
+        for (line, test, body) in arms.into_iter().rev() {
+            rest = vec![(line, Stmt::If(test, body, rest))]
+        }
+        rest.insert(0, (line, own(&all, value)));
+        Ok(Stmt::If(Expr::Lit(Value::Bool(true)), rest, vec![]))
+    }
     fn block(&mut self, nested: bool) -> R<Block> {
         let mut b = vec![];
         while self.peek() != "" && self.peek() != "}" {
@@ -696,6 +874,21 @@ impl Parser {
                     self.take(",");
                 }
                 Stmt::Struct(n, fields)
+            } else if self.peek() == "enum"
+                && self.tokens[self.i + 1].1.starts_with(name_start)
+                && self.tokens[self.i + 2].1 == "{"
+            {
+                self.pop();
+                if nested {
+                    return Err("enums must be top level".into());
+                }
+                let mut all = self.cases(line)?;
+                let (_, last) = all.pop().expect("a case");
+                b.append(&mut all);
+                last
+            } else if self.peek() == "match" && self.matches() {
+                self.pop();
+                self.matching(line)?
             } else if self.peek() == "fn" && self.tokens[self.i + 1].1 != "(" {
                 self.take("fn");
                 if nested {

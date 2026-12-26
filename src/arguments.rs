@@ -146,7 +146,7 @@ fn expr(e: &mut Expr, known: Known) -> R<()> {
         Call(n, args) => {
             all(args)?;
             match known(n) {
-                Some(shape) => shape.settle(n, args),
+                Some(shape) => shape.settle(called(n), args),
                 None if named(args)
                     && let Some(shape) = options(n) =>
                 {

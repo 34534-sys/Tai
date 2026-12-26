@@ -1,0 +1,3 @@
+line 2: f may finish without returning Int [T100]
+  2 | fn f(s: Shape) -> Int { match s { Circle { return 1 } Empty { print(1) } } }
+    | ^
