@@ -1543,6 +1543,11 @@ pub struct ModuleSource {
 }
 impl Function {
     pub fn annotate(&self, error: String) -> String {
+        // A stand-in for a function in another process, which said where the mistake is.
+        if self.3.as_ref().is_some_and(|src| src.name.is_empty()) {
+            let rest = error.strip_prefix("line ").and_then(|x| x.split_once(": "));
+            return rest.map_or(error.clone(), |x| x.1.to_owned());
+        }
         if let Some(src) = &self.3
             && !error.contains("\n  ")
             && error.contains("line ")

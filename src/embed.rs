@@ -30,6 +30,16 @@ const RULES: &str = "[permissions]";
 const IMPORTS: &str = "[imports]";
 /// The same for how it runs, one word in a line.
 const OPTIONS: &str = "[options]";
+/// The same for each package with a process of its own.
+pub const SEPARATE: &str = "[separate]";
+/// Before the name of a file for which the program only has stand-ins. The package follows.
+const STAND_IN: &str = "[stand-in]";
+pub fn stand_in(package: &str, file: &str) -> String {
+    format!("{STAND_IN}{package}|{file}")
+}
+fn stands_in(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix(STAND_IN)?.split_once('|')
+}
 /// How a built program runs.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Options {
@@ -54,6 +64,14 @@ impl Options {
         Ok(all)
     }
 }
+/// The same for a package with a process of its own.
+pub fn without_jit(package: &mut separate::Package) {
+    let options = Options {
+        no_jit: true,
+        ..Options::default()
+    };
+    package.files.splice(0..0, options.written());
+}
 /// Puts the options, the permissions, as they are written in tai.toml, and the imports before
 /// the files of a program.
 pub fn with_rules(
@@ -67,6 +85,7 @@ pub fn with_rules(
     first.chain(imports).chain(files).collect()
 }
 struct Parts<'a> {
+    separate: Vec<&'a str>,
     options: Option<&'a str>,
     rules: Option<&'a str>,
     imports: Option<&'a str>,
@@ -80,8 +99,10 @@ fn parts(mut files: &[(String, String)]) -> Parts<'_> {
         }
         _ => None,
     };
+    let separate = std::iter::from_fn(|| first(SEPARATE)).collect();
     let (options, rules, imports) = (first(OPTIONS), first(RULES), first(IMPORTS));
     Parts {
+        separate,
         options,
         rules,
         imports,
@@ -159,7 +180,9 @@ pub fn block(files: &[(String, String)]) -> R<Block> {
     let (mut out, mut places) = (vec![], vec![]);
     for (i, (name, src)) in files.iter().enumerate() {
         let main = i + 1 == files.len();
-        let parsed = if main {
+        let parsed = if let Some((package, name)) = stands_in(name) {
+            separate::stand_ins(package, module_block(name.to_owned(), src)?)
+        } else if main {
             parse(src).map_err(|e| format!("{name}: {e}"))?
         } else {
             module_block(name.clone(), src)?
@@ -234,18 +257,36 @@ pub fn inject(exe: Vec<u8>, payload: Vec<u8>) -> R<Vec<u8>> {
     Ok(out)
 }
 
+pub struct Program {
+    pub options: Options,
+    pub rules: Option<allow::Rules>,
+    pub block: Block,
+}
+pub fn open(files: &[(String, String)]) -> R<Program> {
+    let Parts { options, rules, .. } = parts(files);
+    Ok(Program {
+        options: Options::read(options)?,
+        rules: rules.map(project::rules_from).transpose()?,
+        block: block(files)?,
+    })
+}
 /// Runs a built program the way `tai run MAIN ARGS...` would, with every argument
 /// left for the script.
 pub fn run(files: &[(String, String)], args: Vec<String>) -> R<()> {
     let main = files.last().map_or("main.tai", |(name, _)| name.as_str());
     // The names in the permissions begin where the program starts.
-    let Parts { options, rules, .. } = parts(files);
-    let options = Options::read(options)?;
+    let separate = parts(files).separate;
+    let separate = separate.into_iter().map(separate::read);
+    let separate = separate.collect::<R<Vec<_>>>()?;
+    let Program {
+        options,
+        rules,
+        block,
+    } = open(files)?;
     if options.no_jit {
         jit::forbid()
     }
-    let block = block(files)?;
-    let rules = rules.map(project::rules_from).transpose()?;
+    separate::start(&separate)?;
     match rules {
         rules if options.sandbox => sandbox::enter(rules.map(|x| (x, "".into())), &block)?,
         Some(rules) => allow::limit(rules, "".as_ref())?,

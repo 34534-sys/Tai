@@ -43,6 +43,8 @@ pub(super) struct Grants {
     own: BTreeMap<PathBuf, u8>,
     /// Who gives how much to whom.
     given: Vec<(PathBuf, PathBuf, u8)>,
+    /// The packages with a process of their own.
+    apart: BTreeSet<PathBuf>,
 }
 impl Grants {
     pub(super) fn add(&mut self, path: &Path, m: &Manifest, deps: &Edges, root: bool) -> R<()> {
@@ -70,13 +72,18 @@ impl Grants {
                     self.some = true;
                     kinds(list).map_err(|e| format!("{name}: {e}"))?
                 }
-                None if item.as_table_like().is_some_and(|t| t.contains_key("git")) => {
+                None if separate(item).map_err(|e| format!("{name}: {e}"))?
+                    || item.as_table_like().is_some_and(|t| t.contains_key("git")) =>
+                {
                     self.some = true;
                     0
                 }
                 None if root && m.rules.is_some() => 0,
                 None => ALL,
             };
+            if separate(item).map_err(|e| format!("{name}: {e}"))? {
+                self.apart.insert(dir.clone());
+            }
             self.given.push((path.into(), dir.clone(), given))
         }
         Ok(())
@@ -109,6 +116,13 @@ impl Grants {
             names => names.join(", "),
         })
     }
+}
+fn separate(item: &Item) -> R<bool> {
+    let says = item.as_table_like().and_then(|t| t.get("separate"));
+    says.map_or(Ok(false), |x| {
+        x.as_bool()
+            .ok_or_else(|| "separate must be true or false".into())
+    })
 }
 fn kinds(list: &Item) -> R<u8> {
     let wrong =
@@ -179,6 +193,55 @@ pub(super) fn calls<'a>(b: &'a [(usize, Stmt)], out: &mut Vec<(usize, &'a str)>)
     }
 }
 impl Graph {
+    /// The packages with a process of their own, with their names.
+    pub fn apart(&self) -> impl Iterator<Item = (&Path, &str)> {
+        let all = self.grants.apart.iter();
+        all.map(|x| (x.as_path(), self.names[x].as_str()))
+    }
+    pub fn is_apart(&self, package: &Path) -> Option<&str> {
+        let is = self.grants.apart.contains(package);
+        is.then(|| self.names[package].as_str())
+    }
+    /// `[permissions]` for the process of a package: those of the project that it has too.
+    /// `whole`: with the folder of the project in front of each name.
+    pub fn rules_of(&self, package: &Path, whole: bool) -> R<String> {
+        let has = self.grants.all()[package];
+        let name = &self.names[package];
+        let rules = Manifest::load(&self.root)?.rules;
+        if rules.is_none() && has != 0 {
+            return Err(format!(
+                "separate package {name} may use {}, so tai.toml needs [permissions] that say which",
+                self.grants.words(package).unwrap_or_default()
+            ));
+        }
+        let rules = rules.unwrap_or_default();
+        let may = |kind: &str| bit(kind).is_some_and(|b| has & b != 0);
+        if may("run") && !rules.run.is_empty() {
+            return Err(format!(
+                "separate package {name} cannot start other programs"
+            ));
+        }
+        let mut table = toml_edit::Table::new();
+        let places = [("read", &rules.read), ("write", &rules.write)];
+        let names = [("app_data", &rules.app_data), ("secrets", &rules.secrets)];
+        for (kind, all) in places.into_iter().chain(names) {
+            if !may(kind) {
+                continue;
+            }
+            let mut list = toml_edit::Array::new();
+            for x in all {
+                let long = whole && matches!(kind, "read" | "write");
+                let long = long.then(|| self.root.join(x));
+                let text = long.as_ref().map_or(Some(x.as_str()), |x| x.to_str());
+                list.push(text.ok_or("a name under [permissions] is not UTF-8")?)
+            }
+            table[kind] = value(list)
+        }
+        table["serve"] = value(may("serve") && rules.serve);
+        let mut doc = DocumentMut::new();
+        doc["permissions"] = Item::Table(table);
+        Ok(doc.to_string())
+    }
     /// The package that a file belongs to. None: the program itself.
     pub fn package<'a>(&self, file: &'a Path) -> Option<&'a Path> {
         let owner = file.ancestors().find(|p| self.edges.contains_key(*p))?;
@@ -279,6 +342,7 @@ mod tests {
                 (app.clone(), b.clone(), 0b11),
                 (app, a.clone(), 0b101),
             ],
+            apart: BTreeSet::new(),
         };
         assert_eq!(g.all()[a.as_path()], 0b101);
         assert_eq!(g.all()[b.as_path()], 0b001);

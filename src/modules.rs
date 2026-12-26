@@ -27,10 +27,21 @@ fn all_sources(path: &Path) -> R<Sources> {
         .map_err(|e| format!("{}: {}", path.display(), reason(&e)))?;
     let graph = project::Graph::load(&file)?;
     let mut files = vec![];
-    let out = whole(&graph, &file, None, Some(&mut files))?;
+    let out = whole(&graph, &file, None, Some(&mut files), None)?;
+    placed(&file, files, &out)
+}
+/// Names the files without a folder of this computer, and gives the imports their order.
+fn placed(file: &Path, files: Vec<(PathBuf, String)>, out: &Out) -> R<Sources> {
     let base = file.parent().ok_or("invalid source path")?;
     let files = files.into_iter();
-    let files = files.map(|(p, src)| (relative(&p, base), src)).collect();
+    let files = files.map(|(p, src)| {
+        let name = relative(&p, base);
+        match out.apart.get(&p) {
+            Some(package) => (embed::stand_in(package, &name), src),
+            None => (name, src),
+        }
+    });
+    let files = files.collect();
     // The files are numbered in the order they began, and stored in the order they ended.
     let place = |at: usize| out.done.iter().position(|x| *x == at).expect("it ended");
     let imports = out.done.iter().map(|&at| {
@@ -63,6 +74,35 @@ fn relative(path: &Path, base: &Path) -> String {
         .collect::<Vec<_>>()
         .join("/")
 }
+/// The packages of a program that run in processes of their own, with all that those need.
+/// `here`: for this computer, where the permissions name whole folders.
+pub fn separated(path: &str, block: &Block, here: bool) -> R<Vec<separate::Package>> {
+    if !separate::needed(block) {
+        return Ok(vec![]);
+    }
+    let file = Path::new(path).canonicalize();
+    let file = file.map_err(|e| format!("{path}: {}", reason(&e)))?;
+    let graph = project::Graph::load(&file)?;
+    let one = |(dir, name): (&Path, &str)| {
+        let mut files = vec![];
+        // A program next to the package that is there only here.
+        let main = dir.join("src").join("(process).tai");
+        let text = Some("import lib\n");
+        let out = whole(&graph, &main, text, Some(&mut files), Some(dir))?;
+        if compiler::calls(&out.block, &["input"]) {
+            return Err(format!(
+                "separate package {name} cannot use input, it has no keyboard"
+            ));
+        }
+        let rules = graph.rules_of(dir, here)?;
+        check::notes(&out.block, true)?;
+        let options = embed::Options::default();
+        let files = embed::with_rules(options, Some(rules), placed(&file, files, &out)?);
+        let name = name.to_owned();
+        Ok(separate::Package { name, files })
+    };
+    graph.apart().map(one).collect()
+}
 pub fn load_buffer(path: &Path, buffer: Option<&str>) -> R<Block> {
     let file = if buffer.is_some() && !path.exists() {
         path.to_path_buf()
@@ -74,15 +114,19 @@ pub fn load_buffer(path: &Path, buffer: Option<&str>) -> R<Block> {
     load_in(&graph, &file, buffer)
 }
 pub fn load_in(graph: &project::Graph, file: &Path, buffer: Option<&str>) -> R<Block> {
-    Ok(whole(graph, file, buffer, None)?.block)
+    Ok(whole(graph, file, buffer, None, None)?.block)
 }
 fn whole(
     graph: &project::Graph,
     file: &Path,
     buffer: Option<&str>,
     files: Option<&mut Vec<(PathBuf, String)>>,
+    inside: Option<&Path>,
 ) -> R<Out> {
-    let mut out = Out::default();
+    let mut out = Out {
+        inside: inside.map(Path::to_path_buf),
+        ..Out::default()
+    };
     let (stack, loaded) = (&mut vec![], &mut HashMap::new());
     expand(graph, file, stack, loaded, &mut out, buffer, files)?;
     names::settle(&mut out.block, &out.files, &out.places)
@@ -101,6 +145,10 @@ struct Out {
     files: Vec<names::File>,
     /// The files in the order they ended.
     done: Vec<usize>,
+    /// The package whose own process this is for.
+    inside: Option<PathBuf>,
+    /// The files that only have stand-ins here, and their packages.
+    apart: HashMap<PathBuf, String>,
 }
 impl Out {
     fn push(&mut self, line: usize, s: Stmt, at: usize, owner: &Option<PathBuf>) {
@@ -138,6 +186,9 @@ fn expand(
     let at = out.files.len();
     out.files.push(names::File::default());
     let owner = graph.package(&file).map(Path::to_path_buf);
+    // Its functions run somewhere else.
+    let apart = owner.as_ref().and_then(|x| Some((x, graph.is_apart(x)?)));
+    let apart = apart.filter(|x| out.inside.as_ref() != Some(x.0));
     // Statements this file has added so far; see the import check below.
     let mut own = 0;
     let parsed = if stack.len() > 1 {
@@ -147,6 +198,18 @@ fn expand(
         )?
     } else {
         parse(&src).map_err(|e| format!("{}: {e}", file.display()))?
+    };
+    let parsed = match apart {
+        Some((_, name)) if out.inside.is_some() => {
+            return Err(format!(
+                "package {name} is separate, so no other separate package can use it"
+            ));
+        }
+        Some((_, name)) => {
+            out.apart.insert(file.clone(), name.to_owned());
+            separate::stand_ins(name, parsed)
+        }
+        None => parsed,
     };
     for (line, stmt) in parsed {
         match stmt {

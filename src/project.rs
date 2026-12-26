@@ -249,7 +249,7 @@ impl Manifest {
 fn package_dir(item: &Item) -> Option<&str> {
     item.as_str().or_else(|| {
         let table = item.as_table_like()?;
-        let known = |(key, _): (&str, &Item)| matches!(key, "path" | "permissions");
+        let known = |(key, _): (&str, &Item)| matches!(key, "path" | "permissions" | "separate");
         table
             .iter()
             .all(known)
@@ -632,16 +632,23 @@ fn tests() -> R<()> {
     }
     // Pin one immutable dependency snapshot per suite. Each file still gets a new VM.
     let graph = Graph::load(&canonical(&dir)?.join("suite.tai"))?;
+    let mut started = false;
     confine(&dir)?;
     let mut bad = 0;
     for f in &files {
-        let run = || -> R<()> {
+        let mut run = || -> R<()> {
             let block = if f.is_symlink() {
                 modules::load(f.to_str().ok_or("invalid test path")?)?
             } else {
                 modules::load_in(&graph, f, None)?
             };
             check::notes(&block, allow::limited())?;
+            // One process for all tests, as there is one snapshot.
+            if !started && separate::needed(&block) {
+                let file = f.to_str().ok_or("invalid test path")?;
+                separate::start(&modules::separated(file, &block, true)?)?;
+                started = true
+            }
             let mut vm = Vm {
                 ends: true,
                 ..Vm::default()

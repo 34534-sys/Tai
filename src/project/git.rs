@@ -38,7 +38,8 @@ impl Source {
         let Some(table) = item.as_table_like().filter(|t| t.contains_key("git")) else {
             return Ok(None);
         };
-        let known = |(key, _): (&str, &Item)| matches!(key, "git" | "tag" | "permissions");
+        let known =
+            |(key, _): (&str, &Item)| matches!(key, "git" | "tag" | "permissions" | "separate");
         let text = |key: &str| table.get(key).and_then(|x| x.as_str());
         match (text("git"), text("tag")) {
             (Some(url), Some(tag)) if table.iter().all(known) => Self::new(url, tag).map(Some),

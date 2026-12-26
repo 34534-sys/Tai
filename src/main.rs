@@ -48,6 +48,7 @@ mod pool;
 mod rust;
 mod sandbox;
 mod secret;
+mod separate;
 mod small;
 mod speak;
 mod sqlite;
@@ -408,6 +409,7 @@ impl Vm {
             .or_else(|| bits::direct(n))
             .or_else(|| chart::direct(n))
             .or_else(|| secret::direct(n))
+            .or_else(|| separate::direct(n))
             .or_else(|| pictures::direct(n))
         {
             Callee::Direct(f)
@@ -1067,6 +1069,8 @@ fn cli() -> R<()> {
         Some("run") if args.len() >= 2 => {
             let path = &args[1];
             let block = compiler::load(path)?;
+            // Behind the wall this process can start no other.
+            separate::start(&modules::separated(path, &block, true)?)?;
             if bounds.sandbox {
                 sandbox::enter(project::limits(path.as_ref())?, &block)?
             } else {
@@ -1131,6 +1135,13 @@ fn main() {
 }
 fn start() {
     pool::own();
+    if separate::asked() {
+        if let Err(e) = jit::check().and_then(|()| separate::serve()) {
+            eprintln!("{}", speak::error(&e));
+            std::process::exit(1)
+        }
+        return;
+    }
     // A built program carries its sources; it never reads argv as `tai` commands.
     let result =
         jit::check()

@@ -741,3 +741,29 @@ the signature of … is wrong, do not use this package
   ใช้ --sandbox คู่กับ --native ไม่ได้ ให้สร้างโดยไม่ใส่ --native
 the system refused --sandbox: …
   ระบบปฏิบัติการไม่ยอมรับ --sandbox: …
+too many lists in lists for a separate package
+  Array หรือ Dict ซ้อนกันลึกเกินไปสำหรับแพ็กเกจที่แยกโปรเซส
+a separate package takes and gives only numbers, text, Bool, na(), Array and Dict, not …
+  แพ็กเกจที่แยกโปรเซสรับและคืนได้เฉพาะตัวเลข ข้อความ Bool, na(), Array และ Dict ไม่ใช่ …
+a separate package gave an answer that makes no sense
+  แพ็กเกจที่แยกโปรเซสตอบกลับมาไม่ถูกรูปแบบ
+separate packages do not work on this system yet, only on a Mac
+  แพ็กเกจที่แยกโปรเซสยังใช้กับระบบนี้ไม่ได้ ใช้ได้เฉพาะ Mac
+separate package …: …
+  แพ็กเกจที่แยกโปรเซส …1: …2
+the process of package … ended
+  โปรเซสของแพ็กเกจ … จบไปแล้ว
+package … is separate, which works with tai run, tai test and tai build
+  แพ็กเกจ … แยกโปรเซส ใช้ได้กับ tai run, tai test และ tai build
+separate packages need Tai, build it without --native
+  แพ็กเกจที่แยกโปรเซสต้องใช้ตัว Tai ให้สร้างโดยไม่ใส่ --native
+separate package … cannot use input, it has no keyboard
+  แพ็กเกจที่แยกโปรเซส … ใช้ input ไม่ได้ เพราะไม่ได้ต่อกับแป้นพิมพ์
+package … is separate, so no other separate package can use it
+  แพ็กเกจ … แยกโปรเซสอยู่ แพ็กเกจที่แยกโปรเซสตัวอื่นจึงใช้ไม่ได้
+…: separate must be true or false
+  …: separate ต้องเป็น true หรือ false
+separate package … may use …, so tai.toml needs [permissions] that say which
+  แพ็กเกจที่แยกโปรเซส …1 ใช้ …2 ได้ tai.toml จึงต้องมี [permissions] ที่บอกว่าอันไหน
+separate package … cannot start other programs
+  แพ็กเกจที่แยกโปรเซส … เปิดโปรแกรมอื่นไม่ได้

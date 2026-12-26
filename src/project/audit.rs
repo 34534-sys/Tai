@@ -76,6 +76,9 @@ fn write(g: &Graph, name: &str, dir: &Path, out: &mut String) -> R<()> {
         Some(may) => format!("  may use: {may}\n"),
         None => "  may use: everything, because tai.toml has no [permissions]\n".into(),
     };
+    if g.is_apart(dir).is_some() {
+        *out += "  runs in its own process\n"
+    }
     let missing: Vec<_> = uses.keys().filter(|x| !has(x)).collect();
     if !missing.is_empty() {
         let list: Vec<_> = missing.iter().map(|x| format!("\"{x}\"")).collect();

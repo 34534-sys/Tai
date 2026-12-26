@@ -327,6 +327,9 @@ fn load_with_notes(file: &str, checking: bool) -> R<Block> {
     let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
     let notes = check::notes(&block, project::limits(file.as_ref())?.is_some());
     let notes = notes.map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+    if checking {
+        modules::separated(file, &block, true)?;
+    }
     // Another program that reads what this one prints should see no more than that.
     if !notes.is_empty() && (checking || std::io::stderr().is_terminal()) {
         for note in notes {
@@ -378,6 +381,9 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
     }
     let job = if native {
         let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
+        if separate::needed(&block) {
+            return Err("separate packages need Tai, build it without --native".into());
+        }
         let native = source(
             &block,
             release,
@@ -397,6 +403,11 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
             sandbox::possible(&rules.unwrap_or_default(), &block)?
         }
         check::notes(&block, rules.is_some()).map_err(explained)?;
+        let mut separate = modules::separated(file, &block, false)?;
+        if options.no_jit {
+            separate.iter_mut().for_each(embed::without_jit)
+        }
+        let files = [separate::written(&separate), files].concat();
         Job::Embed {
             runtime: runtime()?,
             payload: embed::encode(&files),
