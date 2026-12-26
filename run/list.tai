@@ -79,6 +79,19 @@ fn list_push(a: Int, tag: Int, x: Int) -> Int {
     memory_set(3, out + 8, count + 1)
     return out
 }
+// ต่อสมาชิกของ b ท้าย a รับทั้งสองไป
+fn list_add(a: Int, b: Int) -> Int {
+    count = size_of(b)
+    var out = list_ready(a, memory_get(3, a + 24), size_of(a) + count)
+    for i in 0..count {
+        tag = list_tag(b, i)
+        x = list_item(b, i)
+        value_keep(tag, x)
+        out = list_push(out, tag, x)
+    }
+    value_drop(5, b)
+    return out
+}
 // i อยู่ใน a แล้ว
 fn list_put(a: Int, i: Int, tag: Int, x: Int) -> Int {
     out = list_ready(a, tag, size_of(a))

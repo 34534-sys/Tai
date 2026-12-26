@@ -1,0 +1,404 @@
+// สถิติ กติกาเดียวกับ src/stats.rs: ผลรวมเก็บส่วนที่การปัดทำหาย จึงได้บิตเดียวกัน
+
+fn is_finite(x: Float64) -> Bool = x - x == 0.0
+// ส่วนที่หายไปเมื่อปัด a + b เป็น sum
+fn lost(a: Float64, b: Float64, sum: Float64) -> Float64 {
+    added = sum - a
+    return (a - (sum - added)) + (b - added)
+}
+fn not_finite() -> Int = wrong_with(20, text_start("expected finite number"))
+fn misused_by(name: Int) -> Int = wrong_with(21, text_append(text_start("invalid arguments to "), name))
+fn at_index(before: Int, i: Int, after: Int) -> Int {
+    // ข้อความที่ขึ้นต้นด้วย expected มีรหัสของตัวเอง
+    var what = 21
+    if text_starts(before, "expected ") { what = 20 }
+    return wrong_with(what, text_append(text_add_whole(text_start(before), i), after))
+}
+// ค่าผิดของสมาชิกที่ i หรือ 0
+fn number_fault(a: Int, i: Int) -> Int {
+    tag = list_tag(a, i)
+    if tag == 2 { return 0 }
+    if tag == 3 {
+        if is_finite(memory_as_real(list_item(a, i))) { return 0 }
+        return at_index("non-finite number at index ", i, "")
+    }
+    if tag == 8 { return at_index("the value at index ", i, " is missing, use fill_na or drop_na first") }
+    return at_index("expected number at index ", i, "")
+}
+fn number_in(a: Int, i: Int) -> Float64 {
+    if list_tag(a, i) == 2 { return f64(list_item(a, i)) }
+    return memory_as_real(list_item(a, i))
+}
+fn numbers_fault(a: Int) -> Int {
+    for i in 0..size_of(a) {
+        wrong = number_fault(a, i)
+        if wrong != 0 { return wrong }
+    }
+    return 0
+}
+// วางค่าเฉลี่ยไว้ในช่องของผล
+fn average(a: Int) -> Int {
+    if size_of(a) == 0 { return wrong_with(20, text_start("expected non-empty numeric array")) }
+    wrong = numbers_fault(a)
+    if wrong != 0 { return wrong }
+    var all = 0.0
+    var rest = 0.0
+    for i in 0..size_of(a) {
+        x = number_in(a, i)
+        sum = all + x
+        rest = rest + lost(all, x, sum)
+        all = sum
+    }
+    if !is_finite(all + rest) { return not_finite() }
+    return give(3, memory_bits((all + rest) / f64(size_of(a))))
+}
+fn given_item() -> Int = memory_get(3, memory_here(392))
+fn given_real() -> Float64 = memory_as_real(given_item())
+fn stat_mean(tag: Int, a: Int) -> Int {
+    if tag != 5 { return misused_by("mean") }
+    return average(a)
+}
+fn spread(a: Int) -> Int {
+    wrong = average(a)
+    if wrong != 0 { return wrong }
+    if size_of(a) < 2 { return wrong_with(21, text_start("sample requires at least two values")) }
+    m = given_real()
+    var all = 0.0
+    var rest = 0.0
+    var off = 0.0
+    var off_rest = 0.0
+    for i in 0..size_of(a) {
+        d = number_in(a, i) - m
+        sum = all + d * d
+        rest = rest + lost(all, d * d, sum)
+        all = sum
+        next = off + d
+        off_rest = off_rest + lost(off, d, next)
+        off = next
+    }
+    ss = all + rest
+    error = off + off_rest
+    if !is_finite(ss) || !is_finite(error) { return not_finite() }
+    n = f64(size_of(a))
+    var x = ss - error * error / n
+    // ค่าที่ไม่ใช่ตัวเลขก็กลายเป็นศูนย์
+    if !(x > 0.0) { x = 0.0 }
+    x = x / (n - 1.0)
+    if !is_finite(x) { return not_finite() }
+    return give(3, memory_bits(x))
+}
+fn stat_variance(tag: Int, a: Int) -> Int {
+    if tag != 5 { return misused_by("variance") }
+    return spread(a)
+}
+fn stat_sd(tag: Int, a: Int) -> Int {
+    if tag != 5 { return misused_by("sd") }
+    wrong = spread(a)
+    if wrong != 0 { return wrong }
+    return give(3, memory_bits(sqrt(given_real())))
+}
+fn stat_zscore(tag: Int, a: Int) -> Int {
+    if tag != 5 { return misused_by("zscore") }
+    wrong = spread(a)
+    if wrong != 0 { return wrong }
+    sd = sqrt(given_real())
+    if sd == 0.0 { return wrong_with(21, text_start("zscore requires varying data")) }
+    average(a)
+    m = given_real()
+    count = size_of(a)
+    out = list_new(3, count)
+    set_size(out, count)
+    for i in 0..count {
+        x = (number_in(a, i) - m) / sd
+        if !is_finite(x) {
+            value_drop(5, out)
+            return not_finite()
+        }
+        list_write(out, i, 3, memory_bits(x))
+    }
+    return give(5, out)
+}
+// บิตของทศนิยมเป็นจำนวนที่มีลำดับเดียวกัน และกลับ
+fn ordered_bits(x: Int) -> Int {
+    if x < 0 { return bit_xor(x, 9223372036854775807) }
+    return x
+}
+fn ordered_numbers(a: Int) -> Int {
+    count = size_of(a)
+    out = list_new(2, count)
+    for i in 0..count { list_write(out, i, 2, ordered_bits(memory_bits(number_in(a, i)))) }
+    set_size(out, count)
+    return whole_sorted(out)
+}
+fn quantile_of(all: Int, p: Float64) -> Int {
+    h = p * f64(size_of(all) - 1)
+    low = int(h)
+    w = h - f64(low)
+    left = ordered_bits(list_item(all, low))
+    if w == 0.0 { return left }
+    return memory_bits(memory_as_real(left) * (1.0 - w) + memory_as_real(ordered_bits(list_item(all, low + 1))) * w)
+}
+fn quantile_from(a: Int, p: Float64) -> Int {
+    if !(p >= 0.0 && p <= 1.0) { return wrong_with(21, text_start("probability must be between 0 and 1")) }
+    wrong = numbers_fault(a)
+    if wrong != 0 { return wrong }
+    all = ordered_numbers(a)
+    x = quantile_of(all, p)
+    value_drop(5, all)
+    return give(3, x)
+}
+fn no_numbers() -> Int = wrong_with(20, text_start("expected non-empty numeric array"))
+fn stat_median(tag: Int, a: Int) -> Int {
+    if tag != 5 { return misused_by("median") }
+    if size_of(a) == 0 { return no_numbers() }
+    return quantile_from(a, 0.5)
+}
+fn stat_quantile(tag: Int, a: Int, t: Int, p: Int) -> Int {
+    if tag != 5 { return misused_by("quantile") }
+    if size_of(a) == 0 { return no_numbers() }
+    wrong = value_real(t, p)
+    if wrong != 0 { return wrong }
+    return quantile_from(a, given_real())
+}
+fn stat_summary(tag: Int, a: Int) -> Int {
+    if tag != 5 { return misused_by("summary") }
+    wrong = average(a)
+    if wrong != 0 { return wrong }
+    mean = given_item()
+    all = ordered_numbers(a)
+    var d = dict_new(6)
+    d = dict_put(d, "min", 3, quantile_of(all, 0.0))
+    d = dict_put(d, "q1", 3, quantile_of(all, 0.25))
+    d = dict_put(d, "median", 3, quantile_of(all, 0.5))
+    d = dict_put(d, "mean", 3, mean)
+    d = dict_put(d, "q3", 3, quantile_of(all, 0.75))
+    d = dict_put(d, "max", 3, quantile_of(all, 1.0))
+    value_drop(5, all)
+    return give(6, d)
+}
+
+// ---- a * b + c ที่ปัดครั้งเดียว ----
+
+fn power_of(x: Float64) -> Int = bit_and(shift_right(memory_bits(x), 52), 2047) - 1023
+fn two_to(n: Int) -> Float64 = memory_as_real(shift_left(n + 1023, 52))
+fn scaled(x: Float64, by: Int) -> Float64 {
+    var out = x
+    var left = by
+    while left > 1000 {
+        out = out * two_to(1000)
+        left = left - 1000
+    }
+    while left < 0 - 1000 {
+        out = out * two_to(0 - 1000)
+        left = left + 1000
+    }
+    return out * two_to(left)
+}
+fn fused(a: Float64, b: Float64, c: Float64) -> Float64 {
+    if a == 0.0 || b == 0.0 || !is_finite(a) || !is_finite(b) || !is_finite(c) { return a * b + c }
+    if c == 0.0 { return a * b }
+    // จำนวนที่เล็กมากขยายก่อน เพื่อให้มีเลขยกกำลังปกติ
+    big_a = a * two_to(54)
+    var i = power_of(a)
+    var x = a
+    if i < 0 - 1022 {
+        i = power_of(big_a) - 54
+        x = big_a * two_to(0 - power_of(big_a))
+    } else { x = scaled(a, 0 - i) }
+    big_b = b * two_to(54)
+    var j = power_of(b)
+    var y = b
+    if j < 0 - 1022 {
+        j = power_of(big_b) - 54
+        y = big_b * two_to(0 - power_of(big_b))
+    } else { y = scaled(b, 0 - j) }
+    big_c = c * two_to(54)
+    var k = power_of(c)
+    var z = c
+    if k < 0 - 1022 {
+        k = power_of(big_c) - 54
+        z = big_c * two_to(0 - power_of(big_c))
+    } else { z = scaled(c, 0 - k) }
+    off = k - i - j
+    if off > 110 { return c }
+    if off < 0 - 110 {
+        // เล็กเกินกว่าจะมีผล นอกจากบอกว่าปัดไปทางใด
+        if c > 0.0 { z = two_to(0 - 110) } else { z = 0.0 - two_to(0 - 110) }
+    } else { z = z * two_to(off) }
+    // ผลคูณที่ไม่เสียอะไร แบ่งจำนวนละครึ่ง
+    p = x * y
+    xs = 134217729.0 * x
+    xh = xs - (xs - x)
+    ys = 134217729.0 * y
+    yh = ys - (ys - y)
+    xl = x - xh
+    yl = y - yh
+    e = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl
+    th = z + e
+    tl = lost(z, e, th)
+    vh = p + th
+    vl = lost(p, th, vh)
+    // ผลบวกของเศษปัดเป็นเลขคี่ จึงไม่ปัดซ้ำสองครั้ง
+    q = tl + vl
+    r = lost(tl, vl, q)
+    var odd = q
+    if r != 0.0 && bit_and(memory_bits(q), 1) == 0 {
+        if (r > 0.0) == (q > 0.0) { odd = memory_as_real(memory_bits(q) + 1) } else { odd = memory_as_real(memory_bits(q) - 1) }
+    }
+    return scaled(vh + odd, i + j)
+}
+
+// ---- เส้นตรงและสหสัมพันธ์ ----
+
+fn pair_fault(a: Int, b: Int) -> Int {
+    count = size_of(a)
+    if count != size_of(b) { return wrong_with(21, text_start("x and y lengths differ")) }
+    if count < 2 { return wrong_with(20, text_start("expected at least two pairs")) }
+    for i in 0..count {
+        first = number_fault(a, i)
+        if first != 0 { return first }
+        second = number_fault(b, i)
+        if second != 0 { return second }
+    }
+    return 0
+}
+fn pair_of(line: Bool, a: Int, b: Int) -> Int {
+    wrong = pair_fault(a, b)
+    if wrong != 0 { return wrong }
+    count = size_of(a)
+    n = f64(count)
+    ox = number_in(a, 0)
+    oy = number_in(b, 0)
+    var dx = 0.0
+    var dx_rest = 0.0
+    var dy = 0.0
+    var dy_rest = 0.0
+    for i in 0..count {
+        x = number_in(a, i) - ox
+        sum = dx + x
+        dx_rest = dx_rest + lost(dx, x, sum)
+        dx = sum
+        y = number_in(b, i) - oy
+        next = dy + y
+        dy_rest = dy_rest + lost(dy, y, next)
+        dy = next
+    }
+    if !is_finite(dx + dx_rest) || !is_finite(dy + dy_rest) { return not_finite() }
+    mx = (dx + dx_rest) / n
+    my = (dy + dy_rest) / n
+    var xx = 0.0
+    var xx_rest = 0.0
+    var xy = 0.0
+    var xy_rest = 0.0
+    var yy = 0.0
+    var yy_rest = 0.0
+    for i in 0..count {
+        x = number_in(a, i) - ox - mx
+        y = number_in(b, i) - oy - my
+        s = xx + x * x
+        xx_rest = xx_rest + lost(xx, x * x, s)
+        xx = s
+        t = xy + x * y
+        xy_rest = xy_rest + lost(xy, x * y, t)
+        xy = t
+        u = yy + y * y
+        yy_rest = yy_rest + lost(yy, y * y, u)
+        yy = u
+    }
+    xx = xx + xx_rest
+    xy = xy + xy_rest
+    if !is_finite(xx) || !is_finite(xy) { return not_finite() }
+    if xx == 0.0 { return wrong_with(21, text_start("x must vary")) }
+    if !line {
+        yy = yy + yy_rest
+        if !is_finite(yy) { return not_finite() }
+        if yy == 0.0 { return wrong_with(21, text_start("y must vary")) }
+        var r = xy / sqrt(xx) / sqrt(yy)
+        if !is_finite(r) { return not_finite() }
+        if r > 1.0 { r = 1.0 }
+        if r < 0.0 - 1.0 { r = 0.0 - 1.0 }
+        return give(3, memory_bits(r))
+    }
+    slope = xy / xx
+    if !is_finite(slope) { return not_finite() }
+    down = memory_as_real(bit_xor(memory_bits(slope), shift_left(1, 63)))
+    from = fused(down, ox, oy) + fused(down, mx, my)
+    if !is_finite(from) { return not_finite() }
+    var d = dict_new(3)
+    d = dict_put(d, "intercept", 3, memory_bits(from))
+    d = dict_put(d, "slope", 3, memory_bits(slope))
+    d = dict_put(d, "n", 2, count)
+    return give(6, d)
+}
+fn stat_lm(t: Int, a: Int, u: Int, b: Int) -> Int {
+    if t != 5 || u != 5 { return misused_by("lm") }
+    return pair_of(true, a, b)
+}
+fn stat_cor(t: Int, a: Int, u: Int, b: Int) -> Int {
+    if t != 5 || u != 5 { return misused_by("cor") }
+    return pair_of(false, a, b)
+}
+// ช่องของแบบจำลองเป็นทศนิยม
+fn model_field(d: Int, key: Int) -> Int {
+    if dict_find(d, key) < 0 { return wrong_with(21, text_append(text_append(text_start("missing model field '"), key), "'")) }
+    wrong = value_get(6, d, 4, key, 0)
+    if wrong != 0 { return wrong }
+    tag = memory_get(3, memory_here(384))
+    x = given_item()
+    code = value_real(tag, x)
+    value_drop(tag, x)
+    return code
+}
+fn stat_predict(tag: Int, d: Int, t: Int, x: Int) -> Int {
+    if tag != 6 { return misused_by("predict") }
+    first = model_field(d, "slope")
+    if first != 0 { return first }
+    slope = given_real()
+    second = value_real(t, x)
+    if second != 0 { return second }
+    at = given_real()
+    third = model_field(d, "intercept")
+    if third != 0 { return third }
+    y = fused(slope, at, given_real())
+    if !is_finite(y) { return not_finite() }
+    return give(3, memory_bits(y))
+}
+fn stat_column(tag: Int, rows: Int, t: Int, key: Int) -> Int {
+    if tag != 5 || t != 4 { return misused_by("column") }
+    count = size_of(rows)
+    var header = 0
+    if count > 0 { if list_tag(rows, 0) == 5 { header = list_item(rows, 0) } }
+    if header == 0 { return wrong_with(21, text_start("column expects CSV header")) }
+    wide = size_of(header)
+    var index = 0 - 1
+    for i in 0..wide { if list_tag(header, i) == 4 { if text_same(list_item(header, i), key) {
+        if index >= 0 { return wrong_with(21, text_append(text_append(text_start("duplicate column '"), key), "'")) }
+        index = i
+    } } }
+    if index < 0 { return wrong_with(21, text_append(text_append(text_start("missing column '"), key), "'")) }
+    out = list_new(3, count - 1)
+    for i in 1..count {
+        code = column_cell(rows, i, wide, index, key)
+        if code != 0 {
+            value_drop(5, out)
+            return code
+        }
+        list_write(out, i - 1, 3, given_item())
+        set_size(out, i)
+    }
+    return give(5, out)
+}
+fn column_cell(rows: Int, i: Int, wide: Int, index: Int, key: Int) -> Int {
+    if list_tag(rows, i) != 5 { return at_index("expected row at record ", i + 1, "") }
+    row = list_item(rows, i)
+    if size_of(row) != wide { return at_index("wrong field count at record ", i + 1, "") }
+    tag = list_tag(row, index)
+    x = list_item(row, index)
+    var good = false
+    if tag == 4 { good = text_parse_float(x) == 0 } else if tag == 2 || tag == 3 {
+        value_real(tag, x)
+        good = is_finite(given_real())
+    }
+    if good { return 0 }
+    return wrong_with(21, text_add_whole(text_append(text_append(text_start("invalid number in '"), key), "' at record "), i + 1))
+}

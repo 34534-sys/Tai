@@ -227,14 +227,14 @@ fn text_codes(t: Int) -> Int {
         at = at + char_size(memory_get(0, at))
         i = i + 1
     }
-    memory_set(3, out + 8, i)
+    set_size(out, i)
     return out
 }
 fn text_to_bytes(t: Int) -> Int {
     count = size_of(t)
     out = list_new(2, count)
     for i in 0..count { list_write(out, i, 2, byte_of(t, i)) }
-    memory_set(3, out + 8, count)
+    set_size(out, count)
     return out
 }
 // ค่าที่ i ของ a เป็น Int หรือเลขข้อผิดพลาด
@@ -365,4 +365,145 @@ fn text_parse_float(t: Int) -> Int {
     text_drop(copy)
     if bit_and(shift_right(memory_bits(x), 52), 2047) == 2047 { return 25 }
     return give(3, memory_bits(x))
+}
+
+// ---- เลขฐานสิบหกและทศนิยมตามจำนวนหลัก ----
+
+fn whole_hex(t: Int, x: Int, u: Int, digits: Int) -> Int {
+    if t != 2 { return misfit(2, t, x) }
+    if u != 2 { return misfit(2, u, digits) }
+    if digits < 1 || digits > 16 {
+        return wrong_with(21, text_add_whole(text_start("hex expects 1 to 16 digits, got "), digits))
+    }
+    // จำนวนที่น้อยที่สุดไม่มีคู่บวก แต่บิตของมันถูกแล้ว
+    var size = x
+    if x < 0 { size = 0 - x }
+    var count = 16
+    while count > digits && bit_and(shift_right(size, count * 4 - 4), 15) == 0 { count = count - 1 }
+    out = text_new(17)
+    var at = out + 32
+    if x < 0 { at = put_byte(at, 45) }
+    while count > 0 {
+        count = count - 1
+        d = bit_and(shift_right(size, count * 4), 15)
+        if d < 10 { at = put_byte(at, 48 + d) } else { at = put_byte(at, 87 + d) }
+    }
+    return give(4, text_until(out, at))
+}
+fn text_parse_hex(tag: Int, t: Int) -> Int {
+    if tag != 4 { return misfit(4, tag, t) }
+    var at = first_letter(t)
+    end = last_letter(t, at)
+    var minus = false
+    if at < end { if memory_get(0, at) == 45 {
+        minus = true
+        at = at + 1
+    } }
+    if at + 1 < end { if memory_get(0, at) == 48 && memory_get(0, at + 1) == 120 { at = at + 2 } }
+    var good = at < end
+    var over = false
+    var x = 0
+    while at < end {
+        c = memory_get(0, at)
+        var d = 16
+        if c >= 48 && c <= 57 { d = c - 48 }
+        if bit_or(c, 32) >= 97 && bit_or(c, 32) <= 102 { d = bit_or(c, 32) - 87 }
+        if d == 16 { good = false }
+        if bit_and(shift_right(x, 60), 15) != 0 { over = true }
+        x = shift_left(x, 4) + bit_and(d, 15)
+        at = at + 1
+    }
+    if !good { return wrong_with(21, text_start("invalid hexadecimal number")) }
+    if minus {
+        // บิตบนสุดตัวเดียวคือจำนวนที่น้อยที่สุด
+        if over || x < 0 && x + x != 0 { return 1 }
+        return give(2, 0 - x)
+    }
+    if over || x < 0 { return 1 }
+    return give(2, x)
+}
+fn number_fixed(tag: Int, v: Int, u: Int, digits: Int) -> Int {
+    if tag != 2 && tag != 3 { return no_number("fixed", tag, v) }
+    if u != 2 { return misfit(2, u, digits) }
+    if digits < 0 || digits > 15 { return wrong_with(21, text_start("fixed expects 0 to 15 digits")) }
+    from = scratch()
+    var end = from
+    if tag == 2 { end = write_zeros(write_whole(from, v), digits) } else {
+        x = memory_as_real(v)
+        if x - x != 0.0 { return 5 }
+        size = abs(x)
+        if size >= 9007199254740992.0 {
+            if x < 0.0 { end = put_byte(end, 45) }
+            end = write_zeros(write_large(end, size), digits)
+        } else { end = write_fixed(from, x < 0.0, size, digits) }
+    }
+    return give(4, text_from(from, end))
+}
+fn write_zeros(at: Int, digits: Int) -> Int {
+    if digits == 0 { return at }
+    var end = put_byte(at, 46)
+    for i in 0..digits { end = put_byte(end, 48) }
+    return end
+}
+// จำนวนเต็มตั้งแต่ 2 ยกกำลัง 53 ทุกหลัก
+fn write_large(at: Int, size: Float64) -> Int {
+    bits = memory_bits(size)
+    a = big(0)
+    big_set(a, bit_and(bits, 4503599627370495) + 4503599627370496, shift_right(bits, 52) - 1075)
+    // หารด้วยพันล้านทีละครั้ง เขียนจากหลังไปหน้า ไม่เกิน 309 หลัก
+    last = scratch() + 512
+    var from = last
+    while memory_get(3, a) > 0 {
+        var rest = 0
+        var i = memory_get(3, a)
+        while i > 0 {
+            x = rest * 4294967296 + memory_get(3, a + i * 8)
+            memory_set(3, a + i * 8, x / 1000000000)
+            rest = x % 1000000000
+            i = i - 1
+        }
+        big_trim(a)
+        from = from - 9
+        write_down(from, from + 9, rest)
+    }
+    while memory_get(0, from) == 48 { from = from + 1 }
+    copy_bytes(at, from, last - from)
+    return at + last - from
+}
+// ต่ำกว่า 2 ยกกำลัง 53 ครึ่งพอดีปัดออกจากศูนย์
+fn write_fixed(at: Int, minus: Bool, size: Float64, digits: Int) -> Int {
+    var whole = int(size)
+    part = memory_bits(size - f64(whole))
+    // เศษเป็นจุดตรึง 112 บิต แบ่งเป็นสองส่วน ส่วนละ 56 บิต
+    var high = 0
+    var low = 0
+    by = shift_right(part, 52) - 1075 + 112
+    m = bit_and(part, 4503599627370495) + 4503599627370496
+    if by >= 56 { high = shift_left(m, by - 56) } else if by >= 0 {
+        high = shift_right(m, 56 - by)
+        low = shift_left(bit_and(m, shift_left(1, 56 - by) - 1), by)
+    }
+    var ten = 1
+    var n = 0
+    for i in 0..digits {
+        low = low * 10
+        high = high * 10 + shift_right(low, 56)
+        low = bit_and(low, 72057594037927935)
+        n = n * 10 + shift_right(high, 56)
+        high = bit_and(high, 72057594037927935)
+        ten = ten * 10
+    }
+    // ไม่มีหลักหลังจุด: n เป็น 0 และ ten เป็น 1 จึงปัดเข้าส่วนหน้าเอง
+    if high >= 36028797018963968 { n = n + 1 }
+    if n == ten {
+        n = 0
+        whole = whole + 1
+    }
+    var end = at
+    if minus && whole + n != 0 { end = put_byte(end, 45) }
+    end = write_digits(end, whole)
+    if digits == 0 { return end }
+    end = put_byte(end, 46)
+    write_down(end, end + digits, n)
+    return end + digits
 }

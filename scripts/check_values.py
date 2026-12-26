@@ -43,8 +43,8 @@ fn must(v, n: Int) {
 KINDS = ["Int", "Float64", "Bool", "String", "P", "Q", "E", "Array<Int>", "Array<Float64>", "Array<Bool>",
          "Array<String>", "Array<P>", "Array", "Dict<Int>", "Dict", "any"]
 # Functions of one value and of two.
-ONE = ["same", "upper", "len", "str", "tell", "total", "B", "trim", "keys", "sort", "max", "int", "abs"]
-TWO = ["add", "contains", "has", "push", "split", "max", "move", "grow"]
+ONE = ["same", "upper", "len", "str", "tell", "total", "B", "trim", "keys", "sort", "max", "int", "abs", "hex", "parse_hex", "mean", "median", "sd", "summary", "zscore"]
+TWO = ["add", "contains", "has", "push", "split", "max", "move", "grow", "hex", "fixed", "quantile", "lm", "cor", "predict", "column"]
 
 
 class Program:
@@ -147,12 +147,21 @@ class Program:
                              f"sort_by({v('Array')}, {one})", f"sort({v('Array')})", f"[{one}, {one}]")
         if kind == "Array<Int>":
             return self.pick(f"filter({v(kind)}, fn(x) = x > {v('Int')})", f"sort({v(kind)})", f"sort_by({v(kind)}, fn(x) = 0 - x)", f"map({v('Array<String>')}, len)")
+        if kind == "String":
+            return self.pick(f"fixed({v('Float64')}, {v('Int')} % 16)", f"fixed({v('Int')}, 2)", f"hex({v('Int')})", f"hex({v('Int')}, {r.randrange(1, 17)})")
+        if kind == "Dict":
+            return self.pick(f"summary({v('Array<Float64>')})", f"lm({v('Array<Float64>')}, {v('Array<Int>')})", f"summary({v('Array')})")
+        if kind == "Array<String>" and r.random() < 0.4:
+            return f'sort({v(kind)}, order = "thai")'
+        if kind == "Array<Float64>" and r.random() < 0.4:
+            return f"zscore({v('Array<Int>')})"
         if kind in ("Array<String>", "Array<Float64>", "Array<Bool>"):
             return f"sort({v(kind)})"
         if kind == "Int":
-            return self.pick(f"max({v('Array<Int>')})", f"reduce({v('Array<Int>')}, {v('Int')}, fn(a, b) = (a + b) % 1000)", f"min({v('Int')}, {v('Int')})")
+            return self.pick(f"max({v('Array<Int>')})", f"parse_hex({v('String')})", f"parse_hex(hex({v('Int')}))", f"reduce({v('Array<Int>')}, {v('Int')}, fn(a, b) = (a + b) % 1000)", f"min({v('Int')}, {v('Int')})")
         if kind == "Float64":
-            return self.pick(f"sum({v('Array<Float64>')})", f"sum({v('Array<Int>')})")
+            return self.pick(f"sum({v('Array<Float64>')})", f"sum({v('Array<Int>')})", f"mean({v('Array<Float64>')})", f"sd({v('Array<Int>')})",
+                             f"quantile({v('Array<Float64>')}, 0.3)", f"cor({v('Array<Int>')}, {v('Array<Float64>')})", f"predict({v('Dict')}, {v('Float64')})")
         return ""
 
     def block(self, deep, size):

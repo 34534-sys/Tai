@@ -113,12 +113,9 @@ fn gone(b: Body, v: Int) -> Body {
 }
 // สิ่งที่ต้องคืนถ้าผิดตรงนี้
 fn drops_of(b: Body) -> Array {
+    // ตัวแปรมาก่อนเพราะอยู่นานกว่า ทางออกของจุดต่าง ๆ จึงขึ้นต้นเหมือนกันและใช้ร่วมกันได้
     var out: Array = []
     var seen = b.care.gone
-    for one in b.care.held { if !contains(seen, one.v) {
-        out = push(out, one)
-        seen = push(seen, one.v)
-    } }
     for i in b.care.from..len(b.owned) {
         got = in_slot(b, b.owned[i], true)
         if !contains(seen, got.v) {
@@ -126,6 +123,10 @@ fn drops_of(b: Body) -> Array {
             seen = push(seen, got.v)
         }
     }
+    for one in b.care.held { if !contains(seen, one.v) {
+        out = push(out, one)
+        seen = push(seen, one.v)
+    } }
     return out
 }
 fn first_catch(all: Dict, f: Routine) -> Int {
@@ -473,6 +474,14 @@ fn branch(b: Body, test: Int, yes: To, no: To) -> Body {
 
 // ช่องที่จดข้อผิดพลาดของบรรทัดนี้ ใช้ร่วมกันในฟังก์ชัน
 // ทางออกที่คืนค่าก่อน what เป็น -2 เมื่อฟังก์ชันที่เรียกบันทึกที่ผิดไว้แล้ว
+fn drop_label(b: Body, drops: Array, to: Int) -> Got {
+    if len(drops) == 0 { return plain(b, to, "") }
+    for one in b.care.paths { if one.mark == -1 && one.to == to && same_drops(one.drops, drops) { return plain(b, one.label, "") } }
+    new = next_label(b)
+    c = label(b, [], 1)
+    k = c.care
+    return plain(with_care(c, Care(k.held, k.gone, push(k.paths, Path(new, -1, drops, to, 0)), k.catch, k.from)), new, "")
+}
 fn path_label(b: Body, what: Int) -> Got {
     var c = b
     var mark = -1
@@ -482,7 +491,7 @@ fn path_label(b: Body, what: Int) -> Got {
         c = both.b
     }
     drops = drops_of(c)
-    if len(drops) == 0 && what == -2 { return plain(c, c.care.catch, "") }
+    if what == -2 { return drop_label(c, drops, c.care.catch) }
     for one in c.care.paths { if one.mark == mark && one.to == c.care.catch && same_drops(one.drops, drops) { return plain(c, one.label, "") } }
     new = next_label(c)
     if what == -1 { c = label(c, [len(c.now) - 1], 1) } else { c = label(c, [], 1) }
@@ -774,7 +783,29 @@ fn any_value(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
     return Got(c, got.v, "", op == "+", got.tag, [])
 }
 // [a, b, ...]
+// Array ยาวทำทีละช่วง ค่าที่รออยู่พร้อมกันจึงไม่มากเกินกรอบของฟังก์ชัน
+fn long_list(w: Around, b: Body, all: Array, most: Int) -> Got {
+    held = b.care.held
+    var out = list_of_items(w, b, slice(all, 0, most))
+    out = Got(with_held(out.b, held), out.v, out.type, true, -1, [])
+    var from = most
+    while from < len(all) && out.b.error == "" {
+        end = min(from + most, len(all))
+        more = list_of_items(w, wait(out.b, out), slice(all, from, end))
+        if more.b.error != "" { return more }
+        new = low_call(w, with_held(more.b, held), "@list_add", [out.v, more.v])
+        var type = out.type
+        if more.type != type { type = "Array" }
+        out = Got(new.b, new.v, type, true, -1, [])
+        from = end
+    }
+    return out
+}
 fn list_of_items(w: Around, b: Body, all: Array) -> Got {
+    // ทางออกเมื่อผิดของสมาชิกหนึ่งตัวคืนทุกตัวก่อนหน้า ช่วงจึงสั้นเมื่อต้องคืน
+    var most = 64
+    if b.care.catch >= 0 { most = 8 }
+    if len(all) > most { return long_list(w, b, all, most) }
     var c = b
     var values: Array = []
     var type = "?"
@@ -1215,6 +1246,8 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         all = push(all, Kept(got.v, got.type, got.own, got.tag, got.parts))
         if got.type == "String" { texts += 1 }
     }
+    checked_there = any_call(n, len(all))
+    if checked_there != "" { return of_any(w, c, checked_there, n, all) }
     if word_call(n) != "" && len(all) == len(split(word_call(n), " ")) - 2 { return of_words(w, c, n, all) }
     if contains(" len contains slice keys values has ", f" {n} ") && (texts < len(all) || in_words(n, " has keys values ")) { return of_values(w, c, n, all) }
     if (n == "int" || n == "round") && len(all) == 1 && !in_words(all[0].type, " Int Float64 ") {
@@ -1270,6 +1303,54 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         return plain(c, got.v, got.type)
     }
     return no_value(c, f"{n} of text")
+}
+// ฟังก์ชันที่ตัวรันตรวจชนิดของทุกค่าเอง: ชื่อในตัวรันแล้วผล
+fn any_call(n: String, count: Int) -> String {
+    if n == "hex" && (count == 1 || count == 2) { return "@whole_hex String" }
+    if n == "parse_hex" && count == 1 { return "@text_parse_hex Int" }
+    if n == "fixed" && count == 2 { return "@number_fixed String" }
+    if n == "sort" && count == 2 { return "@thai_sorted Array" }
+    if count == 1 {
+        if in_words(n, " mean median sd variance ") { return f"@stat_{n} Float64" }
+        if n == "summary" { return "@stat_summary Dict" }
+        if n == "zscore" { return "@stat_zscore Array<Float64>" }
+    }
+    if count == 2 {
+        if in_words(n, " quantile cor predict ") { return f"@stat_{n} Float64" }
+        if n == "lm" { return "@stat_lm Dict" }
+        if n == "column" { return "@stat_column Array<Float64>" }
+    }
+    return ""
+}
+fn of_any(w: Around, b: Body, call: String, n: String, all: Array) -> Got {
+    how = split(call, " ")
+    var type = how[1]
+    var c = b
+    var values: Array<Int> = []
+    var parts: Array = []
+    for y in all {
+        got = boxed(w, Got(c, y.v, y.type, y.own, y.tag, y.parts))
+        c = wait(got.b, got)
+        values = push(push(values, got.tag), got.v)
+        parts = push(parts, Kept(got.v, got.type, got.own, got.tag, got.parts))
+    }
+    // จำนวนหลักที่ไม่บอกคืออย่างน้อยหนึ่ง
+    if n == "hex" && len(all) == 1 {
+        tag = whole(c, 2)
+        one = whole(tag.b, 1)
+        c = one.b
+        values = push(push(values, tag.v), one.v)
+    }
+    if n == "sort" {
+        x: Kept = all[0]
+        if base_of(x.type) == "Array" { type = x.type }
+    }
+    done = low_call(w, c, how[0], values)
+    cells = from_cells(fault_code(done.b, done.v), is_owned(type))
+    out = opened(cells.b, cells, type)
+    c = out.b
+    for y in parts { c = dropped(w, c, Got(c, y.v, y.type, y.own, y.tag, y.parts)) }
+    return Got(c, out.v, type, is_owned(type), -1, [])
 }
 struct Kept { v: Int, type: String, own: Bool, tag: Int, parts: Array<Int> }
 // ฟังก์ชันของข้อความที่รับชนิดเดียว: ชื่อในตัวรัน ผล แล้วชนิดของแต่ละค่า
@@ -1436,15 +1517,46 @@ fn meant(all: Dict, n: String, f: Expr, args: Array) -> Expr {
         return Invoke("$fail", [Words(text)])
     }
     if !takes_count(n, len(args)) {
-        if in_words(n, " bit_and bit_or bit_xor bit_not shift_left shift_right ") { return Invoke("$later", [Words(n + " with other arguments")]) }
-        return Invoke("$fail", [Words("invalid arguments to " + n)])
+        return Invoke("$fail", [Words(miscounted(n, len(args)))])
     }
     return Invoke(n, given)
 }
+// ข้อความเมื่อฟังก์ชันของภาษาซึ่งใช้เป็นค่าได้จำนวนค่าไม่ตรง
+fn miscounted(n: String, count: Int) -> String {
+    if n == "put" && count == 0 { return "invalid dictionary arguments" }
+    if n == "int" { return "int expects 1 arguments — help: Write int(number) -> Int (drops the fraction)" }
+    if n == "round" { return "round expects 1 arguments — help: Write round(number) -> Int (halves go away from zero)" }
+    if n == "fixed" { return "fixed expects 2 arguments — help: Write fixed(number, digits) -> String" }
+    if n == "replace" { return "replace expects 3 arguments — help: Write replace(text, old, new) -> String" }
+    if n == "starts_with" { return "starts_with expects 2 arguments — help: Write starts_with(text, part) -> Bool" }
+    if n == "ends_with" { return "ends_with expects 2 arguments — help: Write ends_with(text, part) -> Bool" }
+    if n == "slice" { return "slice expects 3 arguments — help: Write slice(items, start, end) -> String or Array (end is not included)" }
+    if n == "bit_and" { return "bit_and expects 2 arguments — help: Write bit_and(12, 10) -> Int (the bits that both have)" }
+    if n == "bit_or" { return "bit_or expects 2 arguments — help: Write bit_or(12, 10) -> Int (the bits that one of them has)" }
+    if n == "bit_xor" { return "bit_xor expects 2 arguments — help: Write bit_xor(12, 10) -> Int (the bits that only one of them has)" }
+    if n == "bit_not" { return "bit_not expects 1 arguments — help: Write bit_not(number) -> Int (all bits the other way)" }
+    if n == "shift_left" { return "shift_left expects 2 arguments — help: Write shift_left(number, places) -> Int (0 to 63 places)" }
+    if n == "shift_right" { return "shift_right expects 2 arguments — help: Write shift_right(number, places) -> Int (0 to 63 places, the sign stays)" }
+    if n == "hex" { return "hex expects 1 arguments — help: Write hex(255) -> String, or hex(number, digits)" }
+    if n == "parse_hex" { return "parse_hex expects 1 arguments — help: Write parse_hex(\"ff\") -> Int" }
+    if n == "codes" { return "codes expects 1 arguments — help: Write codes(text) -> Array<Int> (the Unicode number of each character)" }
+    if n == "from_codes" { return "from_codes expects 1 arguments — help: Write from_codes([72, 105]) -> String" }
+    if n == "to_bytes" { return "to_bytes expects 1 arguments — help: Write to_bytes(text) -> Array<Int> (0 to 255 each, in UTF-8)" }
+    if n == "from_bytes" { return "from_bytes expects 1 arguments — help: Write from_bytes([72, 105]) -> String" }
+    if n == "sort" { return "sort expects 1 arguments — help: Write sort(items) -> Array (from low to high), or sort(names, order = \"thai\")" }
+    if n == "keys" { return "keys expects 1 arguments — help: Write keys(dict) -> Array<String> (from a to z)" }
+    if n == "values" { return "values expects 1 arguments — help: Write values(dict) -> Array (in the order of keys)" }
+    if n == "len" { return "len expects one Array or String" }
+    if n == "put" { return "invalid arguments to put — help: For an Array write xs[0] = 5 with a whole number, for a Dict d[\"name\"] = 5 with text" }
+    if n == "set_at" { return "invalid arguments to set_at — help: For an Array write xs[0] = 5 with a whole number, for a Dict d[\"name\"] = 5 with text" }
+    if n == "has" { return "invalid dictionary arguments" }
+    return "invalid arguments to " + n
+}
 // ฟังก์ชันของภาษารับค่าได้กี่ตัว ที่ไม่อยู่ในนี้ให้ตัวแปลงบอกเอง
 fn takes_count(n: String, count: Int) -> Bool {
-    if in_words(n, " trim upper lower parse_int parse_float codes to_bytes from_codes from_bytes len keys values sum str sqrt abs sin cos exp log f64 int round bit_not ") { return count == 1 }
-    if in_words(n, " split join starts_with ends_with contains has push pow bit_and bit_or bit_xor shift_left shift_right ") { return count == 2 }
+    if in_words(n, " trim upper lower parse_int parse_float codes to_bytes from_codes from_bytes len keys values sum str sqrt abs sin cos exp log f64 int round bit_not parse_hex mean median sd variance summary zscore ") { return count == 1 }
+    if in_words(n, " hex sort ") { return count == 1 || count == 2 }
+    if in_words(n, " split join starts_with ends_with contains has push pow bit_and bit_or bit_xor shift_left shift_right fixed quantile cor predict lm column ") { return count == 2 }
     if in_words(n, " replace slice put set_at ") { return count == 3 }
     return true
 }
@@ -1687,8 +1799,11 @@ fn replaced(w: Around, b: Body, n: String, args: Array, slot: Int) -> Got {
         Invoke(m, inner) { if m == "[]=" && same_place(inner[0], args[0], args[1]) { return replaced_inside(w, b, args, slot) } }
         else {}
     } }
-    if n == "put" && of.type != "" && base_of(of.type) != "Dict" { of = as_type(w, of, "Dict") }
-    if n == "set_at" && of.type != "" && base_of(of.type) != "Array" { of = as_type(w, of, "Array") }
+    if of.type != "" && (n == "put" && base_of(of.type) != "Dict" || n == "set_at" && base_of(of.type) != "Array") {
+        // ชนิดที่ผิดแน่ ผิดหลังคำนวณค่าอื่นแล้ว
+        any = boxed(w, of)
+        of = Got(any.b, any.v, "", any.own, any.tag, [])
+    }
     base = base_of(of.type)
     var t = inner_of(of.type)
     if n == "push" {
@@ -1747,6 +1862,11 @@ fn replaced(w: Around, b: Body, n: String, args: Array, slot: Int) -> Got {
         test = compare(text.b, key.tag, text.v, 1)
         checked = fail_if(test.b, test.v, 7)
     } else {
+        if n == "set_at" {
+            place = whole(checked, 2)
+            test = compare(place.b, key.tag, place.v, 1)
+            checked = fail_if(test.b, test.v, 6)
+        }
         code = low_call(w, checked, "@value_takes", [all.tag, all.v, key.tag, key.v])
         checked = fault_code(code.b, code.v)
     }
@@ -2147,6 +2267,7 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
     if n == "f64" { return made(x.b, 29, 4, x.v, -1, -1, 0) }
     if n == "int" { return made(x.b, 30, 3, x.v, -1, -1, 0) }
     if n == "abs" { return made(x.b, 28, 4, x.v, -1, -1, 0) }
+    if n == "sqrt" { return made(x.b, 27, 4, x.v, -1, -1, 0) }
     if n == "memory_as_real" { return made(x.b, 22, 4, x.v, -1, -1, 0) }
     if n == "memory_bits" { return made(x.b, 22, 3, x.v, -1, -1, 0) }
     y = evaluate(w, x.b, args[len(args) - 1])
@@ -2596,11 +2717,14 @@ fn lowered_once(all: Dict, f: Routine, shared: Shared) -> Body {
             line = whole(place.b, b.shared.marks[path.mark * 2])
             b = act(act(line.b, 19, 3, -1, what, place.v, -1, 0, -1), 19, 3, -1, line.v, place.v, -1, 56, -1)
         }
-        for i in 0..len(path.drops) {
-            one = path.drops[len(path.drops) - 1 - i]
+        var left = path.drops
+        if path.mark < 0 && len(left) > 0 {
+            one = left[len(left) - 1]
             b = dropped(outer, b, Got(b, one.v, one.type, true, one.tag, []))
+            left = slice(left, 0, len(left) - 1)
         }
-        b = jump(b, To(path.to, []))
+        rest = drop_label(b, left, path.to)
+        b = jump(rest.b, To(rest.v, []))
         k += 1
     }
     b = start(b, nowhere)

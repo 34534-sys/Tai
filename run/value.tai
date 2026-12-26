@@ -329,14 +329,15 @@ fn value_follows(tag: Int, x: Int, u: Int, y: Int) -> Int {
     shape = shape_of(x)
     return value_fits(u, y, 7, memory_get(3, shape), memory_here(0) + memory_get(3, shape + 8))
 }
+fn no_number(name: Int, tag: Int, x: Int) -> Int {
+    out = text_append(text_append(text_start(name), " expects a number, got "), type_name(tag, x))
+    if tag != 4 { return wrong_with(21, out) }
+    return wrong_with(21, text_append(out, " — help: Convert text first, e.g. parse_int(\"12\") or parse_float(\"1.5\")"))
+}
 // int และ round ของค่าที่รู้ชนิดเมื่อรัน
 fn value_whole(tag: Int, x: Int, nearest: Int, name: Int) -> Int {
     if tag == 2 { return give(2, x) }
-    if tag != 3 {
-        out = text_append(text_append(text_start(name), " expects a number, got "), type_name(tag, x))
-        if tag != 4 { return wrong_with(21, out) }
-        return wrong_with(21, text_append(out, " — help: Convert text first, e.g. parse_int(\"12\") or parse_float(\"1.5\")"))
-    }
+    if tag != 3 { return no_number(name, tag, x) }
     a = memory_as_real(x)
     if a != a || a - a != 0.0 { return 5 }
     if a >= 9223372036854775808.0 || a < 0.0 - 9223372036854775808.0 { return 1 }

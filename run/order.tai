@@ -80,8 +80,8 @@ fn places_of(keys: Int) -> Int {
     var a = list_new(2, count)
     var b = list_new(2, count)
     for i in 0..count { list_write(a, i, 2, i) }
-    memory_set(3, a + 8, count)
-    memory_set(3, b + 8, count)
+    set_size(a, count)
+    set_size(b, count)
     var size = 1
     while size < count {
         var from = 0
@@ -97,9 +97,52 @@ fn places_of(keys: Int) -> Int {
     value_drop(5, b)
     return a
 }
+// Array ของ Int รับไปเป็นของตัวเอง ให้ตัวที่เรียงแล้ว
+fn whole_sorted(items: Int) -> Int {
+    count = size_of(items)
+    var a = list_own(items)
+    var b = list_new(2, count)
+    set_size(b, count)
+    var size = 1
+    while size < count {
+        var from = 0
+        while from < count {
+            middle = min_of(from + size, count)
+            end = min_of(from + size + size, count)
+            merge_wholes(b + 32 + from * 8, a + 32 + from * 8, a + 32 + middle * 8, a + 32 + end * 8)
+            from = end
+        }
+        old = a
+        a = b
+        b = old
+        size = size + size
+    }
+    value_drop(5, b)
+    return a
+}
+fn merge_wholes(to: Int, from: Int, middle: Int, end: Int) {
+    var i = from
+    var j = middle
+    var k = to
+    while i < middle && j < end {
+        x = memory_get(3, i)
+        y = memory_get(3, j)
+        if y < x {
+            memory_set(3, k, y)
+            j = j + 8
+        } else {
+            memory_set(3, k, x)
+            i = i + 8
+        }
+        k = k + 8
+    }
+    copy_bytes(k, i, middle - i)
+    copy_bytes(k + middle - i, j, end - j)
+}
 // items ตามลำดับของ keys ซึ่งยาวเท่ากัน ไม่รับทั้งสองเป็นของตัวเอง
 fn list_sorted(items: Int, keys: Int, name: Int) -> Int {
     count = size_of(keys)
+    if items == keys && memory_get(3, items + 24) == 2 { return give(5, whole_sorted(list_copy(items, 2, count))) }
     // มีลำดับเมื่อทุกตัวเทียบกับตัวแรกได้
     var first = 0 - 1
     for i in 0..count { if list_tag(keys, i) != 8 {
@@ -114,7 +157,7 @@ fn list_sorted(items: Int, keys: Int, name: Int) -> Int {
         at = list_item(places, i)
         list_write(out, i, list_tag(items, at), list_item(items, at))
     }
-    memory_set(3, out + 8, count)
+    set_size(out, count)
     list_keep_items(out)
     value_drop(5, places)
     return give(5, out)

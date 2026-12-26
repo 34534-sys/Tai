@@ -1,0 +1,156 @@
+// ลำดับของคำในพจนานุกรมไทย กติกาเดียวกับ src/thai.rs
+// กุญแจของคำเป็นข้อความที่เทียบทีละไบต์แล้วได้ลำดับของคำ: ตัวอักษรตัวละสามไบต์ ศูนย์สามไบต์
+// วรรณยุกต์และเครื่องหมายตัวละไบต์ ศูนย์ แล้วตัวใหญ่ตัวเล็กตัวละไบต์
+
+// ตัวอักษรและตัวเลขของภาษาอื่น อักขระที่เหลือไม่มีผลต่อลำดับ แต่ละช่วงสิบหลัก ทำจากผลของแกนเดิมทุกตัวอักษร
+fn letter_ranges() -> Int = "000aa000aa000b2000b3000b5000b5000b9000ba000bc000be000c0000d6000d8000f6000f8002c1002c6002d1002e0002e4002ec002ec002ee002ee0034500345003630037400376003770037a0037d0037f0037f0038600386003880038a0038c0038c0038e003a1003a3003f5003f7004810048a0052f0053100556005580055900560005880058b0058c005b0005bd005bf005bf005c1005c2005c4005c5005c7005c9005d0005ea005ef005f2006100061a006200065700659006690066e006d3006d5006dc006e1006e8006ed006fc006ff006ff007100073f0074d007b1007c0007ea007f4007f5007fa007fa00800008170081a0082c0084000858008600086a0087000887008890088f0089700897008a0008c9008d4008df008e3008e9008f00093b0093d0094c0094e009500095500963009660096f0097100983009850098c0098f0099000993009a8009aa009b0009b2009b2009b6009b9009bd009c4009c7009c8009cb009cc009ce009ce009d7009d7009dc009dd009df009e3009e6009f1009f4009f9009fc009fc00a0100a0300a0500a0a00a0f00a1000a1300a2800a2a00a3000a3200a3300a3500a3600a3800a3900a3e00a4200a4700a4800a4b00a4c00a5100a5100a5900a5c00a5e00a5e00a6600a7500a8100a8300a8500a8d00a8f00a9100a9300aa800aaa00ab000ab200ab300ab500ab900abd00ac500ac700ac900acb00acc00ad000ad000ae000ae300ae600aef00af900afc00b0100b0300b0500b0c00b0f00b1000b1300b2800b2a00b3000b3200b3300b3500b3900b3d00b4400b4700b4800b4b00b4c00b5600b5700b5c00b5d00b5f00b6300b6600b6f00b7100b7700b8200b8300b8500b8a00b8e00b9000b9200b9500b9900b9a00b9c00b9c00b9e00b9f00ba300ba400ba800baa00bae00bb900bbe00bc200bc600bc800bca00bcc00bd000bd000bd700bd700be600bf200c0000c0c00c0e00c1000c1200c2800c2a00c3900c3d00c4400c4600c4800c4a00c4c00c5500c5600c5800c5a00c5c00c5d00c6000c6300c6600c6f00c7800c7e00c8000c8300c8500c8c00c8e00c9000c9200ca800caa00cb300cb500cb900cbd00cc400cc600cc800cca00ccc00cd500cd600cdc00cde00ce000ce300ce600cef00cf100cf300d0000d0c00d0e00d1000d1200d3a00d3d00d4400d4600d4800d4a00d4c00d4e00d4e00d5400d6300d6600d7800d7a00d7f00d8100d8300d8500d9600d9a00db100db300dbb00dbd00dbd00dc000dc600dcf00dd400dd600dd600dd800ddf00de600def00df200df300e8100e8200e8400e8400e8600e8a00e8c00ea300ea500ea500ea700eb900ebb00ebd00ec000ec400ec600ec600ecd00ecd00ed000ed900edc00edf00f0000f0000f2000f3300f4000f4700f4900f6c00f7100f8300f8800f9700f9900fbc010000103601038010380103b01049010500109d010a0010c5010c7010c7010cd010cd010d0010fa010fc012480124a0124d012500125601258012580125a0125d01260012880128a0128d01290012b0012b2012b5012b8012be012c0012c0012c2012c5012c8012d6012d8013100131201315013180135a013690137c013800138f013a0013f5013f8013fd014010166c0166f0167f016810169a016a0016ea016ee016f801700017130171f017330174001753017600176c0176e01770017720177301780017b3017b6017c8017d7017d7017dc017dc017e0017e9017f0017f90181001819018200187801880018aa018b0018f5019000191e019200192b0193001938019460196d019700197401980019ab019b0019c9019d0019da01a0001a1b01a2001a5e01a6101a7401a8001a8901a9001a9901aa701aa701abf01ac001acc01ace01b0001b3301b3501b4301b4501b4c01b5001b5901b8001ba901bac01be501be701bf101c0001c3601c4001c4901c4d01c7d01c8001c8a01c9001cba01cbd01cbf01ce901cec01cee01cf301cf501cf601cfa01cfa01d0001dbf01dd301df401e0001f1501f1801f1d01f2001f4501f4801f4d01f5001f5701f5901f5901f5b01f5b01f5d01f5d01f5f01f7d01f8001fb401fb601fbc01fbe01fbe01fc201fc401fc601fcc01fd001fd301fd601fdb01fe001fec01ff201ff401ff601ffc020700207102074020790207f020890208f0209f021020210202107021070210a021130211502115021190211d0212402124021260212602128021280212a0212d0212f021390213c0213f02145021490214e0214e0215002189024600249b024b6024ff027760279302c0002ce402ceb02cee02cf202cf302cfd02cfd02d0002d2502d2702d2702d2d02d2d02d3002d6702d6f02d6f02d8002d9602da002da602da802dae02db002db602db802dbe02dc002dc602dc802dce02dd002dd602dd802dde02de002dff02e2f02e2f030050300703021030290303103035030380303c03041030960309d0309f030a1030fa030fc030ff031050312f031310318e0319203195031a0031bf031f0031ff0322003229032480324f032510325f0328003289032b1032bf0340004dbf04e000a48c0a4d00a4fd0a5000a60c0a6100a62b0a6400a66e0a6740a67b0a67f0a6ef0a7170a71f0a7220a7880a78b0a7dd0a7e20a7e20a7f10a8050a8070a8270a8300a8350a8400a8730a8800a8c30a8c50a8c50a8d00a8d90a8f20a8f70a8fb0a8fb0a8fd0a92a0a9300a9520a9600a97c0a9800a9b20a9b40a9bf0a9cf0a9d90a9e00a9fe0aa000aa360aa400aa4d0aa500aa590aa600aa760aa7a0aabe0aac00aac00aac20aac20aadb0aadd0aae00aaef0aaf20aaf50ab010ab060ab090ab0e0ab110ab160ab200ab260ab280ab2e0ab300ab5a0ab5c0ab690ab6c0ab6d0ab700abea0abf00abf90ac000d7a30d7b00d7c60d7cb0d7fb0f9000fa6d0fa700fad90fb000fb060fb130fb170fb1d0fb280fb2a0fb360fb380fb3c0fb3e0fb3e0fb400fb410fb430fb440fb460fbb10fbd30fd3d0fd500fd8f0fd920fdc70fdf00fdfb0fe700fe740fe760fefc0ff100ff190ff210ff3a0ff410ff5a0ff660ffbe0ffc20ffc70ffca0ffcf0ffd20ffd70ffda0ffdc100001000b1000d10026100281003a1003c1003d1003f1004d100501005d10080100fa101071013310140101781018a1018b102801029c102a0102d0102e1102fb10300103231032d1034a103501037a103801039d103a0103c3103c8103cf103d1103d5104001049d104a0104a9104b0104d3104d8104fb10500105271053010563105701057a1057c1058a1058c10592105941059510597105a1105a3105b1105b3105b9105bb105bc105c0105f3106001073610740107551076010767107801078510787107b0107b2107bf108001080510808108081080a1083510837108381083c1083c1083f108551085810876108791089e108a7108af108e0108f2108f4108f5108fb1091b1092010939109401095910980109b7109bc109cf109d210a0310a0510a0610a0c10a1310a1510a1710a1910a3510a4010a4810a6010a7e10a8010a9f10ac010ac710ac910ae410aeb10aef10b0010b3510b4010b5510b5810b7210b7810b9110ba910baf10c0010c4810c8010cb210cc010cf210cfa10d2710d3010d3910d4010d6510d6910d6910d6f10d8510e6010e7e10e8010ea910eab10eac10eb010eb110ec210ec710ecb10ecd10ed910eee10ef310ef310ef510ef510ef710ef810efa10efc10f0010f2710f3010f4510f5110f5410f7010f8110fb010fcb10fe010ff61100011045110521106f110711107511080110b8110c2110c2110d0110e8110f0110f91110011132111361113f11144111471115011172111761117611180111bf111c1111c4111ce111da111dc111dc111e1111f41120011211112131123411237112371123e11241112801128611288112881128a1128d1128f1129d1129f112a8112b0112e8112f0112f91130011303113051130c1130f1131011313113281132a11330113321133311335113391133d1134411347113481134b1134c113501135011357113571135d1136311380113891138b1138b1138e1138e11390113b5113b7113c0113c2113c2113c5113c5113c7113ca113cc113cd113d1113d1113d3113d311400114411144311445114471144a11450114591145f1146111480114c1114c4114c5114c7114c7114d0114d911580115b5115b8115be115d8115dd116001163e11640116401164411644116501165911680116b5116b8116b8116c0116c9116d0116e3117001171a1171d1172a117301173b11740117461180011838118a0118f2118ff1190611909119091190c119131191511916119181193511937119381193b1193c1193f119421195011959119a0119a7119aa119d7119da119df119e1119e1119e3119e411a0011a3211a3511a3e11a5011a9711a9d11a9d11ab011af811b0a11b0a11b6011b6711bc011be011bf011bf911c0011c0811c0a11c3611c3811c3e11c4011c4011c5011c6c11c7211c8f11c9211ca711ca911cb611d0011d0611d0811d0911d0b11d3611d3a11d3a11d3c11d3d11d3f11d4111d4311d4311d4611d4711d5011d5911d6011d6511d6711d6811d6a11d8e11d9011d9111d9311d9611d9811d9811da011da911db011ddb11de011de911df011df111ee011ef611f0011f1011f1211f3a11f3e11f4011f5011f5911fb011fb011fc011fd41200012399124001246f1247512543125501268612f9012ff0130001342f134411344613460143fa1440014646161001612e16130161391680016a3816a4016a5e16a6016a6916a7016abe16ac016ac916ad016aed16b0016b2f16b4016b4316b5016b5916b5b16b6116b6316b7716b7d16b8f16d4016d6c16d7016d7916e4016e9616ea016eb816ebb16ed316f0016f4a16f4f16f8716f8f16f9f16fe016fe116fe316fe316ff016ff61700018cda18cff18d2018d8018df218e0019191191a0191d21aff01aff31aff51affb1affd1affe1b0001b1281b1321b1321b1501b1521b1551b1551b1641b1681b1701b2fb1bc001bc6a1bc701bc7c1bc801bc881bc901bc991bc9e1bc9e1ccf01ccf91d2c01d2d31d2e01d2f31d3601d3781d4001d4541d4561d49c1d49e1d49f1d4a21d4a21d4a51d4a61d4a91d4ac1d4ae1d4b91d4bb1d4bb1d4bd1d4c31d4c51d5051d5071d50a1d50d1d5141d5161d51c1d51e1d5391d53b1d53e1d5401d5441d5461d5461d54a1d5501d5521d6a61d6a81d6c01d6c21d6da1d6dc1d6fa1d6fc1d7141d7161d7341d7361d74e1d7501d76e1d7701d7881d78a1d7a81d7aa1d7c21d7c41d7cb1d7ce1d7ff1df001df811df901df961dfcd1e0061e0081e0181e01b1e0211e0231e0241e0261e02a1e0301e06d1e08f1e08f1e1001e12c1e1371e13d1e1401e1491e14e1e14e1e2901e2ad1e2c01e2eb1e2f01e2f91e4d01e4eb1e4f01e4f91e5d01e5ed1e5f01e5fa1e6c01e6de1e6e01e6f51e6fe1e6ff1e7e01e7e61e7e81e7eb1e7ed1e7ee1e7f01e7fe1e8001e8c41e8c71e8cf1e9001e9431e9471e9471e94b1e94b1e9501e9591ec711ecab1ecad1ecaf1ecb11ecb41ed011ed2d1ed2f1ed3d1ee001ee031ee051ee1f1ee211ee221ee241ee241ee271ee271ee291ee321ee341ee371ee391ee391ee3b1ee3b1ee421ee421ee471ee471ee491ee491ee4b1ee4b1ee4d1ee4f1ee511ee521ee541ee541ee571ee571ee591ee591ee5b1ee5b1ee5d1ee5d1ee5f1ee5f1ee611ee621ee641ee641ee671ee6a1ee6c1ee721ee741ee771ee791ee7c1ee7e1ee7e1ee801ee891ee8b1ee9b1eea11eea31eea51eea91eeab1eebb1f1001f10c1f1301f1491f1501f1691f1701f1891fbf01fbf9200002a6df2a7002b81e2b8202cead2ceb02ebe02ebf02ee5d2f8002fa1d300003134a31350334793d0003fc3f"
+// ตัวที่มีตัวเล็กแต่ไม่นับเป็นตัวใหญ่ ตัวละห้าหลัก
+fn title_letters() -> Int = "001c5001c8001cb001f201f8801f8901f8a01f8b01f8c01f8d01f8e01f8f01f9801f9901f9a01f9b01f9c01f9d01f9e01f9f01fa801fa901faa01fab01fac01fad01fae01faf01fbc01fcc01ffc"
+
+// ที่ในลำดับเริ่มจาก 1 หรือ 0 เมื่อไม่มีผล c เป็นตัวเล็กแล้ว
+fn thai_place(c: Int) -> Int {
+    if c < 128 {
+        if c >= 97 && c <= 122 { return c - 14 }
+        if c >= 48 && c <= 57 { return c - 37 }
+        if c == 96 { return 1 }
+        if c == 94 { return 2 }
+        if c == 43 { return 3 }
+        if c >= 60 && c <= 62 { return c - 56 }
+        if c == 124 { return 7 }
+        if c == 126 { return 8 }
+        if c == 36 { return 9 }
+        return 0
+    }
+    if c >= 0xe00 && c < 0xe80 {
+        if c >= 0xe01 && c <= 0xe2e { return c - 0xe01 + 21 }
+        if c == 0xe4d { return 67 }
+        if c >= 0xe30 && c <= 0xe32 { return c - 0xe30 + 68 }
+        if c >= 0xe34 && c <= 0xe39 { return c - 0xe34 + 71 }
+        if c >= 0xe40 && c <= 0xe44 { return c - 0xe40 + 77 }
+        if c == 0xe3a { return 82 }
+        if c == 0xe3f { return 10 }
+        return 0
+    }
+    if !in_ranges(letter_ranges(), c) { return 0 }
+    return 0x1001 + c
+}
+// วรรณยุกต์และเครื่องหมาย จาก 2 หรือ 0 เมื่อไม่ใช่
+fn thai_mark(c: Int) -> Int {
+    if c == 0xe4e { return 2 }
+    if c == 0xe4c { return 3 }
+    if c >= 0xe47 && c <= 0xe4b { return c - 0xe47 + 4 }
+    return 0
+}
+fn is_title(c: Int) -> Bool {
+    table = title_letters()
+    for i in 0..size_of(table) / 5 { if hex_at(table + 32 + i * 5, 5) == c { return true } }
+    return false
+}
+// กุญแจที่กำลังทำ: ที่ถัดไปของสามส่วนอยู่ท้ายก้อน ให้ว่าตัวอักษรนี้มีผลหรือไม่
+fn thai_letter(state: Int, c: Int) -> Bool {
+    var small = c
+    var upper = false
+    if c < 128 {
+        if c >= 65 && c <= 90 {
+            small = c + 32
+            upper = true
+        }
+    } else if c >= 0xe00 && c < 0xe80 {
+        if c == 0xe45 {
+            small = 0xe32
+            upper = true
+        }
+        if c >= 0xe50 && c <= 0xe59 { small = c - 0xe50 + 48 }
+    } else {
+        if c == 931 { small = 963 } else {
+            put_changed(scratch(), c, lower_ranges(), lower_words())
+            small = char_at(scratch())
+        }
+        upper = small != c && !is_title(c)
+    }
+    place = thai_place(small)
+    if place == 0 { return false }
+    at = memory_get(3, state)
+    memory_set(0, at, shift_right(place, 16))
+    memory_set(0, at + 1, bit_and(shift_right(place, 8), 255))
+    memory_set(0, at + 2, bit_and(place, 255))
+    memory_set(3, state, at + 3)
+    thai_note(state, 8, 1)
+    if upper { thai_note(state, 16, 2) } else { thai_note(state, 16, 1) }
+    return true
+}
+fn thai_note(state: Int, part: Int, x: Int) { memory_set(3, state + part, put_byte(memory_get(3, state + part), x)) }
+fn thai_key(t: Int) -> Int {
+    // หนึ่งไบต์ของคำให้ไม่เกินสามไบต์ในส่วนแรก และหนึ่งไบต์ในส่วนอื่น
+    room = size_of(t)
+    key = text_new(room * 5 + 4)
+    state = scratch() + 512
+    memory_set(3, state, key + 32)
+    second = key + 32 + room * 3 + 3
+    memory_set(3, state + 8, second)
+    third = second + room + 1
+    memory_set(3, state + 16, third)
+    end = t + 32 + room
+    var at = t + 32
+    var counts = true
+    while at < end {
+        c = char_at(at)
+        at = at + char_size(memory_get(0, at))
+        var next = 0
+        if at < end { next = char_at(at) }
+        if c >= 0xe40 && c <= 0xe44 && next >= 0xe01 && next <= 0xe2e {
+            // สระหน้าออกเสียงหลังตัวที่ตามมา
+            thai_letter(state, next)
+            thai_letter(state, c)
+            counts = true
+            at = at + 3
+        } else if c == 0xe33 || c == 0xe4d && next == 0xe32 {
+            thai_letter(state, 0xe32)
+            counts = thai_letter(state, 0xe4d)
+            if c == 0xe33 { memory_set(0, memory_get(3, state + 16) - 1, 3) } else {
+                memory_set(0, memory_get(3, state + 16) - 1, 2)
+                at = at + 3
+            }
+        } else if thai_mark(c) != 0 {
+            // เครื่องหมายที่พิมพ์ก่อนยังมาหลังสระล่าง
+            if next >= 0xe38 && next <= 0xe3a {
+                counts = thai_letter(state, next)
+                at = at + 3
+            }
+            if counts {
+                thai_note(state, 8, thai_mark(c))
+                thai_note(state, 16, 1)
+            }
+        } else { counts = thai_letter(state, c) }
+    }
+    var to = put_byte(put_byte(put_byte(memory_get(3, state), 0), 0), 0)
+    more = memory_get(3, state + 8) - second
+    copy_bytes(to, second, more)
+    to = put_byte(to + more, 0)
+    last = memory_get(3, state + 16) - third
+    copy_bytes(to, third, last)
+    return text_until(key, to + last)
+}
+fn thai_sorted(tag: Int, a: Int, kind: Int, order: Int) -> Int {
+    if tag == 5 && kind == 4 {
+        if !text_same(order, "thai") {
+            return wrong_with(21, text_append(text_append(text_start("unknown order '"), order), "', use \"thai\""))
+        }
+    }
+    if tag != 5 { return misfit(5, tag, a) }
+    if kind != 4 { return misfit(4, kind, order) }
+    count = size_of(a)
+    for i in 0..count {
+        t = list_tag(a, i)
+        if t != 4 && t != 8 { return misfit(4, t, list_item(a, i)) }
+    }
+    keys = list_new(0, count)
+    for i in 0..count {
+        t = list_tag(a, i)
+        if t == 4 { list_write(keys, i, 4, thai_key(list_item(a, i))) } else { list_write(keys, i, t, 0) }
+    }
+    set_size(keys, count)
+    code = list_sorted(a, keys, order)
+    value_drop(5, keys)
+    return code
+}

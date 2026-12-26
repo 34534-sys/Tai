@@ -18,7 +18,10 @@ fn compare(src: &str, label: &str, expected: Result<&str, &str>) {
     assert!(built.status.success(), "{built:?}");
     let reference = Command::new(cli).arg("run").arg(&file).output().unwrap();
     let native = Command::new(app).output().unwrap();
-    assert_eq!(native.stdout, reference.stdout);
+    assert_eq!(
+        native.stdout, reference.stdout,
+        "{label}: {native:?}, {reference:?}"
+    );
     for result in [native, reference] {
         match expected {
             Ok(out) => {

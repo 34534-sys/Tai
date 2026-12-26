@@ -98,5 +98,6 @@ fn copy_bytes(to: Int, from: Int, count: Int) {
 }
 // จำนวนไบต์ของข้อความ หรือจำนวนสมาชิกของ Array และ Dict
 fn size_of(x: Int) -> Int = memory_get(3, x + 8)
+fn set_size(x: Int, count: Int) { memory_set(3, x + 8, count) }
 // ไบต์ที่ i ของข้อความ
 fn byte_of(t: Int, i: Int) -> Int = memory_get(0, t + 32 + i)
