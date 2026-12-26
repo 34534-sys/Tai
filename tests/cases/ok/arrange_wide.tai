@@ -1,0 +1,6 @@
+d = dataframe({"v": [9007199254740993, 9007199254740992.0, 9007199254740992, na(), -9007199254740992.0, -9007199254740993], "id": [1,2,3,4,5,6]})
+print((d |> arrange(v)).id)
+print((d |> arrange(desc(v))).id)
+print((d |> arrange(v, desc(id))).id)
+edge = dataframe({"v": [9223372036854775808.0, 9223372036854775807], "id": [1,2]})
+print((edge |> arrange(v)).id)

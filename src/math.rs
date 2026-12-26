@@ -102,6 +102,25 @@ impl Value {
         }
     }
 }
+/// Compares exactly, also numbers that no decimal can hold.
+pub(super) fn whole_and_real(a: i64, b: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    if b >= 9223372036854775808.0 {
+        Less
+    } else if b < -9223372036854775808.0 {
+        Greater
+    } else {
+        let rest = b.fract();
+        a.cmp(&(b as i64)).then(if rest > 0. {
+            Less
+        } else if rest < 0. {
+            Greater
+        } else {
+            Equal
+        })
+    }
+}
+
 pub fn binary(a: &Value, op: &str, b: &Value) -> R<Value> {
     let wide = matches!(a, F64(_)) || matches!(b, F64(_));
     if !a.is_number() || !b.is_number() {
