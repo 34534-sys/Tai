@@ -1,0 +1,337 @@
+// JSON กติกาและข้อความผิดเดียวกับ src/data.rs
+
+// ---- เขียน ----
+
+// รับ t ไป ให้ข้อความที่ต่อแล้ว หรือ 0 เมื่อค่าเขียนเป็น JSON ไม่ได้ ซึ่งวางข้อความผิดไว้แล้ว
+fn json_add(t: Int, tag: Int, x: Int, depth: Int) -> Int {
+    if depth > 64 { return json_refused(t, text_start("JSON nesting exceeds 64")) }
+    if tag == 4 { return json_quote(t, x) }
+    if tag == 0 || tag == 8 { return text_append(t, "null") }
+    if tag == 1 || tag == 2 { return text_add(t, tag, x) }
+    if tag == 3 {
+        a = memory_as_real(x)
+        if a - a == 0.0 { return json_real(t, a) }
+    }
+    if tag == 5 { return json_list(t, x, depth) }
+    if tag == 6 { return json_dict(t, x, depth) }
+    if tag == 7 { return json_shape(t, x, depth) }
+    if tag == 9 {
+        // ฟังก์ชันที่มีชื่อแสดงเป็น fn f ข้อความนี้ใช้เฉพาะชื่อ
+        name = shape_shown(x)
+        var skip = 0
+        if byte_of(name, 2) == 32 { skip = 3 }
+        return json_refused(t, text_add_bytes(text_start("JSON cannot encode "), name + 32 + skip, size_of(name) - skip))
+    }
+    return json_refused(t, text_start("JSON cannot encode a task, matrix or non-finite number"))
+}
+fn json_refused(t: Int, why: Int) -> Int {
+    text_drop(t)
+    wrong_with(21, why)
+    return 0
+}
+fn json_list(start: Int, a: Int, depth: Int) -> Int {
+    var t = text_append(start, "[")
+    for i in 0..size_of(a) {
+        if i > 0 { t = text_append(t, ",") }
+        t = json_add(t, list_tag(a, i), list_item(a, i), depth + 1)
+        if t == 0 { return 0 }
+    }
+    return text_append(t, "]")
+}
+fn json_dict(start: Int, d: Int, depth: Int) -> Int {
+    var t = text_append(start, "{")
+    keys = dict_keys(d)
+    for k in 0..size_of(keys) { if t != 0 {
+        key = list_item(keys, k)
+        i = dict_find(d, key)
+        if k > 0 { t = text_append(t, ",") }
+        t = json_add(text_append(json_quote(t, key), ":"), dict_tag(d, i), dict_item(d, i), depth + 1)
+    } }
+    value_drop(5, keys)
+    if t == 0 { return 0 }
+    return text_append(t, "}")
+}
+fn json_shape(start: Int, x: Int, depth: Int) -> Int {
+    if !is_struct(7, x) {
+        why = text_append(text_start("JSON cannot encode "), type_name(7, x))
+        return json_refused(start, text_append(why, ", which is an enum. Make a Dict of it with match"))
+    }
+    var t = text_append(start, "{")
+    for k in 0..shape_count(x) {
+        i = shape_in_order(x, k)
+        if k > 0 { t = text_append(t, ",") }
+        t = json_add(text_append(json_quote(t, shape_key(shape_of(x), i)), ":"), shape_tag(x, i), shape_item(x, i), depth + 1)
+        if t == 0 { return 0 }
+    }
+    return text_append(t, "}")
+}
+fn json_quote(start: Int, s: Int) -> Int {
+    var t = text_append(start, "\"")
+    end = s + 32 + size_of(s)
+    var from = s + 32
+    while from < end {
+        at = json_plain(from, end)
+        t = text_add_bytes(t, from, at - from)
+        from = at
+        if at < end {
+            c = byte_at(at)
+            if c >= 32 {
+                t = text_append(t, "\\")
+                t = text_add_bytes(t, at, 1)
+            } else {
+                t = text_room(text_append(t, "\\u00"), 2)
+                p = t + 32 + size_of(t)
+                text_until(t, put_byte(put_byte(p, 48 + c / 16), hex_letter(c % 16)))
+            }
+            from = at + 1
+        }
+    }
+    return text_append(t, "\"")
+}
+// ที่ของคำพูด แบ็กสแลช หรืออักขระควบคุมตัวถัดไป หรือท้าย
+fn json_plain(from: Int, end: Int) -> Int {
+    var at = from
+    while at < end {
+        c = byte_at(at)
+        if c < 32 || c == 34 || c == 92 { return at }
+        at = at + 1
+    }
+    return end
+}
+fn json_real(t: Int, x: Float64) -> Int {
+    from = scratch()
+    end = write_real(from, x)
+    size = abs(x)
+    if size < 10000000000000000.0 && (size >= 0.0001 || size == 0.0) {
+        out = text_add_bytes(t, from, end - from)
+        for p in from..end { if byte_at(p) == 46 { return out } }
+        return text_append(out, ".0")
+    }
+    // แบบมีเลขยกกำลัง: ตัวเลขแรก จุด แล้วตัวเลขที่เหลือโดยไม่มีศูนย์ท้าย
+    var first = from
+    var out = t
+    if x < 0.0 {
+        out = text_append(out, "-")
+        first = first + 1
+    }
+    var last = end
+    var power = end - first - 1
+    if size < 1.0 {
+        zeros = first + 2
+        first = zeros
+        while byte_at(first) == 48 { first = first + 1 }
+        power = zeros - first - 1
+    } else { while byte_at(last - 1) == 48 { last = last - 1 } }
+    out = text_add_bytes(out, first, 1)
+    if last - first > 1 { out = text_add_bytes(text_append(out, "."), first + 1, last - first - 1) }
+    return text_add_whole(text_append(out, "e"), power)
+}
+fn json_encode_value(tag: Int, x: Int) -> Int {
+    t = json_add(text_new(24), tag, x, 0)
+    if t == 0 { return 21 }
+    return give(4, t)
+}
+
+// ---- อ่าน ----
+
+// s คือที่ถัดไป ท้าย และต้น ฟังก์ชันที่อ่านให้เลขข้อผิดพลาดหรือ 0 และวางค่าที่ผู้เรียกเป็นเจ้าของ
+fn json_here(s: Int) -> Int = memory_get(3, s)
+fn json_to(s: Int, p: Int) { memory_set(3, s, p) }
+fn json_end(s: Int) -> Int = memory_get(3, s + 8)
+fn json_byte(s: Int) -> Int {
+    if json_here(s) >= json_end(s) { return 0 - 1 }
+    return byte_at(json_here(s))
+}
+fn json_take(s: Int, c: Int) -> Bool {
+    if json_byte(s) != c { return false }
+    json_to(s, json_here(s) + 1)
+    return true
+}
+fn json_space(s: Int) {
+    var c = json_byte(s)
+    while c == 32 || c == 10 || c == 13 || c == 9 {
+        json_to(s, json_here(s) + 1)
+        c = json_byte(s)
+    }
+}
+// ตัวอักษรถัดไป หรือ -1
+fn json_next(s: Int) -> Int {
+    if json_byte(s) < 0 { return 0 - 1 }
+    p = json_here(s)
+    json_to(s, p + char_size(byte_at(p)))
+    return char_at(p)
+}
+fn json_wrong(why: Int) -> Int = wrong_with(21, text_start(why))
+fn json_expected(why: Int) -> Int = wrong_with(20, text_start(why))
+// สี่หลักหลัง \u เป็นจำนวน หรือลบเลขข้อผิดพลาด
+fn json_hex(s: Int) -> Int {
+    var n = 0
+    for i in 0..4 {
+        c = json_next(s)
+        if c < 0 { return 0 - json_wrong("unexpected end") }
+        d = hex_digit(c)
+        if d < 0 { return 0 - json_wrong("bad Unicode escape") }
+        n = n * 16 + d
+    }
+    return n
+}
+// ตัวอักษรที่ \ เขียนแทน หรือลบเลขข้อผิดพลาด
+fn json_escape(s: Int) -> Int {
+    c = json_next(s)
+    if c < 0 { return 0 - json_wrong("unexpected end") }
+    if c == 34 || c == 47 || c == 92 { return c }
+    if c == 98 { return 8 }
+    if c == 102 { return 12 }
+    if c == 110 { return 10 }
+    if c == 114 { return 13 }
+    if c == 116 { return 9 }
+    if c != 117 { return 0 - json_wrong("invalid escape — help: Use \\\\ for a backslash or \\n for a new line") }
+    n = json_hex(s)
+    if n < 0xd800 || n > 0xdfff { return n }
+    if n >= 0xdc00 { return 0 - json_wrong("invalid Unicode scalar") }
+    var pair = json_take(s, 92)
+    if pair { pair = json_take(s, 117) }
+    if !pair { return 0 - json_wrong("missing low surrogate") }
+    low = json_hex(s)
+    if low < 0 { return low }
+    if low < 0xdc00 || low > 0xdfff { return 0 - json_wrong("invalid low surrogate") }
+    return 0x10000 + (n - 0xd800) * 1024 + low - 0xdc00
+}
+fn json_string(s: Int) -> Int {
+    if !json_take(s, 34) { return json_expected("expected quoted string") }
+    from = json_here(s)
+    at = json_plain(from, json_end(s))
+    var t = text_new(at - from)
+    while true {
+        start = json_here(s)
+        stop = json_plain(start, json_end(s))
+        t = text_add_bytes(t, start, stop - start)
+        json_to(s, stop)
+        var c = json_next(s)
+        if c == 34 { return give(4, t) }
+        var code = 0
+        if c == 92 {
+            c = json_escape(s)
+            if c < 0 { code = 0 - c } else {
+                t = text_room(t, 4)
+                text_until(t, put_char(t + 32 + size_of(t), c))
+            }
+        } else if c < 0 { code = json_wrong("unexpected end") } else { code = json_wrong("unescaped control character") }
+        if code != 0 {
+            text_drop(t)
+            return code
+        }
+    }
+    return 0
+}
+fn json_digits(s: Int) -> Bool {
+    end = after_digits(json_here(s), json_end(s))
+    good = end > json_here(s)
+    json_to(s, end)
+    return good
+}
+fn json_number(s: Int) -> Int {
+    from = json_here(s)
+    json_take(s, 45)
+    if !json_take(s, 48) { if !json_digits(s) { return json_expected("expected digits") } }
+    var real = false
+    if json_take(s, 46) {
+        real = true
+        if !json_digits(s) { return json_expected("expected digits") }
+    }
+    c = json_byte(s)
+    if c == 101 || c == 69 {
+        real = true
+        json_to(s, after_sign(json_here(s) + 1, json_end(s)))
+        if !json_digits(s) { return json_expected("expected digits") }
+    }
+    raw = text_from(from, json_here(s))
+    var code = 0
+    if real { code = text_parse_float(raw) } else { code = text_parse_int(raw) }
+    text_drop(raw)
+    if code == 0 { return 0 }
+    if real { return json_expected("expected finite Float64") }
+    return json_wrong("integer out of range — help: Keep each Int operation within -9223372036854775808 to 9223372036854775807")
+}
+fn json_word(s: Int, word: Int) -> Bool {
+    from = json_here(s)
+    if from + size_of(word) > json_end(s) { return false }
+    for i in 0..size_of(word) { if byte_at(from + i) != byte_of(word, i) { return false } }
+    json_to(s, from + size_of(word))
+    return true
+}
+fn json_value(s: Int, depth: Int) -> Int {
+    if depth > 64 { return json_wrong("nesting exceeds 64") }
+    json_space(s)
+    c = json_byte(s)
+    if c == 91 { return json_items(s, depth) }
+    if c == 123 { return json_fields(s, depth) }
+    if c == 34 { return json_string(s) }
+    if json_word(s, "true") { return give(1, 1) }
+    if json_word(s, "false") { return give(1, 0) }
+    if json_word(s, "null") { return give(0, 0) }
+    return json_number(s)
+}
+// ทิ้งส่วนที่อ่านแล้วโดยไม่ทิ้งข้อผิดพลาด
+fn json_left(tag: Int, x: Int, code: Int) -> Int {
+    value_drop(tag, x)
+    return code
+}
+fn json_items(s: Int, depth: Int) -> Int {
+    json_take(s, 91)
+    var a = list_new(0, 0)
+    json_space(s)
+    if json_take(s, 93) { return give(5, a) }
+    while true {
+        code = json_value(s, depth + 1)
+        if code != 0 { return json_left(5, a, code) }
+        a = list_push(a, given_tag(), given_item())
+        json_space(s)
+        if json_take(s, 93) { return give(5, a) }
+        if !json_take(s, 44) { return json_left(5, a, json_expected("expected comma")) }
+    }
+    return 0
+}
+fn json_fields(s: Int, depth: Int) -> Int {
+    json_take(s, 123)
+    var d = dict_new(0)
+    json_space(s)
+    if json_take(s, 125) { return give(6, d) }
+    while true {
+        json_space(s)
+        first = json_string(s)
+        if first != 0 { return json_left(6, d, first) }
+        key = given_item()
+        json_space(s)
+        var code = 0
+        if json_take(s, 58) { code = json_value(s, depth + 1) } else { code = json_expected("expected colon") }
+        if code == 0 && dict_find(d, key) >= 0 {
+            value_drop(given_tag(), given_item())
+            code = json_wrong("duplicate key")
+        }
+        if code == 0 { d = dict_put(d, key, given_tag(), given_item()) }
+        text_drop(key)
+        if code != 0 { return json_left(6, d, code) }
+        json_space(s)
+        if json_take(s, 125) { return give(6, d) }
+        if !json_take(s, 44) { return json_left(6, d, json_expected("expected comma")) }
+    }
+    return 0
+}
+fn json_decode_text(tag: Int, t: Int) -> Int {
+    if tag != 4 { return json_wrong("invalid arguments to json_decode") }
+    s = allocate(16)
+    json_to(s, t + 32)
+    memory_set(3, s + 8, t + 32 + size_of(t))
+    code = json_value(s, 0)
+    if code == 0 { json_space(s) }
+    at = json_here(s)
+    give_back(s, 16)
+    if code != 0 {
+        why = text_append(text_append(text_add_whole(text_start("JSON byte "), at - t - 31), ": "), memory_get(3, memory_here(48)))
+        return wrong_with(code, why)
+    }
+    if at == t + 32 + size_of(t) { return 0 }
+    value_drop(given_tag(), given_item())
+    return json_wrong("trailing JSON data")
+}

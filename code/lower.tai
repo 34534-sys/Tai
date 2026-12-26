@@ -1307,6 +1307,8 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
 // ฟังก์ชันที่ตัวรันตรวจชนิดของทุกค่าเอง: ชื่อในตัวรันแล้วผล
 fn any_call(n: String, count: Int) -> String {
     if n == "hex" && (count == 1 || count == 2) { return "@whole_hex String" }
+    if n == "json_encode" && count == 1 { return "@json_encode_value String" }
+    if n == "json_decode" && count == 1 { return "@json_decode_text " }
     if n == "parse_hex" && count == 1 { return "@text_parse_hex Int" }
     if n == "fixed" && count == 2 { return "@number_fixed String" }
     if n == "sort" && count == 2 { return "@thai_sorted Array" }
@@ -1346,10 +1348,11 @@ fn of_any(w: Around, b: Body, call: String, n: String, all: Array) -> Got {
         if base_of(x.type) == "Array" { type = x.type }
     }
     done = low_call(w, c, how[0], values)
-    cells = from_cells(fault_code(done.b, done.v), is_owned(type))
+    cells = from_cells(fault_code(done.b, done.v), type == "" || is_owned(type))
     out = opened(cells.b, cells, type)
     c = out.b
     for y in parts { c = dropped(w, c, Got(c, y.v, y.type, y.own, y.tag, y.parts)) }
+    if type == "" { return Got(c, out.v, "", true, out.tag, []) }
     return Got(c, out.v, type, is_owned(type), -1, [])
 }
 struct Kept { v: Int, type: String, own: Bool, tag: Int, parts: Array<Int> }
@@ -1554,7 +1557,7 @@ fn miscounted(n: String, count: Int) -> String {
 }
 // ฟังก์ชันของภาษารับค่าได้กี่ตัว ที่ไม่อยู่ในนี้ให้ตัวแปลงบอกเอง
 fn takes_count(n: String, count: Int) -> Bool {
-    if in_words(n, " trim upper lower parse_int parse_float codes to_bytes from_codes from_bytes len keys values sum str sqrt abs sin cos exp log f64 int round bit_not parse_hex mean median sd variance summary zscore ") { return count == 1 }
+    if in_words(n, " trim upper lower parse_int parse_float codes to_bytes from_codes from_bytes len keys values sum str sqrt abs sin cos exp log f64 int round bit_not parse_hex json_encode json_decode mean median sd variance summary zscore ") { return count == 1 }
     if in_words(n, " hex sort ") { return count == 1 || count == 2 }
     if in_words(n, " split join starts_with ends_with contains has push pow bit_and bit_or bit_xor shift_left shift_right fixed quantile cor predict lm column ") { return count == 2 }
     if in_words(n, " replace slice put set_at ") { return count == 3 }

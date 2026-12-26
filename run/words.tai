@@ -8,13 +8,13 @@ fn char_size(first: Int) -> Int {
     return 4
 }
 fn char_at(p: Int) -> Int {
-    a = memory_get(0, p)
+    a = byte_at(p)
     if a < 128 { return a }
-    b = bit_and(memory_get(0, p + 1), 63)
+    b = bit_and(byte_at(p + 1), 63)
     if a < 224 { return bit_and(a, 31) * 64 + b }
-    c = bit_and(memory_get(0, p + 2), 63)
+    c = bit_and(byte_at(p + 2), 63)
     if a < 240 { return (bit_and(a, 15) * 64 + b) * 64 + c }
-    return ((bit_and(a, 7) * 64 + b) * 64 + c) * 64 + bit_and(memory_get(0, p + 3), 63)
+    return ((bit_and(a, 7) * 64 + b) * 64 + c) * 64 + bit_and(byte_at(p + 3), 63)
 }
 fn put_char(at: Int, c: Int) -> Int {
     if c < 128 { return put_byte(at, c) }
@@ -25,7 +25,7 @@ fn put_char(at: Int, c: Int) -> Int {
 // ที่ของตัวอักษรก่อน p
 fn char_before(p: Int) -> Int {
     var at = p - 1
-    while bit_and(memory_get(0, at), 192) == 128 { at = at - 1 }
+    while bit_and(byte_at(at), 192) == 128 { at = at - 1 }
     return at
 }
 fn is_space(c: Int) -> Bool {
@@ -35,7 +35,7 @@ fn is_space(c: Int) -> Bool {
 fn first_letter(t: Int) -> Int {
     end = t + 32 + size_of(t)
     var at = t + 32
-    while at < end && is_space(char_at(at)) { at = at + char_size(memory_get(0, at)) }
+    while at < end && is_space(char_at(at)) { at = at + char_size(byte_at(at)) }
     return at
 }
 fn last_letter(t: Int, from: Int) -> Int {
@@ -58,7 +58,7 @@ fn text_trim(t: Int) -> Int {
 fn hex_at(p: Int, count: Int) -> Int {
     var x = 0
     for i in 0..count {
-        d = memory_get(0, p + i)
+        d = byte_at(p + i)
         if d < 58 { x = x * 16 + d - 48 } else { x = x * 16 + d - 87 }
     }
     return x
@@ -112,7 +112,7 @@ fn text_changed(t: Int, first: Int, by: Int, ranges: Int, words: Int) -> Int {
         } else if c >= 0xe00 && c < 0xe80 { at = put_char(at, c) } else if c == 931 && by > 0 {
             if ends_word(t + 32, from, end) { at = put_char(at, 962) } else { at = put_char(at, 963) }
         } else { at = put_changed(at, c, ranges, words) }
-        from = from + char_size(memory_get(0, from))
+        from = from + char_size(byte_at(from))
         // ผลของหนึ่งตัวอักษรยาวไม่เกิน 12 ไบต์
         left = end - from + 16
         if at + left > out + 32 + memory_get(3, out + 16) {
@@ -130,7 +130,7 @@ fn ends_word(first: Int, p: Int, end: Int) -> Bool {
     if at == first { return false }
     if !in_ranges(cased_ranges(), char_at(char_before(at))) { return false }
     at = p + 2
-    while at < end && in_ranges(skipped_ranges(), char_at(at)) { at = at + char_size(memory_get(0, at)) }
+    while at < end && in_ranges(skipped_ranges(), char_at(at)) { at = at + char_size(byte_at(at)) }
     return at == end || !in_ranges(cased_ranges(), char_at(at))
 }
 
@@ -138,7 +138,7 @@ fn ends_word(first: Int, p: Int, end: Int) -> Bool {
 
 // ที่ของ part ใน t ตั้งแต่ไบต์ที่ from หรือ -1
 fn text_find(t: Int, part: Int, from: Int) -> Int {
-    first = memory_get(0, part + 32)
+    first = byte_at(part + 32)
     last = size_of(t) - size_of(part)
     var at = from
     while at <= last {
@@ -224,7 +224,7 @@ fn text_codes(t: Int) -> Int {
     var i = 0
     while at < end {
         list_write(out, i, 2, char_at(at))
-        at = at + char_size(memory_get(0, at))
+        at = at + char_size(byte_at(at))
         i = i + 1
     }
     set_size(out, i)
@@ -284,12 +284,12 @@ fn text_from_bytes(a: Int) -> Int {
 }
 // ขนาดของตัวอักษรที่ถูกต้องที่ p หรือ 0
 fn whole_char(p: Int, left: Int) -> Int {
-    first = memory_get(0, p)
+    first = byte_at(p)
     if first < 128 { return 1 }
     if first < 194 || first > 244 { return 0 }
     size = char_size(first)
     if size > left { return 0 }
-    for i in 1..size { if bit_and(memory_get(0, p + i), 192) != 128 { return 0 } }
+    for i in 1..size { if bit_and(byte_at(p + i), 192) != 128 { return 0 } }
     c = char_at(p)
     if size == 3 && (c < 2048 || c >= 0xd800 && c < 0xe000) || size == 4 && (c < 65536 || c > 0x10ffff) { return 0 }
     return size
@@ -299,7 +299,7 @@ fn whole_char(p: Int, left: Int) -> Int {
 
 fn is_digit(p: Int, end: Int) -> Bool {
     if p >= end { return false }
-    x = memory_get(0, p)
+    x = byte_at(p)
     return x >= 48 && x <= 57
 }
 fn text_parse_int(t: Int) -> Int {
@@ -308,7 +308,7 @@ fn text_parse_int(t: Int) -> Int {
     var at = from
     var minus = false
     if at < end {
-        x = memory_get(0, at)
+        x = byte_at(at)
         if x == 45 || x == 43 {
             minus = x == 45
             at = at + 1
@@ -319,7 +319,7 @@ fn text_parse_int(t: Int) -> Int {
     var x = 0
     while at < end {
         if !is_digit(at, end) { return 24 }
-        d = memory_get(0, at) - 48
+        d = byte_at(at) - 48
         if x < 0 - 922337203685477580 { return 24 }
         next = x * 10 - d
         if next > 0 { return 24 }
@@ -336,7 +336,7 @@ fn after_digits(p: Int, end: Int) -> Int {
     return at
 }
 fn after_sign(p: Int, end: Int) -> Int {
-    if p < end { if memory_get(0, p) == 45 || memory_get(0, p) == 43 { return p + 1 } }
+    if p < end { if byte_at(p) == 45 || byte_at(p) == 43 { return p + 1 } }
     return p
 }
 fn text_parse_float(t: Int) -> Int {
@@ -345,13 +345,13 @@ fn text_parse_float(t: Int) -> Int {
     first = after_sign(from, end)
     var at = after_digits(first, end)
     var digits = at - first
-    if at < end { if memory_get(0, at) == 46 {
+    if at < end { if byte_at(at) == 46 {
         rest = after_digits(at + 1, end)
         digits = digits + rest - at - 1
         at = rest
     } }
     if digits == 0 { return 25 }
-    if at < end { if bit_or(memory_get(0, at), 32) == 101 {
+    if at < end { if bit_or(byte_at(at), 32) == 101 {
         power = after_sign(at + 1, end)
         at = after_digits(power, end)
         if at == power { return 25 }
@@ -369,6 +369,17 @@ fn text_parse_float(t: Int) -> Int {
 
 // ---- เลขฐานสิบหกและทศนิยมตามจำนวนหลัก ----
 
+fn hex_letter(d: Int) -> Int {
+    if d < 10 { return 48 + d }
+    return 87 + d
+}
+// ค่าของหนึ่งหลัก หรือ -1
+fn hex_digit(c: Int) -> Int {
+    if c >= 48 && c <= 57 { return c - 48 }
+    small = bit_or(c, 32)
+    if small >= 97 && small <= 102 { return small - 87 }
+    return 0 - 1
+}
 fn whole_hex(t: Int, x: Int, u: Int, digits: Int) -> Int {
     if t != 2 { return misfit(2, t, x) }
     if u != 2 { return misfit(2, u, digits) }
@@ -386,7 +397,7 @@ fn whole_hex(t: Int, x: Int, u: Int, digits: Int) -> Int {
     while count > 0 {
         count = count - 1
         d = bit_and(shift_right(size, count * 4), 15)
-        if d < 10 { at = put_byte(at, 48 + d) } else { at = put_byte(at, 87 + d) }
+        at = put_byte(at, hex_letter(d))
     }
     return give(4, text_until(out, at))
 }
@@ -395,20 +406,17 @@ fn text_parse_hex(tag: Int, t: Int) -> Int {
     var at = first_letter(t)
     end = last_letter(t, at)
     var minus = false
-    if at < end { if memory_get(0, at) == 45 {
+    if at < end { if byte_at(at) == 45 {
         minus = true
         at = at + 1
     } }
-    if at + 1 < end { if memory_get(0, at) == 48 && memory_get(0, at + 1) == 120 { at = at + 2 } }
+    if at + 1 < end { if byte_at(at) == 48 && byte_at(at + 1) == 120 { at = at + 2 } }
     var good = at < end
     var over = false
     var x = 0
     while at < end {
-        c = memory_get(0, at)
-        var d = 16
-        if c >= 48 && c <= 57 { d = c - 48 }
-        if bit_or(c, 32) >= 97 && bit_or(c, 32) <= 102 { d = bit_or(c, 32) - 87 }
-        if d == 16 { good = false }
+        d = hex_digit(byte_at(at))
+        if d < 0 { good = false }
         if bit_and(shift_right(x, 60), 15) != 0 { over = true }
         x = shift_left(x, 4) + bit_and(d, 15)
         at = at + 1
@@ -466,7 +474,7 @@ fn write_large(at: Int, size: Float64) -> Int {
         from = from - 9
         write_down(from, from + 9, rest)
     }
-    while memory_get(0, from) == 48 { from = from + 1 }
+    while byte_at(from) == 48 { from = from + 1 }
     copy_bytes(at, from, last - from)
     return at + last - from
 }

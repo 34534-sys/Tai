@@ -9,6 +9,8 @@ fn give(tag: Int, x: Int) -> Int {
     memory_set(3, memory_here(392), x)
     return 0
 }
+fn given_tag() -> Int = memory_get(3, memory_here(384))
+fn given_item() -> Int = memory_get(3, memory_here(392))
 // ข้อความผิดที่ต่อท้ายด้วยข้อความ t ซึ่งรับไปเป็นของตัวเอง
 fn wrong_with(what: Int, t: Int) -> Int {
     old = memory_get(3, memory_here(48))
@@ -185,7 +187,7 @@ fn value_get(tag: Int, x: Int, t: Int, k: Int, field: Int) -> Int {
             text_keep(k)
             return wrong_with(14, k)
         }
-        return give_kept(memory_get(3, x + 16 + i * 16), memory_get(3, x + 24 + i * 16))
+        return give_kept(shape_tag(x, i), shape_item(x, i))
     }
     if field != 0 { return 16 }
     if tag != 5 && tag != 4 { return 15 }
@@ -258,7 +260,7 @@ fn is_struct(tag: Int, x: Int) -> Bool = tag == 7 && memory_get(3, shape_of(x) +
 fn value_len(tag: Int, x: Int) -> Int {
     if tag == 4 { return give(2, text_len(x)) }
     if tag == 5 || tag == 6 { return give(2, size_of(x)) }
-    if is_struct(tag, x) { return give(2, memory_get(3, shape_of(x) + 24)) }
+    if is_struct(tag, x) { return give(2, shape_count(x)) }
     return cannot("len cannot accept ", tag, x)
 }
 fn value_contains(tag: Int, x: Int, t: Int, y: Int) -> Int {
@@ -307,7 +309,7 @@ fn text_add(t: Int, tag: Int, x: Int) -> Int {
     if tag == 5 { return text_add_list(t, x) }
     if tag == 6 { return text_add_dict(t, x) }
     if tag == 7 { return text_add_shape(t, x) }
-    if tag == 9 { return text_append(t, memory_here(0) + memory_get(3, shape_of(x) + 16)) }
+    if tag == 9 { return text_append(t, shape_shown(x)) }
     return text_append(t, "NA")
 }
 fn text_add_list(start: Int, a: Int) -> Int {

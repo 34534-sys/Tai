@@ -52,7 +52,6 @@ fn average(a: Int) -> Int {
     if !is_finite(all + rest) { return not_finite() }
     return give(3, memory_bits((all + rest) / f64(size_of(a))))
 }
-fn given_item() -> Int = memory_get(3, memory_here(392))
 fn given_real() -> Float64 = memory_as_real(given_item())
 fn stat_mean(tag: Int, a: Int) -> Int {
     if tag != 5 { return misused_by("mean") }
@@ -343,7 +342,7 @@ fn model_field(d: Int, key: Int) -> Int {
     if dict_find(d, key) < 0 { return wrong_with(21, text_append(text_append(text_start("missing model field '"), key), "'")) }
     wrong = value_get(6, d, 4, key, 0)
     if wrong != 0 { return wrong }
-    tag = memory_get(3, memory_here(384))
+    tag = given_tag()
     x = given_item()
     code = value_real(tag, x)
     value_drop(tag, x)

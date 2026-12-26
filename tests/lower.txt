@@ -1347,3 +1347,284 @@ print(g("a", 0, "b"))
 fn g(a, b, c) { return set_at(a, b, c) }
 print(attempt(g("a", 0, "b")).error)
 print(g("a", 0, "b"))
+----
+struct P { x: Int, n: String }
+enum E { A, C(v: Int) }
+fn f(x) = x
+d = {"b": 1, "a": [1, 2.5, 1.0, true, "q\"\\\n" + from_codes([1, 9]) + "ก"], "c": {}}
+print(json_encode(d), json_encode(P(1, "a")), json_encode([]), json_encode(1e16), json_encode(1e15), json_encode(123456789012345680.0), json_encode(0.0001), json_encode(0.00001234), json_encode(-1.5e300), json_encode(-0.0), json_encode(5e-324), json_encode(0.1 + 0.2), json_encode(9007199254740993.0), json_encode(1234567890123456.0))
+for x in [A, C(1), f, fn(y) = y, 1e300 * 1e300, print("")] { print(attempt(json_encode(x))) }
+print(attempt(json_encode([[1, f]])))
+var deep: Array = []
+for i in 0..64 { deep = [deep] }
+print(attempt(json_encode(deep)).ok, attempt(json_encode([deep])))
+for s in ["[1, 2.0, -0, 1e2, 1E-2, \"a\\u0e01\\ud83d\\ude00\\n\\/\", null, true]", "{\"b\": 1, \"a\": {\"x\": []}}", "", " ", "[1,]", "[1 2]", "{\"a\" 1}", "{a:1}", "{\"a\":1,\"a\":2}", "01", "1 2", "1.", "1e", "-", "+1", "nul", "\"abc", "\"\\x\"", "\"\\ud800\"", "\"\\ud800\\u0041\"", "\"\\udc00\"", "\"\\u12g4\"", "\"a\nb\"", "9223372036854775808", "-9223372036854775808", "1e400", "[[\"ก\", x]]", "\t[ ]\n", "﻿1", "0.1", "-0.0", "123456789012345678901234567890.5"] {
+    print(attempt(json_decode(s)))
+}
+----
+x0 = attempt(json_decode("\"\\t\\\"\\\\\\ud83d\\ude00a\""))
+print(x0)
+if x0.ok { print(json_encode(x0.value)) }
+x1 = attempt(json_decode("{\"\\\"a\\u0e01\": [[\"b\\u0001\\\\\\u00e9a\\ud83d\\ude00\", null, [\"b\\u0e33/b b\\t\\u0e02 \\tb\", [], -88440952058]], [{\"z\": 0.5, \"czc\": \"\\\"\\u00e9\", \"\": null, \"\\\"c\": [], \"zzb\": \"\\n\\u0e01\", \"z\\\"\": 296838383341467914, \"a\": \"\\\\/a\\t/\", \"c\\\"\\u0e01\": -5.368844668700663e+16, \"bb\\u0e01\": false, \"\\u0e01az\": -9853828891, \"bz\": \"\\\"\\u0e02b\\\\a\\\"\\n\\t\\u0e33\\u0e02b\", \"cc\": \"\"}, [186334], [], [3756814, \"\\u0001\\u00e9\\\"\\tbb\\u0e02\\ud83d\\ude00\\u0001\\u0e33\\\"\\ud83d\\ude00\", \"\\ud83d\\ude00b\\ud83d\\ude00\\u0001\\u0e02\\t \\n\"], [-2513648]], 0.5], \"\": {\"z\": \"\\u0e01\\t\\ud83d\\ude00\\u0e01\\u0e33\", \"a\": null, \"a\\\"\": [], \"b\\\"c\": 4.8805895036456184e+16, \"c\\\"\": -4.084080988725907e+16, \"z\\u0e01\\\"\": {\"\\\"z\": [], \"b\\u0e01z\": {\"\": false, \"\\u0e01a\": -6995005981023, \"cz\": \"\\u0e33\\t\\\\\\n\", \"b\": null, \"bbz\": true, \"aba\": true, \"aa\": \" \\u0e33/\\u0e02b\\\"\\u0e02\", \"\\\"a\": \"a b \\\"\\u0e33\\u00e9\\n b \\\\\", \"c\": [], \"ca\": true, \"\\u0e01b\": -2.214152790790598e+140}, \"\": \"\\u0e33\\u0e33\\naa\\\\\\u0e01\\n\\u0001\\n\\u0001\", \"\\\"b\": -5.078875939495699e+16, \"b\\\"\": {\"\": -7.346917804271851e+33, \"b\": \"\", \"z\\\"z\": \" \\t\\u0e02\\u0e33\\ud83d\\ude00\\n\", \"c\\\"z\": -6.313831934519787e+16, \"\\\"zz\": false, \"z\": false}, \"\\u0e01\": [], \"\\u0e01a\": 42669731776692556, \"\\u0e01\\\"\": -89553, \"ca\": [], \"c\\u0e01\": []}, \"c\": \"/\\u00e9a\\u00e9\\u0001\\ud83d\\ude00/\\u0e02\\u0e33/\", \"cc\\u0e01\": [-0.013627915341061225, [], [\"\\t\\\\\\u0e01\\u0e01\\ud83d\\ude00\\u0e02\\\"\\u00e9\\\"\", true]], \"\": [], \"\\u0e01\": [{\"za\\u0e01\": \"\\u0e33\\t \\\"\\u00e9b\\ud83d\\ude00\\\"\\\\\\u0001\", \"c\": null, \"b\": true, \"ca\": 1.240350727716144e+125, \"aza\": 30654514289, \"z\\u0e01\": -915861773381377, \"\\u0e01\\u0e01\\u0e01\": \"\\ud83d\\ude00\\\\/a\\u0e02\\u0e33b\", \"\": null, \"\\\"\\\"\": \"\", \"\\\"c\": -428175, \"cz\": [], \"ab\": [], \"z\": -3.94469782887703}, 4.74053827927419], \"cz\": [\"\\n\\u00e9\\u00e9\\u0e33\\u0e33\\ud83d\\ude00/\\\"a\", null, -12017429055081661, null]}, \"c\": {\"a\": \"a\\ud83d\\ude00\\u0e01\\u00e9\\u0e02\\\"\\n/\\u0001\\ud83d\\ude00\\u0e33\", \"c\\\"\": null, \"c\": [\"\\u0e01\\u0e33\\u0e33\\u00e9\\u0e01\\n b\\u0e01/\\u0e02\\u00e9\", 62520413587, -9.99512380635533e+177], \"\": 965463561013565156, \"z\\\"\": \"\\t\\u0e01\\u0e02\\\\\\u0001\\u0001\\u00e9/\\t\\ud83d\\ude00\\u00e9\\u0e01\", \"\\u0e01\\\"a\": [[], [false, null, -730305891792086272], {\"\\u0e01cb\": \"\\n\\u00e9\\u0e01a /\\\\\\t\", \"zc\\u0e01\": \"\"}, [8.22855251627671e+66, -8.784949488705589e+87, true, 2.935567562825433]], \"az\": {\"\\\"a\": \"\\ud83d\\ude00a\\u0e33b\\n/\\n\\ud83d\\ude00/\\\"\", \"\": -942089266791994669, \"ccz\": [\"bb\\\\\\n\\\\\\ud83d\\ude00\"], \"a\\u0e01c\": \" \\n/\\t\", \"b\": {\"\": \"\\u0e02\\u0e02\\\"\\\"\\u0001\\u0001 \\ud83d\\ude00\\u0e33\"}, \"ac\": []}, \"\\u0e01z\": \"ab\\\\\", \"caa\": [false, 0.5, [[], \"b \\t\\n\\t\\n\\t/\", \"\\u0001a\\ud83d\\ude00\\\\b/b\"], {\"\": [], \"ba\": \" \\n/\\u0001\\\" \\u0e02\\u0001\", \"cc\": 5.612425252440278e-272, \"zbz\": 0.5, \"z\": -3.873408226846648e+125, \"abc\": [], \"a\\u0e01c\": 483, \"\\u0e01\": \"b/\", \"caz\": 8111091529535615, \"c\": \"\\ud83d\\ude00\\t/\\n \\n\\u0e02/\", \"ab\": \"\\u0e02\\\"\\u0e02\\u0e02\"}]}}"))
+print(x1)
+if x1.ok { print(json_encode(x1.value)) }
+x2 = attempt(json_decode("{\"cca\": null, \"z\": [\"\\u0001b\\u0e02\\\\\\u00e9bab\\\"/\\u0e01\\u0e33\", \"a\\t\\\"\\u0001\\u0e33\\u00e9\\u00e9\\n\\u0e02/\", [63316890176951], true], \"bc\\u0e01\": true, \"aaz\": [\"\\\\\\n \\ud83d\\ude00\\\"\", \"/\\ud83d\\ude00\\u0e33\\u00e9\\\"\", -8.681326408561146, []], \"\": true, \"bc\": [], \"bcz\": 196381398072881, \"cc\\u0e01\": [[], [], 0.5, {\"\": 0.5, \"zb\": 40933}], \"az\": \"\\u0001\\\\\\na\\u0e33\\u0e01\\u00e9\\u00e9\", \"b\": \"\\u0e33\\u0e01 /\\n\\\\\\ud83d\\ude00\\\"\\t\"}"))
+print(x2)
+if x2.ok { print(json_encode(x2.value)) }
+x3 = attempt(json_decode("[]x"))
+print(x3)
+if x3.ok { print(json_encode(x3.value)) }
+x4 = attempt(json_decode("\"\\u0e33/\\u00e9\\ud83d\\ude00\\\"\\n\\u00e9\\u0e02\\u00e9\\\"\\t\\t\""))
+print(x4)
+if x4.ok { print(json_encode(x4.value)) }
+x5 = attempt(json_decode("null"))
+print(x5)
+if x5.ok { print(json_encode(x5.value)) }
+x6 = attempt(json_decode("\"ก\\ข\""))
+print(x6)
+if x6.ok { print(json_encode(x6.value)) }
+x7 = attempt(json_decode("[\n [],\n null,\n [\n  {\n   \"\\\"ac\": \"\\\"\\u0e02/\",\n   \"\": 0.5]  }\n ]\n]"))
+print(x7)
+if x7.ok { print(json_encode(x7.value)) }
+x8 = attempt(json_decode("[947563384, null, null, \"ข\\ud8/é/😀ก😀b\\\\\"]"))
+print(x8)
+if x8.ok { print(json_encode(x8.value)) }
+x9 = attempt(json_decode("nulxl"))
+print(x9)
+if x9.ok { print(json_encode(x9.value)) }
+x10 = attempt(json_decode("\" b\\u0e\"2 \\\\b\""))
+print(x10)
+if x10.ok { print(json_encode(x10.value)) }
+x11 = attempt(json_decode("-56890656372"))
+print(x11)
+if x11.ok { print(json_encode(x11.value)) }
+x12 = attempt(json_decode("false"))
+print(x12)
+if x12.ok { print(json_encode(x12.value)) }
+x13 = attempt(json_decode("\\ud8\\\\ \\n😀 b😀\\\\ข😀\""))
+print(x13)
+if x13.ok { print(json_encode(x13.value)) }
+x14 = attempt(json_decode("0.5"))
+print(x14)
+if x14.ok { print(json_encode(x14.value)) }
+x15 = attempt(json_decode("[0.5, 357920974767559178, [\"/\\ud83d\\ude00bb\\u00e9\\u0e01\\\\/\\u0e02\\\"\\u00e9\", 0.5, \"b\", \"\\ud83d\\ude00\\u0e33\"], {\"b\": -308708456355454734, \"zb\": [[], [], {\"c\\\"c\": [], \"\": 1091114, \"b\": true, \"\\u0e01\": \"\\u0e01\", \"za\": \"\\ud83d\\ude00b \\u0e01 \\u0e01\\tb\"}, false], \"bzc\": null, \"azc\": \"\\tb\\u0001b\\u00e9\\\\\\u0001b\", \"\": [[], {\"\": \"\\u00e9\\n\\\"\\u00e9\\\\\\u0e33aa\\u0001\\u00e9\\n\\ud83d\\ude00\", \"zb\": \"  \\u00e9\", \"c\": 601384447948590289, \"\\u0e01b\": \"\\t\\\\\", \"b\": [], \"a\": 0.5, \"aa\": \"\\\\\\ud83d\\ude00\\t\"}, {\"a\": \"\\u00e9\\ud83d\\ude00\\n//\\\"\\n\\\\\", \"\": \"\\u0e01\", \"z\\\"\\u0e01\": \"\\nbb\\ud83d\\ude00\\n\\ud83d\\ude00\\ud83d\\ude00\\n\\n/\", \"\\\"a\": [], \"c\\u0e01b\": \"\\u0001\\\\\\\"\\u0e01\\\\b\\n\\u00e9\\ud83d\\ude00\\u0e01\\u0e01\", \"\\u0e01b\": false}, \"a\\u0001 \", {\"b\\\"\": 0.5, \"\\\"bb\": 5655894944183766, \"a\": [], \"cb\": -34421636896, \"ac\": true, \"\": 5.073542841622019e+230}], \"zcc\": {\"\": 2.391466091192872e+16, \"b\": 0.5, \"ab\": {}, \"abb\": {\"abb\": null, \"c\\\"a\": 1.5589242371981082e+16, \"a\": \"\\ta\\u0001a\\u0e01\\u0e02\\n/\\u00e9\\u0e01\\u0e01\", \"c\\u0e01\": null, \"\\u0e01aa\": 0.5, \"\": true, \"a\\\"\\u0e01\": \"b\\u0e02\\u0e01\\ud83d\\ude00\\nb\\u0e01/\", \"zz\": 0.5, \"z\": false}, \"\\u0e01aa\": -0.9566042339052565, \"\\\"c\": \"/ /\\n\", \"a\\\"a\": \" \\ud83d\\ude00\", \"\\u0e01a\": [], \"\\u0e01\": [], \"bza\": -9.430650615922458e+16}, \"b\\u0e01\": [], \"c\": -8.026991041695094e+16, \"z\": {\"\": {\"\": -34411465820814241, \"\\u0e01\\\"\": \"\\ud83d\\ude00\\\\\\ud83d\\ude00/\\u0e01/\\u0e02/\\u0e02\\u0001\\u00e9\", \"cbc\": null, \"c\\\"\": null, \"aab\": \"\", \"a\\\"\": \"b \\t/ \\\\\\t\\u0e02\\u0001\\u0e02b\\u0e02\"}, \"\\u0e01\": false, \"c\\\"\": 0.5}}]"))
+print(x15)
+if x15.ok { print(json_encode(x15.value)) }
+x16 = attempt(json_decode("\\[]"))
+print(x16)
+if x16.ok { print(json_encode(x16.value)) }
+x17 = attempt(json_decode("3976100023912"))
+print(x17)
+if x17.ok { print(json_encode(x17.value)) }
+x18 = attempt(json_decode("\" a\\\"ำ\""))
+print(x18)
+if x18.ok { print(json_encode(x18.value)) }
+x19 = attempt(json_decode("-839265160123976"))
+print(x19)
+if x19.ok { print(json_encode(x19.value)) }
+x20 = attempt(json_decode("4072338147683033"))
+print(x20)
+if x20.ok { print(json_encode(x20.value)) }
+x21 = attempt(json_decode("0.5x"))
+print(x21)
+if x21.ok { print(json_encode(x21.value)) }
+x22 = attempt(json_decode("[]"))
+print(x22)
+if x22.ok { print(json_encode(x22.value)) }
+x23 = attempt(json_decode("05"))
+print(x23)
+if x23.ok { print(json_encode(x23.value)) }
+x24 = attempt(json_decode("[]"))
+print(x24)
+if x24.ok { print(json_encode(x24.value)) }
+x25 = attempt(json_decode("\"\\u0e33\\u0e02\\\"\\n\\\\\\u0001 aa\\u0001\""))
+print(x25)
+if x25.ok { print(json_encode(x25.value)) }
+x26 = attempt(json_decode("[null, [-1822991], -6.251729658182025]"))
+print(x26)
+if x26.ok { print(json_encode(x26.value)) }
+x27 = attempt(json_decode("[]"))
+print(x27)
+if x27.ok { print(json_encode(x27.value)) }
+x28 = attempt(json_decode("-6.110687364865799e+16"))
+print(x28)
+if x28.ok { print(json_encode(x28.value)) }
+x29 = attempt(json_decode("\"\\\" \\u0e01\\u0e01\\u0e33\\u0e01\\t\\\\\\n/\\u0001\""))
+print(x29)
+if x29.ok { print(json_encode(x29.value)) }
+x30 = attempt(json_decode("\" \\\"\\nก \\\\\\n/a😀\""))
+print(x30)
+if x30.ok { print(json_encode(x30.value)) }
+x31 = attempt(json_decode("{\n \"กก\": -7.45608692301112e+190,\n \"c\": [],\n \"\\\"ca\": true,\n \"\": \"ขb\\\\b ก\\\"\\n\",\n \"\\\"ก\": [\n  {\n   \"az\": \"\\\"\\\\/\",\n   \"\\\"\\\"z\": -9455857746,\n   \"b\": 517532895178975,\n   \"กb\": [\n    6115715410746289,\n    \"ก\\\\/ก/\",\n    [],\n    0.5\n   ],\n   \"zz\": {\n    \"aก\": \"éaé\\\"\\nbb\",\n    \"bก\": -9686283,\n    \"b\\\"z\": [],\n    \"c\": -7.247037704547954e-21,\n    \"\\\"\": [],\n    \"\\\"กz\": -6.95166655555125e-136,\n    \"ก\": 8.13847934601801,\n    \"\": [],\n    \"z\": [],\n    \"\\\"c\": [],\n    \"cb\": \"\\na\\nb\"\n   },\n   \"z\": \"ข\\t\\u0001\\nกé\\t\\\\\\\"\",\n   \"\": 414172164103720,\n   \"ก\": false,\n   \"b\\\"\\\"\": 474038910333595837\n  }\n ],\n \"zzz\": [\n  [\n   false,\n   [\n    6.461869809526059e+16,\n    \"\\\"  b\\tb\\u0001\\\"😀ébำ\",\n    false,\n    -313955620034,\n    169321530531302\n   ],\n   false,\n   []\n  ],\n  0.5,\n  [\n   true\n  ]\n ],\n \"\\\"กก\": 0.5,\n \"acz\": \"\",\n \"ก\": \"\\n ข\\u0001b/aก\\u0001é\",\n \"a\": 735082927964060\n}"))
+print(x31)
+if x31.ok { print(json_encode(x31.value)) }
+x32 = attempt(json_decode("]ue"))
+print(x32)
+if x32.ok { print(json_encode(x32.value)) }
+x33 = attempt(json_decode("296096563524001865"))
+print(x33)
+if x33.ok { print(json_encode(x33.value)) }
+x34 = attempt(json_decode("[23621373473283, \"//\\u00e9\\ud83d\\ude00\\t/b\\u0e33\"]"))
+print(x34)
+if x34.ok { print(json_encode(x34.value)) }
+x35 = attempt(json_decode("\"/b\""))
+print(x35)
+if x35.ok { print(json_encode(x35.value)) }
+x36 = attempt(json_decode("\"\\u,01\""))
+print(x36)
+if x36.ok { print(json_encode(x36.value)) }
+x37 = attempt(json_decode("{\"zก\": false, \"zcz\": true, \"\": [null], \"\\\"za\": [{\"a\": {}, \"a\\\"\": 0.5, \"\": [], \"\\\"\": \"\", \"bกc\": \"ำกbก\\u0001é\\n😀é\\\"ำข\", \"z\": [true, -4.353207711955118e-259, false, \"ำa\", \" 😀é\\\\\\n\\u0001ำbก😀/\"], \"ก\": {\"\": \"aำ😀\\\\ข\\u0001\", \"zab\": -6.075285861439268}}]}"))
+print(x37)
+if x37.ok { print(json_encode(x37.value)) }
+x38 = attempt(json_decode("[[], [3719588240305938, \"\\t\\\\ \\\\\\u00e9\\ud83d\\ude00\\ud83d\\ude00\\u0001\\u0e01/\\ud83d\\ude00\\t\"]]"))
+print(x38)
+if x38.ok { print(json_encode(x38.value)) }
+x39 = attempt(json_decode("[]"))
+print(x39)
+if x39.ok { print(json_encode(x39.value)) }
+----
+x0 = attempt(json_decode("0.5"))
+print(x0)
+if x0.ok { print(json_encode(x0.value)) }
+x1 = attempt(json_decode("230258340}95"))
+print(x1)
+if x1.ok { print(json_encode(x1.value)) }
+x2 = attempt(json_decode("{\"z\": [\"\\\"a\\u0e33b\\u0e02\"], \"\": \"\\\\\\u0e01\", \"b\\u0e01z\": -671105813044, \"zb\\\"\": null, \"\\u0e01\": \"a/\\u0e02\\u0001\\\"\\u0e01b\\u0001 \\u00e9\\u0e33\", \"b]ab\": [], \"abz\": 0.5, \"b\": \"\\tb\\u0001b\", \"cz\": [[-2618168389173303, 6.454356743120531e+16, {\"\\\"\": []}], {\"zz\": -84503096558754, \"c\": \"\\u00e9a\\u0e33/\\u00e9\", \"\": 3.06824721618403, \"ba\": false}, {\"bb\": [], \"b\": false}, [], \"\\u0001/ \\u0e02\\ud83d\\ude00\\\"\\n \\\"\"]}"))
+print(x2)
+if x2.ok { print(json_encode(x2.value)) }
+x3 = attempt(json_decode("null"))
+print(x3)
+if x3.ok { print(json_encode(x3.value)) }
+x4 = attempt(json_decode("\"\\t\\u0e02\\t\\u0e02/\\u0e01\\u00e9a\""))
+print(x4)
+if x4.ok { print(json_encode(x4.value)) }
+x5 = attempt(json_decode("{\"\": \"b\\u0001/\", \"abc\": [{\"z\": 162891857095588482, \"a\\\"\": 0.5, \"ab\\u0e01\": [\"\\u0e02\\u0e02\", 1088338891492309, -5.384896744023505, \"\\u0e33\", \"\\u00e9\\u00e9\\ud83d\\ude00a\\n\\u00e9\\u0e01\\u0001a\\t\"], \"\\\"\": false}, 3603793669]}"))
+print(x5)
+if x5.ok { print(json_encode(x5.value)) }
+x6 = attempt(json_decode("[],"))
+print(x6)
+if x6.ok { print(json_encode(x6.value)) }
+x7 = attempt(json_decode("[]0"))
+print(x7)
+if x7.ok { print(json_encode(x7.value)) }
+x8 = attempt(json_decode("{\"b\": \"b\\\\\", \"zกb\": \"\\u0001a\\na \\u0001/\\n\\u0001\\\"😀\\u0001\", \"\": -5241409, \"bc\\\"\": \"bข\\u0001😀aขé\\\"\", \"b\\\"b\": -6.590073315805496e+16, \"aa\": [], \"z\": [], \"cza\": 8.002008851813578e-137}"))
+print(x8)
+if x8.ok { print(json_encode(x8.value)) }
+x9 = attempt(json_decode("[94719074, 34019x5, 429655138681, []]"))
+print(x9)
+if x9.ok { print(json_encode(x9.value)) }
+x10 = attempt(json_decode("\"\\\"\\u0001 \""))
+print(x10)
+if x10.ok { print(json_encode(x10.value)) }
+x11 = attempt(json_decode("{\n \"aba\": \"\\u0e02\\u0e01\\u0e02\\u00e9\",\n \"\\\"z\": {},\n \"\": [\n  [\n   [\n    false,\n    -58225527171734698,\n    null\n   ]\n  ]\n ],\n \"\\\"\": [],\n \"az\": -30312231917549716,\n \"bb\\\"\": -1695,\n \"\\\"c\\\"\": [\n  5.515975635384325e+16\n ]\n}"))
+print(x11)
+if x11.ok { print(json_encode(x11.value)) }
+x12 = attempt(json_decode("[[]\\]"))
+print(x12)
+if x12.ok { print(json_encode(x12.value)) }
+x13 = attempt(json_decode("[{\"\": \" a\\\\\\n\\u0e01\", \"zz\": false, \"ca\": [], \"a\\\"z\": 2040255024947}, [\"\\u0e33\\u0e01\\\"/\"], [], -1832921086010, {\"\": \"\\t\\u0e01\\\"\\ta\\u00e9\\t/\", \"a\": [null, 3.6783420581360566, 989235761770555, 90446903865737, true], \"a\\\"\\u0e01\": [3472416340048539, [], 98215894, {\"\": \"\\u00e9\\t\\u0e01b\\\"\\ud83d\\ude00\\u00e9\\u0e33\", \"baz\": [], \"\\u0e01\\\"\\\"\": \"\\ud83d\\ude00\\n\\u0e02\\u0e01 \"}], \"\\u0e01z\": \"\\ud83d\\ude00\\t\\n\\n/\", \"\\\"a\": \"\", \"ab\\\"\": 0.5, \"\\\"aa\": 7.485541936550549e+16, \"ca\": -3.3340299683875348e+16, \"\\\"a\\u0e01\": {\"\": {\"\": false, \"c\\u0e01\\u0e01\": -6.661962199469231, \"cz\\\"\": \"\\ud83d\\ude00\\\"\\u0e02\\t\\\"\\u0001a\", \"aa\\u0e01\": false, \"a\": null, \"\\\"\": true, \"c\": -830266256687522, \"\\\"cb\": \"\\u0e01\\n\\ud83d\\ude00\\u0e01\", \"\\u0e01b\": \"\\u0e33\\ud83d\\ude00\\u0e02\", \"\\u0e01a\": true}, \"\\\"\\\"\\u0e01\": [\"\\\\ \\u00e9\\u0e33 \\\"\\ud83d\\ude00\\\"\\ud83d\\ude00\\u00e9\\u0e33\\n\", \"\\\"\\u0e02b\\ud83d\\ude00\\n\\\\\"], \"acz\": [], \"z\": [], \"a\": [-253779, null], \"zc\": null, \"c\": 9.18322025446615e+16, \"\\\"\": -8.221139190666126, \"b\": 4.152948328084463}}]"))
+print(x13)
+if x13.ok { print(json_encode(x13.value)) }
+x14 = attempt(json_decode("[]"))
+print(x14)
+if x14.ok { print(json_encode(x14.value)) }
+x15 = attempt(json_decode("352970403\\ud80"))
+print(x15)
+if x15.ok { print(json_encode(x15.value)) }
+x16 = attempt(json_decode("false"))
+print(x16)
+if x16.ok { print(json_encode(x16.value)) }
+x17 = attempt(json_decode("-7735,43934045406581"))
+print(x17)
+if x17.ok { print(json_encode(x17.value)) }
+x18 = attempt(json_decode("-6.993306716\\8633e+16"))
+print(x18)
+if x18.ok { print(json_encode(x18.value)) }
+x19 = attempt(json_decode("\"/ ขaa]u0001\\\"\\n\""))
+print(x19)
+if x19.ok { print(json_encode(x19.value)) }
+x20 = attempt(json_decode("[]"))
+print(x20)
+if x20.ok { print(json_encode(x20.value)) }
+x21 = attempt(json_decode("{\"bz\": -40152723843, \"c\": 2.5079675531595953], \"\": 0.5, \"\\u0e01b\\u0e01\": \"\\ud83d\\ude00\", \"zb\": \" /\\t\\u0e01\\\\\\t\"}"))
+print(x21)
+if x21.ok { print(json_encode(x21.value)) }
+x22 = attempt(json_decode("\"\\u00e9b\\n\\t\\\" a/\\u0001\\u0e33\""))
+print(x22)
+if x22.ok { print(json_encode(x22.value)) }
+x23 = attempt(json_decode("[]"))
+print(x23)
+if x23.ok { print(json_encode(x23.value)) }
+x24 = attempt(json_decode("{\"\\\"ก\": 726814428195995, \"\": {\"zกa\": 46831475.54945233, \"\": \" \\u0001ขก\\u0001 😀😀éé\\n\", \"bbc\": {\"ac\\\"\": [[], []], \"zก\": [42517599, \"\\t\\\\ /\\\\\\n😀ำb\", \"\\n😀\"], \"cc\": \"ขก\\\"\\\"😀\\\"a\\t\", \"ก\\\"\": [[]], \"\": [], \"ก\": 0.5, \"c\": [-1.6451445661068974e-276, \"\\\\\\\\\\ta\\t  กbé\", -5.8937945550687833e-120, \" bก\\u0001\\t\", 8.0878108152112], \"กc\": null, \"กa\": [], \"\\\"c\": [], \"zzb\":\"\"}, \"\\\"aก\": [-2.5985937941810633e+214, [-30541333570, false, true, []], [false, \"\\nำa/\\n\"], \"\\\\😀\\u0001\\u0001\", \"ข\\\\\\\"\\u0001\\\\\\tขขำ\"], \"\\\"b\": \"/ก/\\\\\", \"zz\": \"aก\\\"\\u0001\", \"\\\"\": {\"b\\\"a\": [], \"bb\": [], \"ก\": 1.344976111180657e+16, \"\": []}, \"cb\": [[], null, 0.5, \"ก\\u0001\\\"\\\\\\\"\\u0001\\\"\\u0001\", false]}, \"b\\\"\": [], \"b\": \"b\", \"aก\": [3.409828127139423e+16, [], true, 8.530135519677813], \"zz\": [-9.27576701550282e+16, \"ขก\\\\\\u0001 ำก\\n\\\\ำ\"], \"ก\": []}"))
+print(x24)
+if x24.ok { print(json_encode(x24.value)) }
+x25 = attempt(json_decode("-74794499125116"))
+print(x25)
+if x25.ok { print(json_encode(x25.value)) }
+x26 = attempt(json_decode("-571861622757"))
+print(x26)
+if x26.ok { print(json_encode(x26.value)) }
+x27 = attempt(json_decode("false"))
+print(x27)
+if x27.ok { print(json_encode(x27.value)) }
+x28 = attempt(json_decode("-9}0826"))
+print(x28)
+if x28.ok { print(json_encode(x28.value)) }
+x29 = attempt(json_decode("{\"\": [-5434960921141, null, \"\\u0e33\\u0e33\\t\\ud83d\\ude00\\\\\\n \\u00e9\\u00e9\\u0001\\\\\\u0e01\", {\"za\": 5581674736622320, \"\\u0e01bc\": [], \"ba\": [], \"\\\"b\": [[], -5511655163783196], \"\\\"\": [], \"a\": true, \"cc\": [], \"b\": []}], \"b\\\"z\": [-7.008237131668052e+16, -56795154], \"ca\": {\"z\": null, \"\\\"c\": 4.389013392215535e+97, \"\": [\"\\u00e9\\u0e01\\ta\\\"\\n\\u0e33bb\\u0e01\"], \"a\": 4.336107096714791, \"acb\": [{\"cb\": 2131294317708438, \"\\u0e01\": 8366562, \"bb\": 3.845687099456058e+16, \"\\\"z\\\"\": -443740431, \"\": \"\\\\\\u0e33\\u0e01b\\\\\"}, {\"\": \"\\\" \\u0e02\\u0001\", \"a\": true, \"cz\": 2.214465599012984e+16, \"ca\\\"\": \"\", \"za\": \"a\\u0e33  a\\ud83d\\ude00\\tb\\ud83d\\ude00\\u00e9\\u0001a\", \"\\u0e01\": [], \"\\u0e01a\": -6.695217529012068, \"\\\"\\u0e01\\\"\": \"\\nb\\n\\\"/\\u0e02\\u0001/ \", \"zz\\u0e01\": 731135584053802, \"b\": \"\\u00e9\\u00e9/\\t/\\u0e02\\u0e02/\\u0e02\\u0001\\u0e33\", \"\\u0e01\\u0e01\": \"\\u0e02\"}, {\"a\": \"\\\"b\", \"z\": -7.090132239525471, \"\\u0e01za\": \"b\\\"\\u00e9\\\\\\\"\\\"\\\\\\u0e01\\t\", \"\\u0e01\": 3.389858686154783e+182, \"\\\"\": \"\\na/\\u0e01\\u0001\\u0e02\\ud83d\\ude00\", \"\\\"z\": null, \"zb\": 88406, \"cbc\": \"\\u0e33\\u0001\", \"\\u0e01\\u0e01c\": -80003398070612, \"a\\u0e01b\": \"\\t\"}, \"\\u0e01\\\"\\u0e02 \\u0e33\\ud83d\\ude00\\u0e01\\n \\t\\u0e01\"], \"\\\"\": 2.055935348276547, \"c\\u0e01\": null, \"c\": []}, \"b\": {\"\": -54469336360930428, \"ca\": \"\\u0001\\\"\", \"caz\": \"\\\"/a\\u0e01\\u0e02\\\"\\na\", \"a\": false}, \"\\u0e01\\u0\"01z\": {\"\\\"b\": [null, {}, 9.163635055808595e+16], \"bbc\": -277463936, \"\\\"\\u0e01\\u0e01\": 1.555987978545783e-241, \"\\u0e01\\\"b\": [-42879, -692071411, \"\"], \"\": -0.9056049119542706, \"bb\": 9.53355303386008e+16, \"b\": [], \"czz\": 5.672757205836432e+238, \"c\\u0e01\": -8324741041947, \"a\\u0e01\": false, \"az\\\"\": \"a\\\"a\\ud83d\\ude00\\\"\\t\"}, \"\\u0e01c\": true, \"c\": false, \"a\\\"\\\"\": 81925888786242, \"c\\\"c\": [\"\\u0001/b\\u00e9 \\u0e33\\\\\", [[\"//\", \"a\", \" / \\ud83d\\ude00\\u00e9\\u0001\"], -5.6382914828492184e+16, \"\", [], [\" \\u0e33\\u0e33\\\\b\", [], [], \"\\t\\t\\u0e02bb\\u0e01 \\na\\ud83d\\ude00\", 9.618607916821787e+17]]]}"))
+print(x29)
+if x29.ok { print(json_encode(x29.value)) }
+x30 = attempt(json_decode("0]"))
+print(x30)
+if x30.ok { print(json_encode(x30.value)) }
+x31 = attempt(json_decode("[-74062498426087]"))
+print(x31)
+if x31.ok { print(json_encode(x31.value)) }
+x32 = attempt(json_decode("\"\\t \\ud83d\\ude00\""))
+print(x32)
+if x32.ok { print(json_encode(x32.value)) }
+x33 = attempt(json_decode("[]"))
+print(x33)
+if x33.ok { print(json_encode(x33.value)) }
+x34 = attempt(json_decode("[]"))
+print(x34)
+if x34.ok { print(json_encode(x34.value)) }
+x35 = attempt(json_decode("\"\\n\\\"\\n/\\u0001\""))
+print(x35)
+if x35.ok { print(json_encode(x35.value)) }
+x36 = attempt(json_decode("1.8860714325433694"))
+print(x36)
+if x36.ok { print(json_encode(x36.value)) }
+x37 = attempt(json_decode("\"ำb\\n\\\\\\n\""))
+print(x37)
+if x37.ok { print(json_encode(x37.value)) }
+x38 = attempt(json_decode("{\"\\\"\": [], \"\": {\"zb\": [], \"กaz\": \"😀 ำ😀\\u0001ำ\", \"ac\": {\"z\\\"c\": {\"a\\\"\": \"bขำéก\\n\", \"กbz\": [], \"\": \"éำ/\\t\\nb\\\"\\0/baa\", \"ac\": -960863, \"aa\": -86312683154362, \"\\\"\": \"éำ\\t😀\", \"acก\": null}, \"\\\"\": 4163084, \"cza\": [\"\\\"\\nข\\\\\\nขำ\", \"\\t😀b\\\"ข\\n\"], \"ba\": \"\\\" ำ😀ำ\", \"bกก\": [], \"z\": 8.245542535248841, \"\": {}, \"\\\"z\": \"a\\tab\\\\ำกa\\u0001ขก\", \"c\": []}, \"zก\": \"😀 / bกำ\\\"bé😀\", \"\": -25777132}, \"\\\"a\": [], \"b\": \"/béa\\\"😀é\\u0001\", \"cกc\": \"é \\u0001 \\tำ\\\\\", \"c\": [], \"กกก\": {\"\\\"\": [[[], null, \"\", \"aa😀a\", null]], \"\": [\"\", [\"é\\\\\", \"\\u0001😀 \\\\ขa\\u0001ก\\\\\\\\ำ/\", -4.16980111162867, []], [0.5]], \"\\\"a\": \"é\\\\ข\\tข\\\\a\\n\\t\", \"ก\": -58368394462, \"bbz\": [], \"acก\": \"a\", \"b\": true, \"\\\"z\": -3.902293783963614e+16, \"a\": 65099097727168095, \"z\\\"a\": 4909254200627032, \"aก\\\"\": \"\\u0001\\u0001😀ขé\", \"z\\\"\": \"ำa\\tb\\n\\né\\n\\\"é\", \"za\": \"bก/\\\\\"}}"))
+print(x38)
+if x38.ok { print(json_encode(x38.value)) }
+x39 = attempt(json_decode("}]"))
+print(x39)
+if x39.ok { print(json_encode(x39.value)) }
+----
+print(json_decode("[1, x]"))
+----
+print(json_decode("99999999999999999999"))
+----
+print(json_decode("\"\\q\""))
+----
+print(json_encode([1, fn(x) = x]))
+----
+fn g(h, x) { return h(x) }
+print(g(json_encode, [1, 2.5]), g(json_decode, "[1]"))
+print(attempt(g(json_decode, 1)))
+d = json_decode("{\"a\": [1, 2]}")
+print(d["a"][1] + 1, d.a)
+print(json_decode("[1] 2"))
+----
+fn f(x) = x
+fn g(a, b) = a
+n = 3
+h = fn(y) = y + n
+fn show(x) { print(attempt(json_encode(x)).error, attempt(json_encode([x])).error, str([x])) }
+show(f)
+show(g)
+show(h)
+show(fn(z) = z)

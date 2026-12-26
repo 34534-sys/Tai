@@ -4,6 +4,12 @@
 
 fn shape_of(x: Int) -> Int = memory_here(0) + memory_get(3, x + 8)
 fn shape_key(shape: Int, i: Int) -> Int = memory_here(0) + memory_get(3, shape + 40 + i * 8)
+fn shape_count(x: Int) -> Int = memory_get(3, shape_of(x) + 24)
+fn shape_shown(x: Int) -> Int = memory_here(0) + memory_get(3, shape_of(x) + 16)
+fn shape_tag(x: Int, i: Int) -> Int = memory_get(3, x + 16 + i * 16)
+fn shape_item(x: Int, i: Int) -> Int = memory_get(3, x + 24 + i * 16)
+// ช่องที่ k ตามลำดับชื่อ
+fn shape_in_order(x: Int, k: Int) -> Int = memory_get(3, shape_of(x) + 40 + (shape_count(x) + k) * 8)
 fn shape_new(shape: Int, count: Int) -> Int {
     at = allocate(16 + count * 16)
     memory_set(3, at, 1)
@@ -11,41 +17,40 @@ fn shape_new(shape: Int, count: Int) -> Int {
     return at
 }
 fn shape_free(x: Int) {
-    count = memory_get(3, shape_of(x) + 24)
-    for i in 0..count { value_drop(memory_get(3, x + 16 + i * 16), memory_get(3, x + 24 + i * 16)) }
+    count = shape_count(x)
+    for i in 0..count { value_drop(shape_tag(x, i), shape_item(x, i)) }
     give_back(x, 16 + count * 16)
 }
 fn shape_find(x: Int, key: Int) -> Int {
     shape = shape_of(x)
-    for i in 0..memory_get(3, shape + 24) { if text_same(shape_key(shape, i), key) { return i } }
+    for i in 0..shape_count(x) { if text_same(shape_key(shape, i), key) { return i } }
     return 0 - 1
 }
 fn shape_same(x: Int, y: Int) -> Bool {
     if memory_get(3, x + 8) != memory_get(3, y + 8) { return false }
-    for i in 0..memory_get(3, shape_of(x) + 24) {
-        at = 16 + i * 16
-        if !value_same(memory_get(3, x + at), memory_get(3, x + at + 8), memory_get(3, y + at), memory_get(3, y + at + 8)) { return false }
+    for i in 0..shape_count(x) {
+        if !value_same(shape_tag(x, i), shape_item(x, i), shape_tag(y, i), shape_item(y, i)) { return false }
     }
     return true
 }
 fn text_add_shape(start: Int, x: Int) -> Int {
     shape = shape_of(x)
-    count = memory_get(3, shape + 24)
-    var t = text_append(start, memory_here(0) + memory_get(3, shape + 16))
+    count = shape_count(x)
+    var t = text_append(start, shape_shown(x))
     if memory_get(3, shape + 32) != 0 {
         if count == 0 { return t }
         for i in 0..count {
             if i == 0 { t = text_append(t, "(") } else { t = text_append(t, ", ") }
-            t = text_add(t, memory_get(3, x + 16 + i * 16), memory_get(3, x + 24 + i * 16))
+            t = text_add(t, shape_tag(x, i), shape_item(x, i))
         }
         return text_append(t, ")")
     }
     t = text_append(t, "{")
     for k in 0..count {
-        i = memory_get(3, shape + 40 + (count + k) * 8)
+        i = shape_in_order(x, k)
         if k > 0 { t = text_append(t, ", ") }
         t = text_append(text_append(t, shape_key(shape, i)), ": ")
-        t = text_add(t, memory_get(3, x + 16 + i * 16), memory_get(3, x + 24 + i * 16))
+        t = text_add(t, shape_tag(x, i), shape_item(x, i))
     }
     return text_append(t, "}")
 }
