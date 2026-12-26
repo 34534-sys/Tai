@@ -1,0 +1,5 @@
+fn dump(items) = join(map(items, fn(b) = hex(b, 2)), " ")
+fn back(text) = from_bytes(map(split(text, " "), parse_hex))
+shown = dump(to_bytes("Tai ไทย"))
+print(shown)
+print(back(shown), hex(-255), parse_hex("-0xff"), 0b11110000)

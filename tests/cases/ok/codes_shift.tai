@@ -1,0 +1,14 @@
+# Moves each letter, and leaves the rest as it is.
+fn moved(text, by) {
+    var out = []
+    for c in codes(text) {
+        if c >= 97 && c <= 122 {
+            out = push(out, (c - 97 + by + 26) % 26 + 97)
+        } else {
+            out = push(out, c)
+        }
+    }
+    return from_codes(out)
+}
+secret = moved("hello, สวัสดี xyz", 3)
+print(secret, moved(secret, -3))

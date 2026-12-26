@@ -1,0 +1,13 @@
+# A checksum that uses every bit of each step.
+fn checksum(text) {
+    var sum = 0xcbf29ce4
+    for b in to_bytes(text) {
+        sum = bit_and(bit_xor(sum, b) * 0x0193, 0xffffffff)
+        sum = bit_or(shift_left(bit_and(sum, 0x7ffffff), 5), shift_right(sum, 27))
+    }
+    return hex(sum, 8)
+}
+for word in ["", "a", "ab", "ภาษาไทย"] { print(checksum(word)) }
+var ones = 0
+for i in 0..3000 { ones += bit_and(shift_right(i, 3), 1) }
+print(ones, bit_not(0), shift_right(-8, 1), shift_left(1, 63))

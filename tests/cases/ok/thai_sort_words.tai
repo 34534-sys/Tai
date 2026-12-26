@@ -1,0 +1,3 @@
+print(sort(["น้ำ", "นำ", "นาม", "เนย", "น่าน", "แนว"], order = "thai"))
+print(sort(["b", "A", "a", "10", "ก", "B"], order = "thai"))
+print(sort([], order = "thai"), sort(["เกม", "ขา", "กา"]), sort(["เกม", "ขา", "กา"], order = "thai"))

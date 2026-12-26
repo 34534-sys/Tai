@@ -1,0 +1,4 @@
+people = [["สมชาย", 3], ["เกษม", 1], ["กานต์", 2]]
+names = sort(map(people, fn(p) = p[0]), order = "thai")
+print(names)
+for i, name in names { print(i + 1, name) }

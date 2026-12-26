@@ -1,0 +1,6 @@
+struct Size { wide: Int, tall: Int }
+fn grow(size: Size, by = 10, note = "ใหญ่ขึ้น") = f"{note} {size.wide + by} x {size.tall + by}"
+small = Size(tall = 2, wide = 1)
+print(small.wide, small.tall)
+print(grow(small))
+print(grow(small, note = "เล็กลง", by = -1))

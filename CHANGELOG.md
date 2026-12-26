@@ -2,6 +2,19 @@
 
 เลขรุ่นใช้แบบ MAJOR.MINOR.PATCH ส่วนที่รับรองว่าจะไม่เปลี่ยนใน 1.x อยู่ใน [docs/STABILITY-TH.md](docs/STABILITY-TH.md) วิธีย้ายโปรแกรมและข้อมูลอยู่ใน [MIGRATION.md](MIGRATION.md)
 
+## 1.1 (กำลังพัฒนา)
+
+### ใหม่
+
+- **ฟังก์ชันเป็นค่า:** `fn(x) = x * 2`, เก็บในตัวแปรและ Array ได้ และชนิด `fn`
+- **งานกับรายการ:** `map`, `filter` กับ Array, `reduce`, `sort_by`
+- **ค่าเริ่มต้นและการระบุชื่อ:** `fn greet(name, end = "!")` และ `greet("มะลิ", end = " ค่ะ")`
+- **ลูปสองชื่อ:** `for i, x in items` และ `for name, value in d`
+- **บิตและไบต์:** `0xff`, `0b101`, `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shift_left`, `shift_right`, `hex`, `parse_hex`, `codes`, `from_codes`, `to_bytes`, `from_bytes`, `read_bytes`, `write_bytes`, `overwrite_bytes`
+- **ภาษาไทย:** `sort(names, order = "thai")`, `arrange(name, order = "thai")` และข้อความผิดพลาดภาษาไทยบนเครื่องที่ตั้งภาษาไทย หรือเมื่อตั้ง `TAI_LANG=th`
+
+`tai build --native` ยังแปลงโปรแกรมที่ใช้ฟังก์ชันเป็นค่าไม่ได้ และบอกให้ใช้ `tai build` คำสั่งใหม่ทุกตัวยอมให้ฟังก์ชันของโปรแกรมที่ชื่อเดียวกันชนะ
+
 ## 1.0.0-rc.2 (ยังไม่เผยแพร่)
 
 ### ใหม่

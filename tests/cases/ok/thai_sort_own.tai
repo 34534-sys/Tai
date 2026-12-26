@@ -1,0 +1,3 @@
+# A function of the program with this name keeps its meaning.
+fn sort(items, order = "none") = f"{len(items)} {order}"
+print(sort(["ข", "ก"]), sort(["ข", "ก"], order = "thai"))

@@ -1,0 +1,13 @@
+fn first(text, wanted) {
+    for i, c in split(text, "") {
+        if c == wanted { return i }
+    }
+    return -1
+}
+print(first("สวัสดี", "ด"), first("abc", "z"), first("", "a"))
+var out = ""
+for i, c in split("abcdef", "") {
+    if i % 2 == 0 { continue }
+    out += c
+}
+print(out)
