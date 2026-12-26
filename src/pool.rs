@@ -224,6 +224,87 @@ fn extend() -> bool {
     true
 }
 
+/// Blocks of at least this size for items of 8 bytes and more can lose their front. The address
+/// where the memory of the system begins is as far in front of the block as the word before it
+/// says. Others have no such word: the GPU wants numbers of 4 bytes at the start of a page.
+const LONG: usize = 4 << 10;
+const FRONT: usize = STEP;
+#[inline(always)]
+fn has_front(layout: Layout) -> bool {
+    layout.size() >= LONG && matches!(layout.align(), 8 | STEP)
+}
+/// What the system gives for a block of this size. None: no memory is that large.
+fn with_front(size: usize) -> Option<Layout> {
+    Layout::from_size_align(size.checked_add(FRONT)?, STEP).ok()
+}
+/// Memory for a long block, from one of the functions of the system.
+#[inline(always)]
+unsafe fn long(size: usize, get: unsafe fn(&System, Layout) -> *mut u8) -> *mut u8 {
+    match with_front(size) {
+        // SAFETY: the size is not zero.
+        Some(layout) => unsafe { behind_front(get(&System, layout)) },
+        None => null_mut(),
+    }
+}
+/// SAFETY: `memory` is null or has room for so many bytes and a block.
+unsafe fn behind_front(memory: *mut u8) -> *mut u8 {
+    if memory.is_null() {
+        return memory;
+    }
+    // SAFETY: as promised.
+    unsafe {
+        let block = memory.add(FRONT);
+        block.cast::<usize>().sub(1).write(FRONT);
+        block
+    }
+}
+/// How far the memory of the system begins before a block that has a front.
+/// SAFETY: it has one.
+unsafe fn front(block: *mut u8) -> usize {
+    // SAFETY: as promised.
+    unsafe { block.cast::<usize>().sub(1).read() }
+}
+#[cold]
+#[inline(never)]
+unsafe fn free_long(block: *mut u8, layout: Layout) {
+    // SAFETY: the block and what is in front of it are all that the system gave.
+    unsafe {
+        let front = front(block);
+        let all = Layout::from_size_align_unchecked(front + layout.size(), STEP);
+        System.dealloc(block.sub(front), all)
+    }
+}
+/// Takes items from the front of a vector without moving the others, as long as that needs no
+/// more than three times the memory of what is left. Otherwise nothing changes and it is false.
+pub fn skip<T>(v: &mut Vec<T>, count: usize) -> bool {
+    let item = size_of::<T>();
+    if item < 8 || count == 0 || count > v.len() {
+        return false;
+    }
+    let (gone, left) = (count * item, (v.capacity() - count) * item);
+    let moved = (v.len() - count) * item;
+    // Moving little is quicker.
+    if moved < LONG || !has_front(Layout::array::<T>(v.capacity() - count).unwrap()) {
+        return false;
+    }
+    let start = v.as_mut_ptr();
+    // SAFETY: the capacity was larger than what is left, so the block has a front. The items
+    // go away once, and the vector does not know of them any more when they do.
+    unsafe {
+        let front = front(start.cast());
+        if front + gone > 3 * left {
+            return false;
+        }
+        let (len, room) = (v.len(), v.capacity());
+        std::mem::forget(std::mem::take(v));
+        let new = start.add(count);
+        *v = Vec::from_raw_parts(new, len - count, room - count);
+        std::ptr::slice_from_raw_parts_mut(start, count).drop_in_place();
+        new.cast::<usize>().sub(1).write(front + gone)
+    }
+    true
+}
+
 pub struct Pool;
 // SAFETY: blocks of the range are given out once until they come back, have at least the size
 // that was asked for and are aligned to STEP. All others are those of the system.
@@ -235,13 +316,21 @@ unsafe impl GlobalAlloc for Pool {
             return take(layout.size().div_ceil(STEP));
         }
         // SAFETY: as for the caller.
-        unsafe { System.alloc(layout) }
+        unsafe {
+            if has_front(layout) {
+                return long(layout.size(), System::alloc);
+            }
+            System.alloc(layout)
+        }
     }
     #[inline(never)]
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         // SAFETY: as for the caller. The size tells the list.
         unsafe {
             if !from_here(block, layout) {
+                if has_front(layout) {
+                    return free_long(block, layout);
+                }
                 return System.dealloc(block, layout);
             }
             let steps = layout.size().div_ceil(STEP);
@@ -258,6 +347,9 @@ unsafe impl GlobalAlloc for Pool {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: as for the caller. Large memory from the system is zero already.
         unsafe {
+            if has_front(layout) {
+                return long(layout.size(), System::alloc_zeroed);
+            }
             if layout.size() > LARGEST {
                 return System.alloc_zeroed(layout);
             }
@@ -273,9 +365,19 @@ unsafe impl GlobalAlloc for Pool {
         // SAFETY: as for the caller.
         unsafe {
             if !from_here(block, layout) {
-                return System.realloc(block, layout, size);
-            }
-            if size.div_ceil(STEP) == layout.size().div_ceil(STEP) {
+                let wanted = Layout::from_size_align_unchecked(size, layout.align());
+                match (has_front(layout), has_front(wanted)) {
+                    (false, false) => return System.realloc(block, layout, size),
+                    (true, true) if front(block) == FRONT => {
+                        let (Some(old), Some(new)) = (with_front(layout.size()), with_front(size))
+                        else {
+                            return null_mut();
+                        };
+                        return behind_front(System.realloc(block.sub(FRONT), old, new.size()));
+                    }
+                    _ => {}
+                }
+            } else if size.div_ceil(STEP) == layout.size().div_ceil(STEP) {
                 return block;
             }
             let new = self.alloc(Layout::from_size_align_unchecked(size, layout.align()));

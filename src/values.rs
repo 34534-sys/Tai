@@ -243,7 +243,9 @@ impl Buffer {
     fn keep(&mut self, places: std::ops::Range<usize>) {
         fn only<T>(v: &mut Vec<T>, places: std::ops::Range<usize>) {
             v.truncate(places.end);
-            v.drain(..places.start);
+            if !pool::skip(v, places.start) {
+                v.drain(..places.start);
+            }
             // Memory for many more would stay with a few for as long as they are there.
             if v.len() < v.capacity() / 4 {
                 v.shrink_to_fit()

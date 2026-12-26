@@ -117,6 +117,79 @@ impl Block {
 unsafe impl Send for Block {}
 
 #[test]
+fn long_arrays_lose_their_front() {
+    use std::{collections::VecDeque, rc::Rc};
+    fn check<T: Clone + PartialEq + std::fmt::Debug>(make: impl Fn(usize) -> T) {
+        let (mut ours, mut theirs) = (Vec::new(), VecDeque::new());
+        let mut seed = 6123;
+        let (mut skipped, mut most) = (0, 0);
+        for turn in 0..300 {
+            // Longer and shorter again, with some values going from the front each time.
+            let more = random(&mut seed) % if turn / 50 % 2 == 0 { 900 } else { 100 };
+            for i in 0..more {
+                ours.push(make(turn * 1000 + i));
+                theirs.push_back(make(turn * 1000 + i));
+            }
+            let mut left = random(&mut seed) % 400;
+            while left > 0 && !ours.is_empty() {
+                let count = (1 + random(&mut seed) % 40).min(ours.len());
+                if skip(&mut ours, count) {
+                    skipped += 1
+                } else {
+                    ours.drain(..count);
+                }
+                theirs.drain(..count);
+                left = left.saturating_sub(count)
+            }
+            if turn % 7 == 0 {
+                ours.shrink_to_fit()
+            }
+            assert!(ours.iter().eq(theirs.iter()), "{turn}");
+            most = most.max(ours.len());
+            if turn % 11 == 0 {
+                let copy = ours.clone();
+                ours = copy
+            }
+        }
+        assert!(skipped > 500 && most > 5000, "{skipped} {most}");
+        // Down to nothing, where all of it is given back on the way.
+        while !ours.is_empty() {
+            if !skip(&mut ours, 1) {
+                ours.remove(0);
+            }
+            theirs.pop_front();
+            assert_eq!(ours.first(), theirs.front())
+        }
+    }
+    check(|i| i as i64);
+    check(|i| [i as u64, 1, 2, 3]);
+    let one = Rc::new(5);
+    check(|_| one.clone());
+    check(|i| Some(format!("{i} is a text")));
+    assert_eq!(Rc::strong_count(&one), 1, "each value goes away once");
+    let mut short = vec![1i64; 100];
+    assert!(!skip(&mut short, 1));
+    assert!(!skip(&mut vec![true; 100_000], 1));
+    let mut long = vec![7i64; 100_000];
+    assert!(!skip(&mut long, 99_999) && !skip(&mut long, 100_001) && !skip(&mut long, 0));
+    // Memory in front does not stay with little that is left.
+    let mut kept = 0;
+    while skip(&mut long, 1000) {
+        kept += 1
+    }
+    assert_eq!(kept, 74);
+    // The last ones can still grow, and zeros are zeros.
+    long.extend(0..100_000);
+    assert_eq!((long.len(), long[25_999], long[26_000]), (126_000, 7, 0));
+    assert!(
+        Vec::<u64>::new()
+            .try_reserve_exact((isize::MAX / 8) as usize)
+            .is_err()
+    );
+    let zeros = vec![0u64; 10_000];
+    assert!(zeros.iter().all(|x| *x == 0));
+}
+#[test]
 fn blocks_keep_what_is_in_them() {
     with_pool(|| {
         let before = used();
@@ -124,7 +197,7 @@ fn blocks_keep_what_is_in_them() {
         let mut all: Vec<Block> = vec![];
         for i in 0..60_000 {
             let n = random(&mut seed);
-            let most = [600, 600, 600, 3000][n % 4];
+            let most = [600, 600, 3000, 20_000][n % 4];
             let size = 1 + random(&mut seed) % most;
             match n % 7 {
                 0..3 => {
