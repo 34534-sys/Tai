@@ -123,7 +123,15 @@ fn started(keep: Int, actions: Int) -> Int {
     at = allocate(size)
     for i in 0..count { put_word(at + 8 + i * 8, list_item(keep, i) + 32) }
     put_word(at + 8 + count * 8, 0)
-    why = system_call("posix_spawnp", at, list_item(keep, 0) + 32, actions, 0, at + 8, word_at(system_call("_NSGetEnviron")))
+    // โปรแกรมนั้นเริ่มโดยท่อที่ปิดแล้วหยุดมันตามปกติ
+    attributes = allocate(16)
+    system_call("posix_spawnattr_init", attributes)
+    put_word(attributes + 8, 4096)
+    system_call("posix_spawnattr_setsigdefault", attributes, attributes + 8)
+    system_call("posix_spawnattr_setflags", attributes, 4)
+    why = system_call("posix_spawnp", at, list_item(keep, 0) + 32, actions, attributes, at + 8, word_at(system_call("_NSGetEnviron")))
+    system_call("posix_spawnattr_destroy", attributes)
+    give_back(attributes, 16)
     var id = half_at(at)
     if bit_and(why, 0xffffffff) != 0 { id = 0 - bit_and(why, 0xffffffff) }
     give_back(at, size)
@@ -143,6 +151,11 @@ fn run_shown(program: Int, list: Int) -> Int {
     if code != 0 { return code }
     keep = given_item()
     send()
+    unsent = print_wrong()
+    if unsent != 0 {
+        value_drop(5, keep)
+        return unsent
+    }
     id = started(keep, 0)
     value_drop(5, keep)
     if id < 0 { return run_wrong("run_live", program, 0 - id) }
@@ -153,6 +166,11 @@ fn run_kept(program: Int, list: Int) -> Int {
     if code != 0 { return code }
     keep = given_item()
     send()
+    unsent = print_wrong()
+    if unsent != 0 {
+        value_drop(5, keep)
+        return unsent
+    }
     // ท่อสองเส้นที่ 0 และ 8 รายการของระบบที่ 16 และ poll ที่ 24
     at = allocate(48)
     var why = system_done(system_call("pipe", at))

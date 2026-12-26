@@ -112,6 +112,8 @@ fn code_text(what: Int) -> String {
     if what == 25 { return " [T102]" }
     if what == 26 { return " [T401]" }
     if what == 27 { return " [T402]" }
+    if what == 28 { return " [T202]" }
+    if what == 29 { return " [T203]" }
     if what == 2 || what == 21 { return " [T201]" }
     if what == 1 { return " [T202]" }
     if what == 0 { return " [T203]" }
@@ -314,6 +316,12 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, ru
             all[n] = Routine(f.params, types, split_type(all, f.result), f.body, false)
         }
     } }
+    for n in keys(all) { if starts_with(n, "%") {
+        f: Fields = all[n]
+        var types: Array<String> = []
+        for t in f.types { types = push(types, hidden_type(all, t)) }
+        all[n] = Fields(f.keys, types)
+    } }
     if has_attempt(steps) { all["?attempt"] = 1 }
     used = used_in(Used({}, { "1": 1, "2": 1 }), steps)
     lines = split(source, "\n")
@@ -346,7 +354,7 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, ru
     var i = 0
     while i < len(shared.queue) {
         n = shared.queue[i]
-        body = lowered(all, version_of(all, n), shared)
+        body = lowered(around_of(all, n), routine_of(all, n), shared)
         if body.error != "" {
             if starts_with(n, "@") { return Built([], f"{n}: {body.error}") }
             return Built([], body.error)
@@ -377,7 +385,11 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, ru
     while i < len(calls) {
         at = calls[i]
         to = calls[i + 1]
-        if to < 0 { links = push(push(push(links, at), 1 + 2 * cpu), -1 - to) } else {
+        if to <= -1000000001 {
+            // ที่อยู่ของฟังก์ชัน
+            bytes = near_code(cpu, code, at, starts[-1000000001 - to])
+            for k, x in bytes { code[at + k] = x }
+        } else if to < 0 { links = push(push(push(links, at), 1 + 2 * cpu), -1 - to) } else {
             var place = 0
             if to >= 1000000 { place = ways[to - 1000000] } else { place = starts[to] }
             var bytes = low_bytes(place - at - 4, 4)
@@ -389,7 +401,8 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, ru
     var data = padded([], 80)
     for x in eights([guard]) { data = push(data, x) }
     data = padded(all_bytes([padded(data, 448), to_bytes("error: out of memory\n")]), 472)
-    data = all_bytes([data, to_bytes("error: memory damage\n"), to_bytes("error: memory leak\n"), shared.texts])
+    data = padded(all_bytes([data, to_bytes("error: memory damage\n"), to_bytes("error: memory leak\n")]), 640)
+    data = all_bytes([data, shared.texts])
     // ที่ของตารางข้อความผิด อยู่ที่ 40 ในต้นข้อมูล
     table = len(data)
     var words: Array<String> = []
@@ -406,6 +419,28 @@ fn system_names(cpu: Int, all: Array<String>) -> Array<String> {
         if in_words(n, " stat lstat opendir readdir ") { out = push(out, n + "$INODE64") } else if n == "realpath" { out = push(out, "realpath$DARWIN_EXTSN") } else { out = push(out, n) }
     }
     return out
+}
+// ชื่อที่ขึ้นต้นด้วย "@map_part " คือส่วนของ parallel_map ที่ทำขึ้นสำหรับฟังก์ชันที่ตามหลัง และ "@map_one " คือฟังก์ชันนั้นที่บอกชนิดครบ
+fn around_of(all: Dict, n: String) -> Dict {
+    if !starts_with(n, "@map_part ") { return all }
+    return put(all, "?mapper", slice(n, 10, len(n)))
+}
+fn routine_of(all: Dict, n: String) -> Routine {
+    if starts_with(n, "@map_part ") { return all["@map_part"] }
+    if !starts_with(n, "@map_one ") { return version_of(all, n) }
+    f: Routine = all[slice(n, 9, len(n))]
+    return Routine(f.params, ["Int"], "Int", f.body, false)
+}
+// คำสั่งที่ at ซึ่งเคยหาที่อยู่ของข้อมูล ให้ที่อยู่ของโค้ดที่ place แทน: ระยะล่าง 13 บิต แล้วส่วนที่เหลือทีละ 4,096
+fn near_code(cpu: Int, code: Array<Int>, at: Int, place: Int) -> Array<Int> {
+    if cpu == 1 { return low_bytes(place - at - 4, 4) }
+    far = place - at
+    low = bit_and(far, 4095)
+    high = (far - low) / 4096
+    if high < -4095 || high > 4095 { fail("the program is too large for a function that runs in other threads") }
+    r = bit_and(code[at], 31)
+    if high < 0 { return fours([0x10000000 + bit_and(low, 3) * 0x20000000 + low / 4 * 32 + r, a_sub_by(1, r, r, -high * 4096)]) }
+    return fours([0x10000000 + bit_and(low, 3) * 0x20000000 + low / 4 * 32 + r, a_add_by(1, r, r, high * 4096)])
 }
 fn moved_calls(start: Array<Int>, more: Array<Int>, by: Int) -> Array<Int> {
     var out = start

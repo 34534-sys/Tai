@@ -1,7 +1,7 @@
 // สิ่งที่โปรแกรมทำนอกตัวเองได้ คือ [permissions] ใน tai.toml กติกาเดียวกับ src/allow.rs
 //
 // 440 ในต้นข้อมูลคือรายการข้อ หรือ 0 เมื่อไม่จำกัด แต่ละข้อขึ้นต้นด้วยอักษรบอกชนิด:
-// r อ่าน w เขียน x โปรแกรมอื่น a โฟลเดอร์ของแอป ที่ของ r และ w เป็นที่อยู่เต็ม
+// r อ่าน w เขียน x โปรแกรมอื่น a โฟลเดอร์ของแอป e ตัวแปรของระบบที่เป็นความลับ ที่ของ r และ w เป็นที่อยู่เต็ม
 // ทุกฟังก์ชันที่ใช้ไฟล์หรือโปรแกรมอื่นต้องถามที่นี่ก่อน
 
 // all คือทุกข้อ แต่ละข้อจบด้วยไบต์ศูนย์ โปรแกรมไม่เริ่มเมื่อใช้ข้อใดไม่ได้
@@ -162,6 +162,10 @@ fn may_run(name: Int) -> Int {
 fn may_have_folder(name: Int) -> Int {
     if is_listed(97, name) { return 0 }
     return refused(name, "use the folder of this application", "app_data")
+}
+fn may_know(name: Int) -> Int {
+    if is_listed(101, name) { return 0 }
+    return refused(name, "read this environment variable", "secrets")
 }
 // โปรแกรมได้โฟลเดอร์นี้แล้ว จึงใช้สิ่งที่อยู่ข้างในได้
 fn now_own(folder: Int) -> Int {

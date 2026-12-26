@@ -9,7 +9,7 @@ import names
 
 struct Routine { params: Array<String>, types: Array<String>, result: String, body: Array, low: Bool }
 // index: ชื่อ → เลขฟังก์ชัน queue: ชื่อตามเลข imports: ฟังก์ชันของระบบ marks: คู่ของบรรทัดกับแบบของข้อผิดพลาด
-// texts: ไบต์ของข้อความคงที่ ซึ่งเริ่มที่ 512 ในข้อมูล known: ข้อความ → ที่ในข้อมูล
+// texts: ไบต์ของข้อความคงที่ ซึ่งเริ่มที่ 640 ในข้อมูล known: ข้อความ → ที่ในข้อมูล
 struct Shared { index: Dict<Int>, queue: Array<String>, imports: Dict<Int>, system: Array<String>, marks: Array<Int>, texts: Array<Int>, known: Dict<Int> }
 // ช่องที่จะกระโดดไป และตัวแปรที่ช่องนั้นรับ
 struct To { label: Int, slots: Array<Int> }
@@ -50,7 +50,7 @@ fn code_of(t: String) -> Int {
     if t == "Bool" || starts_with(t, "=0") || t == "#0" { return 0 }
     return 3
 }
-fn has_value(t: String) -> Bool = !in_words(base_of(t), " Unit Float32 Matrix Tensor DataFrame Model Layer CsvScan Database ReadTask Secret ")
+fn has_value(t: String) -> Bool = !in_words(base_of(t), " Unit Float32 Matrix Tensor DataFrame Model Layer CsvScan Database ")
 // ชนิด fn f คือรู้แล้วว่าเป็นฟังก์ชัน f จึงเรียกได้ตรง ๆ ส่วน fn รู้เมื่อรัน
 fn is_fn(t: String) -> Bool = t == "fn" || starts_with(t, "fn ")
 fn is_plain(t: String) -> Bool = t == "Int" || t == "Float64" || t == "Bool"
@@ -62,8 +62,16 @@ fn whole_name(t: String) -> String {
     if is_split(t) { return split(t, " ")[1] }
     return t
 }
+// Secret คือชนิดของภาษา เว้นแต่โปรแกรมมี struct ชื่อนี้ของตัวเอง
+fn hidden_type(all: Dict, t: String) -> String {
+    if !contains(t, "Secret") || has(all, "%Secret") { return t }
+    if t == "Secret" { return "$secret" }
+    if inner_of(t) == "Secret" { return base_of(t) + "<$secret>" }
+    return t
+}
 // ชนิดของตัวแปร พารามิเตอร์ และผลที่โปรแกรมเขียนว่า t จำนวนช่องจำกัดเพื่อให้ผลอยู่ในรีจิสเตอร์ได้ทุกระบบ
-fn split_type(all: Dict, t: String) -> String {
+fn split_type(all: Dict, start: String) -> String {
+    t = hidden_type(all, start)
     if enum_of(t) != "" || !has(all, "%" + t) { return t }
     f: Fields = all["%" + t]
     if len(f.types) == 0 || len(f.types) > 5 { return t }
@@ -84,6 +92,7 @@ fn split_got(b: Body, type: String, parts: Array<Int>) -> Got = Got(b, parts[0],
 fn tag_of(t: String) -> Int {
     if is_fn(t) { return 9 }
     base = base_of(t)
+    for i, n in ["ReadTask", "$rows", "$secret"] { if base == n { return i + 10 } }
     for i, n in ["Unit", "Bool", "Int", "Float64", "String", "Array", "Dict"] { if base == n { return i } }
     return 7
 }
@@ -306,7 +315,7 @@ fn changed_type(w: Around, got: Got, wanted: String) -> Got {
             // ชื่อเต็มเช่น Dict<Int> ไม่มีในตาราง
             seven = whole(c, 7)
             none = whole(seven.b, -1)
-            name = constant_text(none.b, base_of(wanted) + "<" + shown_name(first_name(inner_of(wanted))) + ">")
+            name = constant_text(none.b, base_of(wanted) + "<" + replace(shown_name(first_name(inner_of(wanted))), "$secret", "Secret") + ">")
             code = low_call(w, name.b, "@value_fits", [got.tag, got.v, seven.v, none.v, name.v])
         }
         slot = len(code.b.now)
@@ -369,7 +378,7 @@ fn with_data(b: Body, name: String, first: Array<Int>, more: Array<Int>) -> Body
     for x in first { all = push(all, x) }
     for x in more { all = push(all, x) }
     while len(all) % 8 != 0 { all = push(all, 0) }
-    return sharing(b, Shared(s.index, s.queue, s.imports, s.system, s.marks, all, put(s.known, name, 512 + len(s.texts))))
+    return sharing(b, Shared(s.index, s.queue, s.imports, s.system, s.marks, all, put(s.known, name, 640 + len(s.texts))))
 }
 // คำอธิบายของ struct ตามที่ run/shape.tai บอก ชื่อของข้อมูลมีอักขระที่ข้อความในโปรแกรมเขียนไม่ได้
 fn with_shape(w: Around, b: Body, n: String) -> Body {
@@ -1114,6 +1123,11 @@ fn result_codes(t: String) -> Array<Int> {
     return []
 }
 fn as_low(b: Body, low: Bool) -> Body = Body(b.types, b.blocks, b.insts, b.pool, b.order, b.at, b.now, b.kinds, b.faults, b.shared, b.line, low, b.error, b.owned, b.care)
+// ที่อยู่ของฟังก์ชัน ให้ระบบเรียกจากเธรดอื่น ฟังก์ชันที่เลขเริ่มจากหนึ่งพันล้านคือโค้ด ไม่ใช่ข้อมูล
+fn code_address(b: Body, name: String) -> Got {
+    to = number_of(b, name)
+    return made(to.b, 42, 3, -1, -1, -1, 1000000000 + to.v)
+}
 fn low_call(w: Around, b: Body, name: String, args: Array<Int>) -> Got {
     r: Routine = w.all[name]
     // ฟังก์ชันของตัวรันที่เป็นสูตรเดียวเขียนลงตรงที่เรียก ซ้อนได้ไม่เกินสามชั้น
@@ -1236,6 +1250,19 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     }
     if in_words(n, " map filter sort_by ") && len(args) == 2 || n == "reduce" && len(args) == 3 { return higher(w, b, n, args) }
     if (n == "max" || n == "min") && len(args) == 1 || n == "sort" && len(args) == 1 || n == "sum" && len(args) == 1 { return ordered(w, b, n, evaluate(w, b, args[0])) }
+    if n == "parallel_map" && len(args) == 3 {
+        start = as_type(w, evaluate(w, b, args[0]), "Int")
+        end = as_type(w, evaluate(w, start.b, args[1]), "Int")
+        var mapper = ""
+        match args[2] {
+            Variable(f, _, _) { mapper = f }
+            else { return no_value(end.b, "parallel_map of a value") }
+        }
+        work = code_address(end.b, "@map_part " + mapper)
+        code = low_call(w, work.b, "@map_whole", [start.v, end.v, work.v])
+        cells = from_cells(fault_code(code.b, code.v), true)
+        return opened(cells.b, cells, "Array<Int>")
+    }
     if n == "attempt" && len(args) == 1 { return attempted(w, b, args[0]) }
     if n == "str" && len(args) == 1 { return shown(w, evaluate(w, b, args[0])) }
     var c = b
@@ -1315,6 +1342,10 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
 // ฟังก์ชันที่ตัวรันตรวจชนิดของทุกค่าเอง: ชื่อในตัวรันแล้วผล
 fn any_call(n: String, count: Int) -> String {
     if n == "hex" && (count == 1 || count == 2) { return "@whole_hex String" }
+    if n == "csv_rows" && count == 1 { return "@rows_open $rows" }
+    if n == "reveal" && count == 1 { return "@secret_reveal String" }
+    if n == "same_secret" && count == 2 { return "@secrets_same Bool" }
+    if n == "await_text" && count == 1 { return "@read_awaited String" }
     if n == "assert_eq" && count == 2 { return "@values_equal Unit" }
     if n == "json_encode" && count == 1 { return "@json_encode_value String" }
     if n == "json_decode" && count == 1 { return "@json_decode_text " }
@@ -1401,6 +1432,13 @@ fn word_call(n: String) -> String {
     if n == "run_live" { return "@run_shown ?Int String Array" }
     if n == "args" { return "@arguments Array<String>" }
     if n == "clock_ms" { return "@clock_now Float64" }
+    if n == "cpu_count" { return "@core_count Int" }
+    if n == "workers" { return "@worker_count Int" }
+    if n == "set_workers" { return "@set_worker_count ?Unit !Int" }
+    if n == "secret" { return "@secret_new ?$secret String" }
+    if n == "secret_env" { return "@secret_env ?$secret String" }
+    if n == "secure_random" { return "@secret_random ?Array<Int> Int" }
+    if n == "read_async" { return "@read_started ?ReadTask !String" }
     if n == "random" { return "@random_next Float64" }
     if n == "seed" { return "@random_from Unit !Int" }
     return ""
@@ -2250,7 +2288,8 @@ fn printed(w: Around, b: Body, args: Array) -> Got {
             c = dropped(w, low_call(w, any.b, "@value_print", [any.tag, any.v]).b, any)
         }
     }
-    return plain(low_call(w, c, "@print_line", []).b, -1, "Unit")
+    done = low_call(w, c, "@print_line", [])
+    return plain(fault_code(done.b, done.v), -1, "Unit")
 }
 // คำที่ใช้ได้เฉพาะในโฟลเดอร์ run
 fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
@@ -2270,6 +2309,22 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
         // system_real คือฟังก์ชันของระบบที่ให้ Float64
         if n == "system_real" { return from_system(c, name, values, 4) }
         return from_system(c, name, values, 3)
+    }
+    if n == "code_here" {
+        match args[0] {
+            Words(s) { return code_address(b, s) }
+            else { return no_value(b, "this address") }
+        }
+    }
+    if n == "mapped" {
+        // ฟังก์ชันของ parallel_map เขียนผลที่ที่สอง ให้ true เมื่อผิด มันไม่เรียกใคร จึงใช้การเรียกชั้นเดียว
+        x = evaluate(w, b, args[0])
+        at = evaluate(w, x.b, args[1])
+        one = whole(at.b, 1)
+        to = number_of(one.b, "@map_one " + w.all["?mapper"])
+        v = len(to.b.types)
+        c = called(to.b, to.v, [x.v, one.v], [3, 0])
+        return plain(act(c, 19, 3, -1, v, at.v, -1, 0, -1), v + 1, "Bool")
     }
     if n == "memory_get" || n == "memory_set" {
         var kind = -1
@@ -2605,8 +2660,37 @@ fn count_of(w: Around, b: Body, n: String, from: Expr, to: Expr, body: Array) ->
     return start(branch(set_slot(test2.b, slot, up.v), test2.v, again, end), end)
 }
 // for n in x { }: Array มีเจ้าของเพิ่มหนึ่งระหว่างลูป สมาชิกจึงอยู่ครบแม้ตัวแปรเดิมเปลี่ยน
+// for row in csv_rows(path) อ่านทีละแถว แถวเป็นของลูป
+fn each_row(w: Around, owned: Array<Int>, n: String, rows: Got, body: Array) -> Body {
+    line = rows.b.line
+    slot = len(rows.b.now)
+    var c = new_slot(with_owned(rows.b, push(rows.b.owned, slot)), rows)
+    slots = changed_in(c, body, w.names, [])
+    first = next_label(c)
+    again = To(first, slots)
+    inside = To(first + 1, slots)
+    end = To(first + 2, slots)
+    c = label(label(label(c, slots, 0), slots, 0), slots, 0)
+    c = at_line_of(start(jump(c, again), again), line)
+    code = low_call(w, c, "@rows_next", [c.now[slot]])
+    row = from_cells(fault_code(code.b, code.v), true)
+    none = whole(row.b, 0)
+    test = compare(none.b, row.tag, none.v, 0)
+    c = start(branch(test.b, test.v, end, inside), inside)
+    place = len(c.now)
+    names = put(w.names, n, place)
+    base = len(c.owned)
+    before = c.owned
+    c = new_slot(with_owned(c, push(before, place)), Got(c, row.v, "Array<String>", true, -1, []))
+    // แถวคืนพร้อมตัวแปรของรอบนี้
+    round = Around(w.all, names, w.result, end, again, base, -1)
+    c = dropped_after(round, steps_of(round, c, body), base)
+    c = start(jump(with_owned(c, before), again), end)
+    return with_owned(dropped(w, c, Got(c, rows.v, rows.type, true, -1, [])), owned)
+}
 fn each_of(w: Around, b: Body, n: String, x: Expr, body: Array) -> Body {
     var got = evaluate(w, b, x)
+    if got.type == "$rows" { return each_row(w, b.owned, n, got, body) }
     if base_of(got.type) != "Array" { got = as_type(w, got, "Array") }
     got = kept(w, got)
     var c = with_owned(got.b, push(got.b.owned, len(got.b.now)))

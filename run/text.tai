@@ -151,8 +151,9 @@ fn text_print(t: Int) {
         copy_bytes(at, t + 32, count)
         print_until(at + count)
     } else {
+        room_to_print(512)
         send()
-        write_all(1, t + 32, count)
+        note_print(write_all(1, t + 32, count))
     }
 }
 // ข้อความจากไบต์ที่เขียนไว้ในที่ทด

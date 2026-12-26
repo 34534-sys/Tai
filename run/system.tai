@@ -7,7 +7,11 @@
 //   96 และ 104 ก้อนที่รอคืน, 112 เลขสุ่มของแฮช, 384 ถึง 407 ค่าที่ฟังก์ชันใน value.tai ให้
 //   408 เลขสุ่มของ random, 416 เวลาแรกของ clock_ms, 424 และ 432 ที่พักของแป้นพิมพ์
 //   440 สิทธิ์ของโปรแกรม ดู allow.tai
-//   448 ข้อความของตัวรันเอง, 512 เป็นต้นไปคือข้อความคงที่ของโปรแกรม แล้วตามด้วยตารางข้อความผิด
+//   448 ข้อความของตัวรันเอง, 640 เป็นต้นไปคือข้อความคงที่ของโปรแกรม แล้วตามด้วยตารางข้อความผิด
+
+//   512 ตัวล็อกของที่พัก, 520 ส่งแล้วถึงไหน, 528 บรรทัดที่จบแล้วถึงไหน, 536 มีเธรดที่ส่งให้, 544 เลขข้อผิดพลาดของการพิมพ์
+//   552 จำนวนบรรทัดที่ส่งทีละบรรทัดแล้ว, 560 set_workers, 568 งานอ่านไฟล์ที่ยังไม่มีใครรับ, 576 เธรดที่ส่งให้
+//   584 ที่ถัดไปของ CSV, 592 ข้อความผิดของ CSV
 
 // ที่ว่างสำหรับ count ไบต์ ซึ่งไม่เกิน 512
 fn room_to_print(count: Int) -> Int {
@@ -18,6 +22,8 @@ fn room_to_print(count: Int) -> Int {
         memory_set(3, memory_here(8), at)
         // จอเห็นทันที ไฟล์และท่อรอให้เต็มก่อน
         memory_set(3, memory_here(32), bit_and(system_call("isatty", 1), 1))
+        // ท่อที่อีกฝั่งปิดเป็นข้อผิดพลาดที่บอกได้ ไม่ใช่สัญญาณที่หยุดโปรแกรม
+        system_call("signal", 13, 1)
     }
     if memory_get(3, memory_here(16)) + count > 65536 { send() }
     return at + memory_get(3, memory_here(16))
@@ -29,8 +35,20 @@ fn print_byte(x: Int) {
     print_until(at + 1)
 }
 fn send() {
-    write_all(1, memory_get(3, memory_here(8)), memory_get(3, memory_here(16)))
-    memory_set(3, memory_here(16), 0)
+    lock_print()
+    sent = cell_at(520)
+    note_print(write_all(1, cell_at(8) + sent, cell_at(16) - sent))
+    put_cell(16, 0)
+    put_cell(520, 0)
+    put_cell(528, 0)
+    unlock_print()
+}
+// ข้อผิดพลาดของการพิมพ์ที่ยังไม่มีใครบอก หรือ 0
+fn print_wrong() -> Int {
+    why = cell_at(544)
+    if why == 0 { return 0 }
+    put_cell(544, 0)
+    return wrong_with(21, system_reason(why))
 }
 // ให้เลขข้อผิดพลาดของระบบ หรือ 0
 fn write_all(file: Int, from: Int, count: Int) -> Int {
@@ -46,9 +64,15 @@ fn write_all(file: Int, from: Int, count: Int) -> Int {
     }
     return 0
 }
-fn print_line() {
+// 64 บรรทัดแรกออกทันที บนจอออกทันทีทุกบรรทัด
+fn print_line() -> Int {
     print_byte(10)
-    if memory_get(3, memory_here(32)) != 0 { send() }
+    if cell_at(552) < 64 {
+        put_cell(552, cell_at(552) + 1)
+        send()
+    } else if cell_at(32) != 0 { send() } else { print_later() }
+    if cell_at(544) != 0 { return print_wrong() }
+    return 0
 }
 fn print_unit() { print_until(write_unit(room_to_print(2))) }
 fn print_truth(x: Int) { print_until(write_truth(room_to_print(5), x)) }
@@ -59,6 +83,12 @@ fn print_real(x: Float64) { print_until(write_real(room_to_print(400), x)) }
 fn finish(failed: Int) {
     send()
     forget_rules()
+    // ข้อผิดพลาดที่รู้เมื่อโปรแกรมจบแล้วไม่มีบรรทัด
+    why = cell_at(544)
+    if failed == 0 && why != 0 {
+        t = text_append(text_add_own(text_start("error: "), system_reason(why)), "\n")
+        say_and_end(t + 32, size_of(t), 1)
+    }
     if failed != 0 { explain(cell_at(0) - 1, cell_at(56)) } else if cell_at(88) != 0 {
         old = cell_at(48)
         if old != 0 { text_drop(old) }
@@ -68,6 +98,23 @@ fn finish(failed: Int) {
 }
 fn say(at: Int) { write_all(2, memory_here(0) + word_at(at), word_at(at + 8)) }
 fn say_text(t: Int) { write_all(2, t + 32, word_at(t + 8)) }
+// รหัสของ fail(...) มาจากข้อความหลัง ": " ตัวสุดท้าย ตาม issue ใน src/editor.rs
+fn code_of_words(t: Int) -> Int {
+    var from = 0
+    for i in 0..size_of(t) - 1 { if text_at(t, ": ", i) { from = i + 2 } }
+    last = text_part(t, from, size_of(t))
+    var code = " [T100]"
+    if text_starts(last, "expected ") { code = " [T110]" }
+    if text_contains(last, "overflow") { code = " [T203]" }
+    if text_contains(last, "division by zero") { code = " [T202]" }
+    if text_contains(last, "bounds") { code = " [T201]" }
+    if text_contains(last, "formatted string") { code = " [T104]" }
+    if text_contains(last, "immutable") { code = " [T103]" }
+    if text_starts(last, "unknown function") { code = " [T102]" }
+    if text_starts(last, "unknown variable") { code = " [T101]" }
+    text_drop(last)
+    return code
+}
 fn explain(what: Int, line: Int) {
     table = memory_here(0) + cell_at(40)
     details = memory_here(0) + word_at(table + 16)
@@ -83,17 +130,24 @@ fn explain(what: Int, line: Int) {
         say_text(", got ")
     }
     if more != 0 && (what >= 32 || what >= 11 && what <= 21 || what >= 25) { say_text(more) }
+    // คำแนะนำของ fail(...) ก็มาจากข้อความ
+    var alike = what
+    var code = 0
+    if what == 11 {
+        code = code_of_words(more)
+        if byte_of(code, 3) == 50 && byte_of(code, 5) <= 51 { alike = (51 - byte_of(code, 5)) }
+    }
     helps = memory_here(0) + word_at(table + 32)
     var found = false
     for i in 0..word_at(helps) {
         at = helps + 8 + i * 32
-        if !found && word_at(at + 8) == what && (word_at(at) == line || word_at(at) == 0) {
+        if !found && word_at(at + 8) == alike && (word_at(at) == line && what != 11 || word_at(at) == 0) {
             say_text(" — help: ")
             say(at + 16)
             found = true
         }
     }
-    if what < 32 { say(details + what * 48 + 16) } else { say_text(" [T110]") }
+    if what == 11 { say_text(code) } else if what < 32 { say(details + what * 48 + 16) } else { say_text(" [T110]") }
     places = memory_here(0) + word_at(table + 24)
     var place = line
     if what == 25 { place = line + (more - memory_here(0)) * 4294967296 }

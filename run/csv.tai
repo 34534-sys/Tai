@@ -15,59 +15,74 @@ fn csv_read(s: Int) -> Int {
     var rows = list_new(0, 8)
     var width = 4
     while at < end {
-        var row = list_new(0, width)
-        var more = true
-        while more {
-            var cell = 0
-            if csv_byte(at, end) == 34 {
-                // ในเครื่องหมายคำพูด สองตัวติดกันคือหนึ่งตัว
-                cell = text_new(16)
-                var from = at + 1
-                var inside = true
-                while inside {
-                    at = csv_quote(from, end)
-                    cell = text_add_bytes(cell, from, at - from)
-                    if at == end { return csv_refused(cell, row, rows, "unclosed quote") }
-                    from = at + 2
-                    if csv_byte(at + 1, end) == 34 { cell = text_append(cell, "\"") } else {
-                        at = at + 1
-                        inside = false
-                    }
-                }
-                if !csv_ends(csv_byte(at, end)) {
-                    if byte_at(at) == 34 { return csv_refused(cell, row, rows, "unexpected quote") }
-                    return csv_refused(cell, row, rows, "unexpected character after quote")
-                }
-            } else {
-                from = at
-                while !csv_ends(csv_byte(at, end)) {
-                    if byte_at(at) == 34 { return csv_refused(text_new(0), row, rows, "unexpected quote") }
-                    at = at + 1
-                }
-                cell = text_from(from, at)
-            }
-            row = list_push(row, 4, cell)
-            c = csv_byte(at, end)
-            more = c == 44
-            if c == 13 && csv_byte(at + 1, end) == 10 { at = at + 1 }
-            at = at + 1
+        row = csv_record(at, end, width, false)
+        if row == 0 {
+            count = size_of(rows) + 1
+            value_drop(5, rows)
+            return csv_wrong(count, cell_at(592))
         }
         width = size_of(row)
         rows = list_push(rows, 5, row)
+        at = cell_at(584)
     }
     return give(5, rows)
+}
+// แถวที่เริ่มที่ from หรือ 0 เมื่อผิด ที่ถัดไปหรือที่ที่ผิดอยู่ใน 584 และข้อความอยู่ใน 592
+// unsure คือไบต์ยังไม่ได้ตรวจว่าเป็น UTF-8
+fn csv_record(start: Int, end: Int, width: Int, unsure: Bool) -> Int {
+    var at = start
+    var row = list_new(4, width)
+    var more = true
+    while more {
+        var cell = 0
+        if csv_byte(at, end) == 34 {
+            // ในเครื่องหมายคำพูด สองตัวติดกันคือหนึ่งตัว
+            cell = text_new(16)
+            var from = at + 1
+            var inside = true
+            while inside {
+                at = csv_quote(from, end)
+                cell = text_add_bytes(cell, from, at - from)
+                if at == end { return csv_refused(cell, row, at, "unclosed quote") }
+                from = at + 2
+                if csv_byte(at + 1, end) == 34 { cell = text_append(cell, "\"") } else {
+                    at = at + 1
+                    inside = false
+                }
+            }
+            if !csv_ends(csv_byte(at, end)) {
+                if byte_at(at) == 34 { return csv_refused(cell, row, at, "unexpected quote") }
+                return csv_refused(cell, row, at, "unexpected character after quote")
+            }
+        } else {
+            from = at
+            while !csv_ends(csv_byte(at, end)) {
+                if byte_at(at) == 34 { return csv_refused(text_new(0), row, at, "unexpected quote") }
+                at = at + 1
+            }
+            cell = text_from(from, at)
+        }
+        if unsure { if text_valid(cell + 32, size_of(cell)) >= 0 { return csv_refused(cell, row, at, "invalid UTF-8") } }
+        row = list_push(row, 4, cell)
+        c = csv_byte(at, end)
+        more = c == 44
+        if c == 13 && csv_byte(at + 1, end) == 10 { at = at + 1 }
+        at = at + 1
+    }
+    put_cell(584, at)
+    return row
 }
 fn csv_quote(from: Int, end: Int) -> Int {
     for at in from..end { if byte_at(at) == 34 { return at } }
     return end
 }
 fn csv_ends(c: Int) -> Bool = c < 0 || c == 44 || c == 10 || c == 13
-fn csv_refused(cell: Int, row: Int, rows: Int, why: Int) -> Int {
-    count = size_of(rows) + 1
+fn csv_refused(cell: Int, row: Int, at: Int, why: Int) -> Int {
     text_drop(cell)
     value_drop(5, row)
-    value_drop(5, rows)
-    return csv_wrong(count, why)
+    put_cell(584, at)
+    put_cell(592, why)
+    return 0
 }
 fn csv_text(rows: Int) -> Int {
     var t = text_new(64)
@@ -103,4 +118,98 @@ fn csv_field(start: Int, s: Int) -> Int {
         t = text_add_bytes(t, s + 32 + i, 1)
     }
     return text_append(t, "\"")
+}
+
+// ---- csv_rows ----
+
+// ก้อนของการอ่านทีละแถว: 0 เจ้าของ 8 ไฟล์ 16 ที่พัก 24 ขนาดของที่พัก 32 อ่านถึงไหน 40 มีถึงไหน 48 จำนวนแถว
+// 56 จำนวนช่องของแถวก่อน 64 ไฟล์จบแล้ว จึงใช้หน่วยความจำเท่าแถวที่ยาวที่สุด ไม่ใช่เท่าไฟล์
+fn rows_open(tag: Int, path: Int) -> Int {
+    if tag != 4 { return wrong_with(21, text_start("csv_rows expects a path")) }
+    no = may_read(path)
+    if no != 0 { return no }
+    if has_zero(path) { return text_wrong(path, 0 - 1) }
+    p = for_system(path)
+    file = system_call("open", p + 32, 0x1000000)
+    text_drop(p)
+    if is_minus(file) { return text_wrong(path, system_wrong()) }
+    r = allocate(72)
+    put_word(r, 1)
+    put_word(r + 8, file)
+    put_word(r + 16, allocate(65536))
+    put_word(r + 24, 65536)
+    put_word(r + 32, 0)
+    put_word(r + 40, 0)
+    put_word(r + 48, 0)
+    put_word(r + 56, 4)
+    put_word(r + 64, 0)
+    while word_at(r + 40) < 3 && word_at(r + 64) == 0 {
+        why = rows_more(r)
+        if why != 0 {
+            rows_free(r)
+            return wrong_with(21, system_reason(why))
+        }
+    }
+    at = word_at(r + 16)
+    if word_at(r + 40) >= 3 && byte_at(at) == 239 && byte_at(at + 1) == 187 && byte_at(at + 2) == 191 { put_word(r + 32, 3) }
+    return give(11, r)
+}
+fn rows_free(r: Int) {
+    close(word_at(r + 8))
+    give_back(word_at(r + 16), word_at(r + 24))
+    give_back(r, 72)
+}
+// อ่านเพิ่ม โดยเลื่อนส่วนที่ยังไม่ได้ใช้ไปหน้าสุด หรือขยายที่พักเมื่อแถวยาวกว่าที่พัก คืนเลขข้อผิดพลาด
+fn rows_more(r: Int) -> Int {
+    at = word_at(r + 16)
+    from = word_at(r + 32)
+    count = word_at(r + 40) - from
+    room = word_at(r + 24)
+    var to = at
+    if count > room / 2 {
+        to = allocate(room * 2)
+        put_word(r + 16, to)
+        put_word(r + 24, room * 2)
+    }
+    if from > 0 || to != at { system_call("memmove", to, at + from, count) }
+    if to != at { give_back(at, room) }
+    put_word(r + 32, 0)
+    put_word(r + 40, count)
+    while true {
+        got = system_call("read", word_at(r + 8), to + count, least(word_at(r + 24) - count, 0x40000000))
+        if got >= 0 {
+            put_word(r + 40, count + got)
+            if got == 0 { put_word(r + 64, 1) }
+            return 0
+        }
+        why = system_wrong()
+        if why != 4 { return why }
+    }
+    return 0
+}
+// แถวถัดไป หรือค่าว่างเมื่อหมด แถวที่ถึงท้ายของที่พักอาจยังไม่จบ จึงอ่านเพิ่มแล้วเริ่มแถวนั้นใหม่
+fn rows_next(r: Int) -> Int {
+    while true {
+        at = word_at(r + 16)
+        from = at + word_at(r + 32)
+        end = at + word_at(r + 40)
+        last = word_at(r + 64) != 0
+        if from == end && last { return give(0, 0) }
+        var done = from < end
+        if done {
+            row = csv_record(from, end, word_at(r + 56), true)
+            place = cell_at(584)
+            if place < end || last {
+                put_word(r + 48, word_at(r + 48) + 1)
+                if row == 0 { return csv_wrong(word_at(r + 48), cell_at(592)) }
+                put_word(r + 56, size_of(row))
+                put_word(r + 32, least(place, end) - at)
+                return give(5, row)
+            }
+            if row != 0 { value_drop(5, row) }
+        }
+        why = rows_more(r)
+        if why != 0 { return wrong_with(21, text_add_own(text_append(text_add_whole(text_start("CSV record "), word_at(r + 48) + 1), ": "), system_reason(why))) }
+    }
+    return 0
 }

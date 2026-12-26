@@ -10,7 +10,7 @@ import lower
 import program
 fn runner_of(folder: String) -> Array {
     var runner: Array = []
-    for name in ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json", "files", "process", "csv", "allow"] {
+    for name in ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json", "files", "process", "csv", "allow", "parallel", "secret"] {
         part = read_file(read_text(f"{folder}/{name}.tai"), 0)
         if part.error != "" { fail(f"{name}: {part.error}") }
         for x in part.steps { runner = push(runner, x) }
@@ -30,7 +30,7 @@ fn has_permissions(path: String) -> Bool {
 fn rules_text(file: String) -> String {
     given = json_decode(read_text(file))
     var out = ""
-    for pair in [["read", "r"], ["write", "w"], ["run", "x"], ["app_data", "a"]] {
+    for pair in [["read", "r"], ["write", "w"], ["run", "x"], ["app_data", "a"], ["secrets", "e"]] {
         for name in given[pair[0]] {
             // ไบต์ศูนย์คั่นแต่ละข้อ
             if contains(name, from_codes([0])) { fail("a name in [permissions] has a zero byte in it") }

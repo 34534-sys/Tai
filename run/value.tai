@@ -44,7 +44,7 @@ fn release(tag: Int, x: Int) {
                 kind = bit_and(next, 7)
                 at = next - kind
                 memory_set(3, memory_here(96), memory_get(3, at))
-                if kind == 5 { list_free(at) } else if kind == 6 { dict_free(at) } else { shape_free(at) }
+                if kind == 5 { list_free(at) } else if kind == 6 { dict_free(at) } else if kind == 2 { task_free(at) } else if kind == 3 { rows_free(at) } else if kind == 4 { secret_free(at) } else { shape_free(at) }
                 next = memory_get(3, memory_here(96))
             }
             memory_set(3, memory_here(104), 0)
@@ -69,10 +69,16 @@ fn type_name(tag: Int, x: Int) -> Int {
     if tag == 6 { return "Dict" }
     if tag == 7 { return memory_here(0) + memory_get(3, shape_of(x) + 8) }
     if tag == 8 { return "Missing" }
+    if tag == 10 { return "ReadTask" }
+    if tag == 12 { return "Secret" }
     return "fn"
 }
 // expected ..., got ... wanted คือ 0 number แล้วตามชนิด ข้อความของคู่นี้อยู่ในตารางของโปรแกรม
-fn misfit(wanted: Int, tag: Int, x: Int) -> Int = wrong_with(33 + wanted * 10 + tag, type_name(tag, x))
+fn misfit(wanted: Int, tag: Int, x: Int) -> Int {
+    if wanted >= 10 { return misfit_named(type_name(wanted, 0), tag, x) }
+    return wrong_with(33 + wanted * 10 + least(tag, 9), type_name(tag, x))
+}
+fn misfit_named(wanted: Int, tag: Int, x: Int) -> Int = wrong_with(20, text_append(text_append(text_append(text_start("expected "), wanted), ", got "), type_name(tag, x)))
 // ชนิดตรงกับที่ต้องการหรือไม่ family คือเลขของ struct หรือ enum และ name คือชื่อของมัน
 fn value_fits(tag: Int, x: Int, wanted: Int, family: Int, name: Int) -> Int {
     if wanted != 7 {
@@ -91,6 +97,8 @@ fn value_same(t: Int, x: Int, u: Int, y: Int) -> Bool {
     if t == 3 { return memory_as_real(x) == memory_as_real(y) }
     if t == 4 { return text_same(x, y) }
     if x == y && t < 5 { return true }
+    if t == 10 { return x == y }
+    if t == 12 { return secret_same(x, y) }
     if t == 5 { return list_same(x, y) }
     if t == 6 { return dict_same(x, y) }
     if t == 7 || t == 9 { return shape_same(x, y) }
@@ -310,6 +318,8 @@ fn text_add(t: Int, tag: Int, x: Int) -> Int {
     if tag == 6 { return text_add_dict(t, x) }
     if tag == 7 { return text_add_shape(t, x) }
     if tag == 9 { return text_append(t, shape_shown(x)) }
+    if tag == 10 { return text_append(t, "<ReadTask>") }
+    if tag == 12 { return text_append(t, "<Secret>") }
     return text_append(t, "NA")
 }
 fn text_add_list(start: Int, a: Int) -> Int {

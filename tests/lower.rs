@@ -234,7 +234,7 @@ fn what_is_in(d: &Path, all: &mut Vec<String>) {
 fn rules_of(src: &str) -> Option<(String, String)> {
     let (rules, _) = src.strip_prefix("//rules ")?.split_once('\n').unwrap();
     let mut toml = String::from("[package]\nname = \"a\"\nversion = \"0.1.0\"\n[permissions]\n");
-    let json = ["read", "write", "run", "app_data"].map(|key| {
+    let json = ["read", "write", "run", "app_data", "secrets"].map(|key| {
         let found = rules.split_once(&format!("\"{key}\": "));
         let list = found.map_or("[]", |(_, x)| &x[..=x.find(']').unwrap()]);
         toml += &format!("{key} = {list}\n");
@@ -295,7 +295,7 @@ fn in_place(d: &Dir, file: &str, src: &str, mut c: Command) -> (String, Option<i
         fs::write(place.join("tai.toml"), toml).unwrap()
     }
     c.args(["A", "ข"]).current_dir(&place);
-    c.env("HOME", place.join("home"));
+    c.env("HOME", place.join("home")).env("TAI_SEEN", "ปิดไว้");
     c.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -385,6 +385,44 @@ fn what_does_not_work_yet_is_said() {
         "0.tai: line 2: tensor of Array<Float64> does not work in the runner written in Tai yet";
     assert!(text(&o).contains(wanted), "{}", text(&o));
     assert!(!d.0.join("0").exists())
+}
+/// Text that waits goes out within a moment, although the program goes on without printing, and
+/// a reader that is gone is a mistake with a place, not a signal.
+#[test]
+fn printed_text_does_not_wait_long() {
+    use std::io::{BufRead as _, BufReader, Read as _};
+    let d = dir("late");
+    let late = "for i in 0..100 { print(i) }\nt = clock_ms()\nwhile clock_ms() - t < 3000.0 { }\nprint(\"end\")\n";
+    let gone = "for i in 0..1000000 { print(\"line\", i) }\n";
+    let o = build(&d, "arm64", &[late, gone]);
+    assert!(o.status.success(), "{}", text(&o));
+    loader(&d, "arm64");
+    let start = |i: &str| {
+        let mut c = Command::new(d.0.join("load"));
+        c.arg(d.0.join(i));
+        c.stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        c.spawn().unwrap()
+    };
+    let mut c = start("0");
+    let mut lines = BufReader::new(c.stdout.take().unwrap()).lines();
+    assert_eq!(lines.next().unwrap().unwrap(), "0");
+    let from = std::time::Instant::now();
+    assert_eq!(lines.nth(98).unwrap().unwrap(), "99");
+    // 0.05 seconds, but other tests may keep every core busy.
+    assert!(from.elapsed().as_millis() < 1500, "{:?}", from.elapsed());
+    assert_eq!(lines.next().unwrap().unwrap(), "end");
+    assert!(c.wait().unwrap().success());
+    let mut c = start("1");
+    let mut out = BufReader::new(c.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    drop(out);
+    let mut wrong = String::new();
+    c.stderr.take().unwrap().read_to_string(&mut wrong).unwrap();
+    assert_eq!(c.wait().unwrap().code(), Some(1));
+    let wanted = "error: 1.tai: line 1: Broken pipe (os error 32) [T100]\n";
+    assert!(wrong.starts_with(wanted), "{wrong}");
 }
 /// The words for memory are only for the runner. A program that writes one gets the same as for
 /// any name that is not there, and it may have functions with these names.

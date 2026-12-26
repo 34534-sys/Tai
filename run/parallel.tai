@@ -1,0 +1,212 @@
+// งานหลายแกน: parallel_map อ่านไฟล์เบื้องหลัง และเธรดที่ส่งข้อความที่รอพิมพ์
+//
+// ตัวรันส่วนอื่นใช้ได้จากเธรดหลักเท่านั้น เพราะก้อนหน่วยความจำและต้นข้อมูลไม่มีตัวล็อก สามฟังก์ชันที่เธรดอื่นรัน
+// (map_part, read_work, print_late) จึงใช้เฉพาะก้อนที่เธรดหลักเตรียมให้และหน่วยความจำจากระบบโดยตรง
+// parallel_map รับเฉพาะฟังก์ชันที่มีแต่การคำนวณ ซึ่งตัวตรวจรับรองแล้ว
+
+fn core_count() -> Int = system_call("sysconf", 58)
+fn worker_count() -> Int {
+    asked = cell_at(560)
+    if asked == 0 { return least(core_count(), 8) }
+    return least(asked, core_count())
+}
+fn set_worker_count(x: Int) -> Int {
+    if x < 0 || x > core_count() { return wrong_with(21, text_start("workers must be 0..cpu_count()")) }
+    put_cell(560, x)
+    return 0
+}
+// work คือที่อยู่ของ map_part ของฟังก์ชันนั้น
+fn map_whole(from: Int, end: Int, work: Int) -> Int {
+    var count = 0
+    if end > from {
+        count = end - from
+        // ผลต่างที่ล้นเป็นลบ
+        if count < 0 || count > 8388608 { return wrong_with(21, text_start("parallel_map range exceeds 8388608 elements")) }
+    }
+    out = list_new(2, count)
+    set_size(out, count)
+    if count == 0 { return give(5, out) }
+    var workers = worker_count()
+    if cell_at(560) == 0 && count < 4096 { workers = 1 }
+    size = (count + workers - 1) / workers
+    parts = (count + size - 1) / size
+    // จำนวนแรก จำนวนทั้งหมด จำนวนต่องาน ที่ของผล แล้วที่ที่ผิดที่แรกของแต่ละงาน
+    at = allocate(32 + parts * 8)
+    put_word(at, from)
+    put_word(at + 8, count)
+    put_word(at + 16, size)
+    put_word(at + 24, out + 32)
+    for i in 0..parts { put_word(at + 32 + i * 8, 0) }
+    what = cell_at(0)
+    line = cell_at(56)
+    each_part(parts, at, work)
+    var bad = 0
+    for i in 0..parts { if bad == 0 { bad = word_at(at + 32 + i * 8) } }
+    if bad > 0 {
+        // หลายงานอาจผิดพร้อมกัน รันจำนวนแรกที่ผิดอีกครั้งคนเดียวจึงรู้ว่าผิดอะไร
+        put_word(at, from + bad - 1)
+        put_word(at + 8, 1)
+        each_part(1, at, work)
+    }
+    why = cell_at(0) - 1
+    put_cell(0, what)
+    put_cell(56, line)
+    give_back(at, 32 + parts * 8)
+    if bad == 0 { return give(5, out) }
+    value_drop(5, out)
+    t = text_append(text_add_whole(text_start("parallel_map at "), from + bad - 1), ": ")
+    if why == 1 { return wrong_with(29, text_append(t, "division by zero — help: Check the divisor first, e.g. if n != 0 { print(total / n) }")) }
+    return wrong_with(30, text_append(t, "integer overflow — help: Keep each Int operation within -9223372036854775808 to 9223372036854775807"))
+}
+fn each_part(parts: Int, at: Int, work: Int) { system_call("dispatch_apply_f", parts, system_call("dispatch_get_global_queue", 0, 0), at, work) }
+// รันในเธรดใดก็ได้ mapped เรียกฟังก์ชันของโปรแกรม เขียนผล แล้วบอกว่าผิดหรือไม่
+fn map_part(at: Int, part: Int) -> Int {
+    size = word_at(at + 16)
+    first = part * size
+    var last = first + size
+    if last > word_at(at + 8) { last = word_at(at + 8) }
+    for i in first..last { if mapped(word_at(at) + i, word_at(at + 24) + i * 8) {
+        put_word(at + 32 + part * 8, i + 1)
+        return 0
+    } }
+    return 0
+}
+
+// ---- อ่านไฟล์เบื้องหลัง ----
+
+// ก้อนของงาน: 0 เจ้าของ 8 เธรด 16 รับผลไปแล้ว 24 ชื่อไฟล์ 32 ไบต์ที่อ่านได้ (จาก malloc) 40 จำนวน 48 เลขข้อผิดพลาด
+fn read_started(path: Int) -> Int {
+    no = may_read(path)
+    if no != 0 { return no }
+    if cell_at(568) >= 8 { return wrong_with(21, text_start("await a read before starting more than 8 tasks")) }
+    at = allocate(56)
+    put_word(at, 1)
+    put_word(at + 16, 0)
+    put_word(at + 24, for_system(path))
+    put_word(at + 32, 0)
+    put_word(at + 40, 0)
+    put_word(at + 48, 0)
+    if has_zero(path) { put_word(at + 48, 0 - 1) }
+    why = bit_and(system_call("pthread_create", at + 8, 0, code_here("@read_work"), at), 0xffffffff)
+    if why != 0 {
+        text_drop(word_at(at + 24))
+        give_back(at, 56)
+        return wrong_with(21, system_reason(why))
+    }
+    put_cell(568, cell_at(568) + 1)
+    return give(10, at)
+}
+// รันในเธรดของตัวเอง
+fn read_work(at: Int) -> Int {
+    if word_at(at + 48) != 0 { return 0 }
+    path = word_at(at + 24) + 32
+    about = system_call("malloc", 160)
+    if about == 0 { return read_failed(at, 12) }
+    var why = system_done(system_call("stat", path, about))
+    group = byte_at(about + 5) / 16
+    size = word_at(about + 96)
+    system_call("free", about)
+    if why != 0 { return read_failed(at, why) }
+    if group != 8 { return read_failed(at, 0 - 7) }
+    file = system_call("open", path, 0x1000000)
+    if is_minus(file) { return read_failed(at, system_wrong()) }
+    // หนึ่งไบต์ที่เกินบอกว่าไฟล์จบแล้ว
+    var room = size + 1
+    var to = system_call("malloc", room)
+    var count = 0
+    var going = to != 0
+    if !going { why = 12 }
+    while going {
+        got = system_call("read", file, to + count, least(room - count, 0x40000000))
+        if got > 0 { count = count + got } else if got == 0 { going = false } else {
+            why = system_wrong()
+            if why == 4 { why = 0 } else { going = false }
+        }
+        if going && count == room {
+            room = room * 2 + 4096
+            more = system_call("realloc", to, room)
+            if more == 0 {
+                why = 12
+                going = false
+            } else { to = more }
+        }
+    }
+    close(file)
+    put_word(at + 32, to)
+    put_word(at + 40, count)
+    return read_failed(at, why)
+}
+fn read_failed(at: Int, why: Int) -> Int {
+    put_word(at + 48, why)
+    return 0
+}
+fn read_joined(at: Int) {
+    system_call("pthread_join", word_at(at + 8), 0)
+    put_word(at + 16, 1)
+    put_cell(568, cell_at(568) - 1)
+}
+fn read_awaited(tag: Int, at: Int) -> Int {
+    if tag != 10 { return misfit_named("ReadTask", tag, at) }
+    if word_at(at + 16) != 0 { return wrong_with(21, text_start("read already awaited")) }
+    read_joined(at)
+    why = word_at(at + 48)
+    var code = 0
+    if why == 0 {
+        from = word_at(at + 32)
+        count = word_at(at + 40)
+        if text_valid(from, count) >= 0 { code = text_wrong(word_at(at + 24), 0 - 2) } else { code = give(4, text_from(from, from + count)) }
+    } else { code = text_wrong(word_at(at + 24), why) }
+    read_forget(at)
+    return code
+}
+fn read_forget(at: Int) {
+    if word_at(at + 32) != 0 { system_call("free", word_at(at + 32)) }
+    put_word(at + 32, 0)
+}
+// งานที่ไม่มีใครรับผล รอให้จบก่อน จึงไม่มีเธรดที่ใช้ก้อนที่คืนแล้ว
+fn task_free(at: Int) {
+    if word_at(at + 16) == 0 { read_joined(at) }
+    read_forget(at)
+    text_drop(word_at(at + 24))
+    give_back(at, 56)
+}
+
+// ---- ข้อความที่รอพิมพ์ ----
+
+// เธรดหลักเขียนต่อท้ายได้โดยไม่ล็อก เธรดนี้ส่งเฉพาะบรรทัดที่จบแล้ว คือถึง 528 และไม่ย้ายหรือล้างที่พัก
+fn print_late(x: Int) -> Int {
+    while true {
+        system_call("usleep", 50000)
+        lock_print()
+        sent = cell_at(520)
+        ready = cell_at(528)
+        if sent == ready {
+            put_cell(536, 0)
+            unlock_print()
+            return x
+        }
+        note_print(write_all(1, cell_at(8) + sent, ready - sent))
+        put_cell(520, ready)
+        unlock_print()
+    }
+    return x
+}
+fn lock_print() { system_call("os_unfair_lock_lock", memory_here(512)) }
+fn unlock_print() { system_call("os_unfair_lock_unlock", memory_here(512)) }
+fn note_print(why: Int) { if why != 0 && cell_at(544) == 0 { put_cell(544, why) } }
+// บรรทัดจบแล้ว รอส่งพร้อมบรรทัดอื่นไม่เกิน 0.05 วินาที
+fn print_later() {
+    lock_print()
+    put_cell(528, cell_at(16))
+    helped = cell_at(536)
+    put_cell(536, 1)
+    unlock_print()
+    if helped == 0 {
+        if bit_and(system_call("pthread_create", memory_here(576), 0, code_here("@print_late"), 0), 0xffffffff) == 0 { system_call("pthread_detach", cell_at(576)) } else {
+            lock_print()
+            put_cell(536, 0)
+            unlock_print()
+            send()
+        }
+    }
+}
