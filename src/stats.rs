@@ -82,6 +82,11 @@ fn number_at(a: &Buffer, source: usize, i: usize) -> R<f64> {
     let x = match a {
         Buffer::Int(v) => v[source] as f64,
         Buffer::Real(v) => v[source],
+        _ if a.lacks(source) => {
+            return Err(format!(
+                "the value at index {i} is missing, use fill_na or drop_na first"
+            ));
+        }
         _ => a
             .get(source)
             .unwrap()

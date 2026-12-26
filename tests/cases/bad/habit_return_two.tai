@@ -1,0 +1,2 @@
+fn pair() { return 1, 2 }
+print(pair())

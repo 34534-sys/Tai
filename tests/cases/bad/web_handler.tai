@@ -1,0 +1,2 @@
+fn page(req, more) { return text_response(200, "hi") }
+serve(8080, page)

@@ -18,20 +18,6 @@ pub fn signature(name: &str) -> Option<(&'static [&'static str], &'static str)> 
 }
 // An operation failed on this path. The same words on every system.
 type Step<T> = Result<T, (PathBuf, String)>;
-fn reason(e: &io::Error) -> String {
-    use io::ErrorKind::*;
-    match e.kind() {
-        NotFound => "no such file or folder",
-        AlreadyExists => "already exists",
-        PermissionDenied => "permission denied",
-        NotADirectory => "not a folder",
-        IsADirectory => "is a folder",
-        InvalidFilename => "file name is too long or has a character this system does not allow",
-        CrossesDevices => "on another disk, use copy_file instead",
-        _ => return e.to_string(),
-    }
-    .into()
-}
 fn at<T>(path: &Path, r: io::Result<T>) -> Step<T> {
     r.map_err(|e| (path.to_owned(), reason(&e)))
 }

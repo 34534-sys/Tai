@@ -17,7 +17,7 @@ pub fn signature(n: &str) -> Option<(&'static [&'static str], &'static str)> {
         "write_text" => (&["String", "String"], "Unit"),
         "split" => (&["String", "String"], "Array<String>"),
         "join" => (&["Array", "String"], "String"),
-        "contains" => (&["String", "String"], "Bool"),
+        "contains" => (&["", ""], "Bool"),
         "parse_int" => (&["String"], "Int"),
         "parse_float" => (&["String"], "Float64"),
         "str" | "json_encode" => (&[""], "String"),
@@ -175,6 +175,10 @@ pub fn lower(v: &[Value]) -> R<Value> {
 pub fn contains(v: &[Value]) -> R<Value> {
     match v {
         [Text(s), Text(p)] => Ok(Bool(p.is_empty() || short::find(s, p).is_some())),
+        [Array(all), x] => Ok(Bool(match (all.as_ref(), x) {
+            (Buffer::Int(all), Int(x)) => all.contains(x),
+            (all, x) => all.iter().any(|item| item == *x),
+        })),
         _ => misused("contains"),
     }
 }
@@ -183,7 +187,11 @@ pub fn split(v: &[Value]) -> R<Value> {
         return misused("split");
     };
     if p.is_empty() {
-        return Ok(array(s.split("").map(text).collect()));
+        return Ok(array(
+            s.char_indices()
+                .map(|(i, c)| text(&s[i..i + c.len_utf8()]))
+                .collect(),
+        ));
     }
     let mut count = 1;
     short::places(s, p, |_| count += 1);
@@ -284,7 +292,7 @@ pub fn call(n: &str, v: &[Value], args: &[String]) -> R<Value> {
                 // Not an ordinary file, or there is an error.
                 None => std::fs::read_to_string(path.as_str())
                     .map(text)
-                    .map_err(|e| format!("{path}: {e}")),
+                    .map_err(|e| format!("{path}: {}", reason(&e))),
             }
         }
         ("write_text", [Text(path), Text(body)]) => {
@@ -293,9 +301,9 @@ pub fn call(n: &str, v: &[Value], args: &[String]) -> R<Value> {
                 .write(true)
                 .create_new(true)
                 .open(path.as_str())
-                .map_err(|e| format!("{path}: {e}"))?;
+                .map_err(|e| format!("{path}: {}", reason(&e)))?;
             f.write_all(body.as_bytes())
-                .map_err(|e| format!("{path}: {e}"))?;
+                .map_err(|e| format!("{path}: {}", reason(&e)))?;
             Ok(Unit)
         }
         ("fail", [Text(msg)]) => Err(msg.to_string()),
@@ -435,7 +443,7 @@ pub fn rows(path: Value) -> R<Rows> {
         return Err("csv_rows expects a path".into());
     };
     allow::read(&path)?;
-    let file = std::fs::File::open(path.as_str()).map_err(|e| format!("{path}: {e}"))?;
+    let file = std::fs::File::open(path.as_str()).map_err(|e| format!("{path}: {}", reason(&e)))?;
     let input = std::io::BufReader::with_capacity(1 << 16, file);
     Ok(Box::new(records(input)?))
 }

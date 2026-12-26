@@ -1,0 +1,3 @@
+line 2: expected Array, got DataFrame — help: Go through one column, e.g. for x in df.price { ... } [T110]
+  2 | for row in t { print(row) }
+    | ^

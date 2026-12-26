@@ -1,0 +1,2 @@
+d = {"a": 1}
+for k in keys(d) { print(k) }

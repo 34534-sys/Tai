@@ -1,0 +1,3 @@
+line 2: expected ']', found 'for' — help: Fill a list in a loop, e.g. for x in items { out = push(out, x * 2) } [T110]
+  2 | ys = [x * 2 for x in xs]
+    | ^

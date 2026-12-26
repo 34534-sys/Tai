@@ -1,0 +1,2 @@
+t = dataframe({"city": ["BKK", "CNX"]})
+print(t |> filter(city == "BKK"))

@@ -1,0 +1,3 @@
+line 2: missing column 'BKK', the table has city — help: Put text between double quotes: == "BKK" [T100]
+  2 | print(t |> filter(city == BKK))
+    | ^

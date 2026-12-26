@@ -4,16 +4,25 @@ use std::{
     path::{Path, PathBuf},
 };
 pub fn load(path: &str) -> R<Block> {
-    load_buffer(Path::new(path), None)
+    load_buffer(Path::new(path), None).map_err(|e| as_given(path, e))
+}
+/// Names the main file in an error the way it was given, not by its full path.
+fn as_given(path: &str, e: String) -> String {
+    match Path::new(path).canonicalize() {
+        Ok(full) => e.replace(&format!("{}:", full.display()), &format!("{path}:")),
+        Err(_) => e,
+    }
 }
 /// The program's files as (display name, source) in the order `load` expands them:
 /// each module comes after the modules it imports, and the main file is last.
 /// Display names are relative to the main file's directory, so no build-machine path leaks.
 pub fn sources(path: &str) -> R<Vec<(String, String)>> {
-    let path = Path::new(path);
+    all_sources(Path::new(path)).map_err(|e| as_given(path, e))
+}
+fn all_sources(path: &Path) -> R<Vec<(String, String)>> {
     let file = path
         .canonicalize()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| format!("{}: {}", path.display(), reason(&e)))?;
     let graph = project::Graph::load(&file)?;
     let mut files = vec![];
     whole(&graph, &file, None, Some(&mut files))?;
@@ -51,7 +60,7 @@ pub fn load_buffer(path: &Path, buffer: Option<&str>) -> R<Block> {
         path.to_path_buf()
     } else {
         path.canonicalize()
-            .map_err(|e| format!("{}: {e}", path.display()))?
+            .map_err(|e| format!("{}: {}", path.display(), reason(&e)))?
     };
     let graph = project::Graph::load(&file)?;
     load_in(&graph, &file, buffer)
@@ -90,7 +99,7 @@ fn expand(
         path.to_path_buf()
     } else {
         path.canonicalize()
-            .map_err(|e| format!("{}: {e}", path.display()))?
+            .map_err(|e| format!("{}: {}", path.display(), reason(&e)))?
     };
     if loaded.contains(&file) {
         return Ok(());
@@ -117,9 +126,13 @@ fn expand(
     for (line, stmt) in parsed {
         match stmt {
             Stmt::Import(n) => {
-                let module = graph
-                    .module(&file, &n)
-                    .map_err(|e| format!("line {line}: {e}"))?;
+                let module = graph.module(&file, &n).map_err(|e| {
+                    let here = file.display();
+                    match e.strip_prefix(&format!("{here}: ")) {
+                        Some(e) => format!("{here}: line {line}: {e}"),
+                        None => format!("line {line}: {e}"),
+                    }
+                })?;
                 if module == file {
                     return Err(format!(
                         "{}:{line}: cyclic import '{n}' resolves to this file. Rename the file to avoid shadowing the module",

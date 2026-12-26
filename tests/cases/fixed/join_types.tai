@@ -1,0 +1,3 @@
+a = dataframe({"id": ["1", "2"]})
+b = dataframe({"id": ["1", "2"], "name": ["x", "y"]})
+print(inner_join(a, b, "id"))

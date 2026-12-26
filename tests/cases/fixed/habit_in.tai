@@ -1,0 +1,2 @@
+xs = [1, 2]
+if contains(xs, 1) { print("yes") }

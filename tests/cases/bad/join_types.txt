@@ -1,0 +1,3 @@
+line 3: column 'id' has Int in the first table and String in the second — help: Read both the same way, e.g. read_csv_as("a.csv", {"id": "String", "price": "Float64"}) [T100]
+  3 | print(inner_join(a, b, "id"))
+    | ^

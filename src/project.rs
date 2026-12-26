@@ -17,10 +17,10 @@ fn err(path: &Path, e: impl std::fmt::Display) -> String {
     format!("{}: {e}", path.display())
 }
 fn read(path: &Path) -> R<String> {
-    fs::read_to_string(path).map_err(|e| err(path, e))
+    fs::read_to_string(path).map_err(|e| err(path, reason(&e)))
 }
 fn canonical(path: &Path) -> R<PathBuf> {
-    path.canonicalize().map_err(|e| err(path, e))
+    path.canonicalize().map_err(|e| err(path, reason(&e)))
 }
 fn name_ok(n: &str) -> R<()> {
     if !n.is_empty()
@@ -32,7 +32,9 @@ fn name_ok(n: &str) -> R<()> {
     {
         Ok(())
     } else {
-        Err(format!("invalid package name '{n}', use a Tai identifier"))
+        Err(format!(
+            "invalid package name '{n}', use letters, digits and _, e.g. my_app"
+        ))
     }
 }
 fn write_new(path: &Path, body: &str) -> R<()> {
@@ -44,7 +46,7 @@ fn write_new(path: &Path, body: &str) -> R<()> {
             f.write_all(body.as_bytes())?;
             f.sync_all()
         })
-        .map_err(|e| err(path, e))
+        .map_err(|e| err(path, reason(&e)))
 }
 pub fn replace(path: &Path, body: &str) -> R<()> {
     if path.is_symlink() {
@@ -69,9 +71,9 @@ fn create(path: &Path, template: Template) -> R<()> {
         .ok_or("expected a new directory")?
         .replace('-', "_");
     name_ok(&n)?;
-    fs::create_dir(path).map_err(|e| err(path, e))?;
+    fs::create_dir(path).map_err(|e| err(path, reason(&e)))?;
     for d in ["src", "tests"] {
-        fs::create_dir(path.join(d)).map_err(|e| err(path, e))?
+        fs::create_dir(path.join(d)).map_err(|e| err(path, reason(&e)))?
     }
     write_new(
         &path.join("tai.toml"),
@@ -333,7 +335,7 @@ impl Graph {
                 return Err(err(&src, "expected src/lib.tai in a real directory"));
             }
             let mut files = fs::read_dir(&src)
-                .map_err(|e| err(&src, e))?
+                .map_err(|e| err(&src, reason(&e)))?
                 .map(|x| x.map(|v| v.path()))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| err(&src, e))?;
@@ -476,7 +478,10 @@ impl Graph {
         for dir in dirs {
             for ext in [preferred, alt] {
                 let candidate = dir.join(format!("{n}.{ext}"));
-                if candidate.try_exists().map_err(|e| err(&candidate, e))? {
+                if candidate
+                    .try_exists()
+                    .map_err(|e| err(&candidate, reason(&e)))?
+                {
                     return Ok(candidate);
                 }
             }
@@ -542,7 +547,7 @@ fn update(cmd: &str, arg: Option<&String>) -> R<()> {
 fn tests() -> R<()> {
     let dir = root()?.join("tests");
     let mut files = fs::read_dir(&dir)
-        .map_err(|e| err(&dir, e))?
+        .map_err(|e| err(&dir, reason(&e)))?
         .map(|x| x.map(|v| v.path()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| err(&dir, e))?;
@@ -641,7 +646,7 @@ pub fn command(args: &mut Vec<String>) -> R<bool> {
                     "debug"
                 };
                 let dir = root.join("build").join(mode);
-                fs::create_dir_all(&dir).map_err(|e| err(&dir, e))?;
+                fs::create_dir_all(&dir).map_err(|e| err(&dir, reason(&e)))?;
                 args.extend([
                     "-o".into(),
                     dir.join(name)

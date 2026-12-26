@@ -5,6 +5,7 @@ use std::{
     collections::HashSet,
     sync::atomic::{AtomicUsize, Ordering},
 };
+mod table;
 pub type Block = Vec<(usize, Stmt)>;
 #[derive(Clone, Debug)]
 pub struct Function(
@@ -141,6 +142,20 @@ struct Parser {
     loops: usize,
     tokens: Vec<(usize, String)>,
     i: usize,
+    /// The variables so far, for each block around this place.
+    scopes: Vec<HashSet<Rc<str>>>,
+}
+/// How strongly an operator holds what is next to it.
+fn binding(op: &str) -> Option<u8> {
+    Some(match op {
+        "||" => 1,
+        "&&" => 2,
+        "==" | "!=" => 3,
+        "<" | ">" | "<=" | ">=" => 4,
+        "+" | "-" => 5,
+        "*" | "/" | "%" | "@" => 6,
+        _ => return None,
+    })
 }
 pub fn name_start(c: char) -> bool {
     c == '_' || c.is_alphabetic()
@@ -220,13 +235,26 @@ pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
     tokens.push((last_line, String::new()));
     Ok(tokens)
 }
+/// Whether a bracket still waits for the one that closes it.
+pub fn is_open(src: &str) -> bool {
+    let count = |all: [&str; 3], tokens: &[(usize, String)]| {
+        let one = |t: &&(usize, String)| all.contains(&t.1.as_str());
+        tokens.iter().filter(one).count()
+    };
+    lex(src).is_ok_and(|t| count(["(", "[", "{"], &t) > count([")", "]", "}"], &t))
+}
 pub fn parse(src: &str) -> R<Block> {
+    parse_after(src, HashSet::new())
+}
+/// The same for a program that goes on after others, which made some variables.
+pub fn parse_after(src: &str, known: HashSet<Rc<str>>) -> R<Block> {
     let tokens = lex(src)?;
     let mut p = Parser {
         tokens,
         i: 0,
         depth: 0,
         loops: 0,
+        scopes: vec![known],
     };
     p.block(false)
         .map_err(|e| format!("line {}: {e}", p.line()))
@@ -334,13 +362,17 @@ impl Parser {
     fn body(&mut self) -> R<Block> {
         self.need("{")?;
         self.enter()?;
+        self.scopes.push(HashSet::new());
         let result = self.block(true);
+        self.scopes.pop();
         self.depth -= 1;
         result
     }
-    fn looped(&mut self) -> R<Block> {
+    fn looped(&mut self, item: Option<&Rc<str>>) -> R<Block> {
         self.loops += 1;
+        self.scopes.push(item.into_iter().cloned().collect());
         let result = self.body();
+        self.scopes.pop();
         self.loops -= 1;
         result
     }
@@ -429,24 +461,30 @@ impl Parser {
                 } else {
                     String::new()
                 };
+                // Only its parameters: a function does not see the variables outside.
+                let own = args.iter().map(|(a, _)| a.clone()).collect();
+                let outer = std::mem::replace(&mut self.scopes, vec![own]);
                 let body = if self.take("=") {
                     vec![(self.line(), Stmt::Return(self.expr(0)?))]
                 } else {
                     self.body()?
                 };
+                self.scopes = outer;
                 Stmt::Def(name, Function(args, ty, body, None))
             } else if self.take("if") {
                 self.conditional()?
             } else if self.take("while") {
-                Stmt::While(Loop::new(), self.expr(0)?, self.looped()?)
+                Stmt::While(Loop::new(), self.expr(0)?, self.looped(None)?)
             } else if self.take("for") {
                 let name = shared(&self.name()?);
                 self.need("in")?;
                 let a = self.expr(0)?;
                 if self.take("..") {
-                    Stmt::For(Loop::new(), name, a, self.expr(0)?, self.looped()?)
+                    let (end, body) = (self.expr(0)?, self.looped(Some(&name))?);
+                    Stmt::For(Loop::new(), name, a, end, body)
                 } else {
-                    Stmt::Each(Loop::new(), name, a, self.looped()?)
+                    let body = self.looped(Some(&name))?;
+                    Stmt::Each(Loop::new(), name, a, body)
                 }
             } else if self.take("return") {
                 Stmt::Return(self.expr(0)?)
@@ -471,7 +509,10 @@ impl Parser {
                         String::new()
                     };
                     self.need("=")?;
-                    Stmt::Bind(name, mutable, ty, self.expr(0)?)
+                    let x = self.expr(0)?;
+                    let scope = self.scopes.last_mut().expect("a block");
+                    scope.insert(name.name.clone());
+                    Stmt::Bind(name, mutable, ty, x)
                 }
             } else if self.sets_item() {
                 self.set_item(line)?
@@ -696,27 +737,11 @@ impl Parser {
                     Expr::Array(cols)
                 })
             }
-            "filter" => {
-                args.push(self.column_name()?);
-                if !matches!(self.peek(), ">" | ">=" | "<" | "<=" | "==" | "!=") {
-                    return Err("expected comparison after filter column".into());
-                }
-                args.push(Expr::Lit(Value::String(self.pop().into())));
-                args.push(self.expr(0)?);
-            }
+            "filter" => args.extend(self.condition()?),
             "mutate" => {
                 args.push(self.column_name()?);
                 self.need("=")?;
-                args.push(self.column_name()?);
-                if !matches!(self.peek(), "+" | "-" | "*" | "/" | "%") {
-                    return Err("expected arithmetic operator".into());
-                }
-                args.push(Expr::Lit(Value::String(self.pop().into())));
-                args.push(if self.peek().starts_with(name_start) {
-                    self.column_name()?
-                } else {
-                    self.expr(0)?
-                });
+                args.extend(self.calculation()?)
             }
             "summarize" => {
                 let mut fields = Vec::new();
@@ -725,7 +750,9 @@ impl Parser {
                     self.need("=")?;
                     let fun = self.name()?;
                     if !matches!(fun.as_str(), "count" | "sum" | "mean" | "min" | "max") {
-                        return Err(format!("unknown aggregation '{fun}'"));
+                        return Err(format!(
+                            "unknown aggregation '{fun}', use count, sum, mean, min or max"
+                        ));
                     }
                     self.need("(")?;
                     let key = if fun == "count" {
@@ -788,7 +815,8 @@ impl Parser {
             && self.tokens[self.i + 1].1.starts_with('"')
         {
             self.i += 1;
-            let formatted = interpolate(&self.peek()[1..])?;
+            let text = self.peek()[1..].to_owned();
+            let formatted = self.interpolate(&text)?;
             self.i += 1;
             formatted
         } else if self.peek().starts_with('"') {
@@ -838,14 +866,8 @@ impl Parser {
                 a = self.pipe(a)?;
                 continue;
             }
-            let prec = match self.peek() {
-                "||" => 1,
-                "&&" => 2,
-                "==" | "!=" => 3,
-                "<" | ">" | "<=" | ">=" => 4,
-                "+" | "-" => 5,
-                "*" | "/" | "%" | "@" => 6,
-                _ => break,
+            let Some(prec) = binding(self.peek()) else {
+                break;
             };
             if prec < min {
                 break;
@@ -918,49 +940,73 @@ impl Expr {
     }
 }
 
-// Lower once so every execution mode uses the same conversions and ordering.
-fn interpolate(text: &str) -> R<Expr> {
-    let literal = |s: String| Expr::Lit(Value::String(s.into()));
-    let mut pieces = Vec::new();
-    let mut chars = text.chars().peekable();
-    let mut buf = String::new();
-    while let Some(c) = chars.next() {
-        match c {
-            '{' | '}' if chars.next_if_eq(&c).is_some() => buf.push(c),
-            '}' => return Err("unexpected '}' in formatted string".into()),
-            '{' => {
-                if !buf.is_empty() {
-                    pieces.push(literal(std::mem::take(&mut buf)));
-                }
-                let mut name = String::new();
-                loop {
-                    match chars.next() {
-                        Some('}') => break,
-                        Some(c) => name.push(c),
-                        None => return Err("unclosed placeholder in formatted string".into()),
+impl Parser {
+    /// Lowered once, so every execution mode uses the same conversions and ordering.
+    fn interpolate(&mut self, text: &str) -> R<Expr> {
+        let literal = |s: String| Expr::Lit(Value::String(s.into()));
+        let mut pieces = Vec::new();
+        let mut chars = text.chars().peekable();
+        let mut buf = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '{' | '}' if chars.next_if_eq(&c).is_some() => buf.push(c),
+                '}' => return Err("unexpected '}' in formatted string".into()),
+                '{' => {
+                    if !buf.is_empty() {
+                        pieces.push(literal(std::mem::take(&mut buf)));
+                    }
+                    let (mut inside, mut open, mut quoted) = (String::new(), 0, false);
+                    loop {
+                        let c = chars
+                            .next()
+                            .ok_or("unclosed placeholder in formatted string")?;
+                        match c {
+                            '"' => quoted = !quoted,
+                            '{' if !quoted => open += 1,
+                            '}' if !quoted && open == 0 => break,
+                            '}' if !quoted => open -= 1,
+                            _ => (),
+                        }
+                        inside.push(c)
+                    }
+                    pieces.push(Expr::Call("str".into(), vec![self.placeholder(&inside)?]));
+                    if pieces.len() > 96 {
+                        return Err("too many formatted string parts".into());
                     }
                 }
-                if !name.starts_with(name_start) || !name.chars().all(name_part) {
-                    return Err("invalid placeholder in formatted string".into());
-                }
-                pieces.push(Expr::Call(
-                    "str".into(),
-                    vec![Expr::Name(name.as_str().into())],
-                ));
-                if pieces.len() > 96 {
-                    return Err("too many formatted string parts".into());
-                }
+                _ => buf.push(c),
             }
-            _ => buf.push(c),
+        }
+        if !buf.is_empty() || pieces.is_empty() {
+            pieces.push(literal(buf));
+        }
+        Ok(pieces
+            .into_iter()
+            .reduce(|a, b| Expr::Binary(Operator::Calc(Op::Add), Box::new(a), Box::new(b)))
+            .unwrap())
+    }
+    /// What stands between { and } in a formatted string.
+    fn placeholder(&mut self, text: &str) -> R<Expr> {
+        if text.starts_with(name_start) && text.chars().all(name_part) {
+            return Ok(Expr::Name(text.into()));
+        }
+        let wrong = || "invalid placeholder in formatted string".to_string();
+        let tokens = lex(text).map_err(|_| wrong())?;
+        // One line, so that the place of a mistake stays the one of the text.
+        if tokens.len() < 2 || text.contains(['\n', '#']) {
+            return Err(wrong());
+        }
+        let tokens = tokens.into_iter().map(|t| (self.line(), t.1)).collect();
+        let outer = (std::mem::replace(&mut self.tokens, tokens), self.i);
+        self.i = 0;
+        let x = self.expr(0);
+        let done = self.peek().is_empty();
+        (self.tokens, self.i) = outer;
+        match x {
+            Ok(x) if done => Ok(x),
+            _ => Err(wrong()),
         }
     }
-    if !buf.is_empty() || pieces.is_empty() {
-        pieces.push(literal(buf));
-    }
-    Ok(pieces
-        .into_iter()
-        .reduce(|a, b| Expr::Binary(Operator::Calc(Op::Add), Box::new(a), Box::new(b)))
-        .unwrap())
 }
 
 #[derive(Debug)]

@@ -164,7 +164,19 @@ fn handle(
     let mut head = false;
     let result = request(s, port, BODY, 400).and_then(|req| {
         head = matches!(req.part("method"), Some(Value::String(m)) if **m == *"HEAD");
-        response(f(req).map_err(|_| 500u16)?)
+        // The visitor only learns that it went wrong, and the owner of the program why.
+        let place = ["method", "path"].map(|k| match req.part(k) {
+            Some(Value::String(x)) => x.escape_debug().to_string(),
+            _ => String::new(),
+        });
+        let told = |why: &str| {
+            let _ = writeln!(std::io::stderr(), "{}: {why}", place.join(" "));
+            500
+        };
+        let made = f(req).map_err(|e| told(&e))?;
+        response(made).map_err(|_| {
+            told("the function must give json_response, text_response, html_response or css_response")
+        })
     });
     let (code, mime, body) =
         result.unwrap_or_else(|c| (c, "application/json", format!("{{\"error\":{c}}}").into()));
@@ -216,8 +228,13 @@ pub fn serve(port: i64, count: Option<i64>, mut f: impl FnMut(Value) -> R<Value>
         return Err("expected positive connection count".into());
     }
     super::allow::serve("serve")?;
-    let server = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
-        .map_err(|e| format!("serve: {e}"))?;
+    let server =
+        TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AddrInUse => {
+                format!("port {port} is in use by another program, choose another one")
+            }
+            _ => format!("port {port}: {}", super::reason(&e)),
+        })?;
     let port = server.local_addr().map_err(|e| e.to_string())?.port();
     eprintln!("Tai listening http://127.0.0.1:{port}");
     for stream in server

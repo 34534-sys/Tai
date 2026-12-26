@@ -1,0 +1,2 @@
+t = dataframe({"name": ["a", "b"]})
+print(t |> mutate(y = name * 2))

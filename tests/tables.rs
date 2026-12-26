@@ -50,7 +50,7 @@ assert_eq((d |> fill_na(x, 0.0) |> summarize(m = mean(x))).m, [1.8])
 assert(contains(attempt(d |> group_by(s) |> summarize(c = count())).error, "drop_na"))
 
 fn problem(name) = attempt(read_csv(name)).error
-assert(contains(problem("empty_cell.csv"), "record 3, column 'a': missing number"))
+assert_eq(read_csv("empty_cell.csv").a[1], na())
 assert(contains(problem("short.csv"), "missing field at record 3"))
 assert(contains(problem("long.csv"), "extra field at record 2"))
 assert(contains(problem("open_quote.csv"), "unclosed quote at record 2"))

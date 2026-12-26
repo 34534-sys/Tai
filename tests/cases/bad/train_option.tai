@@ -1,0 +1,2 @@
+m = sequential([dense(2, 1)])
+train(m, [[1, 2]], [1], epoch = 5)

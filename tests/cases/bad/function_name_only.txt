@@ -1,0 +1,3 @@
+line 1: unknown variable 'relu' — help: relu is a function, so write relu(...) [T101]
+  1 | m = sequential([dense(2, 4), relu, dense(4, 1)])
+    |                              ^

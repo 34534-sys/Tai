@@ -147,7 +147,7 @@ pub fn command(args: &[String]) -> R<()> {
         _ => return Err(usage.into()),
     };
     let path = Path::new(file);
-    let src = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
+    let src = fs::read_to_string(path).map_err(|e| format!("{file}: {}", reason(&e)))?;
     let out = format(&src, "    ").map_err(|e| format!("{file}: {e}"))?;
     match mode {
         "--check" if out != src => return Err(format!("{file} needs formatting")),

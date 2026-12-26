@@ -85,3 +85,53 @@ fn model_files_say_what_they_are() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+#[test]
+fn a_mistake_in_a_web_page_is_told_to_its_owner_only() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::{Command, Stdio};
+    let file = std::env::temp_dir().join(format!("tai-web-{}.tai", std::process::id()));
+    // The function has no types.
+    let src = "fn page(req) {
+    if req.path == \"/text\" { return \"hello\" }
+    if req.path == \"/zero\" { return text_response(200, str(1 / 0)) }
+    return text_response(200, \"hi\")
+}
+serve_n(0, 3, page)
+";
+    std::fs::write(&file, src).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tai"))
+        .arg("run")
+        .arg(&file)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = BufReader::new(child.stderr.take().unwrap());
+    let mut first = String::new();
+    log.read_line(&mut first).unwrap();
+    let port: u16 = first.trim().rsplit(':').next().unwrap().parse().unwrap();
+    let get = |path: &str| {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n").unwrap();
+        let mut all = String::new();
+        s.read_to_string(&mut all).unwrap();
+        all
+    };
+    assert!(get("/").ends_with("\r\n\r\nhi"));
+    for path in ["/text", "/zero"] {
+        let got = get(path);
+        assert!(got.starts_with("HTTP/1.1 500 "), "{got}");
+        assert!(got.ends_with("{\"error\":500}"), "{got}");
+    }
+    assert!(child.wait().unwrap().success());
+    let mut rest = String::new();
+    log.read_to_string(&mut rest).unwrap();
+    assert!(
+        rest.contains("GET /text: the function must give json_response"),
+        "{rest}"
+    );
+    assert!(
+        rest.contains("GET /zero: line 3: division by zero"),
+        "{rest}"
+    );
+    std::fs::remove_file(file).unwrap();
+}

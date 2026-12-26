@@ -1,0 +1,8 @@
+path = args()[0] + "/t.csv"
+write_text(path, "id,price\n1,2.5\n2,\n,4\n")
+t = read_csv(path)
+print(t)
+print(sum((t |> fill_na(price, 0.0)).price))
+t |> mutate(price = price * 2) |> overwrite_csv(path)
+print(read_csv(path))
+print(attempt(t |> write_csv(path)).ok)

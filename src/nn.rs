@@ -12,7 +12,7 @@ pub fn signature(n: &str, argc: usize) -> Option<(&'static [&'static str], &'sta
         "train" if argc == 3 => (&["Model", "", ""], "Float64"),
         "train" => (&["Model", "", "", "Dict"], "Float64"),
         "accuracy" => (&["", ""], "Float64"),
-        "save" => (&["Model", "String"], "Unit"),
+        "save" | "overwrite_model" => (&["Model", "String"], "Unit"),
         "load" => (&["String"], "Model"),
         _ => return None,
     })
@@ -536,10 +536,19 @@ fn save(net: &Network, path: &str) -> R<Value> {
     if target == tmp {
         return Err("invalid model path".into());
     }
-    let file = std::fs::File::create_new(&tmp).map_err(|e| format!("save {path}: {e}"))?;
+    let file =
+        std::fs::File::create_new(&tmp).map_err(|e| format!("save {path}: {}", reason(&e)))?;
     let result = write_network(net, file).and_then(|()| std::fs::hard_link(&tmp, target));
     let _ = std::fs::remove_file(tmp);
-    result.map_err(|e| format!("save {path}: {e}"))?;
+    result.map_err(|e| format!("save {path}: {}", reason(&e)))?;
+    Ok(Value::Unit)
+}
+fn overwrite(net: &Network, path: &str) -> R<Value> {
+    allow::write(path)?;
+    replace_file(path, |file| {
+        let new = file.try_clone()?;
+        write_network(net, new)
+    })?;
     Ok(Value::Unit)
 }
 fn read<const N: usize>(r: &mut impl Read) -> R<[u8; N]> {
@@ -550,7 +559,7 @@ fn read<const N: usize>(r: &mut impl Read) -> R<[u8; N]> {
 }
 fn load(path: &str) -> R<Value> {
     allow::read(path)?;
-    let f = std::fs::File::open(path).map_err(|e| format!("load {path}: {e}"))?;
+    let f = std::fs::File::open(path).map_err(|e| format!("load {path}: {}", reason(&e)))?;
     let meta = f.metadata().map_err(|e| e.to_string())?;
     let mut r = std::io::BufReader::with_capacity(65536, f);
     if !meta.is_file() || &read::<7>(&mut r)? != MAGIC {
@@ -633,6 +642,7 @@ pub fn call(name: &str, args: &[Value], vm: &mut Vm) -> R<Value> {
         ("predict", [Model(m), x]) => m.forward(T(matrix(x)?), false, vm.workers),
         ("accuracy", [a, b]) => accuracy(matrix(a)?.as_ref(), matrix(b)?.as_ref()),
         ("save", [Model(m), Text(path)]) => save(m, path),
+        ("overwrite_model", [Model(m), Text(path)]) => overwrite(m, path),
         ("load", [Text(path)]) => load(path),
         _ => Err(format!("invalid arguments for {name}")),
     }

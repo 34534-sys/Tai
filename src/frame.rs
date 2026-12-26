@@ -2,6 +2,7 @@ use super::*;
 use Value::{Array, F64, Int, String as Text};
 use cells::{Cells, Kind, Texts, csv_int};
 use groups::{Matches, NONE, Reduction, Rows};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::BufRead;
 
@@ -23,7 +24,7 @@ pub fn signature(name: &str) -> Option<(&'static [&'static str], &'static str)> 
         "drop_na" => (&["DataFrame", "String"], "DataFrame"),
         "fill_na" => (&["DataFrame", "String", ""], "DataFrame"),
         "read_csv_as" => (&["String", "Dict"], "DataFrame"),
-        "write_csv" => (&["DataFrame", "String"], "Unit"),
+        "write_csv" | "overwrite_csv" => (&["DataFrame", "String"], "Unit"),
         "mutate" => (
             &["DataFrame", "String", "String", "String", ""],
             "DataFrame",
@@ -51,7 +52,12 @@ fn frame(cols: Vec<(String, Rc<Buffer>)>) -> R<Value> {
             return Err(format!("empty or duplicate column '{key}'"));
         }
         if col.len() != first.len() {
-            return Err(format!("length mismatch in '{key}'"));
+            return Err(format!(
+                "length mismatch in '{key}': it has {} values, '{}' has {}",
+                col.len(),
+                cols[0].0,
+                first.len()
+            ));
         }
     }
     Ok(Value::Frame(Rc::new(Frame {
@@ -71,9 +77,15 @@ const BATCH: usize = 4096;
 enum Builder {
     Skip,
     Empty,
+    /// Nothing but missing values so far, and whether each was written as `NA`.
+    Blank(Vec<bool>),
+    /// Numbers of a column whose type nobody gave: a decimal or a missing one is fine.
     Ints(Vec<i64>),
-    FixedInts(Vec<i64>),
     Reals(Vec<f64>),
+    SomeInts(Vec<i64>),
+    /// Those of the type that the program or the first part of the file says.
+    FixedInts(Vec<i64>),
+    FixedReals(Vec<f64>),
     MaybeInts(Vec<i64>),
     /// The same with the one whole number that stands for a missing value.
     AnyInts(Vec<Value>),
@@ -119,15 +131,24 @@ impl Builder {
     fn texts(maybe: bool) -> Self {
         Self::Categories(vec![], Words::new(), maybe)
     }
+    /// An empty cell in a column of text is an empty text.
+    fn blank_texts(cells: &[bool]) -> Self {
+        let mut all = Self::texts(false);
+        for na in cells {
+            _ = all.push(if *na { "NA" } else { "" })
+        }
+        all
+    }
     /// What the next cells have to be, once that is known.
     fn kind(&self) -> Option<Kind> {
         Some(match self {
             Self::Empty => return None,
             Self::Skip => Kind::Skip,
+            Self::Blank(_) => Kind::Blank,
             Self::Ints(_) => Kind::Number,
             Self::FixedInts(_) => Kind::Int,
-            Self::Reals(_) => Kind::Real,
-            Self::MaybeInts(_) | Self::AnyInts(_) => Kind::MaybeInt,
+            Self::Reals(_) | Self::FixedReals(_) => Kind::Real,
+            Self::SomeInts(_) | Self::MaybeInts(_) | Self::AnyInts(_) => Kind::MaybeInt,
             Self::MaybeReals(_) => Kind::MaybeReal,
             Self::Categories(_, _, true) | Self::Strings(_, _, true) => Kind::MaybeText,
             Self::Categories(..) | Self::Strings(..) => Kind::Text,
@@ -136,12 +157,14 @@ impl Builder {
     /// Makes room for this many values in all.
     fn reserve(&mut self, rows: usize) {
         match self {
-            Self::Skip | Self::Empty => (),
+            Self::Skip | Self::Empty | Self::Blank(_) => (),
             Self::Categories(v, ..) => v.reserve_exact(rows.saturating_sub(v.len())),
-            Self::Ints(v) | Self::FixedInts(v) | Self::MaybeInts(v) => {
+            Self::Ints(v) | Self::FixedInts(v) | Self::SomeInts(v) | Self::MaybeInts(v) => {
                 v.reserve_exact(rows.saturating_sub(v.len()))
             }
-            Self::Reals(v) | Self::MaybeReals(v) => v.reserve_exact(rows.saturating_sub(v.len())),
+            Self::Reals(v) | Self::FixedReals(v) | Self::MaybeReals(v) => {
+                v.reserve_exact(rows.saturating_sub(v.len()))
+            }
             Self::AnyInts(v) | Self::Strings(v, ..) => {
                 v.reserve_exact(rows.saturating_sub(v.len()))
             }
@@ -151,7 +174,10 @@ impl Builder {
     fn extend(&mut self, cells: &Cells, rows: std::ops::Range<usize>) {
         match (&mut *self, cells) {
             (Self::Ints(v) | Self::FixedInts(v), Cells::Ints(x))
-            | (Self::MaybeInts(v), Cells::MaybeInts(x)) => v.extend_from_slice(&x[rows]),
+            | (Self::SomeInts(v) | Self::MaybeInts(v), Cells::MaybeInts(x)) => {
+                v.extend_from_slice(&x[rows])
+            }
+            (Self::Blank(v), Cells::Blank(x)) => v.extend_from_slice(&x[rows]),
             (Self::Ints(v), Cells::Reals(x)) => {
                 let mut all = Vec::with_capacity(v.capacity().max(v.len() + rows.len()));
                 all.extend(v.iter().map(|x| *x as f64));
@@ -159,9 +185,8 @@ impl Builder {
                 *self = Self::Reals(all)
             }
             (Self::Reals(v), Cells::Ints(x)) => v.extend(x[rows].iter().map(|x| *x as f64)),
-            (Self::Reals(v), Cells::Reals(x)) | (Self::MaybeReals(v), Cells::MaybeReals(x)) => {
-                v.extend_from_slice(&x[rows])
-            }
+            (Self::Reals(v) | Self::FixedReals(v), Cells::Reals(x))
+            | (Self::MaybeReals(v), Cells::MaybeReals(x)) => v.extend_from_slice(&x[rows]),
             (Self::AnyInts(v), Cells::MaybeInts(x)) => v.extend(x[rows].iter().map(|x| match *x {
                 NO_INT => Value::Missing,
                 x => Int(x),
@@ -222,8 +247,62 @@ impl Builder {
                 expected.to_string()
             }
         };
+        // A column of numbers has a text in it.
+        let odd = || {
+            let shown: String = s.trim().chars().take(24).collect();
+            format!("expected a number, got '{shown}', use read_csv_as with \"String\" for text")
+        };
         match self {
-            Self::MaybeInts(v) => match cells::missing(s) {
+            Self::Ints(v) if cells::missing(s) => {
+                let mut all = std::mem::take(v);
+                // The one whole number that stands for a missing one.
+                if all.contains(&NO_INT) {
+                    let all = all.into_iter().map(Int);
+                    *self = Self::AnyInts(all.chain([Value::Missing]).collect())
+                } else {
+                    all.push(NO_INT);
+                    *self = Self::SomeInts(all)
+                }
+            }
+            Self::Reals(v) if cells::missing(s) => {
+                let mut all = std::mem::take(v);
+                all.push(NO_REAL);
+                *self = Self::MaybeReals(all)
+            }
+            Self::SomeInts(v) if !cells::missing(s) && csv_int(s).is_none() => {
+                let x = numeric().ok_or_else(odd)?;
+                let decimal = |x: &i64| if *x == NO_INT { NO_REAL } else { *x as f64 };
+                *self = Self::MaybeReals(v.iter().map(decimal).chain([x]).collect())
+            }
+            Self::Blank(v) if cells::missing(s) => v.push(!s.is_empty()),
+            Self::Blank(v) => {
+                let before = std::mem::take(v);
+                *self = Self::Empty;
+                self.push(s)?;
+                *self = match self {
+                    Self::Ints(x) if x[0] != NO_INT => {
+                        let mut all = vec![NO_INT; before.len()];
+                        all.push(x[0]);
+                        Self::SomeInts(all)
+                    }
+                    Self::Ints(x) => {
+                        let mut all = vec![Value::Missing; before.len()];
+                        all.push(Int(x[0]));
+                        Self::AnyInts(all)
+                    }
+                    Self::Reals(x) => {
+                        let mut all = vec![NO_REAL; before.len()];
+                        all.push(x[0]);
+                        Self::MaybeReals(all)
+                    }
+                    _ => {
+                        let mut all = Self::blank_texts(&before);
+                        all.push(s)?;
+                        all
+                    }
+                }
+            }
+            Self::SomeInts(v) | Self::MaybeInts(v) => match cells::missing(s) {
                 true => v.push(NO_INT),
                 false => match csv_int(s).ok_or("expected Int or NA")? {
                     NO_INT => {
@@ -248,6 +327,7 @@ impl Builder {
                     bad("expected Int, use scan_csv_as with Float64 for decimals")
                 })?)
             }
+            Self::Empty if cells::missing(s) => *self = Self::Blank(vec![!s.is_empty()]),
             Self::Empty => {
                 let t = s.trim();
                 if t.len() > 1 && t.starts_with('0') && t.bytes().all(|b| b.is_ascii_digit()) {
@@ -267,13 +347,14 @@ impl Builder {
                 if let Some(i) = csv_int(s) {
                     v.push(i)
                 } else {
-                    let f = numeric().ok_or_else(|| bad("expected finite number"))?;
+                    let f = numeric().ok_or_else(odd)?;
                     let mut out: Vec<f64> = v.iter().map(|&x| x as f64).collect();
                     out.push(f);
                     *self = Self::Reals(out);
                 }
             }
-            Self::Reals(v) => v.push(numeric().ok_or_else(|| bad("expected finite number"))?),
+            Self::Reals(v) => v.push(numeric().ok_or_else(odd)?),
+            Self::FixedReals(v) => v.push(numeric().ok_or_else(|| bad("expected finite number"))?),
             Self::Categories(ids, _, true) if cells::missing(s) => ids.push(NO_TEXT),
             Self::Strings(v, _, true) if cells::missing(s) => v.push(Value::Missing),
             Self::Categories(ids, words, _) => {
@@ -292,9 +373,10 @@ impl Builder {
         Rc::new(match self {
             Self::Skip => unreachable!(),
             Self::Empty => Buffer::Mixed(vec![]),
+            Self::Blank(v) => return Self::blank_texts(&v).finish(),
             Self::Ints(v) | Self::FixedInts(v) => Buffer::Int(v),
-            Self::Reals(v) => Buffer::Real(v),
-            Self::MaybeInts(v) => Buffer::MaybeInt(v),
+            Self::Reals(v) | Self::FixedReals(v) => Buffer::Real(v),
+            Self::SomeInts(v) | Self::MaybeInts(v) => Buffer::MaybeInt(v),
             Self::MaybeReals(v) => Buffer::MaybeReal(v),
             Self::AnyInts(v) | Self::Strings(v, ..) => Buffer::Mixed(v),
             Self::Categories(ids, words, false) => Buffer::Categories(ids, Rc::new(words.all)),
@@ -356,8 +438,11 @@ fn take_batch(cols: &mut [(String, Builder)]) -> R<Value> {
             Builder::Skip => continue,
             Builder::Empty => Builder::Empty,
             Builder::Ints(_) | Builder::FixedInts(_) => Builder::FixedInts(Vec::new()),
-            Builder::Reals(_) => Builder::Reals(Vec::new()),
-            Builder::MaybeInts(_) | Builder::AnyInts(_) => Builder::MaybeInts(Vec::new()),
+            Builder::Reals(_) | Builder::FixedReals(_) => Builder::FixedReals(Vec::new()),
+            Builder::Blank(_) => Builder::texts(false),
+            Builder::SomeInts(_) | Builder::MaybeInts(_) | Builder::AnyInts(_) => {
+                Builder::MaybeInts(Vec::new())
+            }
             Builder::MaybeReals(_) => Builder::MaybeReals(Vec::new()),
             Builder::Categories(.., maybe) | Builder::Strings(.., maybe) => Builder::texts(*maybe),
         };
@@ -375,7 +460,7 @@ fn configure(cols: &mut [(String, Builder)], plan: &Scan) -> R<()> {
             "Float64?" => Builder::MaybeReals(vec![]),
             "String?" => Builder::texts(true),
             "Int" => Builder::FixedInts(vec![]),
-            "Float64" => Builder::Reals(vec![]),
+            "Float64" => Builder::FixedReals(vec![]),
             "String" => Builder::texts(false),
             _ => {
                 return Err(format!(
@@ -421,7 +506,7 @@ fn batches(
     consume: impl FnMut(Value) -> R<()>,
 ) -> R<()> {
     allow::read(path)?;
-    let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let file = std::fs::File::open(path).map_err(|e| format!("{path}: {}", reason(&e)))?;
     let length = file.metadata().map_or(0, |x| x.len() as usize);
     // Several cores need large blocks. For batches a block is one of the few things in
     // memory, and for a small file it is a large part of it.
@@ -537,15 +622,16 @@ fn records(
                         return Err(format!("unexpected CR at record {rec}"));
                     }
                     let mut fields = row.split(',');
+                    let wanted = cols.len();
                     for (name, col) in &mut cols {
-                        let item = fields
-                            .next()
-                            .ok_or_else(|| format!("missing field at record {rec}"))?;
+                        let item = fields.next().ok_or_else(|| {
+                            uneven("missing", rec, row.split(',').count(), wanted)
+                        })?;
                         col.push(item)
                             .map_err(|e| format!("CSV record {rec}, column '{name}': {e}"))?;
                     }
                     if fields.next().is_some() {
-                        return Err(format!("extra field at record {rec}"));
+                        return Err(uneven("extra", rec, row.split(',').count(), wanted));
                     }
                     if plan.is_some() && (rec - 1).is_multiple_of(BATCH) {
                         consume(take_batch(&mut cols)?)?
@@ -630,7 +716,7 @@ fn records(
             }
         }
         if count != cols.len() {
-            return Err(format!("missing field at record {rec}"));
+            return Err(uneven("missing", rec, count, cols.len()));
         }
         careful = careful.saturating_sub(line.len());
         if rec == 1
@@ -654,14 +740,17 @@ fn records(
         }
     }
     if rec == 0 {
-        return Err("expected a CSV header".into());
+        return Err("expected a CSV header, the file is empty".into());
     }
     if plan.is_none() || rec == 1 || !(rec - 1).is_multiple_of(BATCH) {
         consume(take_batch(&mut cols)?)?
     }
     Ok(())
 }
-fn compare(a: &Value, b: &Value) -> R<std::cmp::Ordering> {
+fn uneven(what: &str, rec: usize, count: usize, wanted: usize) -> String {
+    format!("{what} field at record {rec}: it has {count}, the header has {wanted}")
+}
+pub fn compare(a: &Value, b: &Value) -> R<std::cmp::Ordering> {
     match (a, b) {
         (Int(x), Int(y)) => Ok(x.cmp(y)),
         (Text(x), Text(y)) => Ok(x.cmp(y)),
@@ -800,7 +889,17 @@ fn column<T: Copy + Default + Send>(
 
 // A missing value is neither equal to, unlike, above nor below anything, so its row is left out.
 fn filter(df: &Frame, key: &str, op: &str, rhs: &Value, workers: usize) -> R<RowMap> {
-    let c = df.col(key)?;
+    matching(df.col(key)?, key, op, rhs, &Rows::of(df), workers)
+}
+/// Those of the rows in which a column compares like this with a value.
+pub fn matching(
+    c: &Buffer,
+    key: &str,
+    op: &str,
+    rhs: &Value,
+    rows: &Rows,
+    workers: usize,
+) -> R<RowMap> {
     if matches!(rhs, Value::Missing) {
         return Err(format!(
             "nothing equals a missing value, use drop_na({key}) or is_na"
@@ -816,8 +915,7 @@ fn filter(df: &Frame, key: &str, op: &str, rhs: &Value, workers: usize) -> R<Row
         "!=" => [true, false, true],
         _ => return Err("invalid comparison".into()),
     };
-    let rows = Rows::of(df);
-    if let Some(found) = columns::filter(c, &rows, wanted, rhs, workers) {
+    if let Some(found) = columns::filter(c, rows, wanted, rhs, workers) {
         return Ok(found);
     }
     let mut found = vec![];
@@ -917,8 +1015,18 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
             );
         }
         ("write_csv", [Table(df), Text(path)]) => return export(df, path, workers),
+        ("overwrite_csv", [Table(df), Text(path)]) => {
+            allow::write(path)?;
+            replace_file(path, |file| cells::write(df, file, workers))?;
+            return Ok(Value::Unit);
+        }
         ("mutate", [Table(df), Text(alias), Text(col), Text(op), rhs]) => {
             return mutate(df, alias, col, op, rhs, workers);
+        }
+        ("mutate", [Table(df), Text(alias), Array(f)]) => {
+            fresh(df, alias)?;
+            let new = formula::column(df, alias, f, workers)?;
+            return Ok(with_column(df, alias, new));
         }
         ("nrow", [Table(df)]) => return Ok(Int(df.len() as i64)),
         ("ncol", [Table(df)]) => return Ok(Int(df.columns.len() as i64)),
@@ -981,6 +1089,12 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
         }
         ("filter", [Text(k), Text(op), rhs]) => {
             let selected = filter(df, k, op, rhs, workers)?;
+            if selected.len() != df.len() {
+                result.rows = Some(Rc::new(selected));
+            }
+        }
+        ("filter", [Array(f)]) => {
+            let selected = formula::filter(df, f, workers)?;
             if selected.len() != df.len() {
                 result.rows = Some(Rc::new(selected));
             }
@@ -1092,10 +1206,27 @@ fn fill(c: &Buffer, replacement: &Value, workers: usize) -> Option<Buffer> {
     });
     Some(filled.collect::<Vec<_>>().into())
 }
-fn mutate(df: &Frame, alias: &str, name: &str, op: &str, rhs: &Value, workers: usize) -> R<Value> {
-    if alias.is_empty() || df.col(alias).is_ok() {
-        return Err(format!("empty or duplicate column '{alias}'"));
+fn fresh(df: &Frame, alias: &str) -> R<()> {
+    if alias.is_empty() {
+        return Err("expected a name for the new column".into());
     }
+    if df.group.iter().any(|key| key == alias) {
+        return Err(format!(
+            "cannot change '{alias}', the table is grouped by it"
+        ));
+    }
+    Ok(())
+}
+fn with_column(df: &Frame, alias: &str, new: Rc<Buffer>) -> Value {
+    let mut out = df.clone();
+    match out.columns.iter_mut().find(|c| c.0 == alias) {
+        Some(old) => old.1 = new,
+        None => out.columns.push((alias.into(), new)),
+    }
+    Value::Frame(Rc::new(out))
+}
+fn mutate(df: &Frame, alias: &str, name: &str, op: &str, rhs: &Value, workers: usize) -> R<Value> {
+    fresh(df, alias)?;
     if !matches!(op, "+" | "-" | "*" | "/" | "%") {
         return Err("invalid numeric operator".into());
     }
@@ -1106,20 +1237,28 @@ fn mutate(df: &Frame, alias: &str, name: &str, op: &str, rhs: &Value, workers: u
         rhs.num()?;
         Err(rhs)
     };
-    let rows = Rows::of(df);
-    let quick = || columns::compute(left, right, op.as_bytes()[0], &rows, workers);
+    let new = calculate(left, right, op, &Rows::of(df), alias, workers)?;
+    Ok(with_column(df, alias, Rc::new(new)))
+}
+/// `alias` is the name of the new column, or empty.
+pub fn calculate(
+    left: &Buffer,
+    right: Result<&Buffer, &Value>,
+    op: &str,
+    rows: &Rows,
+    alias: &str,
+    workers: usize,
+) -> R<Buffer> {
+    let quick = || columns::compute(left, right, op.as_bytes()[0], rows, workers);
     // It always works on several hundred rows at once.
-    let result = match (df.len() > 32).then(quick).flatten() {
-        Some(result) => result,
-        None => compute(left, right, op, &rows).map_err(|(i, e)| {
-            i.map_or(e.clone(), |i| {
-                format!("column '{alias}', source index {i}: {e}")
-            })
-        })?,
-    };
-    let mut out = df.clone();
-    out.columns.push((alias.into(), Rc::new(result)));
-    Ok(Value::Frame(Rc::new(out)))
+    match (rows.len() > 32).then(quick).flatten() {
+        Some(result) => Ok(result),
+        None => compute(left, right, op, rows).map_err(|(i, e)| match i {
+            Some(i) if alias.is_empty() => format!("source index {i}: {e}"),
+            Some(i) => format!("column '{alias}', source index {i}: {e}"),
+            None => e,
+        }),
+    }
 }
 // Keep computed data aligned with the source columns. Excluded rows are never
 // evaluated, so e.g. filtering out a zero divisor prevents a division error.
@@ -1185,7 +1324,8 @@ fn compute(
 
 fn export(df: &Frame, path: &str, workers: usize) -> R<Value> {
     allow::write(path)?;
-    let mut file = std::fs::File::create_new(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut file =
+        std::fs::File::create_new(path).map_err(|e| format!("{path}: {}", reason(&e)))?;
     if let Err(e) = cells::write(df, &mut file, workers) {
         drop(file);
         let _ = std::fs::remove_file(path);
@@ -1231,6 +1371,10 @@ fn gather(c: &Buffer, ids: &[usize], gaps: bool, workers: usize) -> Rc<Buffer> {
         }
     })
 }
+fn converted(c: &Buffer, to: impl Fn(Value) -> Value) -> Buffer {
+    let all = (0..c.len()).map(|i| to(c.get(i).unwrap()));
+    all.collect::<Vec<_>>().into()
+}
 struct JoinIndex<'a> {
     right: &'a Frame,
     names: Vec<String>,
@@ -1262,10 +1406,50 @@ impl<'a> JoinIndex<'a> {
     fn keys<'b>(df: &'b Frame, names: &[String]) -> R<Vec<&'b Buffer>> {
         names.iter().map(|k| df.col(k).map(Rc::as_ref)).collect()
     }
+    /// The keys of the left table, with numbers in the same form as on the right: 1 and 1.0 are
+    /// the same key. Text and numbers never match, which is a mistake and not an empty result.
+    fn alike<'b>(&self, left: &'b Frame) -> R<Vec<Cow<'b, Buffer>>> {
+        let sort = |c: &Buffer, df: &Frame| {
+            let first = Rows::of(df).iter().find(|i| !c.lacks(*i))?;
+            Some(match c.get(first)? {
+                Int(_) => "Int",
+                F64(_) => "Float64",
+                Text(_) => "String",
+                Value::Bool(_) => "Bool",
+                _ => return None,
+            })
+        };
+        let mut all = vec![];
+        for name in &self.names {
+            let (a, b) = (left.col(name)?, self.right.col(name)?);
+            all.push(match (sort(a, left), sort(b, self.right)) {
+                (Some("Int"), Some("Float64")) => Cow::Owned(converted(a, |x| match x {
+                    Int(x) if (x as f64) as i128 == x as i128 => F64(x as f64),
+                    F64(x) => F64(x),
+                    _ => Value::Missing,
+                })),
+                (Some("Float64"), Some("Int")) => Cow::Owned(converted(a, |x| match x {
+                    F64(x) if x.fract() == 0. && x.abs() < 9e18 => Int(x as i64),
+                    Int(x) => Int(x),
+                    _ => Value::Missing,
+                })),
+                (Some(a), Some(b)) if a != b => {
+                    return Err(format!(
+                        "column '{name}' has {a} in the first table and {b} in the second"
+                    ));
+                }
+                _ => Cow::Borrowed(a.as_ref()),
+            })
+        }
+        Ok(all)
+    }
     fn apply(&self, op: &str, left: &Frame, workers: usize) -> R<Value> {
         const NOWHERE: usize = usize::MAX;
         let rows = Rows::of(left);
-        let ids = self.matches.find(&Self::keys(left, &self.names)?, &rows)?;
+        let keys = self.alike(left)?;
+        let ids = self
+            .matches
+            .find(&keys.iter().map(Cow::as_ref).collect::<Vec<_>>(), &rows)?;
         if matches!(op, "semi_join" | "anti_join") {
             let found = |id: u32| !self.matches.rows(id).is_empty() == (op == "semi_join");
             let kept = rows.iter().zip(ids).filter(|(_, id)| found(*id));

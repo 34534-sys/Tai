@@ -1,0 +1,3 @@
+line 2: invalid placeholder in formatted string — help: For 2 decimals write f"{fixed(price, 2)}" [T104]
+  2 | print(f"{price:.2f}")
+    | ^

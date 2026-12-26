@@ -1,0 +1,3 @@
+line 1: expected newline or ';' — help: Give each name its own line, e.g. a = pair[0] [T110]
+  1 | a, b = [1, 2]
+    | ^

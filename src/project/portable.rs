@@ -36,35 +36,35 @@ fn stage_file(dst: &Path) -> R<fs::File> {
         .write(true)
         .create_new(true)
         .open(dst)
-        .map_err(|e| err(dst, e))
+        .map_err(|e| err(dst, reason(&e)))
 }
 fn stage_text(dst: &Path, text: &str) -> R<()> {
     stage_file(dst)?
         .write_all(text.as_bytes())
-        .map_err(|e| err(dst, e))
+        .map_err(|e| err(dst, reason(&e)))
 }
 fn copy_file(src: &Path, dst: &Path) -> R<()> {
     if src.is_symlink() || !src.is_file() {
         return Err(err(src, "expected regular file, no symlinks"));
     }
-    let mut input = fs::File::open(src).map_err(|e| err(src, e))?;
+    let mut input = fs::File::open(src).map_err(|e| err(src, reason(&e)))?;
     std::io::copy(&mut input, &mut stage_file(dst)?)
         .map(drop)
-        .map_err(|e| err(dst, e))
+        .map_err(|e| err(dst, reason(&e)))
 }
 fn mkdir(path: &Path) -> R<()> {
-    fs::create_dir(path).map_err(|e| err(path, e))
+    fs::create_dir(path).map_err(|e| err(path, reason(&e)))
 }
 fn copy_sources(src: &Path, dst: &Path, depth: usize) -> R<()> {
     if depth >= 64 || src.is_symlink() {
         return Err(err(src, "linked or too deeply nested source directory"));
     }
     mkdir(dst)?;
-    for entry in fs::read_dir(src).map_err(|e| err(src, e))? {
-        let item = entry.map_err(|e| err(src, e))?;
+    for entry in fs::read_dir(src).map_err(|e| err(src, reason(&e)))? {
+        let item = entry.map_err(|e| err(src, reason(&e)))?;
         let path = item.path();
         let to = dst.join(item.file_name());
-        let ty = item.file_type().map_err(|e| err(&path, e))?;
+        let ty = item.file_type().map_err(|e| err(&path, reason(&e)))?;
         if ty.is_symlink() {
             return Err(err(&path, "source symlink not supported"));
         }
@@ -92,7 +92,7 @@ fn notices(src: &Path, dst: &Path) -> R<()> {
         "README.md",
     ] {
         let path = src.join(name);
-        if path.try_exists().map_err(|e| err(&path, e))? {
+        if path.try_exists().map_err(|e| err(&path, reason(&e)))? {
             copy_file(&path, &dst.join(name))?
         }
     }
@@ -110,7 +110,7 @@ fn snapshot(g: &mut Graph, stage: &Path) -> R<()> {
     mkdir(&vendor)?;
     copy_sources(&g.root.join("src"), &stage.join("src"), 0)?;
     let tests = g.root.join("tests");
-    if tests.try_exists().map_err(|e| err(&tests, e))? || tests.is_symlink() {
+    if tests.try_exists().map_err(|e| err(&tests, reason(&e)))? || tests.is_symlink() {
         copy_sources(&tests, &stage.join("tests"), 0)?;
     }
     stage_text(&stage.join(".gitignore"), "/build/\n")?;
@@ -189,9 +189,9 @@ fn publish(from: &Path, to: &Path) -> R<()> {
 #[cfg(not(target_os = "macos"))]
 fn publish(from: &Path, to: &Path) -> R<()> {
     mkdir(to)?;
-    for entry in fs::read_dir(from).map_err(|e| err(from, e))? {
-        let entry = entry.map_err(|e| err(from, e))?;
-        fs::rename(entry.path(), to.join(entry.file_name())).map_err(|e| err(to, e))?;
+    for entry in fs::read_dir(from).map_err(|e| err(from, reason(&e)))? {
+        let entry = entry.map_err(|e| err(from, reason(&e)))?;
+        fs::rename(entry.path(), to.join(entry.file_name())).map_err(|e| err(to, reason(&e)))?;
     }
     Ok(())
 }
@@ -206,7 +206,7 @@ pub(super) fn export(root: &Path, output: Option<&Path>) -> R<()> {
         .join(dst);
     let parent = canonical(absolute.parent().ok_or("expected a new output directory")?)?;
     let dest = parent.join(absolute.file_name().ok_or("invalid output directory")?);
-    if dest.try_exists().map_err(|e| err(&dest, e))? || dest.is_symlink() {
+    if dest.try_exists().map_err(|e| err(&dest, reason(&e)))? || dest.is_symlink() {
         return Err(err(&dest, "already exists, choose a new directory"));
     }
     if parent.starts_with(root.join("tests"))

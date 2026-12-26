@@ -430,7 +430,7 @@ pub fn command(args: &[String]) -> R<()> {
                     .iter()
                     .any(|(_, s)| matches!(s, Stmt::Def(own, _) if own == n))
         });
-        let path = std::fs::canonicalize(f).map_err(|e| format!("{f}: {e}"))?;
+        let path = std::fs::canonicalize(f).map_err(|e| format!("{f}: {}", reason(&e)))?;
         if paths.contains(&path) {
             return Err(format!("{f} is listed twice"));
         }

@@ -1,0 +1,3 @@
+line 1: replace expects 3 arguments — help: Write replace(text, old, new) -> String [T100]
+  1 | print(replace("a", "b"))
+    | ^

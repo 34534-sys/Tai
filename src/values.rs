@@ -411,7 +411,18 @@ impl Frame {
             .iter()
             .find(|c| c.0 == key)
             .map(|c| &c.1)
-            .ok_or_else(|| format!("missing column '{key}'"))
+            .ok_or_else(|| self.lacks(key))
+    }
+    /// A wrong name is most often a typing mistake, so this shows the right ones.
+    #[cold]
+    fn lacks(&self, key: &str) -> String {
+        const MOST: usize = 12;
+        let names = self.columns.iter().map(|c| c.0.as_str());
+        let mut names = names.take(MOST).collect::<Vec<_>>().join(", ");
+        if self.columns.len() > MOST {
+            names += ", ..."
+        }
+        format!("missing column '{key}', the table has {names}")
     }
     fn sum_column(&self,key:&str)->R<Value>{
         let c=self.col(key)?;
@@ -892,4 +903,60 @@ mod values_tests {
         }
         assert!([0, 1, 2, 5, 6, 7].iter().all(|i| kinds[*i] > 300), "{kinds:?}")
     }
+}
+
+/// Why something with a file did not work, in the same words on every system.
+fn reason(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        NotFound => "no such file or folder",
+        AlreadyExists => "already exists",
+        PermissionDenied => "permission denied",
+        NotADirectory => "not a folder",
+        IsADirectory => "is a folder",
+        InvalidFilename => "file name is too long or has a character this system does not allow",
+        CrossesDevices => "on another disk, use copy_file instead",
+        InvalidData => "not UTF-8 text",
+        _ => return e.to_string(),
+    }
+    .into()
+}
+/// Writes a file next to this one and gives it the name when all of it is there, so that a
+/// problem on the way leaves the old one as it was.
+fn replace_file(
+    path: &str,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> R<()> {
+    use std::fs;
+    let fail = |e: std::io::Error| format!("{path}: {}", reason(&e));
+    // Through a link instead of replacing the link itself.
+    let target = match fs::symlink_metadata(path) {
+        Ok(_) => fs::canonicalize(path).map_err(fail)?,
+        Err(_) => path.into(),
+    };
+    let old = fs::metadata(&target).ok();
+    if let Some(old) = &old {
+        if !old.is_file() {
+            return Err(format!("{path}: is a folder"));
+        }
+        if old.permissions().readonly() {
+            return Err(format!("{path}: permission denied"));
+        }
+    }
+    let new = target.with_file_name(format!(".tai-new-{}.tmp", std::process::id()));
+    let mut file = fs::File::create_new(&new).map_err(fail)?;
+    let mut done = write(&mut file);
+    if done.is_ok()
+        && let Some(old) = old
+    {
+        done = file.set_permissions(old.permissions())
+    }
+    let done = done
+        .and_then(|()| file.sync_all())
+        .map(|()| drop(file))
+        .and_then(|()| fs::rename(&new, &target));
+    if done.is_err() {
+        _ = fs::remove_file(&new)
+    }
+    done.map_err(fail)
 }

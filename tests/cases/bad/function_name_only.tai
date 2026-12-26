@@ -1,0 +1,1 @@
+m = sequential([dense(2, 4), relu, dense(4, 1)])

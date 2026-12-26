@@ -1,3 +1,3 @@
-line 2: 'x' is immutable, declare with var — help: Use var at the original declaration, e.g. var total = 0 [T103]
+line 2: 'x' is immutable, declare with var — help: Write var x = ... where it gets its first value. A parameter needs a copy with another name [T103]
   2 | x *= 3
     | ^

@@ -1,0 +1,23 @@
+t = dataframe({"x": [1, 2, 3, na()], "y": [0, 5, 2, 1], "s": ["ก", "b", "b", "c"]})
+// The usual order of calculation, and brackets.
+print((t |> mutate(z = x * 2 + 1)).z)
+print((t |> mutate(z = 10 - x - 1)).z)
+print((t |> mutate(z = (x + y) * 2)).z)
+print((t |> mutate(z = -x)).z)
+// More than one condition.
+print((t |> filter(x > 1 && s == "b")).x)
+print((t |> filter(x == 1 || y == 1)).y)
+print((t |> filter(!(x > 1))).x)
+print((t |> filter(is_na(x) || y > 2)).y)
+// The second part is only for the rows that the first lets through.
+print((t |> filter(y != 0 && 10 / y > 4)).y)
+// Names of the program, also as a list with one item for each row.
+limit = 2
+marks = [true, false, true, true]
+print((t |> filter(x >= limit)).x)
+print((t |> filter(x > 1 && marks)).x)
+print((t |> mutate(big = x > limit)).big)
+fn above(t, low) = t |> filter(x > low && y > low)
+print(nrow(above(t, 1)))
+// A column may get new values.
+print((t |> mutate(x = x + 1)).x)

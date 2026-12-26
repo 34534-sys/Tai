@@ -23,7 +23,8 @@ fn needs(n: &str) -> &'static [&'static str] {
     match n {
         "read_text" | "read_async" | "read_csv" | "read_csv_as" | "scan_csv" | "scan_csv_as"
         | "csv_rows" | "load" | "exists" | "is_dir" | "list_dir" | "list_files" => &["read"],
-        "write_text" | "write_csv" | "save" | "make_dir" | "overwrite_text" => &["write"],
+        "write_text" | "write_csv" | "overwrite_csv" | "save" | "overwrite_model" | "make_dir"
+        | "overwrite_text" => &["write"],
         "copy_file" | "move_file" | "db_open" => &["read", "write"],
         "run" | "run_live" => &["run"],
         "app_data_dir" => &["app_data"],

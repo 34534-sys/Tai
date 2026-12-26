@@ -233,6 +233,16 @@ fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
                 _ => return Err(format!("unknown function '{n}'")),
             }
         };
+    // A condition or a calculation with more than one operator is one Array.
+    let formula = matches!((n, args), ("filter", [_, f]) | ("mutate", [_, _, f]) if collection(f).0 == "Array");
+    if formula {
+        let table = args[0];
+        return match table {
+            "CsvScan" => Ok("CsvScan"),
+            "" => Ok(""),
+            _ => fits(table, "DataFrame").map(|()| "DataFrame"),
+        };
+    }
     if args.len() != signature.len() {
         return Err(format!("{n} expects {} arguments", signature.len()));
     }
@@ -283,6 +293,13 @@ fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
             )
         {
             return Err(format!("{n} cannot accept {t}"));
+        }
+    }
+    if n == "contains" {
+        match collection(args[0]).0 {
+            "" | "Array" => (),
+            "String" => fits(args[1], "String")?,
+            t => return Err(format!("contains expects String or Array, got {t}")),
         }
     }
     // The largest of some whole numbers is one too.
@@ -407,6 +424,9 @@ impl<'a> Checker<'a> {
                 match collection(t).0 {
                     "Array" | "String" => fits(u, "Int")?,
                     "" => (),
+                    "DataFrame" if u == "Int" => {
+                        return Err("expected the name of a column, got Int".into());
+                    }
                     "Dict" | "DataFrame" => fits(u, "String")?,
                     _ if self.schemas.contains_key(t) => fits(u, "String")?,
                     _ => return Err(format!("cannot index {t}")),
@@ -426,6 +446,34 @@ impl<'a> Checker<'a> {
             }
             Call(n, args) => self.call(n, args)?,
         })
+    }
+    /// Makes a note about a statement like `sort(xs)`, which changes nothing.
+    fn unused(&self, e: &Expr) {
+        let Expr::Call(n, args) = e else { return };
+        let new = matches!(
+            &*n.name,
+            "sort" | "push" | "put" | "set_at" | "slice" | "upper" | "lower" | "trim" | "replace"
+        );
+        let table = frame::deferred(n) || matches!(&*n.name, "arrange" | "head" | "summarize");
+        if !(new || table) || self.defs.contains_key(&*n.name) {
+            return;
+        }
+        let note = match args.first() {
+            Some(Expr::Name(x)) if table => {
+                format!(
+                    "{n} gives a new table and leaves {x} as it is, write {x} = {x} |> {n}(...)"
+                )
+            }
+            Some(Expr::Name(x)) if args.len() == 1 => {
+                format!("{n} gives a new value and leaves {x} as it is, write {x} = {n}({x})")
+            }
+            Some(Expr::Name(x)) => {
+                format!("{n} gives a new value and leaves {x} as it is, write {x} = {n}({x}, ...)")
+            }
+            _ => format!("nothing uses the result of {n}, give it a name or print it"),
+        };
+        let line = self.line.get();
+        self.notes.borrow_mut().push((line, at_line(&line, note)))
     }
     /// Makes a note when a whole number that becomes a decimal had a fraction before.
     fn keeps_fraction(&self, e: &Expr) {
@@ -489,10 +537,12 @@ impl<'a> Checker<'a> {
         let (args, result) = self
             .defs
             .get(key)
-            .ok_or_else(|| format!("unknown {what} handler"))?;
-        if self.schemas.contains_key(key) || args != &["Dict"] || *result != "Dict" {
+            .ok_or_else(|| format!("unknown function '{key}'"))?;
+        // Without types it is looked at when it runs.
+        let fine = |t: &str| matches!(t, "Dict" | "");
+        if self.schemas.contains_key(key) || args.len() != 1 || !fine(args[0]) || !fine(result) {
             return Err(format!(
-                "{what} handler must be fn handler({inputs}: Dict) -> Dict"
+                "{what} handler must be fn {key}({inputs}: Dict) -> Dict"
             ));
         }
         Ok(())
@@ -791,6 +841,7 @@ impl<'a> Checker<'a> {
             Break | Continue => (),
             Eval(e) => {
                 self.expression(e)?;
+                self.unused(e)
             }
             Return(e) => {
                 let target = self.returns.ok_or("return outside function")?;

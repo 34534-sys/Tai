@@ -7,7 +7,7 @@ pub struct Symbol {
     pub def: Option<(usize, usize)>,
 }
 pub type Symbols = BTreeMap<String, Symbol>;
-const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_write db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice sort max min keys values input exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file overwrite_text run run_live write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter";
+const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_write db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save overwrite_model load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice sort max min keys values input exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file overwrite_text run run_live write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv overwrite_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter";
 fn info(name: &str) -> String {
     let usage = match name {
         "step" => "step(loss, learning_rate) -> Float64 (updates all connected parameters)",
@@ -99,7 +99,11 @@ fn info(name: &str) -> String {
         "dense" => "dense(inputs, outputs) -> Layer",
         "sequential" => "sequential([dense(2, 8), relu(), dense(8, 1)]) -> Model",
         "load" => "load(path) -> Model",
-        "save" => "save(model, path) -> Unit",
+        "save" => "save(model, path) -> Unit (never replaces a file)",
+        "overwrite_model" => "overwrite_model(model, path) -> Unit (replaces the file)",
+        "write_csv" => "write_csv(df, path) -> Unit (never replaces a file)",
+        "overwrite_csv" => "overwrite_csv(df, path) -> Unit (replaces the file)",
+        "contains" => "contains(text, part) or contains(items, value) -> Bool",
         "accuracy" => "accuracy(predictions, targets) -> Float64",
         "quantile" => "quantile(values, probability) -> Float64",
         n if frame::is_join(n) => return format!("left |> {n}(right, key)"),
@@ -203,19 +207,40 @@ fn occurrence(spans: &[(usize, &str)], word: &str) -> Option<usize> {
         }
         if i > 0 && spans[i - 1].1 == "f" && t.starts_with('"') {
             let mut chars = t.char_indices().peekable();
+            let (mut inside, mut name) = (false, true);
             while let Some((at, c)) = chars.next() {
-                if c == '{'
-                    && chars.next_if(|(_, c)| *c == '{').is_none()
-                    && t[at + 1..]
-                        .strip_prefix(word)
-                        .is_some_and(|rest| rest.starts_with('}'))
-                {
-                    return Some(pos + at + 1);
+                match c {
+                    '{' if !inside => inside = chars.next_if(|(_, c)| *c == '{').is_none(),
+                    '}' => inside = false,
+                    // Where a name starts, and all of it is this word.
+                    _ if inside && !name && t[at..].starts_with(word) => {
+                        let next = t[at + word.len()..].chars().next();
+                        if !next.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                            return Some(pos + at);
+                        }
+                    }
+                    _ => {}
                 }
+                name = c.is_alphanumeric() || c == '_' || c == '.';
             }
         }
     }
     None
+}
+/// Whether the program gives `name` its value outside of the function that holds `line`.
+fn outer(src: &str, line: usize, name: &str) -> bool {
+    let lines = src.lines().collect::<Vec<_>>();
+    let inside = lines[..=line.min(lines.len().saturating_sub(1))]
+        .iter()
+        .rev()
+        .find(|l| !l.starts_with([' ', '\t', '}']))
+        .is_some_and(|l| l.starts_with("fn "));
+    inside
+        && lines.iter().any(|l| {
+            let l = l.strip_prefix("var ").unwrap_or(l);
+            l.strip_prefix(name)
+                .is_some_and(|rest| rest.trim_start().starts_with('='))
+        })
 }
 /// Help for what people bring from other languages, found in the line of the error. It uses
 /// the names in that line where it can.
@@ -226,13 +251,49 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
         .or_else(|| detail.split_once("unknown variable '"))
     {
         return help(match rest.split('\'').next()? {
+            "count" => "Write nrow(df) for the number of rows, or summarize(n = count())",
+            "println" | "printf" | "puts" | "echo" | "console" | "printn" => {
+                r#"Write print("Hello")"#
+            }
+            "strip" => "Write trim(text)",
+            "sorted" => "Write sort(items)",
+            "length" | "size" => "Write len(items)",
+            "enumerate" => "Write for i in 0..len(items) { print(i, items[i]) }",
+            "string" => "Write str(value)",
+            "open" => r#"Write read_text("file.txt") or write_text("file.txt", text)"#,
+            "format" => "Write fixed(3.14159, 2) for a number with 2 decimals",
+            "list" | "set" | "tuple" => "Write a list as [1, 2, 3]",
+            "map" | "lambda" => "Go through the items with for x in items { ... }",
+            "remove" | "delete" | "del" | "pop" => {
+                "Keep what you want in a new list, e.g. if x != 2 { out = push(out, x) }"
+            }
             "range" => "Write for i in 0..3 { print(i) }",
             "append" => "Write items = push(items, value)",
+            "csv_rows" => "Use it in a loop, e.g. for row in csv_rows(path) { print(row) }",
             "float" => r#"Write parse_float("1.5") for text, or f64(2) for a number"#,
-            "input" => "Type the text after the file name and read it with args()[0]",
             "True" | "False" => "Write true or false",
             "None" | "null" | "nil" => "Tai has no empty value. In a table, na() is a missing one",
+            name if ["mean", "median", "sd", "sum", "max", "min"]
+                .iter()
+                .any(|f| raw.contains(&format!("{f}({name})"))) =>
+            {
+                "Calculate it from the column first, e.g. m = mean(df.price), then filter(price > m)"
+            }
             _ => return None,
+        });
+    }
+    if let Some(name) = detail
+        .strip_prefix("module '")
+        .and_then(|rest| rest.strip_suffix("' not found"))
+    {
+        return help(match name {
+            "math" | "random" | "json" | "csv" | "os" | "sys" | "io" | "statistics" | "sqlite3" => {
+                "Nothing to import, write the function itself, e.g. sqrt(2) or random()"
+            }
+            "numpy" | "np" | "pandas" | "pd" | "torch" | "sklearn" | "tensorflow" => {
+                r#"Tables and models are part of Tai, e.g. read_csv("data.csv")"#
+            }
+            _ => "Put the file next to this one, or add a package with tai add PATH",
         });
     }
     let tokens = lex(raw).ok()?;
@@ -246,6 +307,77 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
         raw.get(start..end.0 + end.1.len())
             .filter(|t| t.len() <= 60)
     };
+    if let Some((name, _)) = detail
+        .strip_prefix("missing column '")
+        .and_then(|rest| rest.split_once('\''))
+    {
+        if let Some(op) = ["==", "!="].into_iter().find(|op| pair(op, name)) {
+            return Some(format!("Put text between double quotes: {op} \"{name}\""));
+        }
+        if has(&["mutate"]) && has(&["+"]) && raw.contains('"') {
+            return help(
+                "mutate calculates with numbers. Fill a list of text in a loop, then mutate(full = items)",
+            );
+        }
+        return None;
+    }
+    if detail == "expected identifier" && pair("(", "-") && has(&["arrange"]) {
+        return help("Write arrange(desc(price)) for the highest first");
+    }
+    if detail.starts_with("expected '=', found") && has(&["summarize"]) {
+        return help("Give each result a name, e.g. summarize(average = mean(price))");
+    }
+    if detail.starts_with("expected ')', found ','") && has(&["mutate"]) {
+        return help("Make one column at a time: df |> mutate(a = x + 1) |> mutate(b = x * 2)");
+    }
+    if detail == "[ ] = changes an Array or Dict, got DataFrame" {
+        return Some(format!(
+            "Write {0} = {0} |> mutate(price = values), with one value for each row",
+            word(0)
+        ));
+    }
+    if detail.starts_with("JSON cannot encode") {
+        return help(r#"For a table, encode its columns, e.g. json_encode({"price": df.price})"#);
+    }
+    if detail == "expected comparison after filter column" && has(&["contains", "starts_with"]) {
+        return help(
+            "Make a list with true or false for each row in a loop first, then df |> filter(keep)",
+        );
+    }
+    if let Some(name) = detail.strip_prefix("unknown type ") {
+        return help(match name.to_ascii_lowercase().as_str() {
+            "int" | "integer" | "i64" | "long" => "Write Int, e.g. fn double(x: Int) -> Int",
+            "float" | "double" | "f64" | "number" | "real" => {
+                "Write Float64, e.g. fn half(x: Float64) -> Float64"
+            }
+            "str" | "string" | "text" | "char" => "Write String, e.g. fn hi(name: String)",
+            "bool" | "boolean" => "Write Bool, e.g. fn even(x: Int) -> Bool",
+            "list" | "array" | "vec" | "tuple" => "Write Array, e.g. fn total(items: Array)",
+            "map" | "dict" | "object" | "hashmap" => "Write Dict, e.g. fn show(d: Dict)",
+            _ => {
+                "Types are Int, Float64, Bool, String, Array, Dict, DataFrame and your own structs"
+            }
+        });
+    }
+    if detail.starts_with("invalid training option") {
+        return help("The options are epochs, batch_size, lr, optimizer and shuffle");
+    }
+    if detail.starts_with("model expects ") && has(&["predict"]) {
+        return help("Give a list of rows, also for one row, e.g. predict(model, [[1, 2]])");
+    }
+    if detail == "invalid Int" || detail == "expected finite Float64" && has(&["parse_float"]) {
+        return help(
+            "The text is not such a number. Check it first with r = attempt(parse_int(text)) and r.ok",
+        );
+    }
+    if detail.starts_with("column '") && detail.ends_with(" in the second") {
+        return help(
+            r#"Read both the same way, e.g. read_csv_as("a.csv", {"id": "String", "price": "Float64"})"#,
+        );
+    }
+    if detail == "join expects strings" {
+        return help("Fill a list with str(x) for each item first, or use str(items)");
+    }
     if detail == "index out of bounds" {
         return pair("[", "-")
             .then(|| help("The last item is items[len(items) - 1]"))
@@ -255,8 +387,92 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
         return match () {
             _ if has(&["'"]) => help(r#"Put text between double quotes, e.g. "Hello""#),
             _ if pair("*", "*") => help("Write pow(2, 3) for 2 * 2 * 2"),
+            _ if pair("/", "*") || word(0) == "/*" => help("Start each line of a comment with #"),
+            _ if pair("=", "if") => help(
+                "Write if with { }, e.g. if x > 0 { y = 1 } else { y = 2 }, and var y = 0 before",
+            ),
+            _ if has(&["fn", "lambda"]) => {
+                help("Give each function a name on its own line, e.g. fn double(x) = x * 2")
+            }
             _ => None,
         };
+    }
+    if detail == "expected string key" {
+        return help(if word(0) == "{" {
+            "{ } needs if, for, while or fn before it"
+        } else {
+            r#"The keys of a Dict are text, e.g. {"1": "one"}"#
+        });
+    }
+    if detail.contains("formatted string") {
+        return raw
+            .contains(':')
+            .then(|| help(r#"For 2 decimals write f"{fixed(price, 2)}""#))
+            .flatten();
+    }
+    if detail == "expected Array, got Dict" && word(0) == "for" {
+        let end = spans.iter().skip(3).position(|w| w.1 == "{");
+        let source = text(3, end.map_or(spans.len(), |i| i + 3)).unwrap_or("d");
+        return Some(format!("Write for {} in keys({source}) {{ ... }}", word(1)));
+    }
+    if detail == "expected Array, got DataFrame" {
+        return help(if word(0) == "for" {
+            "Go through one column, e.g. for x in df.price { ... }"
+        } else {
+            "Give one column of the table, e.g. mean(df.price)"
+        });
+    }
+    if detail == "expected Array, got Int" && word(0) == "for" {
+        return help("Write for i in 0..3 { print(i) }");
+    }
+    if detail == "expected Array, got String" && word(0) == "for" {
+        return help(r#"Write for c in split(text, "") { ... } for each character"#);
+    }
+    if detail == "expected the name of a column, got Int" {
+        return help(r#"Write df["price"] for a column, head(df, 1) for the first row"#);
+    }
+    if detail.starts_with("expected number, got Array") && has(&["+"]) {
+        return help("Add one item with items = push(items, value), numbers with vadd(a, b)");
+    }
+    if detail == "expected number, got String" && has(&["mutate"]) {
+        return help(
+            r#"The column holds text. Read it as numbers with read_csv_as(path, {"price": "Float64"})"#,
+        );
+    }
+    if detail == "expected comparison after filter column" {
+        return help("Compare the column, e.g. df |> filter(price > 100)");
+    }
+    if detail.starts_with("expected number, got String") && has(&["*", "+", "-", "/"]) {
+        return help(r#"Make a number of text with parse_int("12") or parse_float("1.5")"#);
+    }
+    if detail.starts_with("expected String, got") && has(&["+"]) {
+        return help("Join text with str(value), or calculate with parse_int(text)");
+    }
+    if detail == "expected Int, got Float64" && matches!(word(1), "=" | "+=" | "-=" | "*=" | "/=") {
+        return Some(format!(
+            "Start with a decimal, e.g. var {} = 0.0, or keep whole numbers with int(x)",
+            word(0)
+        ));
+    }
+    if detail == "expected Float64, got Int" {
+        return help("Write a decimal such as 5.0, or f64(x)");
+    }
+    if detail == "cannot index Tensor" {
+        return help("Write tensor_at(x, [0, 0]) for one value, or flatten(x) for a list");
+    }
+    if detail.starts_with("unknown aggregation") {
+        return help("Take the column for others, e.g. median(df.price)");
+    }
+    if detail.starts_with("expected ']', found 'for'") {
+        return help("Fill a list in a loop, e.g. for x in items { out = push(out, x * 2) }");
+    }
+    if let Some((_, name)) = detail
+        .strip_suffix("' is immutable, declare with var")
+        .and_then(|rest| rest.split_once('\''))
+    {
+        return Some(format!(
+            "Write var {name} = ... where it gets its first value. A parameter needs a copy with another name"
+        ));
     }
     if detail.starts_with("expected ']', found ':'") {
         return help("Write slice(items, 0, 2) for a part of a list");
@@ -267,6 +483,57 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
     );
     if !line && !block && !detail.starts_with("expected ')', found ") {
         return None;
+    }
+    if detail.ends_with("found '^'") {
+        return help("Write pow(2, 3) for 2 * 2 * 2");
+    }
+    if has(&["in"]) && matches!(word(0), "if" | "while" | "}") && detail.ends_with("found 'in'") {
+        return help(r#"Write contains(items, x), or has(d, "name") for a key of a Dict"#);
+    }
+    if detail.ends_with("found 'if'") {
+        return help("Write if with { }, e.g. if x > 0 { y = 1 } else { y = 2 }");
+    }
+    if detail.ends_with("found '='") && !block && !line {
+        // The function around it.
+        let at = spans.iter().position(|w| w.1 == "=").unwrap_or(0);
+        let mut open = 0;
+        let call = (1..at).rev().find(|&i| {
+            open += i32::from(word(i) == "(") - i32::from(word(i) == ")");
+            open > 0
+        });
+        return help(if call.is_some_and(|i| word(i - 1) == "print") {
+            r#"print always ends the line. Join what belongs together, e.g. print(a + " " + b)"#
+        } else {
+            "Give only the values, in the order of the function, e.g. area(3, 4)"
+        });
+    }
+    if has(&["summarize"]) && !line && !block {
+        return help("Make the column first, e.g. df |> mutate(total = price * qty)");
+    }
+    if word(0) == "try" {
+        return help("Write result = attempt(...), then if result.ok { print(result.value) }");
+    }
+    if detail
+        .rsplit_once("found '")
+        .is_some_and(|(_, x)| x.starts_with(['_', 'x', 'b']) && has(&["0", "1"]))
+    {
+        return help("Write numbers with digits only, e.g. 1000 or 0.5");
+    }
+    if line
+        && spans
+            .windows(3)
+            .any(|w| w[0].1 == "return" && w[2].1 == ",")
+    {
+        return help("Return one value, e.g. a list with return [a, b]");
+    }
+    if line && word(1) == "," {
+        return help("Give each name its own line, e.g. a = pair[0]");
+    }
+    if word(0) == "loop" {
+        return help("Write while true { ... } and leave it with break");
+    }
+    if word(0) == "for" && detail.ends_with("found '..'") {
+        return help("Steps are always 1. Multiply inside, e.g. for i in 0..5 { print(i * 2) }");
     }
     if has(&["and", "or", "not"]) {
         return help("Write && for and, || for or, ! for not");
@@ -285,9 +552,14 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
     let method = (0..spans.len()).find(|&i| word(i + 1) == "." && word(i + 3) == "(");
     if let Some(i) = method {
         let (value, name) = (word(i), word(i + 2));
-        return if matches!(name, "append" | "push" | "add") {
+        return if name == "get" {
+            help(r#"Write d["name"], and check first with has(d, "name")"#)
+        } else if matches!(name, "append" | "push" | "add") {
             let item = text(i + 4, spans.len() - 1).unwrap_or("value");
             Some(format!("Write {value} = push({value}, {item})"))
+        } else if matches!(name, "strip" | "length" | "size") {
+            let name = if name == "strip" { "trim" } else { "len" };
+            Some(format!("Write {name}({value}) with the value inside"))
         } else if FUNCTIONS.split(' ').any(|f| f == name) {
             Some(format!("Write {name}({value}) with the value inside"))
         } else {
@@ -437,12 +709,42 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
         }
     }
     if replacement.is_none() {
+        let mut usage;
+        let missing = detail
+            .strip_prefix("unknown variable '")
+            .and_then(|rest| rest.strip_suffix('\''));
         let hint = if let Some((_, hint, _)) = outside {
             hint
         } else if let Some(hint) = &habit {
             hint
+        } else if let Some(name) = detail
+            .split_once(" expects ")
+            .filter(|(_, rest)| rest.ends_with(" arguments"))
+            .map(|x| x.0)
+        {
+            let own = items.get(name).filter(|x| x.def.is_some());
+            usage = match own {
+                Some(own) => own.detail.trim_start_matches("fn ").to_owned(),
+                None => info(name),
+            };
+            if usage.ends_with("(...)") {
+                ""
+            } else {
+                usage.insert_str(0, "Write ");
+                &usage
+            }
         } else if detail.contains("formatted string") {
-            r#"Use f"Hi {name}" with a variable name. Write {{ and }} for literal braces"#
+            r#"Use f"Hi {name}" with a value inside. Write {{ and }} for literal braces"#
+        } else if detail == "already exists" {
+            if raw.contains("write_csv") {
+                "Choose another name, or replace the file with overwrite_csv(df, path)"
+            } else if raw.contains("save") {
+                "Choose another name, or replace the file with overwrite_model(model, path)"
+            } else {
+                "Choose another name, or replace the file with overwrite_text(path, text)"
+            }
+        } else if detail == "no such file or folder" {
+            "Check the path. It starts at the folder where you run tai"
         } else if detail == "invalid escape" {
             r#"Use \\ for a backslash or \n for a new line"#
         } else if detail.starts_with("slice out of bounds") {
@@ -474,6 +776,16 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
             "Convert the value with str(value)"
         } else if detail.contains("call depth") {
             "Add a stopping condition or replace recursion with a loop"
+        } else if let Some(name) = missing.filter(|name| {
+            FUNCTIONS.split(' ').any(|f| f == *name)
+                || items.get(*name).is_some_and(|x| x.kind == 3)
+        }) {
+            usage = format!("{name} is a function, so write {name}(...)");
+            &usage
+        } else if let Some(name) = missing.filter(|name| outer(src, line, name)) {
+            usage =
+                format!("A function sees only its parameters, so give it {name} as one of them");
+            &usage
         } else if detail.starts_with("unknown variable '") {
             "Define the name before using it, e.g. total = 0"
         } else if detail.starts_with("unknown function '") {
@@ -526,7 +838,8 @@ pub fn render(src: &str, error: String) -> String {
     if !error.contains("line ") || error.contains("\n  ") {
         return error;
     }
-    let items = if error.contains("unknown variable '") || error.contains("unknown function '") {
+    let named = ["unknown variable '", "unknown function '", " expects "];
+    let items = if named.iter().any(|x| error.contains(x)) {
         symbols(src)
     } else {
         Symbols::new()

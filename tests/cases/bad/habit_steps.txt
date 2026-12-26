@@ -1,0 +1,3 @@
+line 1: expected '{', found '..' — help: Steps are always 1. Multiply inside, e.g. for i in 0..5 { print(i * 2) } [T110]
+  1 | for i in 0..10..2 { print(i) }
+    | ^

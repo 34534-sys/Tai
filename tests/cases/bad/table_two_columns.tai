@@ -1,0 +1,2 @@
+t = dataframe({"x": [1, 2]})
+print(t |> mutate(a = x + 1, b = x * 2))

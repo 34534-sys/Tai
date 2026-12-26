@@ -1,0 +1,3 @@
+line 1: expected number, got String — help: Make a number of text with parse_int("12") or parse_float("1.5") [T110]
+  1 | print("5" * 2)
+    | ^

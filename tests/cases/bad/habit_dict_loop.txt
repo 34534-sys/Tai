@@ -1,0 +1,3 @@
+line 2: expected Array, got Dict — help: Write for k in keys(d) { ... } [T110]
+  2 | for k in d { print(k) }
+    | ^

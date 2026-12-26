@@ -1,0 +1,3 @@
+line 2: expected identifier — help: Write if with { }, e.g. if x > 0 { y = 1 } else { y = 2 }, and var y = 0 before [T110]
+  2 | y = if x > 3 { 1 } else { 2 }
+    | ^

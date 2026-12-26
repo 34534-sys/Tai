@@ -1,0 +1,3 @@
+line 2: expected ')', found '(' — help: Write d["name"], and check first with has(d, "name") [T110]
+  2 | print(d.get("a"))
+    | ^

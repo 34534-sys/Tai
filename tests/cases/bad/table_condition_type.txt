@@ -1,0 +1,3 @@
+line 2: expected comparison after filter column — help: Compare the column, e.g. df |> filter(price > 100) [T110]
+  2 | print(t |> filter(a + 1))
+    | ^

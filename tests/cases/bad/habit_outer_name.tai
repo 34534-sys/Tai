@@ -1,0 +1,3 @@
+fn show(x) { print(x * rate) }
+rate = 2
+show(1)

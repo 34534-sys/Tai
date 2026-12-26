@@ -344,12 +344,12 @@ impl ReadTask {
             .name("tai-read".into())
             .spawn(move || {
                 if !std::fs::metadata(&path)
-                    .map_err(|e| format!("{path}: {e}"))?
+                    .map_err(|e| format!("{path}: {}", crate::reason(&e)))?
                     .is_file()
                 {
                     return Err(format!("{path}: expected regular file"));
                 }
-                std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
+                std::fs::read_to_string(&path).map_err(|e| format!("{path}: {}", crate::reason(&e)))
             });
         match result {
             Ok(job) => Ok(Self(std::cell::RefCell::new(Some(job)))),

@@ -1,0 +1,3 @@
+line 2: invalid training option 'epoch' — help: The options are epochs, batch_size, lr, optimizer and shuffle [T100]
+  2 | train(m, [[1, 2]], [1], epoch = 5)
+    | ^

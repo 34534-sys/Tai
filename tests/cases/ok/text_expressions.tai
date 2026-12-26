@@ -1,0 +1,9 @@
+name = "Tai"
+xs = [1, 2, 3]
+d = {"a": {"b": 5}}
+struct Point { x: Int }
+p = Point(4)
+print(f"{len(xs) + 1} {name} {d.a.b} {p.x * 2} {fixed(2.0 / 3, 2)}")
+print(f"{{}} {xs[0]}")
+print(split("สวัสดี", ""))
+print(contains(xs, 2), contains(["a"], "b"), contains("Tai", "ai"))

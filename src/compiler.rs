@@ -205,6 +205,7 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
         ("t", true, &types),
         ("small", true, include_str!("small.rs")),
         ("frame", tables, include_str!("frame.rs")),
+        ("formula", tables, include_str!("formula.rs")),
         ("cells", tables, include_str!("cells.rs")),
         ("groups", tables, include_str!("groups.rs")),
         ("columns", tables, include_str!("columns.rs")),
@@ -360,13 +361,13 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
     }
     if cache.is_none() && (dst.exists() || dst.is_symlink()) {
         return Err(format!(
-            "{} already exists, choose a new -o path",
+            "{} already exists, delete it first or choose a new -o path",
             dst.display()
         ));
     }
     let parent = dst.parent().ok_or("invalid output path")?;
     let tmp = parent.join(format!(".tai-build-{}", std::process::id()));
-    fs::create_dir(&tmp).map_err(|e| e.to_string())?;
+    fs::create_dir(&tmp).map_err(|e| format!("{}: {}", parent.display(), reason(&e)))?;
     let result = job.produce(&tmp).and_then(|binary| {
         if app {
             bundle(&binary, &tmp, &dst)

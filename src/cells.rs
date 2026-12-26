@@ -12,6 +12,8 @@ use std::{borrow::Cow, io};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Skip,
+    /// Nothing but missing values so far.
+    Blank,
     /// Whole numbers, or decimals from the first one on.
     Number,
     Int,
@@ -25,6 +27,8 @@ pub enum Kind {
 #[derive(Debug, PartialEq)]
 pub enum Cells<'a> {
     Skip,
+    /// Whether each is written as `NA`.
+    Blank(Vec<bool>),
     Ints(Vec<i64>),
     Reals(Vec<f64>),
     /// With `NO_INT` or `NO_REAL` for each missing one.
@@ -119,6 +123,7 @@ pub fn parse<'a>(bytes: &'a [u8], kinds: &[Kind], most: usize) -> Option<Piece<'
         .iter()
         .map(|kind| match kind {
             Kind::Skip => Cells::Skip,
+            Kind::Blank => Cells::Blank(Vec::with_capacity(room)),
             Kind::Number | Kind::Int => Cells::Ints(Vec::with_capacity(room)),
             Kind::Real => Cells::Reals(Vec::with_capacity(room)),
             Kind::MaybeInt => Cells::MaybeInts(Vec::with_capacity(room)),
@@ -200,6 +205,14 @@ pub fn parse<'a>(bytes: &'a [u8], kinds: &[Kind], most: usize) -> Option<Piece<'
                     let (s, end) = field(text, at)?;
                     let none = kinds[i] == Kind::MaybeText && missing(&s);
                     v.push((!none).then_some(s));
+                    end
+                }
+                Cells::Blank(v) => {
+                    let (s, end) = field(text, at)?;
+                    if !missing(&s) {
+                        return None;
+                    }
+                    v.push(!s.is_empty());
                     end
                 }
                 Cells::Skip => field(text, at)?.1,

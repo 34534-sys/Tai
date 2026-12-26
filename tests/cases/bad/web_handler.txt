@@ -1,0 +1,3 @@
+line 2: HTTP handler must be fn page(req: Dict) -> Dict [T100]
+  2 | serve(8080, page)
+    | ^

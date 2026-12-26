@@ -1,0 +1,3 @@
+line 1: invalid Int — help: The text is not such a number. Check it first with r = attempt(parse_int(text)) and r.ok [T100]
+  1 | print(parse_int("12a"))
+    | ^

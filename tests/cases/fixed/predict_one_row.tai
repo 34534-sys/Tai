@@ -1,0 +1,2 @@
+m = sequential([dense(2, 1)])
+print(predict(m, [[1, 2]]))

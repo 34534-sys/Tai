@@ -15,6 +15,7 @@ mod embed;
 mod emit;
 mod fast;
 mod fmt;
+mod formula;
 mod frame;
 #[cfg(test)]
 mod fuzz;
@@ -515,14 +516,26 @@ impl Vm {
         x.check(&f.1)?;
         Ok(x)
     }
+    /// The function that a window or a server calls takes one Dict and gives one. Without types
+    /// this shows when it runs.
+    fn handler(&self, key: &str, what: &str, input: &str) -> R<()> {
+        let f = self
+            .functions
+            .get(key)
+            .ok_or_else(|| format!("unknown function '{key}'"))?;
+        let fine = |t: &str| matches!(t, "Dict" | "");
+        if f.0.len() != 1 || !fine(&f.0[0].1) || !fine(&f.1) {
+            return Err(format!(
+                "{what} handler must be fn {key}({input}: Dict) -> Dict"
+            ));
+        }
+        Ok(())
+    }
     #[inline(never)]
     fn call_other(&mut self, n: &str, args: &[Expr]) -> R<Value> {
         if matches!(n, "window" | "window_test") {
             let (config, script, key) = window_args(n, args)?;
-            let f = self.functions.get(key).ok_or("unknown window handler")?;
-            if f.0.len() != 1 || f.0[0].1 != "Dict" || f.1 != "Dict" {
-                return Err("window handler must be fn handler(event: Dict) -> Dict".into());
-            }
+            self.handler(key, "window", "event")?;
             let config = self.eval(config)?;
             let script = script.map(|v| self.eval(v)).transpose()?;
             return ui::run(config, script, |event| {
@@ -531,10 +544,7 @@ impl Vm {
         }
         if matches!(n, "serve" | "serve_n") {
             let (port, count, key) = server_args(n, args)?;
-            let f = self.functions.get(key).ok_or("unknown HTTP handler")?;
-            if f.0.len() != 1 || f.0[0].1 != "Dict" || f.1 != "Dict" {
-                return Err("HTTP handler must be fn handler(req: Dict) -> Dict".into());
-            }
+            self.handler(key, "HTTP", "req")?;
             let port = self.eval(port)?.int()?;
             let count = count.map(|e| self.eval(e)?.int()).transpose()?;
             return web::serve(port, count, |req| {
@@ -907,7 +917,8 @@ impl Vm {
         self.jit.borrow_mut().hot.clear()
     }
     fn execute(&mut self, src: &str, echo: bool) -> R<()> {
-        self.program(&parse(src)?, echo)
+        let known = self.stack.iter().map(|(n, _)| n.clone()).collect();
+        self.program(&parser::parse_after(src, known)?, echo)
     }
 }
 // `tai run` and built programs share this, so they cannot drift apart.
@@ -998,10 +1009,28 @@ fn cli() -> R<()> {
                 {
                     break;
                 }
+                // A block or a list goes on until it is closed, or until an empty line.
+                while parser::is_open(&s) {
+                    print!("...> ");
+                    io::stdout().flush().map_err(|e| e.to_string())?;
+                    let start = s.len();
+                    io::stdin().read_line(&mut s).map_err(|e| e.to_string())?;
+                    if s[start..].trim().is_empty() {
+                        break;
+                    }
+                }
                 if let Err(e) = vm.execute(&s, true).and(all_printed()) {
                     eprintln!("error: {}", editor::render(&s, e))
                 }
             }
+        }
+        Some(other)
+            if !matches!(other, "run" | "bench" | "--version" | "--help" | "repl")
+                && !other.ends_with(".tai") =>
+        {
+            return Err(format!(
+                "unknown command '{other}', see all of them with tai --help"
+            ));
         }
         _ => {
             return Err(

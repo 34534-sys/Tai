@@ -535,7 +535,7 @@ enum Number {
 /// The value of a row that goes into a total.
 fn input(c: &Buffer, i: usize) -> R<Number> {
     if c.lacks(i) {
-        return Err("missing aggregate input, use fill_na or drop_na".into());
+        return Err("a value is missing, use fill_na or drop_na first".into());
     }
     let x = match c {
         Buffer::Int(v) | Buffer::MaybeInt(v) => return Ok(Number::Int(v[i])),

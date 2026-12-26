@@ -1,3 +1,3 @@
-line 1: copy_file expects 2 arguments [T100]
+line 1: copy_file expects 2 arguments — help: Write copy_file(from: String, to: String) -> Unit (never replaces a file) [T100]
   1 | copy_file("data.csv")
     | ^

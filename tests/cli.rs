@@ -184,6 +184,27 @@ fn state_and_scope() {
     assert!(out.contains("9\ntai> 2\n"));
 }
 #[test]
+fn blocks_and_lists_go_on_over_lines() {
+    let (out, err) = repl(
+        "fn twice(x) {\n  return x * 2\n}\nxs = [\n1,\n2]\nprint(twice(len(xs)))\nvar n = 3\nprint(f\"{n + 1}\")\n",
+    );
+    assert!(err.is_empty(), "{err}");
+    assert!(
+        out.contains("tai> ...> ...> tai> ...> ...> tai> 4\n"),
+        "{out}"
+    );
+}
+#[test]
+fn unknown_commands_are_named() {
+    let out = Command::new(env!("CARGO_BIN_EXE_tai"))
+        .arg("instal")
+        .output()
+        .unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(err.contains("unknown command 'instal'"), "{err}");
+}
+#[test]
 fn errors() {
     for (src, msg) in [
         ("x = 1\nx = 2", "immutable"),
@@ -196,7 +217,8 @@ fn errors() {
         ("fn f() { return f() }\nf()", "depth"),
         ("if true { y = 4 }\ny", "unknown variable"),
     ] {
-        let (out, err) = repl(&format!("{src}\n42\n"));
+        // An empty line ends what is still open.
+        let (out, err) = repl(&format!("{src}\n\n42\n"));
         assert!(err.contains(msg), "{err}");
         assert!(out.contains("42\n"));
     }

@@ -1,0 +1,3 @@
+line 2: expected Int, got Float64 — help: Start with a decimal, e.g. var total = 0.0, or keep whole numbers with int(x) [T110]
+  2 | total += 72.5
+    | ^

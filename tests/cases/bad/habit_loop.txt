@@ -1,0 +1,3 @@
+line 1: expected newline or ';' — help: Write while true { ... } and leave it with break [T110]
+  1 | loop { print(1) }
+    | ^

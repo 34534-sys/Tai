@@ -1,0 +1,3 @@
+line 2: expected the name of a column, got Int — help: Write df["price"] for a column, head(df, 1) for the first row [T110]
+  2 | print(t[0])
+    | ^

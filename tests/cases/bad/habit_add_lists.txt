@@ -1,0 +1,3 @@
+line 1: expected number, got Array — help: Add one item with items = push(items, value), numbers with vadd(a, b) [T110]
+  1 | a = [1, 2] + [3]
+    | ^

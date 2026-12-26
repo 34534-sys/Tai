@@ -437,7 +437,7 @@ fn rows_by_hand() {
         ),
         (
             "var n = 0\nfor i in 0..5 { for r in csv_rows(\"none\") { n = n + 1 } }",
-            "line 2: none: No such file or directory (os error 2)",
+            "line 2: none: no such file or folder",
         ),
         (
             "var n = 0\nfor i in 0..5 { for r in csv_rows(i) { n = n + 1 } }",

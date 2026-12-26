@@ -48,7 +48,7 @@ fn shortcut_and_actionable_errors() {
     for (src, hint) in [
         ("pritn(42)", "did you mean 'print'"),
         ("print(missing)", "Define the name"),
-        ("x = 1\nx += 1", "var total"),
+        ("x = 1\nx += 1", "Write var x = "),
         ("print(1 / 0)", "n != 0"),
         ("print(1", "Close the expression"),
         ("if 1 { print(1) }", "comparison"),

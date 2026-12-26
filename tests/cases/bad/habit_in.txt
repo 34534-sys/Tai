@@ -1,0 +1,3 @@
+line 2: expected '{', found 'in' — help: Write contains(items, x), or has(d, "name") for a key of a Dict [T110]
+  2 | if 1 in xs { print("yes") }
+    | ^

@@ -1,0 +1,2 @@
+fn area(w, h) = w * h
+print(area(w = 3, h = 4))

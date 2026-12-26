@@ -1,0 +1,3 @@
+line 1: module 'pandas' not found — help: Tables and models are part of Tai, e.g. read_csv("data.csv") [T100]
+  1 | import pandas
+    | ^

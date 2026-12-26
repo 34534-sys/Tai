@@ -1,0 +1,3 @@
+line 1: expected newline or ';' — help: Return one value, e.g. a list with return [a, b] [T110]
+  1 | fn pair() { return 1, 2 }
+    | ^

@@ -1,0 +1,2 @@
+var total = 0
+total += 72.5
