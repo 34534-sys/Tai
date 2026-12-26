@@ -41,6 +41,8 @@ mod names;
 mod nn;
 mod notebook;
 mod onnx;
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+mod own;
 mod parallel;
 mod pictures;
 #[cfg(target_arch = "wasm32")]

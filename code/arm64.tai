@@ -164,6 +164,7 @@ fn a_stur(kind: Int, d: Int, n: Int, at: Int) -> Int = memory_base(kind) - 0x100
 fn a_ldr_at(kind: Int, d: Int, n: Int, m: Int, times: Int) -> Int = three(memory_base(kind) - 0x1000000 + 0x606800, d, n, m) + times * 4096
 fn a_str_at(kind: Int, d: Int, n: Int, m: Int, times: Int) -> Int = three(memory_base(kind) - 0x1000000 + 0x206800, d, n, m) + times * 4096
 fn a_ldar(d: Int, n: Int) -> Int = 0xc8dffc00 + n * 32 + d
+fn a_ldarb(d: Int, n: Int) -> Int = 0x08dffc00 + n * 32 + d
 // คู่ของค่าแปดไบต์ real เป็น 1 เมื่อเป็นทศนิยม at อยู่ใน -512 ถึง 504 และหาร 8 ลงตัว
 fn pair_of(base: Int, real: Int, a: Int, b: Int, n: Int, at: Int) -> Int = base - real * 0x3c000000 + bit_and(at / 8, 127) * 32768 + b * 1024 + n * 32 + a
 fn a_stp(real: Int, a: Int, b: Int, n: Int, at: Int) -> Int = pair_of(0xa9000000, real, a, b, n, at)

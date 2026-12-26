@@ -1,0 +1,702 @@
+// เขียนฟังก์ชันเป็นคำสั่ง ARM64
+import arm64
+import body
+import place
+
+// words คือคำสั่ง calls คือคู่ของที่ที่เรียกกับเลขฟังก์ชัน frame คือไบต์ใน stack
+struct Code { words: Array<Int>, calls: Array<Int>, frame: Int, error: String }
+
+// ที่ของทุกค่า fixed: 0 มีที่ 1 จำนวนเต็มคงที่ 2 ทศนิยมคงที่ 3 ที่อยู่ใน stack
+// ช่องของค่าเริ่มที่ spill จาก sp และที่อยู่ใน stack เริ่มที่ room
+struct Where { homes: Array<Int>, fixed: Array<Int>, numbers: Array<Int>, types: Array<Int>, spill: Int, room: Int }
+
+fn joined(a: Array<Int>, b: Array<Int>) -> Array<Int> {
+    var out = a
+    for x in b { out = push(out, x) }
+    return out
+}
+fn stack_address(d: Int, at: Int) -> Array<Int> {
+    if fits_add(at) { return [a_add_by(1, d, 31, at)] }
+    return [a_add_by(1, d, 31, at / 4096 * 4096), a_add_by(1, d, d, at % 4096)]
+}
+fn real_constant(d: Int, x: Int) -> Array<Int> {
+    if x == 0 { return [a_fmov_from(d, 31)] }
+    bits = real_bits(x)
+    if bits >= 0 { return [a_fmov_by(d, bits)] }
+    return push(a_constant(16, x), a_fmov_from(d, 16))
+}
+fn constant_into(w: Where, v: Int, d: Int) -> Array<Int> {
+    if w.fixed[v] == 1 { return a_constant(d, w.numbers[v]) }
+    if w.fixed[v] == 2 { return real_constant(d, w.numbers[v]) }
+    return stack_address(d, w.room + w.numbers[v])
+}
+// รีจิสเตอร์ที่ค่าอยู่หลังคำสั่งของ fetch โดย s คือที่พักถ้าไม่ได้อยู่ในรีจิสเตอร์
+fn seat(w: Where, v: Int, s: Int) -> Int {
+    home = w.homes[v]
+    if home >= 0 && home < 64 { return home % 32 }
+    return s
+}
+fn fetch(w: Where, v: Int, s: Int) -> Array<Int> {
+    home = w.homes[v]
+    if home >= 0 && home < 64 { return [] }
+    if w.fixed[v] > 0 { return constant_into(w, v, s) }
+    var kind = 3
+    if w.types[v] == 4 { kind = 4 }
+    return [a_ldr(kind, s, 31, w.spill + (home - 64) * 8)]
+}
+// เก็บผลจากที่พักลงที่ของมัน
+fn settle(w: Where, v: Int, s: Int) -> Array<Int> {
+    if w.homes[v] < 64 { return [] }
+    var kind = 3
+    if w.types[v] == 4 { kind = 4 }
+    return [a_str(kind, s, 31, w.spill + (w.homes[v] - 64) * 8)]
+}
+fn is_number(w: Where, v: Int) -> Bool = w.fixed[v] == 1
+
+// ย้ายหลายค่าพร้อมกัน ที่ตั้งแต่ 64 คือไบต์จาก sp บวก 64
+fn one_move(from: Int, to: Int) -> Array<Int> {
+    if to < 32 {
+        if from < 32 { return [a_mov(1, to, from)] }
+        return [a_ldr(3, to, 31, from - 64)]
+    }
+    if to < 64 {
+        if from < 64 { return [a_fmov(to - 32, from - 32)] }
+        return [a_ldr(4, to - 32, 31, from - 64)]
+    }
+    if from < 32 { return [a_str(3, from, 31, to - 64)] }
+    if from < 64 { return [a_str(4, from - 32, 31, to - 64)] }
+    return [a_ldr(3, 17, 31, from - 64), a_str(3, 17, 31, to - 64)]
+}
+fn all_moves(sources: Array<Int>, targets: Array<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    var from: Array<Int> = []
+    var to: Array<Int> = []
+    for i in 0..len(sources) {
+        if sources[i] != targets[i] {
+            from = push(from, sources[i])
+            to = push(to, targets[i])
+        }
+    }
+    while len(from) > 0 {
+        // ตัวที่ไม่มีใครต้องอ่านที่ปลายทางของมันแล้ว
+        var ready = -1
+        for i in 0..len(to) {
+            if ready < 0 {
+                var free = true
+                for k in 0..len(from) { if k != i && from[k] == to[i] { free = false } }
+                if free { ready = i }
+            }
+        }
+        if ready < 0 {
+            // วนเป็นวง พักตัวหนึ่งไว้ข้างนอก
+            var rest = 16
+            if from[0] >= 32 && from[0] < 64 { rest = 62 }
+            out = joined(out, one_move(from[0], rest))
+            old = from[0]
+            for k in 0..len(from) { if from[k] == old { from[k] = rest } }
+        } else {
+            out = joined(out, one_move(from[ready], to[ready]))
+            end = len(from) - 1
+            from[ready] = from[end]
+            to[ready] = to[end]
+            from = slice(from, 0, end)
+            to = slice(to, 0, end)
+        }
+    }
+    return out
+}
+// ที่ของค่าแบบที่ all_moves ใช้
+fn spot(w: Where, home: Int) -> Int {
+    if home < 64 { return home }
+    return 64 + w.spill + (home - 64) * 8
+}
+// ค่า values ไปอยู่ที่ targets ค่าคงที่มาทีหลัง เพราะที่ปลายทางอาจยังมีค่าที่ต้องย้ายออก
+fn pass(w: Where, values: Array<Int>, targets: Array<Int>) -> Array<Int> {
+    var from: Array<Int> = []
+    var to: Array<Int> = []
+    var later: Array<Int> = []
+    for i in 0..len(values) {
+        v = values[i]
+        t = targets[i]
+        if w.fixed[v] == 0 {
+            from = push(from, spot(w, w.homes[v]))
+            to = push(to, t)
+        } else if t < 64 { later = joined(later, constant_into(w, v, t % 32)) } else if is_number(w, v) && w.numbers[v] == 0 { later = push(later, a_str(3, 31, 31, t - 64)) } else if w.fixed[v] == 2 { later = push(joined(later, constant_into(w, v, 30)), a_str(4, 30, 31, t - 64)) } else { later = push(joined(later, constant_into(w, v, 17)), a_str(3, 17, 31, t - 64)) }
+    }
+    return joined(all_moves(from, to), later)
+}
+// ค่าที่ส่งไปช่องหนึ่ง at คือที่ของช่องใน pool
+fn edge(w: Where, blocks: Array<Int>, pool: Array<Int>, at: Int) -> Array<Int> {
+    var values: Array<Int> = []
+    var to: Array<Int> = []
+    for k in 0..pool[at + 1] {
+        home = w.homes[blocks[pool[at] * 5 + 2] + k]
+        if home >= 0 {
+            values = push(values, pool[at + 2 + k])
+            to = push(to, spot(w, home))
+        }
+    }
+    return pass(w, values, to)
+}
+
+// เงื่อนไขเมื่อสลับสองข้าง
+fn turned(condition: Int) -> Int {
+    if condition == 2 { return 9 }
+    if condition == 9 { return 2 }
+    if condition == 3 { return 8 }
+    if condition == 8 { return 3 }
+    if condition == 10 { return 13 }
+    if condition == 13 { return 10 }
+    if condition == 11 { return 12 }
+    if condition == 12 { return 11 }
+    return condition
+}
+fn compare_by(n: Int, x: Int) -> Int {
+    if fits_add(x) { return a_subs_by(1, 31, n, x) }
+    return a_adds_by(1, 31, n, 0 - x)
+}
+fn fits_compare(x: Int) -> Bool = fits_add(x) || x > -16777216 && x < 0 && fits_add(0 - x)
+// คำสั่งเทียบของคำสั่ง i และเงื่อนไขอยู่ท้ายสุด
+fn compared(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, i: Int) -> Array<Int> {
+    a = insts[i * 8 + 3]
+    b = insts[i * 8 + 4]
+    condition = insts[i * 8 + 6]
+    if insts[i * 8] == 16 {
+        if w.fixed[b] == 2 && w.numbers[b] == 0 { return joined(fetch(w, a, 30), [a_fcmp_zero(seat(w, a, 30)), condition]) }
+        return joined(joined(fetch(w, a, 30), fetch(w, b, 31)), [a_fcmp(seat(w, a, 30), seat(w, b, 31)), condition])
+    }
+    if is_number(w, b) && fits_compare(w.numbers[b]) { return joined(fetch(w, a, 16), [compare_by(seat(w, a, 16), w.numbers[b]), condition]) }
+    if is_number(w, a) && fits_compare(w.numbers[a]) && w.fixed[b] == 0 && w.homes[b] >= 0 { return joined(fetch(w, b, 16), [compare_by(seat(w, b, 16), w.numbers[a]), turned(condition)]) }
+    d = makers[b]
+    if d >= 0 {
+        if way[d] == 1 {
+            // เทียบกับค่าที่เลื่อนขวา
+            c = insts[d * 8 + 3]
+            by = bit_and(w.numbers[insts[d * 8 + 4]], 63)
+            return joined(joined(fetch(w, a, 16), fetch(w, c, 17)), [a_cmp_sign(seat(w, a, 16), seat(w, c, 17), by), condition])
+        }
+    }
+    return joined(joined(fetch(w, a, 16), fetch(w, b, 17)), [a_cmp(1, seat(w, a, 16), seat(w, b, 17)), condition])
+}
+
+// อ่านหรือเขียนที่ค่า p บวก at โดย r คือรีจิสเตอร์ของข้อมูล
+fn memory(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, reads: Bool, kind: Int, r: Int, p: Int, at: Int) -> Array<Int> {
+    var out: Array<Int> = []
+    var n = 16
+    var far = at
+    d = makers[p]
+    var inside = false
+    if d >= 0 { inside = way[d] == 1 }
+    if w.fixed[p] == 3 {
+        n = 31
+        far = at + w.room + w.numbers[p]
+    } else if inside {
+        a = insts[d * 8 + 3]
+        b = insts[d * 8 + 4]
+        out = fetch(w, a, 16)
+        n = seat(w, a, 16)
+        e = makers[b]
+        var shifted = false
+        if e >= 0 { shifted = way[e] == 1 }
+        if is_number(w, b) && w.numbers[b] > -16777216 && w.numbers[b] < 16777216 { far = at + w.numbers[b] } else {
+            var m = 17
+            var by = 0
+            if shifted {
+                c = insts[e * 8 + 3]
+                by = bit_and(w.numbers[insts[e * 8 + 4]], 63)
+                out = joined(out, fetch(w, c, 17))
+                m = seat(w, c, 17)
+            } else {
+                out = joined(out, fetch(w, b, 17))
+                m = seat(w, b, 17)
+            }
+            if at == 0 && (by == 0 || shift_left(1, by) == bytes_of(kind)) {
+                var times = 0
+                if by > 0 { times = 1 }
+                if reads { return push(out, a_ldr_at(kind, r, n, m, times)) }
+                return push(out, a_str_at(kind, r, n, m, times))
+            }
+            out = push(out, a_add(1, 16, n, m, by))
+            n = 16
+        }
+    } else {
+        out = fetch(w, p, 16)
+        n = seat(w, p, 16)
+    }
+    if !fits_near(kind, far) && !fits_any(far) {
+        out = push(joined(out, a_constant(17, far)), a_ldr_at(kind, r, n, 17, 0))
+        if !reads { out[len(out) - 1] = a_str_at(kind, r, n, 17, 0) }
+        return out
+    }
+    if fits_near(kind, far) {
+        if reads { return push(out, a_ldr(kind, r, n, far)) }
+        return push(out, a_str(kind, r, n, far))
+    }
+    if reads { return push(out, a_ldur(kind, r, n, far)) }
+    return push(out, a_stur(kind, r, n, far))
+}
+
+// คำสั่งที่คำนวณค่าเดียวหรือสองค่า จากค่าที่มีที่อยู่แล้ว
+fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, i: Int) -> Array<Int> {
+    at = i * 8
+    op = insts[at]
+    v = insts[at + 2]
+    a = insts[at + 3]
+    b = insts[at + 4]
+    d = seat(w, v, 16)
+    if op == 1 { return a_constant(d, insts[at + 6]) }
+    if op == 2 { return real_constant(seat(w, v, 30), insts[at + 6]) }
+    if op == 18 {
+        if w.types[v] == 4 { return memory(w, insts, makers, way, true, 4, seat(w, v, 30), a, insts[at + 6]) }
+        return memory(w, insts, makers, way, true, insts[at + 1], d, a, insts[at + 6])
+    }
+    if op == 15 || op == 16 {
+        test = compared(w, insts, makers, way, i)
+        end = len(test) - 1
+        return push(slice(test, 0, end), a_cset(d, test[end]))
+    }
+    if op == 17 {
+        // เลือก: เงื่อนไขก่อน การอ่านค่าที่เหลือไม่เปลี่ยนมัน
+        var out: Array<Int> = []
+        var condition = 1
+        m = makers[a]
+        var inside = false
+        if m >= 0 { inside = way[m] == 1 }
+        if inside {
+            test = compared(w, insts, makers, way, m)
+            end = len(test) - 1
+            condition = test[end]
+            out = slice(test, 0, end)
+        } else { out = push(fetch(w, a, 16), a_subs_by(1, 31, seat(w, a, 16), 0)) }
+        c = insts[at + 5]
+        if w.types[v] == 4 { return push(joined(joined(out, fetch(w, b, 30)), fetch(w, c, 31)), a_fcsel(seat(w, v, 30), seat(w, b, 30), seat(w, c, 31), condition)) }
+        return push(joined(joined(out, fetch(w, b, 16)), fetch(w, c, 17)), a_csel(1, d, seat(w, b, 16), seat(w, c, 17), condition))
+    }
+    if op == 22 {
+        if w.types[v] == w.types[a] {
+            if w.types[v] == 4 { return push(fetch(w, a, 30), a_fmov(seat(w, v, 30), seat(w, a, 30))) }
+            return push(fetch(w, a, 16), a_mov(1, d, seat(w, a, 16)))
+        }
+        if w.types[v] == 4 { return push(fetch(w, a, 16), a_fmov_from(seat(w, v, 30), seat(w, a, 16))) }
+        return push(fetch(w, a, 30), a_fmov_to(d, seat(w, a, 30)))
+    }
+    if op >= 23 && op <= 28 {
+        r = seat(w, v, 30)
+        n = seat(w, a, 30)
+        first = fetch(w, a, 30)
+        if op == 27 { return push(first, a_fsqrt(r, n)) }
+        if op == 28 { return push(first, a_fabs(r, n)) }
+        both = joined(first, fetch(w, b, 31))
+        m = seat(w, b, 31)
+        if op == 23 { return push(both, a_fadd(r, n, m)) }
+        if op == 24 { return push(both, a_fsub(r, n, m)) }
+        if op == 25 { return push(both, a_fmul(r, n, m)) }
+        return push(both, a_fdiv(r, n, m))
+    }
+    if op == 29 { return push(fetch(w, a, 16), a_scvtf(seat(w, v, 30), seat(w, a, 16))) }
+    if op == 30 { return push(fetch(w, a, 30), a_fcvtzs(d, seat(w, a, 30))) }
+    if op == 34 {
+        if w.types[v] == 0 { return push(fetch(w, a, 16), a_uxtb(d, seat(w, a, 16))) }
+        return push(fetch(w, a, 16), a_mov(0, d, seat(w, a, 16)))
+    }
+    // ค่าที่สั้นมีศูนย์อยู่แล้ว
+    if op == 35 { return push(fetch(w, a, 16), a_mov(1, d, seat(w, a, 16))) }
+
+    // ที่เหลือมีจำนวนเต็มสองตัว ค่าคงที่อยู่ทางขวาเมื่อสลับได้
+    var x = a
+    var y = b
+    if is_number(w, x) && !is_number(w, y) && (op == 3 || op == 5 || op >= 9 && op <= 11 || op == 31) {
+        x = b
+        y = a
+    }
+    var out = fetch(w, x, 16)
+    n = seat(w, x, 16)
+    if is_number(w, y) {
+        c = w.numbers[y]
+        near = c > -16777216 && c < 16777216
+        if op == 3 && near {
+            if fits_add(c) { return push(out, a_add_by(1, d, n, c)) }
+            if fits_add(0 - c) { return push(out, a_sub_by(1, d, n, 0 - c)) }
+        }
+        if op == 4 && near {
+            if fits_add(c) { return push(out, a_sub_by(1, d, n, c)) }
+            if fits_add(0 - c) { return push(out, a_add_by(1, d, n, 0 - c)) }
+        }
+        if op >= 9 && op <= 11 {
+            mask = mask_bits(c)
+            if mask >= 0 {
+                // d ที่ 31 คือ sp แต่ d เป็นรีจิสเตอร์จริงเสมอ
+                if op == 9 { return push(out, a_and_by(d, n, mask)) }
+                if op == 10 { return push(out, a_orr_by(d, n, mask)) }
+                return push(out, a_eor_by(d, n, mask))
+            }
+        }
+        if op >= 12 && op <= 14 {
+            by = bit_and(c, 63)
+            if op == 12 { return push(out, a_lsl(1, d, n, by)) }
+            if op == 13 { return push(out, a_lsr(1, d, n, by)) }
+            return push(out, a_asr(1, d, n, by))
+        }
+        if (op == 31 || op == 32) && near && (fits_add(c) || fits_add(0 - c)) {
+            var up = op == 31
+            var by = c
+            if !fits_add(c) {
+                up = !up
+                by = 0 - c
+            }
+            if up { return push(out, a_adds_by(1, d, n, by)) }
+            return push(out, a_subs_by(1, d, n, by))
+        }
+    }
+    e = makers[y]
+    if op == 3 || op == 4 {
+        var by = 0
+        var z = y
+        if e >= 0 {
+            if way[e] == 1 {
+                z = insts[e * 8 + 3]
+                by = bit_and(w.numbers[insts[e * 8 + 4]], 63)
+            }
+        }
+        out = joined(out, fetch(w, z, 17))
+        if op == 3 { return push(out, a_add(1, d, n, seat(w, z, 17), by)) }
+        return push(out, a_sub(1, d, n, seat(w, z, 17), by))
+    }
+    out = joined(out, fetch(w, y, 17))
+    m = seat(w, y, 17)
+    if op == 5 { return push(out, a_mul(1, d, n, m)) }
+    if op == 6 { return push(out, a_smulh(d, n, m)) }
+    if op == 7 { return push(out, a_sdiv(1, d, n, m)) }
+    if op == 8 { return push(push(out, a_sdiv(1, 15, n, m)), a_msub(1, d, 15, m, n)) }
+    if op == 9 { return push(out, a_and(1, d, n, m)) }
+    if op == 10 { return push(out, a_orr(1, d, n, m)) }
+    if op == 11 { return push(out, a_eor(1, d, n, m)) }
+    if op == 12 { return push(out, a_lslv(1, d, n, m)) }
+    if op == 13 { return push(out, a_lsrv(1, d, n, m)) }
+    if op == 14 { return push(out, a_asrv(1, d, n, m)) }
+    if op == 31 { return push(out, a_adds(1, d, n, m)) }
+    if op == 32 { return push(out, a_subs(1, d, n, m)) }
+    // คูณ: ครึ่งบนต้องเป็นเครื่องหมายของครึ่งล่างซ้ำกันทั้งหมด
+    return push(push(push(out, a_smulh(15, n, m)), a_mul(1, d, n, m)), a_cmp_sign(15, d, 63))
+}
+// เงื่อนไขที่บอกว่าล้น
+fn too_large(op: Int) -> Int {
+    if op == 33 { return 1 }
+    return 6
+}
+
+fn make_code(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, room: Int) -> Code {
+    order = walk(blocks, insts, pool)
+    values = len(types)
+    many = len(insts) / 8
+    var makers = filled(values, -1)
+    var inside = filled(many, -1)
+    for b in order {
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            inside[i] = b
+            op = insts[i * 8]
+            v = insts[i * 8 + 2]
+            if v >= 0 {
+                makers[v] = i
+                if op >= 31 && op <= 33 { makers[v + 1] = i }
+                if op == 36 || op == 37 {
+                    at = insts[i * 8 + 7]
+                    for k in 0..pool[at + 1 + pool[at]] { makers[v + k] = i }
+                }
+            }
+        }
+    }
+    // จำนวนครั้งที่ใช้ นับเฉพาะจากคำสั่งที่ต้องมี
+    var counts = filled(values, 0)
+    var needed = filled(many, 0)
+    var open: Array<Int> = []
+    for b in order {
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            if !is_quiet(insts[i * 8]) {
+                needed[i] = 1
+                open = push(open, i)
+            }
+        }
+    }
+    while len(open) > 0 {
+        i = open[len(open) - 1]
+        open = slice(open, 0, len(open) - 1)
+        for v in inputs(insts, pool, i) {
+            counts[v] += 1
+            d = makers[v]
+            if d >= 0 {
+                if needed[d] == 0 {
+                    needed[d] = 1
+                    open = push(open, d)
+                }
+            }
+        }
+    }
+    way = ways(insts, pool, blocks, order, makers, counts, inside)
+    places = place_all(types, blocks, insts, pool, order, makers, counts, inside, way)
+
+    var fixed = filled(values, 0)
+    var numbers = filled(values, 0)
+    var calls_others = false
+    var outside = 0
+    for b in order {
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            op = insts[i * 8]
+            v = insts[i * 8 + 2]
+            if op == 1 { numbers[v] = insts[i * 8 + 6] }
+            if way[i] == 2 {
+                numbers[v] = insts[i * 8 + 6]
+                fixed[v] = op
+                if op == 21 { fixed[v] = 3 }
+            }
+            if op == 36 || op == 37 {
+                calls_others = true
+                at = insts[i * 8 + 7]
+                for to in passing(types, slice(pool, at + 1, at + 1 + pool[at])) { outside = max(outside, to - 63) }
+            }
+        }
+    }
+    // stack จากล่าง: ค่าที่ส่งต่อ, ค่าที่ไม่มีรีจิสเตอร์, ค่าที่เก็บไว้ข้ามการเรียก, ที่ของฟังก์ชัน, รีจิสเตอร์ของผู้เรียก
+    spill = outside * 8
+    var saved_at = filled(64, -1)
+    var used = spill + places.slots * 8
+    for r in places.saved {
+        if saved_at[r] < 0 {
+            saved_at[r] = used
+            used += 8
+        }
+    }
+    used = (used + 15) / 16 * 16
+    frame = used + room
+    var kept_whole: Array<Int> = []
+    var kept_real: Array<Int> = []
+    if calls_others { kept_whole = [30] }
+    var taken = filled(64, 0)
+    for home in places.homes { if home >= 0 && home < 64 { taken[home] = 1 } }
+    for r in 0..64 {
+        if taken[r] == 1 && is_kept(r) {
+            if r < 32 { kept_whole = push(kept_whole, r) } else { kept_real = push(kept_real, r - 32) }
+        }
+    }
+    if len(kept_whole) % 2 == 1 { kept_whole = push(kept_whole, 31) }
+    if len(kept_real) % 2 == 1 { kept_real = push(kept_real, 31) }
+    top = (len(kept_whole) + len(kept_real)) * 8
+    if used > 32000 || frame > 16000000 { return Code([], [], 0, "the frame is too large") }
+    w = Where(places.homes, fixed, numbers, types, spill, used)
+
+    var out: Array<Int> = []
+    var calls: Array<Int> = []
+    var i = 0
+    while i < len(kept_whole) {
+        out = push(out, a_stp_down(0, kept_whole[i], kept_whole[i + 1], 31, -16))
+        i += 2
+    }
+    i = 0
+    while i < len(kept_real) {
+        out = push(out, a_stp_down(1, kept_real[i], kept_real[i + 1], 31, -16))
+        i += 2
+    }
+    if frame >= 4096 { out = push(out, a_sub_by(1, 31, 31, frame / 4096 * 4096)) }
+    if frame % 4096 > 0 { out = push(out, a_sub_by(1, 31, 31, frame % 4096)) }
+    var goodbye: Array<Int> = []
+    if frame % 4096 > 0 { goodbye = push(goodbye, a_add_by(1, 31, 31, frame % 4096)) }
+    if frame >= 4096 { goodbye = push(goodbye, a_add_by(1, 31, 31, frame / 4096 * 4096)) }
+    i = len(kept_real) - 2
+    while i >= 0 {
+        goodbye = push(goodbye, a_ldp_up(1, kept_real[i], kept_real[i + 1], 31, 16))
+        i -= 2
+    }
+    i = len(kept_whole) - 2
+    while i >= 0 {
+        goodbye = push(goodbye, a_ldp_up(0, kept_whole[i], kept_whole[i + 1], 31, 16))
+        i -= 2
+    }
+    goodbye = push(goodbye, a_ret())
+
+    var given: Array<Int> = []
+    for k in 0..blocks[3] { given = push(given, blocks[2] + k) }
+    var from: Array<Int> = []
+    var to: Array<Int> = []
+    arrive = passing(types, given)
+    for k in 0..len(given) {
+        if places.homes[given[k]] >= 0 {
+            var s = arrive[k]
+            if s >= 64 { s = 64 + frame + top + (s - 64) * 8 }
+            from = push(from, s)
+            to = push(to, spot(w, places.homes[given[k]]))
+        }
+    }
+    if frame + top > 32000 && len(arrive) > 8 { return Code([], [], 0, "the frame is too large") }
+    for x in all_moves(from, to) { out = push(out, x) }
+
+    // ช่องที่รันบ่อยอยู่ติดกันตามลำดับที่เขียน ช่องอื่นอยู่ท้าย
+    reached = sort(order)
+    var line: Array<Int> = []
+    for cold in 0..2 { for b in reached { if blocks[b * 5 + 4] == cold { line = push(line, b) } } }
+    // ช่องแรกต้องมาก่อน แม้นาน ๆ รันครั้ง
+    if line[0] != 0 { return Code([], [], 0, "the first block is not the first") }
+    var starts = filled(len(blocks) / 5, -1)
+    // การกระโดดที่ยังไม่รู้ระยะ: ที่ของคำสั่ง ช่องที่ไป และเป็นแบบไกลหรือไม่
+    var jumps: Array<Int> = []
+    // ของที่ต้องย้ายก่อนไปถึงช่อง เขียนไว้ท้ายสุด: ที่ของคำสั่งที่มา และที่ของช่องใน pool
+    var stubs: Array<Int> = []
+    for place in 0..len(line) {
+        b = line[place]
+        starts[b] = len(out)
+        var next = -1
+        if place + 1 < len(line) { next = line[place + 1] }
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            at = i * 8
+            op = insts[at]
+            v = insts[at + 2]
+            if way[i] == 0 || way[i] == 3 {
+                if op == 19 {
+                    x = insts[at + 3]
+                    if types[x] == 4 {
+                        for word in fetch(w, x, 30) { out = push(out, word) }
+                        for word in memory(w, insts, makers, way, false, 4, seat(w, x, 30), insts[at + 4], insts[at + 6]) { out = push(out, word) }
+                    } else {
+                        var r = 31
+                        if !(is_number(w, x) && numbers[x] == 0) {
+                            for word in fetch(w, x, 15) { out = push(out, word) }
+                            r = seat(w, x, 15)
+                        }
+                        for word in memory(w, insts, makers, way, false, insts[at + 1], r, insts[at + 4], insts[at + 6]) { out = push(out, word) }
+                    }
+                } else if op == 20 {
+                    for word in fetch(w, insts[at + 3], 16) { out = push(out, word) }
+                    var r = 16
+                    if places.homes[v] >= 0 { r = seat(w, v, 16) }
+                    if types[v] == 0 { out = push(out, a_ldarb(r, seat(w, insts[at + 3], 16))) } else if types[v] == 3 { out = push(out, a_ldar(r, seat(w, insts[at + 3], 16))) } else { return Code([], [], 0, "a read in order of this type is not known") }
+                    for word in settle(w, v, 16) { out = push(out, word) }
+                } else if op == 36 || op == 37 {
+                    more = insts[at + 7]
+                    var results: Array<Int> = []
+                    for k in 0..pool[more + 1 + pool[more]] { results = push(results, v + k) }
+                    // ผลอาจได้รีจิสเตอร์ของค่าที่เพิ่งย้ายไป stack ห้ามคืนค่าเก่าทับผล
+                    var keep: Array<Int> = []
+                    var e = places.saved_first[i]
+                    while e >= 0 {
+                        r = places.saved[e]
+                        var given_away = false
+                        for x in results { if places.homes[x] == r { given_away = true } }
+                        if !given_away { keep = push(keep, r) }
+                        e = places.saved_next[e]
+                    }
+                    for r in keep { out = push(out, one_move(r, 64 + saved_at[r])[0]) }
+                    if op == 37 {
+                        for word in fetch(w, insts[at + 3], 15) { out = push(out, word) }
+                        r = seat(w, insts[at + 3], 15)
+                        if r != 15 { out = push(out, a_mov(1, 15, r)) }
+                    }
+                    args = slice(pool, more + 1, more + 1 + pool[more])
+                    var targets: Array<Int> = []
+                    for t in passing(types, args) {
+                        if t < 64 { targets = push(targets, t) } else { targets = push(targets, 64 + (t - 64) * 8) }
+                    }
+                    for word in pass(w, args, targets) { out = push(out, word) }
+                    if op == 36 {
+                        calls = push(push(calls, len(out)), insts[at + 6])
+                        out = push(out, a_bl(0))
+                    } else { out = push(out, a_blr(15)) }
+                    answers = passing(types, results)
+                    var sources: Array<Int> = []
+                    targets = []
+                    for k in 0..len(results) {
+                        if places.homes[results[k]] >= 0 {
+                            sources = push(sources, answers[k])
+                            targets = push(targets, spot(w, places.homes[results[k]]))
+                        }
+                    }
+                    for word in all_moves(sources, targets) { out = push(out, word) }
+                    for r in keep { out = push(out, one_move(64 + saved_at[r], r)[0]) }
+                } else if op == 38 {
+                    for word in edge(w, blocks, pool, insts[at + 7]) { out = push(out, word) }
+                    if pool[insts[at + 7]] != next {
+                        jumps = push(push(push(jumps, len(out)), pool[insts[at + 7]]), 1)
+                        out = push(out, a_b(0))
+                    }
+                } else if op == 39 {
+                    x = insts[at + 3]
+                    d = makers[x]
+                    var how = 0
+                    if d >= 0 { how = way[d] }
+                    // คำสั่งกระโดดเมื่อจริง โดยยังไม่มีระยะ
+                    var jump = 0
+                    if how == 3 { jump = a_b_if(too_large(insts[d * 8]), 0) } else if how == 1 {
+                        test = compared(w, insts, makers, way, d)
+                        end = len(test) - 1
+                        jump = a_b_if(test[end], 0)
+                        right = insts[d * 8 + 4]
+                        var zero = false
+                        if insts[d * 8] == 15 && test[end] < 2 && is_number(w, right) { zero = numbers[right] == 0 }
+                        if zero {
+                            // เทียบกับศูนย์รวมในคำสั่งกระโดดได้
+                            left = insts[d * 8 + 3]
+                            for word in fetch(w, left, 16) { out = push(out, word) }
+                            jump = a_cbz(1, seat(w, left, 16), 0) + test[end] * 0x1000000
+                        } else { for word in slice(test, 0, end) { out = push(out, word) } }
+                    } else {
+                        for word in fetch(w, x, 16) { out = push(out, word) }
+                        jump = a_cbnz(1, seat(w, x, 16), 0)
+                    }
+                    yes = insts[at + 7]
+                    no = yes + 2 + pool[yes + 1]
+                    yes_moves = edge(w, blocks, pool, yes)
+                    no_moves = edge(w, blocks, pool, no)
+                    // ทางที่เขียนต่อท้ายทันที อีกทางไปด้วยการกระโดด
+                    var near = no
+                    var near_moves = no_moves
+                    var far = yes
+                    var far_moves = yes_moves
+                    if pool[yes] == next && pool[no] != next || len(yes_moves) > 0 && len(no_moves) == 0 {
+                        near = yes
+                        near_moves = yes_moves
+                        far = no
+                        far_moves = no_moves
+                        if jump < 0x40000000 || jump >= 0x80000000 { jump = bit_xor(jump, 0x1000000) } else { jump = bit_xor(jump, 1) }
+                    }
+                    if len(far_moves) > 0 { stubs = push(push(stubs, len(out)), far) } else { jumps = push(push(push(jumps, len(out)), pool[far]), 0) }
+                    out = push(out, jump)
+                    for word in near_moves { out = push(out, word) }
+                    if pool[near] != next {
+                        jumps = push(push(push(jumps, len(out)), pool[near]), 1)
+                        out = push(out, a_b(0))
+                    }
+                } else if op == 40 {
+                    more = insts[at + 7]
+                    args = slice(pool, more + 1, more + 1 + pool[more])
+                    for word in pass(w, args, passing(types, args)) { out = push(out, word) }
+                    for word in goodbye { out = push(out, word) }
+                } else if op == 41 { out = push(out, a_brk()) } else {
+                    for word in calculated(w, insts, makers, way, i) { out = push(out, word) }
+                    if types[v] == 4 { for word in settle(w, v, 30) { out = push(out, word) } } else { for word in settle(w, v, 16) { out = push(out, word) } }
+                    if way[i] == 0 && op >= 31 && op <= 33 {
+                        if places.homes[v + 1] >= 0 {
+                            out = push(out, a_cset(seat(w, v + 1, 16), too_large(op)))
+                            for word in settle(w, v + 1, 16) { out = push(out, word) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    var s = 0
+    while s < len(stubs) {
+        far = len(out) - stubs[s]
+        out[stubs[s]] = out[stubs[s]] + far * 32
+        for word in edge(w, blocks, pool, stubs[s + 1]) { out = push(out, word) }
+        jumps = push(push(push(jumps, len(out)), pool[stubs[s + 1]]), 1)
+        out = push(out, a_b(0))
+        s += 2
+    }
+    // การกระโดดตามเงื่อนไขไปได้ 262,143 คำสั่ง
+    if len(out) > 250000 { return Code([], [], 0, "the function is too long") }
+    var j = 0
+    while j < len(jumps) {
+        far = starts[jumps[j + 1]] - jumps[j]
+        if jumps[j + 2] == 1 { out[jumps[j]] = a_b(far) } else { out[jumps[j]] = out[jumps[j]] + bit_and(far, 0x7ffff) * 32 }
+        j += 3
+    }
+    return Code(out, calls, frame + top, "")
+}

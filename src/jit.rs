@@ -699,6 +699,8 @@ pub mod engine {
         pub full: bool,
         /// The bytes that the largest frame since the last look takes.
         pub frame: usize,
+        /// Whether the maker in Tai makes the code.
+        own: bool,
         /// The functions there is room for.
         #[cfg(test)]
         pub most: usize,
@@ -747,6 +749,7 @@ pub mod engine {
                 count: 0,
                 full: false,
                 frame: 0,
+                own: own::wanted(),
                 #[cfg(test)]
                 most: usize::MAX,
             })
@@ -788,7 +791,23 @@ pub mod engine {
             {
                 self.full |= self.count > self.most
             }
-            if !self.full {
+            if !self.full && self.own {
+                let params = self.context.func.signature.params.len();
+                let made = own::make(&self.context.func);
+                debug_assert!(
+                    made.is_ok(),
+                    "{:?}\n{}",
+                    made.err(),
+                    self.context.func.display()
+                );
+                let done = made.ok().and_then(|x| {
+                    self.frame = self.frame.max(x.frame + 64 + 16 * params);
+                    module
+                        .define_function_bytes(id, 16, &x.bytes, &x.calls)
+                        .ok()
+                });
+                self.full = done.is_none()
+            } else if !self.full {
                 let done = module.define_function(id, &mut self.context);
                 // Room can run out. Anything else is a mistake of whoever wrote the body.
                 debug_assert!(

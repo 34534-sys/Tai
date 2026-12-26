@@ -1,0 +1,157 @@
+// ฟังก์ชันที่ src/own.rs ส่งมา และสิ่งที่ต้องรู้ก่อนเขียนเป็นคำสั่งของ CPU
+//
+// types   ชนิดของแต่ละค่า: 0 หนึ่งไบต์ 2 สี่ไบต์ 3 แปดไบต์ 4 ทศนิยม ค่าที่สั้นมีศูนย์อยู่ในบิตที่เหลือเสมอ
+// blocks  ช่องละห้าตัว: คำสั่งแรก, หลังคำสั่งสุดท้าย, ค่าแรกที่รับ, จำนวนที่รับ, นาน ๆ รันครั้งหรือไม่
+// insts   คำสั่งละแปดตัว: เลขคำสั่ง, ชนิด, ค่าแรกที่ได้ (ตัวที่สองคือเลขถัดไป), ค่าที่ใช้สามตัว, ตัวเลข, ที่ใน pool
+// pool    ของคำสั่งที่ยาวไม่เท่ากัน
+//   เรียกฟังก์ชันและจบฟังก์ชัน: จำนวน, ค่าที่ส่ง..., จำนวนที่ได้
+//   กระโดด: ช่องที่ไป, จำนวน, ค่าที่ส่ง... ถ้ามีเงื่อนไขมีสองชุด ชุดแรกคือเมื่อจริง
+//
+// เลขคำสั่ง: 1 ค่าคงที่ 2 ทศนิยมคงที่ 3 บวก 4 ลบ 5 คูณ 6 ครึ่งบนของผลคูณ 7 หาร 8 เศษ 9 and 10 or 11 xor
+//   12 เลื่อนซ้าย 13 เลื่อนขวา 14 เลื่อนขวาคงเครื่องหมาย 15 เทียบจำนวนเต็ม 16 เทียบทศนิยม 17 เลือก
+//   18 อ่าน 19 เขียน 20 อ่านแบบมีลำดับ 21 ที่อยู่ใน stack 22 บิตเดิมชนิดใหม่
+//   23 ถึง 26 บวกลบคูณหารทศนิยม 27 ราก 28 ค่าสัมบูรณ์ 29 เป็นทศนิยม 30 เป็นจำนวนเต็ม
+//   31 ถึง 33 บวกลบคูณที่บอกว่าล้น 34 ตัดให้สั้น 35 ขยาย 36 เรียก 37 เรียกตามที่อยู่
+//   38 กระโดด 39 กระโดดตามเงื่อนไข 40 จบฟังก์ชัน 41 ห้ามมาถึง
+
+// ช่องที่ไปต่อได้จากคำสั่งสุดท้ายของช่อง
+fn next_blocks(insts: Array<Int>, pool: Array<Int>, last: Int) -> Array<Int> {
+    op = insts[last * 8]
+    if op != 38 && op != 39 { return [] }
+    at = insts[last * 8 + 7]
+    if op == 38 { return [pool[at]] }
+    return [pool[at], pool[at + 2 + pool[at + 1]]]
+}
+// ค่าที่คำสั่งใช้
+fn inputs(insts: Array<Int>, pool: Array<Int>, i: Int) -> Array<Int> {
+    var out: Array<Int> = []
+    at = i * 8
+    for k in 3..6 { if insts[at + k] >= 0 { out = push(out, insts[at + k]) } }
+    op = insts[at]
+    if op < 36 || op == 41 { return out }
+    var from = insts[at + 7]
+    if op == 38 || op == 39 {
+        for side in 38..op + 1 {
+            for k in 0..pool[from + 1] { out = push(out, pool[from + 2 + k]) }
+            from += 2 + pool[from + 1]
+        }
+        return out
+    }
+    for k in 0..pool[from] { out = push(out, pool[from + 1 + k]) }
+    return out
+}
+// ผลหายไปได้ถ้าไม่มีใครใช้
+fn is_quiet(op: Int) -> Bool = op < 36 && op != 19 && op != 20
+
+// ลำดับที่ตัวที่ต้องผ่านก่อนมาก่อนเสมอ มีเฉพาะช่องที่ไปถึงได้
+fn walk(blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>) -> Array<Int> {
+    count = len(blocks) / 5
+    // 0 ยังไม่เห็น 1 กำลังดู 2 เสร็จ
+    var seen: Array<Int> = []
+    for i in 0..count { seen = push(seen, 0) }
+    var open = [0]
+    var done: Array<Int> = []
+    while len(open) > 0 {
+        b = open[len(open) - 1]
+        if seen[b] == 0 {
+            seen[b] = 1
+            for to in next_blocks(insts, pool, blocks[b * 5 + 1] - 1) { if seen[to] == 0 { open = push(open, to) } }
+        } else {
+            if seen[b] == 1 {
+                seen[b] = 2
+                done = push(done, b)
+            }
+            open = slice(open, 0, len(open) - 1)
+        }
+    }
+    var out: Array<Int> = []
+    for i in 0..len(done) { out = push(out, done[len(done) - 1 - i]) }
+    return out
+}
+
+// จำนวนเต็มที่ใส่รีจิสเตอร์ได้ด้วยคำสั่งเดียว
+fn is_cheap(x: Int) -> Bool = x >= -65536 && x < 65536 || mask_bits(x) >= 0
+
+// วิธีเขียนแต่ละคำสั่ง: 0 ตามปกติ 1 รวมในคำสั่งที่ใช้มัน 2 ค่าคงที่ที่สร้างใหม่ทุกครั้งที่ใช้
+//   3 ตามปกติ แต่คำสั่งถัดไปรู้เองว่าล้น 4 ไม่มีใครใช้
+fn ways(insts: Array<Int>, pool: Array<Int>, blocks: Array<Int>, order: Array<Int>, makers: Array<Int>, counts: Array<Int>, inside: Array<Int>) -> Array<Int> {
+    var way: Array<Int> = []
+    for i in 0..len(insts) / 8 { way = push(way, 4) }
+    for b in order {
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            at = i * 8
+            op = insts[at]
+            v = insts[at + 2]
+            two = op >= 31 && op <= 33
+            if !is_quiet(op) || counts[v] > 0 || two && counts[v + 1] > 0 {
+                way[i] = 0
+                if op == 21 { way[i] = 2 }
+                if op == 1 && is_cheap(insts[at + 6]) { way[i] = 2 }
+                if op == 2 && (insts[at + 6] == 0 || real_bits(insts[at + 6]) >= 0) { way[i] = 2 }
+            }
+        }
+    }
+    for b in order {
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            at = i * 8
+            op = insts[at]
+            if way[i] != 4 {
+                // ค่าคงที่ที่ใช้ครั้งเดียวในช่องเดียวกัน ไม่ต้องครองรีจิสเตอร์ก่อนถึงเวลา
+                for v in inputs(insts, pool, i) {
+                    d = makers[v]
+                    if d >= 0 && counts[v] == 1 && inside[d] == b && insts[d * 8] == 1 { way[d] = 2 }
+                }
+                var one = -1
+                var kinds: Array<Int> = []
+                if op == 39 || op == 17 {
+                    one = insts[at + 3]
+                    kinds = [15, 16]
+                } else if op == 18 {
+                    one = insts[at + 3]
+                    kinds = [3]
+                } else if op == 19 {
+                    one = insts[at + 4]
+                    kinds = [3]
+                } else if op == 3 || op == 4 {
+                    one = insts[at + 4]
+                    kinds = [12]
+                } else if op == 15 {
+                    one = insts[at + 4]
+                    kinds = [14]
+                }
+                if one >= 0 {
+                    d = makers[one]
+                    if d >= 0 && counts[one] == 1 && inside[d] == b {
+                        kind = insts[d * 8]
+                        for k in kinds {
+                            if kind == k {
+                                if k == 12 || k == 14 {
+                                    // เลื่อนได้ด้วยจำนวนคงที่เท่านั้น
+                                    by = makers[insts[d * 8 + 4]]
+                                    if by >= 0 { if insts[by * 8] == 1 { way[d] = 1 } }
+                                } else { way[d] = 1 }
+                            }
+                        }
+                        if op == 39 && kind >= 31 && kind <= 33 && one == insts[d * 8 + 2] + 1 {
+                            var beside = true
+                            for k in d + 1..i { if way[k] != 2 && way[k] != 4 { beside = false } }
+                            if beside { way[d] = 3 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return way
+}
+// ค่าที่ต้องอยู่ในที่ของมันเมื่อถึงคำสั่งนี้ รวมของคำสั่งที่รวมอยู่ข้างใน
+fn needs(insts: Array<Int>, pool: Array<Int>, makers: Array<Int>, way: Array<Int>, i: Int) -> Array<Int> {
+    var out: Array<Int> = []
+    for v in inputs(insts, pool, i) {
+        d = makers[v]
+        if d < 0 { out = push(out, v) } else if way[d] == 1 {
+            for x in needs(insts, pool, makers, way, d) { out = push(out, x) }
+        } else if way[d] == 0 || way[d] == 3 && v == insts[d * 8 + 2] { out = push(out, v) }
+    }
+    return out
+}

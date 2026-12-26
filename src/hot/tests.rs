@@ -3197,6 +3197,14 @@ pub mod memory {
     pub fn live() -> isize {
         LIVE.get() + used()
     }
+    /// Runs something that gives its memory to another thread or takes from there, and says
+    /// how many blocks it leaves here.
+    pub fn exchanged<T>(run: impl FnOnce() -> T, left: impl Fn(&T) -> isize) -> T {
+        let before = live();
+        let done = run();
+        LIVE.set(LIVE.get() + before + left(&done) - live());
+        done
+    }
     fn count(at: *mut u8, n: isize) {
         if !inside(at.addr()) {
             // A thread that ends has no counter any more.
