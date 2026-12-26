@@ -96,6 +96,26 @@ pub fn shared(name: &str) -> Rc<str> {
         new
     })
 }
+/// Gives up the names that nothing has any more. The number after each function without a
+/// name is new every time a program is read, and an editor reads it after every key.
+pub fn forget_names() {
+    NAMES.with_borrow_mut(|all| all.retain(|n| Rc::strong_count(n) > 1))
+}
+#[cfg(test)]
+pub fn known_names() -> usize {
+    NAMES.with_borrow(HashSet::len)
+}
+/// The same, but only once in a while, because it looks at all of them.
+fn forget_some_names() {
+    thread_local! {
+        static NEXT: Cell<usize> = const { Cell::new(1000) };
+    }
+    let count = NAMES.with_borrow(HashSet::len);
+    if count >= NEXT.get() {
+        forget_names();
+        NEXT.set(1000 + 2 * NAMES.with_borrow(HashSet::len))
+    }
+}
 /// One use of a name in a program, and where it was found the last time.
 #[derive(Clone)]
 pub struct Word {
@@ -305,6 +325,7 @@ pub fn parse(src: &str) -> R<Block> {
 }
 /// The same for a program that goes on after others, which made some variables.
 pub fn parse_after(src: &str, known: HashSet<Rc<str>>) -> R<Block> {
+    forget_some_names();
     let tokens = lex(src)?;
     let mut p = Parser {
         tokens,

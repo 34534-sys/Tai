@@ -29,6 +29,15 @@ fn exactly(x: &Value, out: &mut String) {
             }
             out.push('}')
         }
+        // The number in its name is another one each time.
+        Value::Function(f) => {
+            write!(out, "{x}(").unwrap();
+            for x in &f.taken {
+                exactly(x, out);
+                out.push(' ')
+            }
+            out.push(')')
+        }
         x => write!(out, "{x:?}").unwrap(),
     }
 }
@@ -94,6 +103,7 @@ fn in_all_ways(src: &str) -> Result<(Vec<String>, [usize; 2]), String> {
         let mut left = vec![];
         // Names and the like stay in memory after the first time.
         while left.len() < 2 || left.len() < 4 && left.last() != Some(&0) {
+            forget_names();
             let before = memory::live();
             // A thread of `parallel_map` has no pool.
             let (got, count) = match how {
@@ -109,6 +119,7 @@ fn in_all_ways(src: &str) -> Result<(Vec<String>, [usize; 2]), String> {
                 }
             }
             drop(got);
+            forget_names();
             left.push(memory::live() - before);
             match how {
                 How::Always => made[0] = count[0],
@@ -3002,6 +3013,146 @@ fn random_programs_match_the_interpreter() {
         number("TAI_COUNT").unwrap_or(1500),
         workers.unwrap_or_else(cpus),
     )
+}
+/// Writes programs with functions as values, names in calls, places in loops and bits. The
+/// large writer above does not know the types of functions.
+struct Small(Writer);
+impl Small {
+    fn number(&mut self, deep: usize, names: &[String]) -> String {
+        if deep == 0 || self.0.one_in(4) {
+            return match self.0.next(4) {
+                0 => format!("{}", self.0.next(9)),
+                1 => self.0.pick(&["0xff", "0b101", "-3", "7"]),
+                _ => names[self.0.next(names.len())].clone(),
+            };
+        }
+        let d = deep - 1;
+        let (a, b) = (self.number(d, names), self.number(d, names));
+        match self.0.next(15) {
+            0 => format!("(({a} + {b}) % 9973)"),
+            1 => format!("({a} - {b}) % 9973"),
+            2 => format!("(({a} % 90) * ({b} % 90))"),
+            3 => format!("bit_and({a}, {b})"),
+            4 => format!("bit_or({a}, {b}) % 9973"),
+            5 => format!("bit_xor({a}, {b}) % 9973"),
+            // Now and then a wrong number of places.
+            6 => format!("shift_right({a}, bit_and({b}, 63))"),
+            7 if self.0.one_in(6) => format!("shift_left({a}, {b}) % 9973"),
+            7 => format!("shift_left({a}, bit_and({b}, 7)) % 9973"),
+            8 => format!("bit_not({a})"),
+            9 => format!("area({a}, tall = {b})"),
+            10 => format!("area(tall = {a}, wide = {b}, more = 1)"),
+            11 => format!("area({a})"),
+            12 => format!("twice({}, {a})", self.function(d, names)),
+            13 => format!("fs[abs_int({a}) % len(fs)]({b})"),
+            _ => {
+                let (f, list) = (self.function(d, names), self.list(d, names));
+                let start = self.0.pick(&["reduce", "map", "filter"]);
+                match start.as_str() {
+                    "reduce" => {
+                        let mut inside = names.to_vec();
+                        inside.extend(["p".into(), "q".into()]);
+                        let x = self.number(d, &inside);
+                        format!("reduce({list}, {a}, fn(p, q) = ({x}) % 9973)")
+                    }
+                    "map" => format!("int(sum(map({list}, {f})))"),
+                    _ => format!("len({list} |> filter(fn(x) = x % 3 != {b} % 3))"),
+                }
+            }
+        }
+    }
+    fn function(&mut self, deep: usize, names: &[String]) -> String {
+        if self.0.one_in(3) {
+            return self.0.pick(&["add_one", "fs[0]", "adder(4)", "abs_int"]);
+        }
+        let mut inside = names.to_vec();
+        let x = self.0.name();
+        inside.push(x.clone());
+        format!("fn({x}) = ({}) % 9973", self.number(deep, &inside))
+    }
+    fn list(&mut self, deep: usize, names: &[String]) -> String {
+        match self.0.next(4) {
+            0 => format!("map(xs, {})", self.function(deep.min(1), names)),
+            1 => format!("sort_by(xs, fn(x) = -x % {})", 2 + self.0.next(5)),
+            2 => format!("[{}, 5, 6]", self.number(deep.min(1), names)),
+            _ => "xs".into(),
+        }
+    }
+    fn program(mut self) -> String {
+        let mut out = String::from(
+            "fn upto(n) {\nvar out = []\nfor i in 0..n { out = push(out, i) }\nreturn out\n}\n\
+             fn abs_int(x: Int) -> Int { if x < 0 { return -x }\nreturn x }\nfn add_one(x) = x + 1\nfn twice(f, x) = f(f(x))\nfn adder(n) = fn(x) = x + n\n\
+             fn area(wide, tall = 3, more = 0) = wide % 90 * (tall % 90) + more\n\
+             var xs = [5, 3, 8, 1]\nvar fs = [add_one, fn(x) = x % 100 * 2]\nvar t = 1\nvar n = 2\n",
+        );
+        let names = ["t", "n"].map(String::from).to_vec();
+        let mut inside = names.clone();
+        inside.extend(["i".into(), "x".into()]);
+        for _ in 0..2 + self.0.next(3) {
+            let rounds = 5 + self.0.next(60);
+            let head = match self.0.next(3) {
+                0 => "for i, x in xs {".to_owned(),
+                1 => format!("for i, x in map(upto({rounds}), fn(v) = v * 3) {{"),
+                _ => format!("for i in 0..{rounds} {{\nx = i % 7"),
+            };
+            out += &head;
+            out.push('\n');
+            for _ in 0..1 + self.0.next(3) {
+                let line = match self.0.next(5) {
+                    0 => format!("n = ({}) % 9973", self.number(3, &inside)),
+                    1 => format!(
+                        "if len(fs) < 6 {{ fs = push(fs, {}) }}",
+                        self.function(2, &inside)
+                    ),
+                    2 => format!(
+                        "if len(xs) < 9 {{ xs = push(xs, {}) }}",
+                        self.number(2, &inside)
+                    ),
+                    _ => format!("t = (t + {}) % 9973", self.number(3, &inside)),
+                };
+                out += &line;
+                out.push('\n')
+            }
+            out += "}\n"
+        }
+        out
+    }
+}
+#[test]
+fn random_functions_match_the_interpreter() {
+    let number = |name| std::env::var(name).ok().and_then(|x| x.parse::<u64>().ok());
+    let from = number("TAI_SEED").unwrap_or(0);
+    let count = number("TAI_COUNT").unwrap_or(150);
+    let next = std::sync::atomic::AtomicU64::new(from);
+    let done = std::sync::Mutex::new([0usize; 3]);
+    std::thread::scope(|s| {
+        for _ in 0..number("TAI_WORKERS").unwrap_or(4) {
+            s.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if seed >= from + count {
+                        break;
+                    }
+                    let src = Small(Writer::new(seed)).program();
+                    let (all, made) = pool::tests::deep(|| check(&src));
+                    let mut done = done.lock().unwrap();
+                    done[0] += usize::from(all[0].is_empty());
+                    done[1] += usize::from(made[0] > 0);
+                    done[2] += usize::from(made[1] > 0);
+                    if std::env::var("TAI_SHOW").is_ok() {
+                        println!("{seed}: {}\n{src}", all[0])
+                    }
+                }
+            });
+        }
+    });
+    let done = done.into_inner().unwrap();
+    println!("ran to the end, loops, functions: {done:?} of {count}");
+    // Otherwise the programs test little.
+    assert!(
+        done[0] * 2 > count as usize && done[1] * 2 > count as usize,
+        "{done:?}"
+    );
 }
 pub mod memory {
     // Counts the blocks of each thread, and spoils what is given back, so that a value used

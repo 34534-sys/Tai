@@ -135,6 +135,14 @@ fn programs() {
         "while true {",
         "for x in ",
         "fn f(x) = ",
+        "fn(x) = ",
+        "fn(a, b = 1) { return ",
+        "for i, x in ",
+        "a = ",
+        "0x",
+        "0xffffffffffffffff",
+        "0b2",
+        "f(1)(2)",
         "struct S {",
         "return ",
         "break\n",
@@ -163,6 +171,56 @@ fn programs() {
         // The notes and the explanations look at more of it.
         let done = check::notes(&block, false);
         done.map_err(|e| editor::render(&x, e)).is_ok() || true
+    });
+}
+/// An editor reads the same program after every key.
+#[test]
+fn names_are_given_up() {
+    let before = known_names();
+    for _ in 0..5000 {
+        parse("f = fn(x) = x\nprint(f(1))").unwrap();
+    }
+    assert!(known_names() < before + 4000, "{}", known_names());
+}
+/// Texts and numbers that become the other, and back again.
+#[test]
+fn codes_and_bytes() {
+    let call = |f: fn(&[Value]) -> R<Value>, x: Value| f(&[x]);
+    let words = ["-", "0x", "f", " ", "8000000000000000", "+", "_", "\0", "ก"];
+    let all = [
+        "ff",
+        "-1f",
+        "0xAB",
+        " 7fffffffffffffff ",
+        "-8000000000000000",
+    ];
+    rounds(good(&all), &words, 20_000, |x| {
+        let Ok(n) = call(bits::parse_hex, Value::String(text(x))) else {
+            return false;
+        };
+        let back = call(bits::hex, n.clone()).and_then(|x| call(bits::parse_hex, x));
+        assert_eq!(back.unwrap(), n);
+        true
+    });
+    let all = ["Hello", "ที่นี่ ภาษาไทย", "🙂 e\u{301}\0"];
+    let words = ["\u{ff}", "\u{202e}", "ก็"];
+    let file = File::new("bytes");
+    rounds(good(&all), &words, 3000, |x| {
+        let read = [Value::String(file.with(x).into())];
+        let list = files::call("read_bytes", &read).unwrap();
+        let Value::Array(numbers) = &list else {
+            panic!("{list}")
+        };
+        assert_eq!(bits::bytes_of(numbers).unwrap(), x);
+        let made = call(bits::from_bytes, list.clone());
+        assert_eq!(made.is_ok(), std::str::from_utf8(x).is_ok());
+        // Any bytes are numbers too, and some of these are no character.
+        let _ = call(bits::from_codes, list.clone());
+        let Ok(made) = made else { return false };
+        assert_eq!(call(bits::to_bytes, made.clone()).unwrap(), list);
+        let codes = call(bits::codes, made.clone()).unwrap();
+        assert_eq!(call(bits::from_codes, codes).unwrap(), made);
+        true
     });
 }
 #[test]

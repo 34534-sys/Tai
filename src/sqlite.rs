@@ -231,6 +231,7 @@ impl Connection {
             strings: Vec::new(),
             sql: None,
         };
+        // SAFETY: SQLite set tail to a place in sql, which ends with a zero and still lives.
         if !unsafe { CStr::from_ptr(tail) }
             .to_bytes()
             .iter()
@@ -299,6 +300,7 @@ impl Connection {
         }
         let mut s = self.prepare(sql)?;
         // A batch must never silently discard RETURNING columns.
+        // SAFETY: the statement is open until s is dropped.
         if unsafe { sqlite3_column_count(s.raw) } != 0 {
             return Err("db_many does not accept RETURNING".into());
         }
@@ -310,9 +312,11 @@ impl Connection {
                     .and_then(|_| {
                         // DML and the lack of RETURNING columns were checked before
                         // this loop. Each completed row sets sqlite3_changes.
+                        // SAFETY: the statement is open, and its strings live as long as it does.
                         if unsafe { sqlite3_step(s.raw) } != DONE {
                             return Err(self.error());
                         }
+                        // SAFETY: the database is open as long as self.
                         Ok(i64::from(unsafe { sqlite3_changes(self.raw) }))
                     })
                     .map_err(|e| format!("row {}: {e}", i + 1))?;

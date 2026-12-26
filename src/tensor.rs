@@ -482,6 +482,8 @@ pub(super) fn accelerate(
         c"/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib",
         c"/System/Library/Frameworks/Accelerate.framework/Accelerate",
     ];
+    // SAFETY: the path ends with a zero. The name found is that of a C function with exactly
+    // these parameters, and the library is never closed.
     let find = |path: &std::ffi::CStr| unsafe {
         let h = dlopen(path.as_ptr(), 5);
         if h.is_null() {

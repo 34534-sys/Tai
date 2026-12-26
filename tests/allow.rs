@@ -129,6 +129,7 @@ fn show(name, x) {
         for f in [
             "read_text(P)",
             "read_csv(P)",
+            "read_bytes(P)",
             "scan_csv(P)",
             "load(P)",
             "exists(P)",
@@ -162,6 +163,8 @@ fn show(name, x) {
         for f in [
             "write_text(P, \"x\")",
             "overwrite_text(P, \"x\")",
+            "write_bytes(P, [1])",
+            "overwrite_bytes(P, [1])",
             "make_dir(P)",
             "copy_file(\"data/a.txt\", P)",
             "move_file(\"out/a.txt\", P)",
@@ -177,6 +180,8 @@ fn show(name, x) {
             "read_text(\"data/up/secret.txt\")",
             "read_text(\"data/nowhere\")",
             "overwrite_text(\"data/nowhere\", \"x\")",
+            "read_bytes(\"data/link\")",
+            "overwrite_bytes(\"data/nowhere\", [1])",
             "read_text(\"/dev/../etc/hosts\")",
             "list_files(\"data/up\")",
             "move_file(\"../inward\", \"out/x\")",

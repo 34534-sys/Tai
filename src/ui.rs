@@ -416,6 +416,7 @@ mod mac {
                 if bytes.is_null() {
                     return Err("missing AppKit input".into());
                 }
+                // SAFETY: AppKit gave the address together with its length, and it is not null.
                 let data = unsafe { std::slice::from_raw_parts(bytes, len) };
                 text(std::str::from_utf8(data).map_err(|_| "invalid AppKit UTF-8")?)
             };

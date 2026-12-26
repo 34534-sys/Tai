@@ -1,0 +1,37 @@
+# Broken files and random programs, with other seeds every night. A failure names its seed,
+# which gives the same case again: TAI_SEED=... TAI_COUNT=... cargo test --release NAME
+name: nightly
+on:
+  schedule:
+    - cron: "17 19 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  random:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest, windows-latest]
+        include:
+          - tests: "fuzz::"
+            count: "400000"
+          - tests: random_programs_match
+            count: "60000"
+          - tests: random_functions_match
+            count: "60000"
+        tests: ["fuzz::", random_programs_match, random_functions_match]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    env:
+      TAI_COUNT: ${{ matrix.count }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test with a new seed
+        shell: bash
+        run: |
+          export TAI_SEED="${{ github.run_id }}"
+          echo "TAI_SEED=$TAI_SEED"
+          cargo test --release --locked --bin tai -- "${{ matrix.tests }}" --nocapture
