@@ -570,7 +570,8 @@ fn update(cmd: &str, arg: Option<&String>, tag: Option<&str>) -> R<()> {
                 return Err(format!("{key} already added"));
             }
             let there = |n: &str| table.contains_key(n);
-            let name = git::get(&root, &from, None, &there)?;
+            let old = fs::read_to_string(&lock).unwrap_or_default();
+            let name = git::get(&root, &from, None, &old, &there)?;
             let mut new = toml_edit::InlineTable::new();
             new.insert("git", from.url.into());
             new.insert("tag", from.tag.into());

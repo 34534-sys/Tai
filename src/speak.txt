@@ -723,3 +723,11 @@ the model gives a value that is not finite
   คำสั่ง …1 '…2' ในโมเดล: …3
 … cannot use a model from ONNX, it only predicts
   …1 ใช้กับโมเดล ONNX ไม่ได้ โมเดลนี้ใช้ทำนายอย่างเดียว
+the signature of … is wrong, do not use this package
+  ลายเซ็นของ … ไม่ถูกต้อง อย่าใช้แพ็กเกจนี้
+… has a signature, but this computer has no ssh-keygen to check it
+  … มีลายเซ็น แต่เครื่องนี้ไม่มี ssh-keygen สำหรับตรวจ
+… … is signed with the key …, and it was … before. Ask its author why
+  …1 …2 ลงลายเซ็นด้วยคีย์ …3 แต่เดิมเป็น …4 ถามผู้เขียนก่อนใช้
+… … has no signature, and it had one with the key … before. Ask its author why
+  …1 …2 ไม่มีลายเซ็น แต่เดิมลงด้วยคีย์ …3 ถามผู้เขียนก่อนใช้

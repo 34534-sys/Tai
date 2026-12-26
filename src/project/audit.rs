@@ -48,7 +48,12 @@ fn uses(g: &Graph, dir: &Path) -> R<BTreeMap<&'static str, BTreeMap<String, Stri
 fn write(g: &Graph, name: &str, dir: &Path, out: &mut String) -> R<()> {
     let pin: Vec<_> = g.pins[name].split(' ').collect();
     let from = match pin[..] {
-        [_, _, "git", commit, tag, url] => format!("{url} {tag} ({})", git::short(commit)),
+        [_, _, "git", commit, tag, url, ref key @ ..] => {
+            let signed = key
+                .first()
+                .map_or("not signed".into(), |x| format!("signed by {x}"));
+            format!("{url} {tag} ({}, {signed})", git::short(commit))
+        }
         _ => "a folder of this computer".into(),
     };
     *out += &format!("{name} {} from {from}\n", pin[0]);

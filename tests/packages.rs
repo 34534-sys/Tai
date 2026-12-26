@@ -333,3 +333,107 @@ fn without_git() {
     let c = c.current_dir(d.0.join("app")).env("PATH", d.0.join("none"));
     assert!(c.arg("run").output().unwrap().status.success());
 }
+/// `ssh-keygen` makes keys for this test only, in its folder.
+#[test]
+fn who_signed_a_package_is_known() {
+    let d = Dir::new("signed");
+    for key in ["one", "two"] {
+        let mut c = d.command("ssh-keygen", "");
+        let args = ["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", key];
+        assert!(c.args(args).status().unwrap().success());
+    }
+    let print = |key: &str| {
+        let mut c = d.command("ssh-keygen", "");
+        let out = c
+            .args(["-l", "-f", &format!("{key}.pub")])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        text.split(' ').nth(1).unwrap().to_owned()
+    };
+    let sign = |key: &str, tag: &str| {
+        let key = format!("user.signingkey={}", d.0.join(key).to_str().unwrap());
+        let how = [
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+            &key,
+            "tag",
+            "-f",
+            "-s",
+            "-m",
+            tag,
+            tag,
+        ];
+        d.git("git/shout", &how);
+    };
+    d.package("shout", "", "fn shout(s) = upper(s)\n");
+    sign("one", "v1.0.0");
+    let out = d.app(&ADD, true);
+    assert!(
+        out.contains(&format!("signed by {}", print("one"))),
+        "{out}"
+    );
+    assert!(!out.contains("warning"), "{out}");
+    let lock = d.get("app/tai.lock");
+    let end = format!(" v1.0.0 https://example.test/shout {}\n", print("one"));
+    assert!(lock.ends_with(&end), "{lock}");
+    d.write("app/src/main.tai", "import shout\nprint(shout(\"hi\"))\n");
+    assert_eq!(d.app(&["run"], true), "HI\n");
+    fs::remove_dir_all(d.0.join("app/.tai")).unwrap();
+    assert!(d.app(&["fetch"], true).contains("got shout"));
+    assert_eq!(d.app(&["run"], true), "HI\n");
+    let to = |old: &str, new: &str| {
+        let toml = d.get("app/tai.toml").replace(old, new);
+        d.write("app/tai.toml", &toml);
+    };
+    // The same key says nothing, and tai.lock tells about another one.
+    d.release("shout", "fn shout(s) = s + \"2\"\n", "v2.0.0");
+    sign("one", "v2.0.0");
+    to("v1.0.0", "v2.0.0");
+    assert!(!d.app(&["fetch"], false).contains("warning"));
+    d.app(&["lock"], true);
+    d.release("shout", "fn shout(s) = s + \"3\"\n", "v3.0.0");
+    sign("two", "v3.0.0");
+    to("v2.0.0", "v3.0.0");
+    let out = d.app(&["fetch"], false);
+    let wanted = format!(
+        "signed with the key {}, and it was {} before",
+        print("two"),
+        print("one")
+    );
+    assert!(out.contains(&wanted), "{out}");
+    d.app(&["lock"], true);
+    // No signature, after the package was away for a while.
+    d.app(&["remove", "shout"], true);
+    d.release("shout", "fn shout(s) = s + \"4\"\n", "v4.0.0");
+    let add = ["add", "https://example.test/shout", "--tag", "v4.0.0"];
+    let out = d.app(&add, true);
+    assert!(
+        out.contains("has no signature, and it had one with the key"),
+        "{out}"
+    );
+    assert!(out.contains("not signed"), "{out}");
+    d.app(&["remove", "shout"], true);
+    // The signature of one tag does not fit another one, nor another text.
+    let old = d.git("git/shout", &["rev-parse", "refs/tags/v1.0.0"]);
+    d.git("git/shout", &["update-ref", "refs/tags/v5.0.0", &old]);
+    let add = ["add", "https://example.test/shout", "--tag", "v5.0.0"];
+    let wrong = "is wrong, do not use this package";
+    let out = d.app(&add, false);
+    assert!(out.contains(wrong), "{out}");
+    let text = d.git("git/shout", &["cat-file", "tag", "v3.0.0"]);
+    d.write(
+        "forged",
+        &(text.replace("\n\nv3.0.0\n", "\n\nforged\n") + "\n"),
+    );
+    let made = d.git(
+        "git/shout",
+        &["hash-object", "-t", "tag", "-w", "../../forged"],
+    );
+    d.git("git/shout", &["update-ref", "refs/tags/v3.0.0", &made]);
+    let add = ["add", "https://example.test/shout", "--tag", "v3.0.0"];
+    let out = d.app(&add, false);
+    assert!(out.contains(wrong), "{out}");
+    assert!(!d.get("app/tai.toml").contains("shout"));
+}

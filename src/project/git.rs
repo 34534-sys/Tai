@@ -56,7 +56,7 @@ pub(super) fn is_fetched(home: &Path, dir: &Path) -> bool {
 fn label(home: &Path, name: &str) -> PathBuf {
     packages(home).join(format!("{name}.from"))
 }
-/// The commit, the tag and the address of what is there.
+/// The commit, the tag and the address of what is there, and who signed the tag.
 pub(super) fn origin(home: &Path, name: &str) -> Option<String> {
     let text = fs::read_to_string(label(home, name)).ok()?;
     Some(text.trim_end().to_owned())
@@ -64,8 +64,10 @@ pub(super) fn origin(home: &Path, name: &str) -> Option<String> {
 /// Where a package is that `fetch` got before.
 pub(super) fn find(home: &Path, name: &str, from: &Source) -> R<PathBuf> {
     let known = origin(home, name);
-    let same =
-        known.and_then(|x| Some(x.split_once(' ')?.1 == format!("{} {}", from.tag, from.url)));
+    let same = known.map(|x| {
+        let parts: Vec<_> = x.split(' ').collect();
+        parts.get(1..3) == Some(&[from.tag.as_str(), from.url.as_str()][..])
+    });
     let dir = packages(home).join(name);
     if same != Some(true) || !dir.is_dir() {
         return Err(format!(
@@ -80,12 +82,91 @@ fn locked(lock: &str, name: &str, from: &Source) -> Option<String> {
     lock.lines().find_map(|line| {
         let parts: Vec<_> = line.split(' ').collect();
         match parts[..] {
-            [n, _, _, "git", commit, tag, url] => {
+            [n, _, _, "git", commit, tag, url] | [n, _, _, "git", commit, tag, url, _] => {
                 (n == name && tag == from.tag && url == from.url).then(|| commit.to_owned())
             }
             _ => None,
         }
     })
+}
+/// Who signed the packages from an address before: the key in tai.lock, or the one that this
+/// computer saw last, also for a package that is not in the project any more.
+fn signer_before(home: &Path, lock: &str, url: &str) -> Option<String> {
+    let locked = lock.lines().find_map(|line| {
+        let parts: Vec<_> = line.split(' ').collect();
+        match parts[..] {
+            [_, _, _, "git", _, _, from, key] if from == url => Some(key.to_owned()),
+            _ => None,
+        }
+    });
+    locked.or_else(|| {
+        let seen = fs::read_to_string(signers(home)).ok()?;
+        let key = |line: &str| Some(line.strip_prefix(url)?.strip_prefix(' ')?.to_owned());
+        seen.lines().find_map(key)
+    })
+}
+fn signers(home: &Path) -> PathBuf {
+    home.join(".tai").join("signers")
+}
+fn remember(home: &Path, url: &str, key: &str) -> R<()> {
+    let file = signers(home);
+    let seen = fs::read_to_string(&file).unwrap_or_default();
+    let others = seen.lines().filter(|x| x.split(' ').next() != Some(url));
+    let mut text: String = others.map(|x| format!("{x}\n")).collect();
+    text += &format!("{url} {key}\n");
+    fs::write(&file, text).map_err(|e| err(&file, reason(&e)))
+}
+/// The key that signed a tag. `None` without a signature that Tai knows.
+fn signer(clone: &str, tag: &str, commit: &str, scrap: &Path) -> R<Option<String>> {
+    let name = format!("refs/tags/{tag}");
+    let object = Command::new("git")
+        .args(["-C", clone, "cat-file", "tag", &name])
+        .output();
+    // A tag without a text of its own has no signature either.
+    let Some(object) = object.ok().filter(|o| o.status.success()).map(|o| o.stdout) else {
+        return Ok(None);
+    };
+    const BEGIN: &[u8] = b"\n-----BEGIN SSH SIGNATURE-----";
+    let Some(at) = object.windows(BEGIN.len()).rposition(|x| x == BEGIN) else {
+        return Ok(None);
+    };
+    let (text, signature) = object.split_at(at + 1);
+    let wrong = || format!("the signature of {tag} is wrong, do not use this package");
+    // What was signed must be about this tag, and not about another one of the same author.
+    let about = format!("object {commit}\ntype commit\ntag {tag}\n");
+    if !text.starts_with(about.as_bytes()) {
+        return Err(wrong());
+    }
+    let file = scrap.join("signature");
+    fs::write(&file, signature).map_err(|e| err(&file, reason(&e)))?;
+    let mut c = Command::new("ssh-keygen");
+    c.args(["-Y", "check-novalidate", "-n", "git", "-s"])
+        .arg(&file);
+    c.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let Ok(mut child) = c.spawn() else {
+        say(&format!(
+            "{tag} has a signature, but this computer has no ssh-keygen to check it"
+        ));
+        return Ok(None);
+    };
+    if let Some(mut to) = child.stdin.take() {
+        // When it does not read all, it says so itself.
+        let _ = std::io::Write::write_all(&mut to, text);
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("ssh-keygen: {}", reason(&e)))?;
+    let said = String::from_utf8_lossy(&out.stdout);
+    let key = said.split_whitespace().find(|x| x.starts_with("SHA256:"));
+    match key.filter(|_| out.status.success()) {
+        Some(key) => Ok(Some(key.to_owned())),
+        None => Err(wrong()),
+    }
+}
+fn say(text: &str) {
+    eprintln!("warning: {}", speak::message(text))
 }
 fn git(args: &[&str], what: &str) -> R<String> {
     let mut c = Command::new("git");
@@ -136,11 +217,12 @@ fn folder(home: &Path) -> R<()> {
     }
 }
 /// Gets a package and puts it where `find` looks. Gives its name. `commit` is the one that
-/// tai.lock has.
+/// tai.lock has, and `lock` is all of it.
 pub(super) fn get(
     home: &Path,
     from: &Source,
     commit: Option<String>,
+    lock: &str,
     taken: &dyn Fn(&str) -> bool,
 ) -> R<String> {
     folder(home)?;
@@ -179,6 +261,18 @@ pub(super) fn get(
     if taken(&m.name) {
         return Err(format!("{} already added", m.name));
     }
+    let key = signer(to, &from.tag, &found, &new.0)?;
+    match (signer_before(home, lock, &from.url), &key) {
+        (Some(old), Some(key)) if old != *key => say(&format!(
+            "{} {} is signed with the key {key}, and it was {old} before. Ask its author why",
+            m.name, from.tag
+        )),
+        (Some(old), None) => say(&format!(
+            "{} {} has no signature, and it had one with the key {old} before. Ask its author why",
+            m.name, from.tag
+        )),
+        _ => (),
+    }
     let keep = new.0.join("package");
     portable::take(&clone, &keep)?;
     let dir = packages(home).join(&m.name);
@@ -188,7 +282,12 @@ pub(super) fn get(
         fs::remove_dir_all(&dir).map_err(|e| err(&dir, reason(&e)))?
     }
     fs::rename(&keep, &dir).map_err(|e| err(&dir, reason(&e)))?;
-    let text = format!("{found} {} {}\n", from.tag, from.url);
+    let mut text = format!("{found} {} {}", from.tag, from.url);
+    if let Some(key) = key {
+        text += &format!(" {key}");
+        remember(home, &from.url, &key)?
+    }
+    text += "\n";
     fs::write(&label, text).map_err(|e| err(&label, reason(&e)))?;
     Ok(m.name)
 }
@@ -236,10 +335,9 @@ impl Fetch<'_> {
         {
             return Ok(there);
         }
-        get(self.home, &from, locked(&self.lock, name, &from), &|n| {
-            n != name
-        })
-        .map_err(|e| e.replace(" already added", &format!(" is there instead of {name}")))?;
+        let commit = locked(&self.lock, name, &from);
+        get(self.home, &from, commit, &self.lock, &|n| n != name)
+            .map_err(|e| e.replace(" already added", &format!(" is there instead of {name}")))?;
         println!("got {name} {}", from.tag);
         find(self.home, name, &from)
     }
