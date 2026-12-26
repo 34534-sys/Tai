@@ -278,6 +278,13 @@ fn exe(path: &std::path::Path) -> std::path::PathBuf {
     }
 }
 fn embed_build(input: &std::path::Path, output: &std::path::Path) -> std::process::Output {
+    build_without_rust(input, output, &[])
+}
+fn build_without_rust(
+    input: &std::path::Path,
+    output: &std::path::Path,
+    more: &[&str],
+) -> std::process::Output {
     // No rustc on this PATH: embed mode must not need it.
     tai()
         .env(
@@ -292,8 +299,42 @@ fn embed_build(input: &std::path::Path, output: &std::path::Path) -> std::proces
         .arg(input)
         .arg("-o")
         .arg(output)
+        .args(more)
         .output()
         .unwrap()
+}
+#[test]
+fn native_builds_work_without_rust() {
+    let dir = Temp::new("no-rust");
+    let input = dir.0.join("main.tai");
+    // An enum is more than the way through Rust can do.
+    let source = "enum Side { Left, Right }\n\
+        fn fib(n: Int) -> Int { if n < 2 { return n }\n return fib(n - 1) + fib(n - 2) }\n\
+        fn name(s: Side) -> String { match s { Left { return \"L\" }\n Right { return \"R\" } } }\n\
+        print(fib(20), name(Right))\n";
+    fs::write(&input, source).unwrap();
+    for (name, more) in [
+        ("one", &["--native"][..]),
+        ("two", &["--native", "--release"]),
+    ] {
+        let output = dir.0.join(name);
+        let built = build_without_rust(&input, &output, more);
+        let said = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{said}");
+        assert!(said.contains("no rustc here"), "{said}");
+        for mode in ["off", "always"] {
+            let out = Command::new(exe(&output))
+                .env("TAI_JIT", mode)
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "6765 R\n");
+        }
+    }
+    // A mistake shows while it is built, as always.
+    fs::write(&input, "print(1 + missing)\n").unwrap();
+    let built = build_without_rust(&input, &dir.0.join("three"), &["--native"]);
+    assert!(!built.status.success());
+    assert!(String::from_utf8_lossy(&built.stderr).contains("unknown variable 'missing'"));
 }
 #[test]
 fn embed_runs_without_sources() {

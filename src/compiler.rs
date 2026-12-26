@@ -363,6 +363,10 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
             _ => return Err(format!("unknown option {arg}")),
         }
     }
+    if native && !has_rust() {
+        eprintln!("note: no rustc here, so the program makes its machine code while it runs");
+        native = false
+    }
     let job = if native {
         let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
         let native = source(
@@ -434,6 +438,12 @@ fn executable_name(mut dst: PathBuf, windows: bool) -> PathBuf {
         dst.set_extension("exe");
     }
     dst
+}
+/// Whether there is a `rustc` to call. Whether it works shows when it is called.
+fn has_rust() -> bool {
+    let name = format!("rustc{}", std::env::consts::EXE_SUFFIX);
+    std::env::var_os("PATH")
+        .is_some_and(|all| std::env::split_paths(&all).any(|dir| dir.join(&name).is_file()))
 }
 /// Whether the program calls one of these built-in names.
 pub fn calls(block: &Block, names: &[&str]) -> bool {
