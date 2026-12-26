@@ -265,6 +265,7 @@ pub fn call(n: &str, v: &[Value], args: &[String]) -> R<Value> {
             {
                 return Err("expected an application name".into());
             }
+            allow::app_data(name)?;
             let path = data_dir(
                 name,
                 std::env::var_os("HOME"),
@@ -272,17 +273,22 @@ pub fn call(n: &str, v: &[Value], args: &[String]) -> R<Value> {
                 std::env::var_os("APPDATA"),
             )?;
             std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+            allow::now_own(&path)?;
             Ok(text(path.to_str().ok_or("invalid application path")?))
         }
         ("args", []) => Ok(array(args.iter().cloned().map(text).collect())),
-        ("read_text", [Text(path)]) => match Str::of_file(path) {
-            Some(s) => Ok(Text(s)),
-            // Not an ordinary file, or there is an error.
-            None => std::fs::read_to_string(path.as_str())
-                .map(text)
-                .map_err(|e| format!("{path}: {e}")),
-        },
+        ("read_text", [Text(path)]) => {
+            allow::read(path)?;
+            match Str::of_file(path) {
+                Some(s) => Ok(Text(s)),
+                // Not an ordinary file, or there is an error.
+                None => std::fs::read_to_string(path.as_str())
+                    .map(text)
+                    .map_err(|e| format!("{path}: {e}")),
+            }
+        }
         ("write_text", [Text(path), Text(body)]) => {
+            allow::write(path)?;
             let mut f = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -428,6 +434,7 @@ pub fn rows(path: Value) -> R<Rows> {
     let Text(path) = path else {
         return Err("csv_rows expects a path".into());
     };
+    allow::read(&path)?;
     let file = std::fs::File::open(path.as_str()).map_err(|e| format!("{path}: {e}"))?;
     let input = std::io::BufReader::with_capacity(1 << 16, file);
     Ok(Box::new(records(input)?))

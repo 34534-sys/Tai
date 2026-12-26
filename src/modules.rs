@@ -16,15 +16,7 @@ pub fn sources(path: &str) -> R<Vec<(String, String)>> {
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let graph = project::Graph::load(&file)?;
     let mut files = vec![];
-    expand(
-        &graph,
-        &file,
-        &mut vec![],
-        &mut HashSet::new(),
-        &mut vec![],
-        None,
-        Some(&mut files),
-    )?;
+    whole(&graph, &file, None, Some(&mut files))?;
     let base = file.parent().ok_or("invalid source path")?;
     Ok(files
         .into_iter()
@@ -65,24 +57,32 @@ pub fn load_buffer(path: &Path, buffer: Option<&str>) -> R<Block> {
     load_in(&graph, &file, buffer)
 }
 pub fn load_in(graph: &project::Graph, file: &Path, buffer: Option<&str>) -> R<Block> {
-    let mut block = vec![];
-    expand(
-        graph,
-        file,
-        &mut vec![],
-        &mut HashSet::new(),
-        &mut block,
-        buffer,
-        None,
-    )?;
-    Ok(block)
+    whole(graph, file, buffer, None)
+}
+fn whole(
+    graph: &project::Graph,
+    file: &Path,
+    buffer: Option<&str>,
+    files: Option<&mut Vec<(PathBuf, String)>>,
+) -> R<Block> {
+    let mut out = Out::default();
+    let (stack, loaded) = (&mut vec![], &mut HashSet::new());
+    expand(graph, file, stack, loaded, &mut out, buffer, files)?;
+    graph.check(&out.block, &out.owners)?;
+    Ok(out.block)
+}
+#[derive(Default)]
+struct Out {
+    block: Block,
+    /// The package of each statement.
+    owners: Vec<Option<PathBuf>>,
 }
 fn expand(
     graph: &project::Graph,
     path: &Path,
     stack: &mut Vec<PathBuf>,
     loaded: &mut HashSet<PathBuf>,
-    out: &mut Block,
+    out: &mut Out,
     buffer: Option<&str>,
     mut files: Option<&mut Vec<(PathBuf, String)>>,
 ) -> R<()> {
@@ -103,6 +103,7 @@ fn expand(
         None => graph.source(&file)?,
     };
     stack.push(file.clone());
+    let owner = graph.package(&file).map(Path::to_path_buf);
     // Statements this file has added so far; see the import check below.
     let mut own = 0;
     let parsed = if stack.len() > 1 {
@@ -125,7 +126,7 @@ fn expand(
                         file.display()
                     ));
                 }
-                let before = out.len();
+                let before = out.block.len();
                 expand(
                     graph,
                     &module,
@@ -137,7 +138,7 @@ fn expand(
                 )?;
                 // A built program stores whole files, one after another. That only matches
                 // this expansion order when a file's new imports come before its statements.
-                if files.is_some() && own > 0 && out.len() > before {
+                if files.is_some() && own > 0 && out.block.len() > before {
                     return Err(format!(
                         "{}:{line}: move 'import {n}' above the other statements to build this program",
                         file.display()
@@ -146,7 +147,8 @@ fn expand(
             }
             Stmt::Def(..) | Stmt::Struct(..) => {
                 own += 1;
-                out.push((line, stmt))
+                out.owners.push(owner.clone());
+                out.block.push((line, stmt))
             }
             _ if stack.len() > 1 => {
                 return Err(format!(
@@ -156,7 +158,8 @@ fn expand(
             }
             _ => {
                 own += 1;
-                out.push((line, stmt))
+                out.owners.push(owner.clone());
+                out.block.push((line, stmt))
             }
         }
     }

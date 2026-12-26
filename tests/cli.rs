@@ -74,6 +74,107 @@ fn lost_fractions_get_a_note() {
     assert!(run.status.success() && run.stderr.is_empty());
     fs::remove_file(file).unwrap()
 }
+/// A value from outside that becomes part of an SQL statement gets a note, also after a detour.
+#[test]
+fn statements_for_databases_get_a_note() {
+    let file = std::env::temp_dir().join(format!("tai-sql-{}.tai", std::process::id()));
+    let src = r#"fn find(db, sql) = db_query(db, sql, [])
+fn build(name) { return "select * from t where a = '" + name + "'" }
+fn again(db, text) = find(db, text)
+fn who(db, req: Dict) {
+    q = "select * from t where n = '" + req["name"] + "'"
+    db_query(db, q, [])
+    db_query(db, build(req["name"]), [])
+    find(db, "select '" + req["name"] + "'")
+    again(db, "select '" + req["name"] + "'")
+    var s = "select 1"
+    if len(req) > 2 { s += " where x = " + str(req["x"]) }
+    db_frame(db, s, [])
+    db_execute(db, replace("delete from X", "X", req["name"]), [])
+    db_query(db, "select * from t where id in (" + join(req["ids"], ",") + ")", [])
+    # Nobody can change these.
+    find(db, "select 1")
+    db_query(db, "select * from t where n = ?", [req["name"]])
+    for t in ["a", "b"] { db_execute(db, "drop table " + t, []) }
+    n = 5
+    db_query(db, "select " + str(n) + " limit " + str(len(req)), [])
+    marks = join(["?", "?"], ",")
+    db_query(db, "select * from t where id in (" + marks + ")", [1, 2])
+}
+"#;
+    fs::write(&file, src).unwrap();
+    let checked = tai().arg("check").arg(&file).output().unwrap();
+    fs::remove_file(file).unwrap();
+    let said = String::from_utf8(checked.stderr).unwrap();
+    let lines = said.lines().filter_map(|s| {
+        let (line, note) = s.split_once(": line ")?.1.split_once(": ")?;
+        assert!(note.contains("write ? in the statement"), "{note}");
+        line.parse().ok()
+    });
+    assert_eq!(
+        lines.collect::<Vec<usize>>(),
+        [6, 7, 8, 9, 12, 13, 14],
+        "{said}"
+    );
+    assert!(checked.status.success());
+}
+#[test]
+fn a_program_that_needs_too_much_is_stopped() {
+    let file = std::env::temp_dir().join(format!("tai-bounds-{}.tai", std::process::id()));
+    let run = |args: &[&str], src: &str| {
+        fs::write(&file, src).unwrap();
+        let start = std::time::Instant::now();
+        let o = tai()
+            .arg("run")
+            .args(args)
+            .arg(&file)
+            .arg("x")
+            .output()
+            .unwrap();
+        let text = |x: &[u8]| String::from_utf8_lossy(x).replace("\r\n", "\n");
+        (
+            o.status.code(),
+            text(&o.stdout),
+            text(&o.stderr),
+            start.elapsed(),
+        )
+    };
+    let long = "print(\"start\")\nfor i in 0..100 { print(i) }\nvar n = 0\nwhile true { n += 1 }\n";
+    let (code, out, err, time) = run(&["--max-time", "0.3"], long);
+    assert_eq!(
+        (code, &*err),
+        (Some(1), "error: stopped after 0.3 s, see --max-time\n")
+    );
+    assert!(
+        out.starts_with("start\n") && out.ends_with("\n99\n"),
+        "{out}"
+    );
+    assert!(time.as_secs() < 60);
+    let waits = "x = attempt(run(\"none\", []))\nprint(input())\n";
+    let (code, ..) = run(&["--max-time", "5"], waits);
+    assert_eq!(code, Some(1), "there is nothing to read");
+    let large = "var a = []\nvar n = 0\nwhile true { a = push(a, str(n) + \"abcdefghijklmnop\")\n n += 1 }\n";
+    let (code, _, err, _) = run(&["--max-time", "120", "--max-memory", "150"], large);
+    assert_eq!(
+        (code, &*err),
+        (
+            Some(1),
+            "error: needs more than 150 MB of memory, see --max-memory\n"
+        )
+    );
+    // Enough of both, and the program gets its own arguments only.
+    let args = "print(args())\n";
+    let (code, out, err, _) = run(&["--max-memory", "4000", "--max-time", "60"], args);
+    assert_eq!((code, &*out, &*err), (Some(0), "[x]\n", ""));
+    for bad in ["0", "-1", "nan", "inf", "x"] {
+        let (code, out, err, _) = run(&["--max-time", bad], args);
+        assert!(
+            code == Some(1) && out.is_empty() && err.contains("needs a number of seconds"),
+            "{err}"
+        );
+    }
+    fs::remove_file(file).unwrap();
+}
 #[test]
 fn state_and_scope() {
     let (out, err) = repl(

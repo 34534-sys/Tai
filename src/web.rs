@@ -215,6 +215,7 @@ pub fn serve(port: i64, count: Option<i64>, mut f: impl FnMut(Value) -> R<Value>
     if count.is_some_and(|n| n < 1) {
         return Err("expected positive connection count".into());
     }
+    super::allow::serve("serve")?;
     let server = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
         .map_err(|e| format!("serve: {e}"))?;
     let port = server.local_addr().map_err(|e| e.to_string())?.port();

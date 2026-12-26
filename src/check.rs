@@ -4,7 +4,11 @@
 // only running the program can tell. All types are parts of the program or of Tai itself, so
 // that nothing is copied to check it.
 use super::*;
-use std::collections::HashSet;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+};
+mod sql;
 
 /// Checks a whole program.
 ///
@@ -12,13 +16,24 @@ use std::collections::HashSet;
 /// callees first, because a caller finds out more from a function already seen. The first
 /// mistake in source order is still the one reported.
 pub fn program(b: &Block) -> R<()> {
-    notes(b).map(|_| ())
+    notes(b, false).map(|_| ())
 }
-/// The same, and gives what is correct but likely not what somebody wants.
-pub fn notes(b: &Block) -> R<Vec<String>> {
-    let mut checker = Checker::default();
+/// The same, and gives what is correct but likely not what somebody wants. In a `strict`
+/// program, one with `[permissions]`, a statement for a database that a value could change is
+/// a mistake.
+pub fn notes(b: &Block, strict: bool) -> R<Vec<String>> {
+    let has_sql = compiler::calls_where(b, &mut |n| n.starts_with("db_"));
+    let mut checker = Checker {
+        has_sql,
+        ..Checker::default()
+    };
     checker.program(b)?;
-    let mut notes = checker.notes.into_inner();
+    let mut notes = checker.sql_notes.into_inner();
+    notes.sort_by_key(|(line, _)| *line);
+    if strict && !notes.is_empty() {
+        return Err(notes.swap_remove(0).1);
+    }
+    notes.append(&mut checker.notes.into_inner());
     notes.sort_by_key(|(line, _)| *line);
     Ok(notes.into_iter().map(|(_, note)| note).collect())
 }
@@ -54,6 +69,10 @@ struct Known<'a> {
     mutable: bool,
     /// Always the same whole numbers.
     ints: bool,
+    /// Whether a text in it may come from outside, and whether it was joined with one. See
+    /// `sql`.
+    open: Cell<bool>,
+    joined: Cell<bool>,
 }
 #[derive(Default)]
 struct Checker<'a> {
@@ -71,8 +90,12 @@ struct Checker<'a> {
     /// The type that `return` must have.
     returns: Option<&'a str>,
     /// The line of the statement, for notes.
-    line: std::cell::Cell<usize>,
-    notes: std::cell::RefCell<Vec<(usize, String)>>,
+    line: Cell<usize>,
+    notes: RefCell<Vec<(usize, String)>>,
+    /// Whether the program uses a database at all.
+    has_sql: bool,
+    sql: RefCell<sql::Found<'a>>,
+    sql_notes: RefCell<Vec<(usize, String)>>,
 }
 
 /// Whether all of it is about whole numbers when the arguments are.
@@ -289,6 +312,8 @@ impl<'a> Checker<'a> {
             ty,
             mutable,
             ints: false,
+            open: Cell::new(true),
+            joined: Cell::new(false),
         };
         match self.scopes.last_mut().expect("a block").entry(n) {
             Entry::Vacant(place) => Ok(place.insert(new)),
@@ -517,6 +542,7 @@ impl<'a> Checker<'a> {
             }
             _ => {}
         }
+        self.sql_call(n, args);
         let types = args.iter().map(|e| self.expression(e));
         let types = types.collect::<R<Vec<_>>>()?;
         let Some((inputs, result)) = self.defs.get(n) else {
@@ -696,7 +722,9 @@ impl<'a> Checker<'a> {
         self.defs.insert(n, (inputs, result));
         let outer = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
         self.returns = Some(result);
+        self.enter(Some((n, f)));
         let done = self.body(f, own);
+        self.enter(None);
         self.scopes = outer;
         self.returns = None;
         done?;
@@ -711,10 +739,12 @@ impl<'a> Checker<'a> {
             self.valid(t)?;
             self.declare(k, t, false)?;
         }
-        let first = self.notes.borrow().len();
+        let first = [&self.notes, &self.sql_notes].map(|all| all.borrow().len());
         self.block(&f.2).map_err(|e| f.annotate(e))?;
-        for (_, note) in &mut self.notes.borrow_mut()[first..] {
-            *note = f.annotate(std::mem::take(note))
+        for (all, first) in [&self.notes, &self.sql_notes].into_iter().zip(first) {
+            for (_, note) in &mut all.borrow_mut()[first..] {
+                *note = f.annotate(std::mem::take(note))
+            }
         }
         Ok(())
     }
@@ -726,10 +756,10 @@ impl<'a> Checker<'a> {
         Ok(())
     }
     /// A block with variables of its own, maybe the one of a loop.
-    fn nested(&mut self, b: &'a Block, with: Option<(&'a str, &'a str)>) -> R<()> {
+    fn nested(&mut self, b: &'a Block, with: Option<(&'a str, &'a str, bool)>) -> R<()> {
         self.scopes.push(HashMap::new());
-        if let Some((n, ty)) = with {
-            self.declare(n, ty, false)?;
+        if let Some((n, ty, open)) = with {
+            self.declare(n, ty, false)?.open.set(open);
         }
         self.block(b)?;
         self.scopes.pop();
@@ -748,7 +778,10 @@ impl<'a> Checker<'a> {
                 let t = self.expression(e)?;
                 fits(t, ty)?;
                 self.elements(e, ty)?;
-                let var = self.declare(n, if ty.is_empty() { t } else { ty }, *mutable)?;
+                self.declare(n, if ty.is_empty() { t } else { ty }, *mutable)?;
+                self.follow(self.var(n).expect("the new one"), e, true);
+                let var = self.scopes.last_mut().and_then(|all| all.get_mut(&*n.name));
+                let var = var.expect("the new one");
                 if !mutable && let Expr::Array(items) = e {
                     let int = |e| matches!(e, &Expr::Lit(Value::Int(_)));
                     var.ints = !items.is_empty() && items.iter().all(int)
@@ -762,6 +795,7 @@ impl<'a> Checker<'a> {
             Return(e) => {
                 let target = self.returns.ok_or("return outside function")?;
                 fits(self.expression(e)?, target)?;
+                self.gives(e);
                 self.elements(e, target)?
             }
             If(c, a, b) => {
@@ -782,13 +816,14 @@ impl<'a> Checker<'a> {
                     fits(t, "Array")?;
                     collection(t).1
                 };
-                self.nested(b, Some((n, item)))?
+                let open = self.open_items(source);
+                self.nested(b, Some((n, item, open)))?
             }
             For(_, n, a, z, b) => {
                 let (t, u) = (self.expression(a)?, self.expression(z)?);
                 fits(t, "Int")?;
                 fits(u, "Int")?;
-                self.nested(b, Some((n, "Int")))?
+                self.nested(b, Some((n, "Int", false)))?
             }
         }
         Ok(())
@@ -799,6 +834,7 @@ impl<'a> Checker<'a> {
             return Err(format!("'{n}' is immutable, declare with var"));
         }
         fits(self.expression(e)?, var.ty)?;
+        self.follow(var, e, false);
         self.elements(e, var.ty)?;
         let elem = collection(var.ty).1;
         if !elem.is_empty()

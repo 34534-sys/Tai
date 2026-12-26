@@ -22,6 +22,21 @@ pub fn encode(files: &[(String, String)]) -> Vec<u8> {
     out
 }
 
+/// The name under which `[permissions]` of the project come before the files. No path that
+/// `modules::sources` gives is only this and still has more files after it.
+const RULES: &str = "[permissions]";
+/// Puts the permissions, as they are written in tai.toml, before the files of a program.
+pub fn with_rules(rules: Option<String>, files: Vec<(String, String)>) -> Vec<(String, String)> {
+    let first = rules.map(|text| (RULES.to_owned(), text));
+    first.into_iter().chain(files).collect()
+}
+fn parts(files: &[(String, String)]) -> (Option<&str>, &[(String, String)]) {
+    match files {
+        [(name, text), rest @ ..] if name == RULES && !rest.is_empty() => (Some(text), rest),
+        files => (None, files),
+    }
+}
+
 // Reads from a slice that is never indexed past its end; every length is checked first.
 struct Reader<'a>(&'a [u8]);
 impl<'a> Reader<'a> {
@@ -81,6 +96,7 @@ pub fn decode(bytes: &[u8]) -> R<Vec<(String, String)>> {
 /// The program `modules::load` would build: each file parsed on its own with imports
 /// dropped, modules limited to definitions, and blocks joined in order (main file last).
 pub fn block(files: &[(String, String)]) -> R<Block> {
+    let (_, files) = parts(files);
     let mut out = vec![];
     for (i, (name, src)) in files.iter().enumerate() {
         let main = i + 1 == files.len();
@@ -147,6 +163,10 @@ pub fn inject(exe: Vec<u8>, payload: Vec<u8>) -> R<Vec<u8>> {
 /// left for the script.
 pub fn run(files: &[(String, String)], args: Vec<String>) -> R<()> {
     let main = files.last().map_or("main.tai", |(name, _)| name.as_str());
+    // The names in the permissions begin where the program starts.
+    if let (Some(rules), _) = parts(files) {
+        allow::limit(project::rules_from(rules)?, "".as_ref())?
+    }
     run_block(&block(files)?, args, main).map_err(|e| match files.last() {
         Some((_, src)) => editor::render(src, e),
         None => e,

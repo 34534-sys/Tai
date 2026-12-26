@@ -334,6 +334,7 @@ impl PartialEq for ReadTask {
 }
 impl ReadTask {
     pub fn start(path: &str) -> super::R<Self> {
+        super::allow::read(path)?;
         let path = path.to_owned();
         if OUTSTANDING.fetch_add(1, Ordering::Relaxed) >= 8 {
             OUTSTANDING.fetch_sub(1, Ordering::Relaxed);

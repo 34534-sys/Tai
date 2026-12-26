@@ -19,7 +19,9 @@ fn draw(g: &Graph, dir: &Path, prefix: &str, seen: &mut BTreeSet<String>, out: &
         let version = g.pins[name].split_whitespace().next().unwrap();
         let first = seen.insert(name.clone());
         let marker = if first { "" } else { " (*)" };
-        writeln!(out, "{prefix}{branch} {name} {version}{marker}").unwrap();
+        let may = g.grants.words(child).filter(|_| first);
+        let may = may.map_or(String::new(), |may| format!(" [{may}]"));
+        writeln!(out, "{prefix}{branch} {name} {version}{marker}{may}").unwrap();
         if first {
             let indent = if last { "    " } else { "│   " };
             draw(g, child, &format!("{prefix}{indent}"), seen, out);
@@ -134,7 +136,11 @@ fn snapshot(g: &mut Graph, stage: &Path) -> R<()> {
                 } else {
                     format!("../{name}")
                 };
-                table.insert(name, value(relative));
+                // What the package may do stays with it.
+                match table.get_mut(name).and_then(|x| x.as_table_like_mut()) {
+                    Some(table) => table.insert("path", value(relative)),
+                    None => table.insert(name, value(relative)),
+                };
             }
         }
         stage_text(&dest.join("tai.toml"), &doc.to_string())?;

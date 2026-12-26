@@ -143,8 +143,8 @@ struct Native {
     large: bool,
     release: bool,
 }
-fn source(block: &Block, release: bool) -> R<Native> {
-    check::program(block)?;
+fn source(block: &Block, release: bool, rules: Option<allow::Rules>) -> R<Native> {
+    check::notes(block, rules.is_some())?;
     let (mut functions, mut structs) = (ir::Functions::new(), code::Structs::new());
     for (_, s) in block {
         match s {
@@ -200,6 +200,7 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
     let tables = needs.frame.get();
     let sqlite = needs.sqlite.get();
     for (name, used, text) in [
+        ("allow", full, include_str!("allow.rs")),
         ("pool", true, include_str!("pool.rs")),
         ("t", true, &types),
         ("small", true, include_str!("small.rs")),
@@ -240,8 +241,27 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
     } else {
         "vec![]"
     };
+    // Without the full runtime there is nothing to limit. The names begin where it starts.
+    let limits = match rules {
+        Some(rules) if full => {
+            let list = |all: &[String]| {
+                let all: Vec<_> = all.iter().map(|x| format!("{x:?}.into()")).collect();
+                format!("vec![{}]", all.join(","))
+            };
+            format!(
+                "allow::limit(allow::Rules{{read:{},write:{},run:{},app_data:{},serve:{}}},\
+                 std::path::Path::new(\"\"))",
+                list(&rules.read),
+                list(&rules.write),
+                list(&rules.run),
+                list(&rules.app_data),
+                rules.serve
+            )
+        }
+        _ => "Ok::<(),String>(())".into(),
+    };
     code += &format!(
-        "fn main(){{pool::own();let done=run(&mut Vm{{args:{args},..Vm::default()}},0);\
+        "fn main(){{pool::own();let done={limits}.and_then(|()|run(&mut Vm{{args:{args},..Vm::default()}},0));\
          if let Err(e)=done.and(printed().map_err(|e|e.to_string())){{\
          eprintln!(\"error: {{e}}\");std::process::exit(1)}}}}\n"
     );
@@ -259,7 +279,7 @@ pub fn load(file: &str) -> R<Block> {
 fn load_with_notes(file: &str, checking: bool) -> R<Block> {
     use std::io::IsTerminal as _;
     let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
-    let notes = check::notes(&block);
+    let notes = check::notes(&block, project::limits(file.as_ref())?.is_some());
     let notes = notes.map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
     // Another program that reads what this one prints should see no more than that.
     if !notes.is_empty() && (checking || std::io::stderr().is_terminal()) {
@@ -299,18 +319,23 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
     }
     let job = if native {
         let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
-        let native =
-            source(&block, release).map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+        let native = source(
+            &block,
+            release,
+            project::limits(file.as_ref())?.map(|(rules, _)| rules),
+        )
+        .map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
         Job::Native(native)
     } else {
         let files = modules::sources(file).map_err(|e| editor::explain(file, e))?;
         // The runtime would only meet these errors when the program runs.
         let explained = |e| format!("{file}: {}", editor::explain(file, e));
         let block = embed::block(&files).map_err(explained)?;
-        check::program(&block).map_err(explained)?;
+        let rules = project::rules_text(file.as_ref())?;
+        check::notes(&block, rules.is_some()).map_err(explained)?;
         Job::Embed {
             runtime: runtime()?,
-            payload: embed::encode(&files),
+            payload: embed::encode(&embed::with_rules(rules, files)),
             window: uses_window(&block),
         }
     };

@@ -1,4 +1,6 @@
+mod allow;
 mod autograd;
+mod bounds;
 mod bytes;
 mod cells;
 mod check;
@@ -927,6 +929,7 @@ fn cli() -> R<()> {
     if args.as_slice() == ["lsp"] {
         return lsp::serve();
     }
+    let bounds = bounds::take(&mut args)?;
     // What comes after `--` is for the program. Without a file the project does the same.
     if args.len() > 2 && args[0] == "run" && !args[1].starts_with('-') && args[2] == "--" {
         args.remove(2);
@@ -949,6 +952,7 @@ fn cli() -> R<()> {
         Some("compare") => compare::command(&args[1..])?,
         Some("bench") if args.len() == 2 => {
             let block = compiler::load(&args[1])?;
+            project::confine(args[1].as_ref())?;
             let mut times = vec![];
             for i in 0..10 {
                 let mut runner = Vm {
@@ -970,12 +974,14 @@ fn cli() -> R<()> {
         Some("run") if args.len() >= 2 => {
             let path = &args[1];
             let block = compiler::load(path)?;
+            project::confine(path.as_ref())?;
+            bounds.watch()?;
             run_block(&block, args[2..].to_vec(), path).map_err(|e| editor::explain(path, e))?;
         }
         Some("--version" | "-V") => println!("Tai Core {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => {
             println!(
-                "Tai Core {}\n  tai FILE.tai [ARGS...]\n  tai new NAME [--lib | --studio]\n  tai add PATH | remove NAME | list | tree | lock [--check] | vendor [DIR]\n  tai run [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai compare FILE.tai FILE.tai... [--min-score N] [--runs N] [-- ARGS...]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
+                "Tai Core {}\n  tai FILE.tai [ARGS...]\n  tai new NAME [--lib | --studio]\n  tai add PATH | remove NAME | list | tree | lock [--check] | vendor [DIR]\n  tai run [--max-time SECONDS] [--max-memory MB] [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai compare FILE.tai FILE.tai... [--min-score N] [--runs N] [-- ARGS...]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
                 env!("CARGO_PKG_VERSION")
             );
         }

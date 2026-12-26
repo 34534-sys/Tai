@@ -9,6 +9,9 @@ pub fn run(
     events: Option<Value>,
     handler: impl FnMut(Value) -> R<Value>,
 ) -> R<Value> {
+    if events.is_none() {
+        super::allow::serve("window")?
+    }
     #[cfg(target_os = "macos")]
     {
         // TAI_WINDOW=headless forces the portable backend for scripted runs and

@@ -530,6 +530,7 @@ fn write_network(net: &Network, file: std::fs::File) -> std::io::Result<()> {
     out.get_ref().sync_all()
 }
 fn save(net: &Network, path: &str) -> R<Value> {
+    allow::write(path)?;
     let target = std::path::Path::new(path);
     let tmp = target.with_file_name(format!(".tai-net-{}.tmp", std::process::id()));
     if target == tmp {
@@ -548,6 +549,7 @@ fn read<const N: usize>(r: &mut impl Read) -> R<[u8; N]> {
     Ok(b)
 }
 fn load(path: &str) -> R<Value> {
+    allow::read(path)?;
     let f = std::fs::File::open(path).map_err(|e| format!("load {path}: {e}"))?;
     let meta = f.metadata().map_err(|e| e.to_string())?;
     let mut r = std::io::BufReader::with_capacity(65536, f);

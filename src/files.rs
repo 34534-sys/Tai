@@ -273,6 +273,15 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
     if empty(&args[0]) || (name != "overwrite_text" && second.is_some_and(empty)) {
         return Err(format!("{name} needs a path, got an empty String"));
     }
+    match name {
+        "exists" | "is_dir" | "list_dir" | "list_files" | "copy_file" => allow::read(first)?,
+        "make_dir" | "overwrite_text" => allow::write(first)?,
+        "move_file" => allow::take_away(first)?,
+        name => unreachable!("{name} asks for no permission"),
+    }
+    if let ("copy_file" | "move_file", Some(Text(to))) = (name, second) {
+        allow::write(to)?
+    }
     let path = Path::new(first.as_str());
     let done = match (name, second) {
         ("exists", _) => match fs::symlink_metadata(path) {

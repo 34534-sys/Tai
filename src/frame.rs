@@ -420,6 +420,7 @@ fn batches(
     workers: usize,
     consume: impl FnMut(Value) -> R<()>,
 ) -> R<()> {
+    allow::read(path)?;
     let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
     let length = file.metadata().map_or(0, |x| x.len() as usize);
     // Several cores need large blocks. For batches a block is one of the few things in
@@ -873,6 +874,7 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
     let invalid = || format!("invalid arguments to {name}");
     match (name, args) {
         ("scan_csv", [Text(path)]) => {
+            allow::read(path)?;
             return Ok(Value::Scan(Rc::new(Scan {
                 path: path.clone(),
                 schema: Fields::new(),
@@ -880,6 +882,7 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
             })));
         }
         ("scan_csv_as", [Text(path), Value::Dict(schema)]) => {
+            allow::read(path)?;
             return Ok(Value::Scan(Rc::new(Scan {
                 path: path.clone(),
                 schema: schema.as_ref().clone(),
@@ -1181,6 +1184,7 @@ fn compute(
 }
 
 fn export(df: &Frame, path: &str, workers: usize) -> R<Value> {
+    allow::write(path)?;
     let mut file = std::fs::File::create_new(path).map_err(|e| format!("{path}: {e}"))?;
     if let Err(e) = cells::write(df, &mut file, workers) {
         drop(file);

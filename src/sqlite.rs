@@ -47,6 +47,41 @@ unsafe extern "C" {
     fn sqlite3_changes(db: Handle) -> c_int;
     fn sqlite3_total_changes(db: Handle) -> c_int;
     fn sqlite3_stmt_readonly(stmt: Handle) -> c_int;
+    fn sqlite3_set_authorizer(db: Handle, ask: Option<Ask>, data: *mut c_void) -> c_int;
+}
+/// Whether a statement may do something: which action, and up to four names about it.
+type Ask = unsafe extern "C" fn(
+    *mut c_void,
+    c_int,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+) -> c_int;
+/// For programs with `[permissions]`, whose databases must stay in the files they opened.
+unsafe extern "C" fn stay(
+    _: *mut c_void,
+    action: c_int,
+    name: *const c_char,
+    _: *const c_char,
+    _: *const c_char,
+    _: *const c_char,
+) -> c_int {
+    const PRAGMA: c_int = 19;
+    const ATTACH: c_int = 24;
+    const DENY: c_int = 1;
+    // SAFETY: SQLite gives a text that ends with a zero, or nothing if it cannot know it yet.
+    let name = (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) }.to_bytes());
+    let denied = match action {
+        // `VACUUM` attaches a database without a name, which nobody else can open.
+        ATTACH => {
+            let name = name.and_then(|x| std::str::from_utf8(x).ok());
+            name.is_none_or(|x| super::allow::database(x).is_err())
+        }
+        PRAGMA => name.is_none_or(|x| x.to_ascii_lowercase().ends_with(b"_directory")),
+        _ => false,
+    };
+    if denied { DENY } else { 0 }
 }
 const ROW: c_int = 100;
 const DONE: c_int = 101;
@@ -127,6 +162,10 @@ impl Connection {
         };
         db.check(rc)?;
         db.command("PRAGMA foreign_keys = ON")?;
+        if super::allow::limited() {
+            // SAFETY: the connection is open, and `stay` needs no data.
+            db.check(unsafe { sqlite3_set_authorizer(db.raw, Some(stay), ptr::null_mut()) })?
+        }
         Ok(db)
     }
     fn error(&self) -> String {
@@ -459,6 +498,7 @@ impl Statement<'_> {
 }
 pub fn call(n: &str, v: &[Value]) -> R<Value> {
     if let ("db_open", [Value::String(path)]) = (n, v) {
+        super::allow::database(path)?;
         return Ok(Value::Database(Rc::new(Database(RefCell::new(Some(
             Connection::open(path)?,
         ))))));

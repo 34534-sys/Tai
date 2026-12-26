@@ -50,6 +50,31 @@ pub fn run<A: Send, B: Send>(
         })
     })
 }
+// macOS counts bytes, the others count kilobytes.
+#[cfg(unix)]
+const UNIT: f64 = if cfg!(target_vendor = "apple") {
+    1.
+} else {
+    1024.
+};
+/// The largest number of bytes that this process has had at once.
+#[cfg(unix)]
+pub fn own_memory() -> Option<f64> {
+    // SAFETY: rusage is plain numbers, for which all zeroes is a valid value.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: the pointer is valid for the call.
+    let done = unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+    (done == 0).then_some(usage.ru_maxrss as f64 * UNIT)
+}
+/// Writes a last message and ends this process at once, without waiting for other threads.
+#[cfg(unix)]
+pub fn give_up(message: &str) -> ! {
+    // SAFETY: the text is valid for the call, and nothing runs after `_exit`.
+    unsafe {
+        libc::write(2, message.as_ptr().cast(), message.len());
+        libc::_exit(1)
+    }
+}
 #[cfg(unix)]
 fn finish(child: &mut Child) -> io::Result<(ExitStatus, f64, f64)> {
     use std::os::unix::process::ExitStatusExt;
@@ -66,35 +91,52 @@ fn finish(child: &mut Child) -> io::Result<(ExitStatus, f64, f64)> {
         }
     }
     let ms = |t: libc::timeval| t.tv_sec as f64 * 1000. + t.tv_usec as f64 / 1000.;
-    // macOS counts bytes, the others count kilobytes.
-    let unit = if cfg!(target_vendor = "apple") {
-        1.
-    } else {
-        1024.
-    };
     Ok((
         ExitStatus::from_raw(status),
         ms(usage.ru_utime) + ms(usage.ru_stime),
-        usage.ru_maxrss as f64 * unit,
+        usage.ru_maxrss as f64 * UNIT,
     ))
+}
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct Memory {
+    size: u32,
+    faults: u32,
+    peak_working_set: usize,
+    others: [usize; 7],
+}
+#[cfg(windows)]
+unsafe extern "system" {
+    fn K32GetProcessMemoryInfo(process: *mut std::ffi::c_void, out: *mut Memory, size: u32) -> i32;
+    fn GetCurrentProcess() -> *mut std::ffi::c_void;
+    fn TerminateProcess(process: *mut std::ffi::c_void, code: u32) -> i32;
+}
+/// The largest number of bytes that this process has had at once.
+#[cfg(windows)]
+pub fn own_memory() -> Option<f64> {
+    let size = size_of::<Memory>() as u32;
+    let mut memory = Memory {
+        size,
+        ..Memory::default()
+    };
+    // SAFETY: the pointer is valid for the call, and this handle needs no closing.
+    let done = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut memory, size) };
+    (done != 0).then_some(memory.peak_working_set as f64)
+}
+/// Writes a last message and ends this process at once, without waiting for other threads.
+#[cfg(windows)]
+pub fn give_up(message: &str) -> ! {
+    use std::io::Write as _;
+    let _ = std::io::stderr().write_all(message.as_bytes());
+    // SAFETY: ends this process, so nothing runs after it.
+    unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+    std::process::abort()
 }
 #[cfg(windows)]
 fn finish(child: &mut Child) -> io::Result<(ExitStatus, f64, f64)> {
     use std::os::windows::io::AsRawHandle;
-    #[repr(C)]
-    #[derive(Default)]
-    struct Memory {
-        size: u32,
-        faults: u32,
-        peak_working_set: usize,
-        others: [usize; 7],
-    }
     unsafe extern "system" {
-        fn K32GetProcessMemoryInfo(
-            process: *mut std::ffi::c_void,
-            out: *mut Memory,
-            size: u32,
-        ) -> i32;
         fn GetProcessTimes(
             process: *mut std::ffi::c_void,
             created: *mut [u32; 2],
