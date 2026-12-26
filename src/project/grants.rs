@@ -137,11 +137,9 @@ fn calls<'a>(b: &'a [(usize, Stmt)], out: &mut Vec<(usize, &'a str)>) {
             Expr::Call(n, args) => {
                 out.push((line, n));
                 // These call the function that their last argument names.
-                let caller = matches!(
-                    &**n,
-                    "parallel_map" | "serve" | "serve_n" | "window" | "window_test"
-                );
-                if caller && let Some(Expr::Name(n)) = args.last() {
+                if parser::knows_by_name(n)
+                    && let Some(Expr::Name(n)) = args.last()
+                {
                     out.push((line, n))
                 }
                 args.iter().for_each(|x| expr(line, x, out))

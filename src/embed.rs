@@ -1,4 +1,5 @@
 use super::*;
+use modules::Sources;
 use sha2::{Digest, Sha256};
 
 // A built program is a copy of the `tai` runtime with its sources in this section.
@@ -25,15 +26,33 @@ pub fn encode(files: &[(String, String)]) -> Vec<u8> {
 /// The name under which `[permissions]` of the project come before the files. No path that
 /// `modules::sources` gives is only this and still has more files after it.
 const RULES: &str = "[permissions]";
-/// Puts the permissions, as they are written in tai.toml, before the files of a program.
-pub fn with_rules(rules: Option<String>, files: Vec<(String, String)>) -> Vec<(String, String)> {
-    let first = rules.map(|text| (RULES.to_owned(), text));
-    first.into_iter().chain(files).collect()
+/// The same for what the files import, see `names::written`.
+const IMPORTS: &str = "[imports]";
+/// Puts the permissions, as they are written in tai.toml, and the imports before the files of
+/// a program.
+pub fn with_rules(rules: Option<String>, (files, imports): Sources) -> Vec<(String, String)> {
+    let rules = rules.map(|text| (RULES.to_owned(), text));
+    let imports = (files.len() > 1).then(|| (IMPORTS.to_owned(), names::written(&imports)));
+    rules.into_iter().chain(imports).chain(files).collect()
 }
-fn parts(files: &[(String, String)]) -> (Option<&str>, &[(String, String)]) {
-    match files {
-        [(name, text), rest @ ..] if name == RULES && !rest.is_empty() => (Some(text), rest),
-        files => (None, files),
+struct Parts<'a> {
+    rules: Option<&'a str>,
+    imports: Option<&'a str>,
+    files: &'a [(String, String)],
+}
+fn parts(mut files: &[(String, String)]) -> Parts<'_> {
+    let mut first = |wanted: &str| match files {
+        [(name, text), rest @ ..] if name == wanted && !rest.is_empty() => {
+            files = rest;
+            Some(text.as_str())
+        }
+        _ => None,
+    };
+    let (rules, imports) = (first(RULES), first(IMPORTS));
+    Parts {
+        rules,
+        imports,
+        files,
     }
 }
 
@@ -96,8 +115,15 @@ pub fn decode(bytes: &[u8]) -> R<Vec<(String, String)>> {
 /// The program `modules::load` would build: each file parsed on its own with imports
 /// dropped, modules limited to definitions, and blocks joined in order (main file last).
 pub fn block(files: &[(String, String)]) -> R<Block> {
-    let (_, files) = parts(files);
-    let mut out = vec![];
+    let Parts { imports, files, .. } = parts(files);
+    let imports = match imports {
+        Some(text) => names::read(text)?,
+        None => vec![names::File::default(); files.len()],
+    };
+    if imports.len() != files.len() {
+        return Err("payload has wrong imports".into());
+    }
+    let (mut out, mut places) = (vec![], vec![]);
     for (i, (name, src)) in files.iter().enumerate() {
         let main = i + 1 == files.len();
         let parsed = if main {
@@ -106,6 +132,9 @@ pub fn block(files: &[(String, String)]) -> R<Block> {
             module_block(name.clone(), src)?
         };
         for (line, stmt) in parsed {
+            if !matches!(stmt, Stmt::Import(_)) {
+                places.push(i)
+            }
             match stmt {
                 Stmt::Import(_) => {}
                 Stmt::Def(..) | Stmt::Struct(..) => out.push((line, stmt)),
@@ -119,6 +148,7 @@ pub fn block(files: &[(String, String)]) -> R<Block> {
         }
     }
     let main = files.last().map_or("", |f| &f.0);
+    names::settle(&mut out, &imports, &places).map_err(|e| format!("{main}: {e}"))?;
     arguments::settle(&mut out, &|_| None).map_err(|e| format!("{main}: {e}"))?;
     Ok(out)
 }
@@ -166,7 +196,7 @@ pub fn inject(exe: Vec<u8>, payload: Vec<u8>) -> R<Vec<u8>> {
 pub fn run(files: &[(String, String)], args: Vec<String>) -> R<()> {
     let main = files.last().map_or("main.tai", |(name, _)| name.as_str());
     // The names in the permissions begin where the program starts.
-    if let (Some(rules), _) = parts(files) {
+    if let Some(rules) = parts(files).rules {
         allow::limit(project::rules_from(rules)?, "".as_ref())?
     }
     run_block(&block(files)?, args, main).map_err(|e| match files.last() {
@@ -329,10 +359,10 @@ mod tests {
         );
         let main = main.to_str().unwrap();
         let src = modules::sources(main).unwrap();
-        let names: Vec<&str> = src.iter().map(|(n, _)| n.as_str()).collect();
+        let names: Vec<&str> = src.0.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["util.tai", "shapes.tai", "คำ.tai", "app.tai"]);
-        assert_eq!(src[0].1, "fn twice(x) = x * 2\n");
-        let embedded = block(&decode(&encode(&src)).unwrap()).unwrap();
+        assert_eq!(src.0[0].1, "fn twice(x) = x * 2\n");
+        let embedded = block(&decode(&encode(&with_rules(None, src))).unwrap()).unwrap();
         assert_eq!(
             format!("{embedded:?}"),
             format!("{:?}", modules::load(main).unwrap())
@@ -345,10 +375,10 @@ mod tests {
         d.write("app/lib.tai", "fn one() = 1\n");
         let main = d.write("app/main.tai", "import lib\nprint(one())\n");
         let src = modules::sources(main.to_str().unwrap()).unwrap();
-        for (name, _) in &src {
+        for (name, _) in &src.0 {
             assert!(!name.contains(d.0.to_str().unwrap()), "{name}");
         }
-        assert_eq!(src.last().unwrap().0, "main.tai");
+        assert_eq!(src.0.last().unwrap().0, "main.tai");
     }
 
     #[test]
@@ -381,7 +411,7 @@ mod tests {
         let again = again.to_str().unwrap();
         let src = modules::sources(again).unwrap();
         assert_eq!(
-            format!("{:?}", block(&src).unwrap()),
+            format!("{:?}", block(&with_rules(None, src)).unwrap()),
             format!("{:?}", modules::load(again).unwrap())
         );
     }

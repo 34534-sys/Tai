@@ -447,7 +447,10 @@ fn forms_and_built_programs() {
         ("main.tai", "import a\nprint(one())\n"),
     ];
     let files = files.map(|(n, s)| (n.to_owned(), s.to_owned())).to_vec();
-    let limited = embed::with_rules(Some("[permissions]\n".into()), files.clone());
+    let limited = embed::with_rules(
+        Some("[permissions]\n".into()),
+        (files.clone(), vec![names::File::default(); files.len()]),
+    );
     let all = [embed::encode(&files), embed::encode(&limited)];
     let open = all
         .iter()
@@ -455,7 +458,13 @@ fn forms_and_built_programs() {
         .collect::<Vec<_>>();
     rounds(
         open,
-        &["\0\0\0\0\0\0\0\0", "\u{1}\0\0\0\0\0\0\0", "[permissions]"],
+        &[
+            "\0\0\0\0\0\0\0\0",
+            "\u{1}\0\0\0\0\0\0\0",
+            "[permissions]",
+            "[imports]",
+            "a\t0\t1\n",
+        ],
         20_000,
         |x| {
             use sha2::Digest as _;

@@ -346,12 +346,13 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
         let files = modules::sources(file).map_err(|e| editor::explain(file, e))?;
         // The runtime would only meet these errors when the program runs.
         let explained = |e| format!("{file}: {}", editor::explain(file, e));
-        let block = embed::block(&files).map_err(explained)?;
         let rules = project::rules_text(file.as_ref())?;
+        let files = embed::with_rules(rules.clone(), files);
+        let block = embed::block(&files).map_err(explained)?;
         check::notes(&block, rules.is_some()).map_err(explained)?;
         Job::Embed {
             runtime: runtime()?,
-            payload: embed::encode(&embed::with_rules(rules, files)),
+            payload: embed::encode(&files),
             window: uses_window(&block),
         }
     };

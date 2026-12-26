@@ -185,6 +185,8 @@ struct Parser {
     i: usize,
     /// The variables so far, for each block around this place.
     scopes: Vec<HashSet<Rc<str>>>,
+    /// The modules of this file. Their names come before a dot.
+    modules: HashSet<String>,
     /// The functions without a name around this place.
     inside: Vec<Inside>,
     /// Those that are done, with names that no program can write.
@@ -210,6 +212,10 @@ pub fn looks_at_arguments(n: &str) -> bool {
         n,
         "window" | "window_test" | "serve" | "serve_n" | "parallel_map" | "attempt" | "csv_rows"
     )
+}
+/// These call the function that their last argument names.
+pub fn knows_by_name(n: &str) -> bool {
+    looks_at_arguments(n) && !matches!(n, "attempt" | "csv_rows")
 }
 /// How strongly an operator holds what is next to it.
 fn binding(op: &str) -> Option<u8> {
@@ -327,8 +333,12 @@ pub fn parse(src: &str) -> R<Block> {
 pub fn parse_after(src: &str, known: HashSet<Rc<str>>) -> R<Block> {
     forget_some_names();
     let tokens = lex(src)?;
+    let imports = tokens.windows(2);
+    let imports = imports.filter(|t| matches!(t[0].1.as_str(), "import" | "use"));
+    let modules = imports.map(|t| t[1].1.clone()).collect();
     let mut p = Parser {
         tokens,
+        modules,
         i: 0,
         depth: 0,
         loops: 0,
@@ -425,6 +435,14 @@ impl Parser {
         } else {
             Err("expected identifier".into())
         }
+    }
+    /// The rest of `square.area` after the first name, if that is a module and no variable.
+    fn of_module(&mut self, n: String) -> R<String> {
+        if !self.modules.contains(&n) || self.peek() != "." || self.uses(&n) {
+            return Ok(n);
+        }
+        self.pop();
+        Ok(format!("{n}.{}", self.name()?))
     }
     /// Whether a variable has the name. A function without a name then takes its value along.
     fn uses(&mut self, name: &str) -> bool {
@@ -533,16 +551,23 @@ impl Parser {
         let takes = takes.iter().map(|n| Expr::Name((&**n).into())).collect();
         Ok(Expr::Fn(name.as_str().into(), takes))
     }
+    fn own_type(&mut self) -> R<String> {
+        let n = self.name()?;
+        match self.modules.contains(&n) && self.take(".") {
+            true => Ok(format!("{n}.{}", self.name()?)),
+            false => Ok(n),
+        }
+    }
     fn ty(&mut self) -> R<String> {
         if self.take("fn") {
             return Ok("fn".into());
         }
-        let mut ty = self.name()?;
+        let mut ty = self.own_type()?;
         if matches!(ty.as_str(), "Array" | "Dict") && self.take("<") {
             let elem = if self.take("fn") {
                 "fn".into()
             } else {
-                self.name()?
+                self.own_type()?
             };
             if self.peek() == ">=" {
                 self.tokens[self.i].1 = "=".into()
@@ -865,7 +890,7 @@ impl Parser {
                 }
             }
             // These know the function by its name.
-            if (looks_at_arguments(n) && !matches!(n, "attempt" | "csv_rows"))
+            if knows_by_name(n)
                 && let Some(Expr::Fn(f, taken)) = args.last()
                 && taken.is_empty()
             {
@@ -938,6 +963,7 @@ impl Parser {
     }
     fn pipe(&mut self, input: Expr) -> R<Expr> {
         let op = self.name()?;
+        let op = self.of_module(op)?;
         self.need("(")?;
         let mut args = vec![input];
         match op.as_str() {
@@ -1119,6 +1145,7 @@ impl Parser {
                 self.without_name()?
             } else {
                 let n = self.name()?;
+                let n = self.of_module(n)?;
                 if self.take("(") {
                     let args = self.arguments(&n, 0)?;
                     if !looks_at_arguments(&n) && self.uses(&n) {

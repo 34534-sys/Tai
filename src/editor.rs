@@ -207,6 +207,17 @@ fn head(raw: &str) -> usize {
     });
     end.map_or(raw.len(), |(i, _)| i)
 }
+/// The one that a mistyped name most likely means.
+pub fn nearest<'a>(n: &str, all: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let limit = match n.chars().count() {
+        0..=1 => 0,
+        2..=3 => 1,
+        _ => 2,
+    };
+    let all = all.filter(|x| x.len() <= 128 && n.len() <= 128);
+    let all = all.map(|x| (distance(n, x), x));
+    all.filter(|x| x.0 <= limit).min().map(|x| x.1)
+}
 fn distance(a: &str, b: &str) -> usize {
     let mut row = (0..=b.chars().count()).collect::<Vec<_>>();
     for (i, x) in a.chars().enumerate() {

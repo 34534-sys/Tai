@@ -34,6 +34,7 @@ mod measure;
 mod metal;
 mod modules;
 mod moves;
+mod names;
 mod nn;
 mod parallel;
 mod pool;

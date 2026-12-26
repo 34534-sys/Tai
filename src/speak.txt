@@ -194,6 +194,14 @@ missing field …
   ไม่มีช่องข้อมูล …
 … has no field …
   …1 ไม่มีช่องข้อมูล …2
+'…' is in …, write …
+  '…1' มีใน …2 ให้เขียน …3
+'…' is in …, import the one you want
+  '…1' มีใน …2 ให้ import ตัวที่ต้องการ
+module '…' has no '…' — did you mean '…'?
+  โมดูล '…1' ไม่มี '…2' — หมายถึง '…3' หรือเปล่า
+module '…' has no '…'
+  โมดูล '…1' ไม่มี '…2'
 module '…' not found
   หาโมดูล '…' ไม่พบ
 modules accept definitions and imports only
