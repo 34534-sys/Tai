@@ -11,6 +11,10 @@ enum Expr {
     Variable(name: String, level: Int, at: Int),
     // ชื่อของฟังก์ชันหรือแบบของ enum ที่ไม่ได้ถูกเรียก
     Global(name: String),
+    // ฟังก์ชันไม่มีชื่อที่ flat.tai ยกออกไปแล้ว กับค่าที่มันรับจากรอบนอก
+    Closure(name: String, takes: Array),
+    // การแปลงโครงที่ทำไม่ได้
+    Wrong(error: String),
     Lambda(line: Int, params: Array<String>, types: Array<String>, given: Array, result: String, body: Array, takes: Array),
     Object(keys: Array<String>, values: Array),
     Field(of: Expr, name: String),
@@ -37,7 +41,8 @@ enum Step {
     Give(value: Expr),
     Stop,
     Next,
-    Do(value: Expr)
+    Do(value: Expr),
+    Broken(error: String)
 }
 struct Line { line: Int, step: Step }
 
@@ -144,4 +149,101 @@ fn taken(body: Array, level: Int) -> Array {
         seen[name_of(x)] = 1
     }
     return out
+}
+
+// ส่วนย่อยของค่า ตามลำดับที่คำนวณ
+fn parts(x: Expr) -> Array {
+    match x {
+        Closure(_, all) { return all }
+        Object(_, all) { return all }
+        Field(a, _) { return [a] }
+        Opposite(a) { return [a] }
+        Invoke(_, all) { return all }
+        Apply(a, _, all) {
+            var out: Array = [a]
+            for one in all { out = push(out, one) }
+            return out
+        }
+        Labelled(_, a) { return [a] }
+        Items(all) { return all }
+        Place(a, b) { return [a, b] }
+        Both(_, a, b) { return [a, b] }
+        else { return [] }
+    }
+}
+// ค่าเดิมที่มีส่วนย่อยใหม่ จำนวนเท่าเดิม
+fn with_parts(x: Expr, all: Array) -> Expr {
+    match x {
+        Closure(name, _) { return Closure(name, all) }
+        Object(keys, _) { return Object(keys, all) }
+        Field(_, name) { return Field(all[0], name) }
+        Opposite(_) { return Opposite(all[0]) }
+        Invoke(name, _) { return Invoke(name, all) }
+        Apply(_, name, _) { return Apply(all[0], name, slice(all, 1, len(all))) }
+        Labelled(name, _) { return Labelled(name, all[0]) }
+        Items(_) { return Items(all) }
+        Place(_, _) { return Place(all[0], all[1]) }
+        Both(op, _, _) { return Both(op, all[0], all[1]) }
+        else { return x }
+    }
+}
+// ค่าในคำสั่ง ตามลำดับที่คำนวณ ไม่รวมในบล็อก
+fn step_values(s: Step) -> Array {
+    match s {
+        Define(_, _, _, given, _, _) { return given }
+        Put(_, _, _, _, x) { return [x] }
+        Change(_, x) { return [x] }
+        Choose(x, _, _) { return [x] }
+        Repeat(x, _) { return [x] }
+        Each(_, x, _) { return [x] }
+        Count(_, a, b, _) { return [a, b] }
+        Give(x) { return [x] }
+        Do(x) { return [x] }
+        else { return [] }
+    }
+}
+fn step_blocks(s: Step) -> Array {
+    match s {
+        Define(_, _, _, _, _, body) { return [body] }
+        Choose(_, yes, no) { return [yes, no] }
+        Repeat(_, body) { return [body] }
+        Each(_, _, body) { return [body] }
+        Count(_, _, _, body) { return [body] }
+        else { return [] }
+    }
+}
+fn with_step(s: Step, all: Array, blocks: Array) -> Step {
+    match s {
+        Define(name, params, types, _, result, _) { return Define(name, params, types, all, result, blocks[0]) }
+        Put(name, own, changes, type, _) { return Put(name, own, changes, type, all[0]) }
+        Change(name, _) { return Change(name, all[0]) }
+        Choose(_, _, _) { return Choose(all[0], blocks[0], blocks[1]) }
+        Repeat(_, _) { return Repeat(all[0], blocks[0]) }
+        Each(item, _, _) { return Each(item, all[0], blocks[0]) }
+        Count(name, _, _, _) { return Count(name, all[0], all[1], blocks[0]) }
+        Give(_) { return Give(all[0]) }
+        Do(_) { return Do(all[0]) }
+        else { return s }
+    }
+}
+// บรรทัดในสุดชนะ เมื่อข้อผิดพลาดผ่านหลายบล็อก
+fn at_line(line: Int, e: String) -> String {
+    if starts_with(e, "line ") { return e }
+    return f"line {line}: {e}"
+}
+fn unknown_variable(n: String) -> String = f"unknown variable '{n}'"
+// enum และแบบของมัน ในชื่อของ struct ว่างถ้าไม่ใช่แบบของ enum
+fn enum_of(n: String) -> String {
+    if !contains(n, "::") { return "" }
+    return split(n, "::")[0]
+}
+fn case_in(n: String) -> String {
+    all = split(n, "::")
+    return join(slice(all, 1, len(all)), "::")
+}
+// ชื่อในข้อความถึงผู้ใช้
+fn shown_name(n: String) -> String {
+    name = split(n, "#")[0]
+    if contains(name, "::") { return case_in(name) }
+    return name
 }

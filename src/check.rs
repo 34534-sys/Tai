@@ -169,30 +169,9 @@ fn set_item(all: &str, place: &str) -> R<&'static str> {
         t => Err(format!("[ ] = changes an Array or Dict, got {t}")),
     }
 }
-/// The type of what a built-in function gives.
-fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
-    if let (SET_ITEM, [all, place, _]) = (n, args) {
-        return set_item(all, place);
-    }
-    match (n, args) {
-        (parser::PAIRS, [all]) => {
-            return Ok(match collection(all).0 {
-                "Array" | "" => "Array",
-                "Dict" => "Array<String>",
-                t => return Err(format!("expected Array, got {t}")),
-            });
-        }
-        (parser::PAIR_KEY, [all, ..]) => {
-            return Ok(match collection(all).0 {
-                "Array" => "Int",
-                "Dict" => "String",
-                _ => "",
-            });
-        }
-        (parser::PAIR_VALUE, _) => return Ok(""),
-        _ => {}
-    }
-    let (signature, result): (&[&str], &str) = if let Some(known) = higher::signature(n, args) {
+/// What a built-in function takes and gives, for arguments of these types.
+pub fn signature(n: &str, args: &[&str]) -> Option<(&'static [&'static str], &'static str)> {
+    Some(if let Some(known) = higher::signature(n, args) {
         known
     } else if n == "predict" && args.first().is_some_and(|a| *a == "Model" || a.is_empty()) {
         if args[0].is_empty() {
@@ -219,7 +198,6 @@ fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
         sig
     } else {
         match n {
-            "print" => return Ok("Unit"),
             "len" => (&[""], "Int"),
             "has" => (&["", "String"], "Bool"),
             "push" => (&["Array", ""], "Array"),
@@ -259,9 +237,38 @@ fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
             "pow" => (&["number", "number"], "Float64"),
             "f32" => (&["number"], "Float32"),
             _ if math::BUILTINS.contains(&n) => (&["number"], "Float64"),
-            _ => return Err(format!("unknown function '{n}'")),
+            _ => return None,
         }
-    };
+    })
+}
+/// The type of what a built-in function gives.
+fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
+    if let (SET_ITEM, [all, place, _]) = (n, args) {
+        return set_item(all, place);
+    }
+    match (n, args) {
+        (parser::PAIRS, [all]) => {
+            return Ok(match collection(all).0 {
+                "Array" | "" => "Array",
+                "Dict" => "Array<String>",
+                t => return Err(format!("expected Array, got {t}")),
+            });
+        }
+        (parser::PAIR_KEY, [all, ..]) => {
+            return Ok(match collection(all).0 {
+                "Array" => "Int",
+                "Dict" => "String",
+                _ => "",
+            });
+        }
+        (parser::PAIR_VALUE, _) => return Ok(""),
+        _ => {}
+    }
+    if n == "print" {
+        return Ok("Unit");
+    }
+    let unknown = || format!("unknown function '{n}'");
+    let (signature, result) = signature(n, args).ok_or_else(unknown)?;
     // A condition or a calculation with more than one operator is one Array.
     let formula = matches!((n, args), ("filter", [_, f]) | ("mutate", [_, _, f]) if collection(f).0 == "Array");
     if formula {
@@ -1061,28 +1068,28 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 }
+pub const TYPES: [&str; 18] = [
+    "String",
+    "Int",
+    "Unit",
+    "ReadTask",
+    "Database",
+    "Array",
+    "Dict",
+    "Bool",
+    "Float32",
+    "Float64",
+    "Matrix",
+    "Tensor",
+    "Model",
+    "Layer",
+    "DataFrame",
+    "CsvScan",
+    "Missing",
+    "fn",
+];
 pub fn built_in_type(t: &str) -> bool {
-    matches!(
-        t,
-        "String"
-            | "Int"
-            | "Unit"
-            | "ReadTask"
-            | "Database"
-            | "Array"
-            | "Dict"
-            | "Bool"
-            | "Float32"
-            | "Float64"
-            | "Matrix"
-            | "Tensor"
-            | "Model"
-            | "Layer"
-            | "DataFrame"
-            | "CsvScan"
-            | "Missing"
-            | "fn"
-    )
+    TYPES.contains(&t)
 }
 /// Whether Tai has a function with this name.
 pub fn is_built_in(n: &str) -> bool {

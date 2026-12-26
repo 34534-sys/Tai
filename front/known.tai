@@ -5,3 +5,10 @@ fn is_reserved(n: String) -> Bool = contains(reserved_names(), f" {n} ")
 fn is_type_name(n: String) -> Bool {
     return contains(" String Int Unit ReadTask Database Array Dict Bool Float32 Float64 Matrix Tensor Model Layer DataFrame CsvScan Missing fn ", f" {n} ")
 }
+
+fn in_words(n: String, all: String) -> Bool = n != "" && contains(all, f" {n} ")
+fn is_built_in(n: String) -> Bool = in_words(n, built_in_names())
+fn is_built_in_type(n: String) -> Bool = in_words(n, " String Int Unit ReadTask Database Array Dict Bool Float32 Float64 Matrix Tensor Model Layer DataFrame CsvScan Missing fn ")
+// ดูวิธีเขียนของค่าที่ส่ง จึงเป็นค่าไม่ได้
+// เรียกฟังก์ชันที่ค่าสุดท้ายบอกชื่อ
+fn only_called(n: String) -> Bool = looks_at_arguments(n) || starts_with(n, "db_") || n == "train"

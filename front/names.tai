@@ -1,0 +1,510 @@
+// ชื่อของโมดูล ทุกไฟล์รวมเป็นโปรแกรมเดียวที่ทุกชื่อมีครั้งเดียว ชื่อที่อยู่ในหลายไฟล์ได้ชื่อโมดูล
+// นำหน้า เช่น square.area ตรงกับ src/names.rs
+
+// name คือชื่อที่ไฟล์แรกที่นำเข้าใช้เรียก ว่างถ้าเป็นตัวโปรแกรม
+// modules คือชื่อที่ไฟล์นี้ใช้เรียกไฟล์ที่นำเข้า targets คือเลขของไฟล์เหล่านั้น
+struct File { name: String, modules: Array<String>, targets: Array<Int> }
+struct Home { file: Int, whole: String }
+struct Choice { file: Int, of: String, whole: String, fields: Array<String> }
+// known: ชื่อ → Array ของ Home, choices: ชื่อของแบบ → Array ของ Choice
+struct Names { files: Array<File>, known: Dict, choices: Dict }
+struct Named { value: String, error: String }
+struct Chosen { found: Array, error: String }
+struct Renamed { all: Array, error: String }
+// inside: ลำดับของฟังก์ชันที่ข้อผิดพลาดอยู่ในนั้น หรือ -1
+struct Settled { steps: Array, owners: Array<Int>, error: String, inside: Int }
+
+fn in_file(all: Array, at: Int) -> String {
+    for x in all { if x.file == at { return x.whole } }
+    return ""
+}
+fn defined(k: Names, at: Int, n: String) -> String {
+    if !has(k.known, n) { return "" }
+    return in_file(k.known[n], at)
+}
+fn module_file(k: Names, at: Int, n: String) -> Int {
+    f = k.files[at]
+    for i in 0..len(f.modules) { if f.modules[i] == n { return f.targets[i] } }
+    return -1
+}
+fn imported_as(k: Names, at: Int, file: Int) -> String {
+    f = k.files[at]
+    for i in 0..len(f.targets) { if f.targets[i] == file { return f.modules[i] } }
+    return ""
+}
+fn after_first(all: Array<String>, mark: String) -> String = join(slice(all, 1, len(all)), mark)
+
+// ชื่อของ enum ที่มีชื่อเต็มนี้ มีไหม
+fn is_whole(k: Names, whole: String) -> Bool {
+    for n in keys(k.known) { for x in k.known[n] { if x.whole == whole { return true } } }
+    return false
+}
+fn choice(k: Names, at: Int, n: String) -> Chosen {
+    all = split(n, ".")
+    if len(all) == 1 { return near_choice(k, at, n) }
+    case = all[len(all) - 1]
+    before = join(slice(all, 0, len(all) - 1), ".")
+    same: Array = if_has(k.choices, case)
+    var of = ""
+    if len(all) > 2 {
+        file = module_file(k, at, all[0])
+        if file >= 0 { of = defined(k, file, after_first(slice(all, 0, len(all) - 1), ".")) }
+    } else {
+        file = module_file(k, at, before)
+        if file >= 0 {
+            var here: Array = []
+            for x in same { if x.file == file { here = push(here, x) } }
+            if len(here) > 1 { return Chosen([], f"write {before}.{here[0].of}.{case}") }
+            return Chosen(here, "")
+        }
+        got = find_name(k, at, before)
+        if got.error != "" { return Chosen([], got.error) }
+        if got.value != "" && is_whole(k, got.value) { of = got.value }
+    }
+    if of == "" { return Chosen([], "") }
+    for x in same { if enum_of(x.whole) == of { return Chosen([x], "") } }
+    var others: Array<String> = []
+    for name in keys(k.choices) {
+        for x in k.choices[name] { if enum_of(x.whole) == of { others = push(others, case_in(x.whole)) } }
+    }
+    if len(others) == 0 { return Chosen([], "") }
+    listed = join(sort(others), ", ")
+    return Chosen([], f"{before} has no case '{case}', it has {listed}")
+}
+fn if_has(d: Dict, n: String) -> Array {
+    if has(d, n) { return d[n] }
+    return []
+}
+fn near_choice(k: Names, at: Int, n: String) -> Chosen {
+    all = if_has(k.choices, n)
+    if len(all) < 2 { return Chosen(all, "") }
+    var near: Array = []
+    for x in all { if x.file == at { near = push(near, x) } }
+    if len(near) == 0 { for x in all { if imported_as(k, at, x.file) != "" { near = push(near, x) } } }
+    if len(near) == 1 { return Chosen(near, "") }
+    if len(near) == 0 { near = all }
+    var whole: Array<String> = []
+    for x in near {
+        module = imported_as(k, at, x.file)
+        if module == "" { whole = push(whole, x.of) } else { whole = push(whole, f"{module}.{x.of}") }
+    }
+    listed = join(whole, " and ")
+    return Chosen([], f"'{n}' is in {listed}, write {whole[0]}.{n}")
+}
+// ในที่ที่เป็นอย่างอื่นไม่ได้
+fn sure_choice(k: Names, at: Int, x: Expr) -> Chosen {
+    n = global_name(x)
+    got = choice(k, at, n)
+    if got.error == "" && len(got.found) == 0 { return Chosen([], f"'{n}' is no case of an enum") }
+    return got
+}
+fn global_name(x: Expr) -> String {
+    match x {
+        Global(n) { return n }
+        else { return "" }
+    }
+}
+// ความหมายของชื่อในไฟล์นี้ value ว่างคือคงเดิม
+fn find_name(k: Names, at: Int, n: String) -> Named {
+    if contains(n, ".") {
+        all = split(n, ".")
+        file = module_file(k, at, all[0])
+        if file < 0 { return Named("", unknown_variable(all[0])) }
+        name = after_first(all, ".")
+        whole = defined(k, file, name)
+        if whole == "" { return Named("", missing_name(k, file, all[0], name)) }
+        return Named(whole, "")
+    }
+    if !has(k.known, n) { return Named("", "") }
+    all: Array = k.known[n]
+    if len(all) == 1 { return Named(all[0].whole, "") }
+    own = in_file(all, at)
+    if own != "" { return Named(own, "") }
+    f = k.files[at]
+    var modules: Array<String> = []
+    var whole = ""
+    for i in 0..len(f.modules) {
+        there = in_file(all, f.targets[i])
+        if there != "" {
+            modules = push(modules, f.modules[i])
+            whole = there
+        }
+    }
+    if len(modules) == 1 { return Named(whole, "") }
+    if is_built_in(n) { return Named("", "") }
+    if len(modules) == 0 {
+        var others: Array<String> = []
+        for x in all {
+            name: String = k.files[x.file].name
+            if name != "" { others = push(others, name) }
+        }
+        listed = join(others, " and ")
+        return Named("", f"'{n}' is in {listed}, import the one you want")
+    }
+    listed = join(modules, " and ")
+    return Named("", f"'{n}' is in {listed}, write {modules[0]}.{n}")
+}
+fn missing_name(k: Names, file: Int, module: String, n: String) -> String {
+    var own: Array<String> = []
+    for x in keys(k.known) { if in_file(k.known[x], file) != "" { own = push(own, x) } }
+    near = nearest(n, own)
+    if near == "" { return f"module '{module}' has no '{n}'" }
+    return f"module '{module}' has no '{n}' — did you mean '{module}.{near}'?"
+}
+// ชื่อที่น่าจะตั้งใจพิมพ์ หรือว่าง
+fn nearest(n: String, all: Array<String>) -> String {
+    letters = codes(n)
+    var limit = 2
+    if len(letters) < 4 { limit = 1 }
+    if len(letters) < 2 { limit = 0 }
+    if len(to_bytes(n)) > 128 { return "" }
+    var best = limit + 1
+    var found: Array<String> = []
+    for x in all {
+        if len(to_bytes(x)) <= 128 {
+            d = distance(letters, codes(x))
+            if d < best {
+                best = d
+                found = []
+            }
+            if d == best && d <= limit { found = push(found, x) }
+        }
+    }
+    if len(found) == 0 { return "" }
+    return sort(found)[0]
+}
+fn distance(a: Array<Int>, b: Array<Int>) -> Int {
+    var row: Array<Int> = []
+    for i in 0..len(b) + 1 { row = push(row, i) }
+    for i in 0..len(a) {
+        var prev = row[0]
+        row[0] = i + 1
+        for j in 0..len(b) {
+            var cost = prev
+            if a[i] != b[j] { cost += 1 }
+            cost = min(cost, 1 + min(row[j], row[j + 1]))
+            prev = row[j + 1]
+            row[j + 1] = cost
+        }
+    }
+    return row[len(b)]
+}
+fn name_type(k: Names, at: Int, type: String) -> Named {
+    all = split(type, "<")
+    var n = type
+    if len(all) > 1 {
+        n = after_first(all, "<")
+        while ends_with(n, ">") { n = without_last(n) }
+    }
+    if n == "" || is_built_in_type(n) { return Named(type, "") }
+    got = find_name(k, at, n)
+    if got.error != "" { return got }
+    if got.value == "" { return Named(type, "") }
+    if len(all) > 1 { return Named(f"{all[0]}<{got.value}>", "") }
+    return got
+}
+fn without_last(n: String) -> String {
+    all = codes(n)
+    return from_codes(slice(all, 0, len(all) - 1))
+}
+fn name_types(k: Names, at: Int, types: Array<String>) -> Renamed {
+    var out: Array<String> = []
+    for x in types {
+        got = name_type(k, at, x)
+        if got.error != "" { return Renamed([], got.error) }
+        out = push(out, got.value)
+    }
+    return Renamed(out, "")
+}
+fn name_all(k: Names, at: Int, all: Array) -> Renamed {
+    var out: Array = []
+    for x in all {
+        new = name_expr(k, at, x)
+        e = wrong_in(new)
+        if e != "" { return Renamed([], e) }
+        out = push(out, new)
+    }
+    return Renamed(out, "")
+}
+fn wrong_in(x: Expr) -> String {
+    match x {
+        Wrong(e) { return e }
+        else { return "" }
+    }
+}
+fn broken_in(s: Step) -> String {
+    match s {
+        Broken(e) { return e }
+        else { return "" }
+    }
+}
+fn own_choice(k: Names, at: Int, n: String) -> Chosen {
+    if defined(k, at, n) != "" { return Chosen([], "") }
+    return choice(k, at, n)
+}
+fn name_expr(k: Names, at: Int, x: Expr) -> Expr {
+    match x {
+        Whole, Real, Words, Truth, Variable { return x }
+        Global(n) { return name_function(k, at, x, n) }
+        Closure(n, _) { return name_function(k, at, x, n) }
+        Apply(of, n, args) {
+            var name = n
+            if has(k.known, n) {
+                got = find_name(k, at, n)
+                if got.error != "" { return Wrong(got.error) }
+                if got.value != "" { name = got.value }
+            }
+            got = name_all(k, at, parts(x))
+            if got.error != "" { return Wrong(got.error) }
+            return with_parts(Apply(of, name, args), got.all)
+        }
+        Invoke(n, args) {
+            if starts_with(n, "$") && (n == "$is" || n == "$part" || n == "$missed") { return name_question(k, at, n, args) }
+            return name_call(k, at, n, args)
+        }
+        else {
+            got = name_all(k, at, parts(x))
+            if got.error != "" { return Wrong(got.error) }
+            return with_parts(x, got.all)
+        }
+    }
+}
+fn name_function(k: Names, at: Int, x: Expr, n: String) -> Expr {
+    case = own_choice(k, at, n)
+    if case.error != "" { return Wrong(case.error) }
+    if len(case.found) > 0 {
+        c: Choice = case.found[0]
+        if len(c.fields) == 0 { return Invoke(c.whole, []) }
+        return Global(c.whole)
+    }
+    if has(k.known, n) {
+        var least = ""
+        for name in keys(k.choices) {
+            for c in k.choices[name] {
+                if c.of == n && c.file == at {
+                    if least == "" { least = c.whole } else { least = sort([least, c.whole])[0] }
+                }
+            }
+        }
+        if least != "" { return Wrong(f"{n} is an enum, write one of its cases, such as {n}.{case_in(least)}") }
+    }
+    got = find_name(k, at, n)
+    if got.error != "" { return Wrong(got.error) }
+    var name = n
+    if got.value != "" { name = got.value }
+    match x {
+        Closure(_, takes) { return Closure(name, takes) }
+        else { return Global(name) }
+    }
+}
+fn name_call(k: Names, at: Int, n: String, start: Array) -> Expr {
+    case = own_choice(k, at, n)
+    if case.error != "" { return Wrong(case.error) }
+    if len(case.found) > 0 {
+        got = name_all(k, at, start)
+        if got.error != "" { return Wrong(got.error) }
+        return Invoke(case.found[0].whole, got.all)
+    }
+    var args = start
+    if knows_by_name(n) && len(args) > 0 {
+        last: Expr = args[len(args) - 1]
+        match last {
+            Variable(f, level, place) {
+                got = find_name(k, at, f)
+                if got.error != "" { return Wrong(got.error) }
+                if got.value != "" { args[len(args) - 1] = Variable(got.value, level, place) }
+            }
+            else {}
+        }
+    }
+    got = find_name(k, at, n)
+    if got.error != "" { return Wrong(got.error) }
+    done = name_all(k, at, args)
+    if done.error != "" { return Wrong(done.error) }
+    if got.value != "" { return Invoke(got.value, done.all) }
+    return Invoke(n, done.all)
+}
+// สิ่งที่ match ถาม
+fn name_question(k: Names, at: Int, n: String, args: Array) -> Expr {
+    if n == "$missed" {
+        var out: Array = [args[0]]
+        for i in 1..len(args) {
+            got = sure_choice(k, at, args[i])
+            if got.error != "" { return Wrong(got.error) }
+            out = push(out, Words(got.found[0].whole))
+        }
+        return Invoke(n, out)
+    }
+    got = sure_choice(k, at, args[1])
+    if got.error != "" { return Wrong(got.error) }
+    c: Choice = got.found[0]
+    count = whole_of(args[2])
+    if n == "$is" {
+        if count >= 0 && count != len(c.fields) {
+            shown = shown_name(c.whole)
+            if len(c.fields) == 0 { return Wrong(f"{shown} has no values, write only its name") }
+            listed = join(c.fields, ", ")
+            return Wrong(f"{shown} has {listed}, not {count} values")
+        }
+        return Invoke(n, [args[0], Words(c.whole)])
+    }
+    if count >= 0 && count < len(c.fields) { return Invoke(n, [args[0], Words(c.fields[count])]) }
+    return Invoke(n, [args[0], Words("")])
+}
+fn whole_of(x: Expr) -> Int {
+    match x {
+        Whole(n) { return n }
+        else { return -1 }
+    }
+}
+fn name_block(k: Names, at: Int, body: Array) -> Renamed {
+    var out: Array = []
+    for one in body {
+        new = name_step(k, at, one.step)
+        e = broken_in(new)
+        if e != "" { return Renamed([], at_line(one.line, e)) }
+        out = push(out, Line(one.line, new))
+    }
+    return Renamed(out, "")
+}
+fn name_step(k: Names, at: Int, s: Step) -> Step {
+    match s {
+        Import, Stop, Next { return s }
+        Shape(n, fields, types) {
+            var name = n
+            of = enum_of(n)
+            if of != "" {
+                new = defined(k, at, of)
+                if new != "" { name = f"{new}::{case_in(n)}" }
+            } else {
+                new = defined(k, at, n)
+                if new != "" { name = new }
+            }
+            got = name_types(k, at, types)
+            if got.error != "" { return Broken(got.error) }
+            return Shape(name, fields, got.all)
+        }
+        Define(n, params, types, given, result, body) {
+            var name = defined(k, at, n)
+            if name == "" { name = n }
+            got = name_types(k, at, types)
+            if got.error != "" { return Broken(got.error) }
+            gives = name_type(k, at, result)
+            if gives.error != "" { return Broken(gives.error) }
+            return name_inside(k, at, Define(name, params, got.all, given, gives.value, body))
+        }
+        Put(n, own, changes, type, x) {
+            match x {
+                Invoke(f, args) {
+                    if f == "$as" {
+                        got = sure_choice(k, at, args[1])
+                        if got.error != "" { return Broken(got.error) }
+                        return Put(n, own, changes, got.found[0].whole, args[0])
+                    }
+                }
+                else {}
+            }
+            got = name_type(k, at, type)
+            if got.error != "" { return Broken(got.error) }
+            return name_inside(k, at, Put(n, own, changes, got.value, x))
+        }
+        else { return name_inside(k, at, s) }
+    }
+}
+fn name_inside(k: Names, at: Int, s: Step) -> Step {
+    values = name_all(k, at, step_values(s))
+    if values.error != "" { return Broken(values.error) }
+    var blocks: Array = []
+    for b in step_blocks(s) {
+        got = name_block(k, at, b)
+        if got.error != "" { return Broken(got.error) }
+        blocks = push(blocks, got.all)
+    }
+    return with_step(s, values.all, blocks)
+}
+fn defines(s: Step) -> String {
+    match s {
+        Define(n, _, _, _, _, _) { return n }
+        Shape(n, _, _) { return n }
+        else { return "" }
+    }
+}
+fn is_define(s: Step) -> Bool {
+    match s {
+        Define { return true }
+        else { return false }
+    }
+}
+// owners บอกไฟล์ของแต่ละคำสั่ง
+fn settle_names(steps: Array, files: Array<File>, owners: Array<Int>) -> Settled {
+    var known: Dict = {}
+    var enums: Dict<Bool> = {}
+    for i in 0..len(steps) {
+        whole = defines(steps[i].step)
+        at = owners[i]
+        if whole != "" && !contains(whole, "#") {
+            of = enum_of(whole)
+            var n = whole
+            var first = false
+            if of != "" {
+                n = of
+                first = !has(enums, f"{at} {of}")
+                enums[f"{at} {of}"] = true
+            }
+            all = if_has(known, n)
+            there = in_file(all, at) != ""
+            if has(enums, f"{at} {n}") && (of == "" || first && there) {
+                return Settled([], [], at_line(steps[i].line, f"duplicate name '{n}'"), -1)
+            }
+            if !there { known[n] = push(all, Home(at, n)) }
+        }
+    }
+    var taken: Dict<Bool> = {}
+    for n in sort(keys(known)) {
+        all: Array = known[n]
+        if len(all) > 1 {
+            var out: Array = []
+            for x in all {
+                var module: String = files[x.file].name
+                if module == "" && !is_built_in(n) { out = push(out, x) } else {
+                    if module == "" { module = "main" }
+                    var new = f"{module}.{n}"
+                    var count = 1
+                    while has(taken, new) {
+                        count += 1
+                        new = f"{module}~{count}.{n}"
+                    }
+                    taken[new] = true
+                    out = push(out, Home(x.file, new))
+                }
+            }
+            known[n] = out
+        }
+    }
+    var choices: Dict = {}
+    for i in 0..len(steps) {
+        match steps[i].step {
+            Shape(n, fields, _) {
+                of = enum_of(n)
+                if of != "" {
+                    case = case_in(n)
+                    whole = in_file(known[of], owners[i])
+                    choices[case] = push(if_has(choices, case), Choice(owners[i], of, f"{whole}::{case}", fields))
+                }
+            }
+            else {}
+        }
+    }
+    k = Names(files, known, choices)
+    var out: Array = []
+    for i in 0..len(steps) {
+        new = name_step(k, owners[i], steps[i].step)
+        e = broken_in(new)
+        if e != "" {
+            if is_define(steps[i].step) { return Settled([], [], e, i) }
+            return Settled([], [], at_line(steps[i].line, e), -1)
+        }
+        out = push(out, Line(steps[i].line, new))
+    }
+    return Settled(out, owners, "", -1)
+}

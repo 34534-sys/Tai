@@ -1,0 +1,83 @@
+// ยกฟังก์ชันไม่มีชื่อออกมาเป็นฟังก์ชันของโปรแกรม ตัวในสุดก่อน และอยู่ก่อนคำสั่งที่ใช้มัน
+
+struct Flat { x: Expr, lifted: Array, next: Int }
+struct FlatAll { all: Array, lifted: Array, next: Int }
+struct FlatStep { step: Step, lifted: Array, next: Int }
+
+fn flat_all(all: Array, start: Array, first: Int) -> FlatAll {
+    var out: Array = []
+    var lifted = start
+    var next = first
+    for x in all {
+        got = flat(x, lifted, next)
+        out = push(out, got.x)
+        lifted = got.lifted
+        next = got.next
+    }
+    return FlatAll(out, lifted, next)
+}
+fn flat(x: Expr, lifted: Array, next: Int) -> Flat {
+    match x {
+        Whole, Real, Words, Truth, Variable, Global { return Flat(x, lifted, next) }
+        Lambda(line, params, types, given, result, body, takes) {
+            outer = flat_all(takes, lifted, next)
+            values = flat_all(given, outer.lifted, outer.next)
+            inner = flat_block(body, values.lifted, values.next)
+            var names: Array<String> = []
+            var kinds: Array<String> = []
+            for one in takes {
+                names = push(names, name_of(one))
+                kinds = push(kinds, "")
+            }
+            for i in 0..len(params) {
+                names = push(names, params[i])
+                kinds = push(kinds, types[i])
+            }
+            shown = join(params, ", ")
+            name = f"fn({shown})#{inner.next}"
+            made = Line(line, Define(name, names, kinds, values.all, result, inner.all))
+            return Flat(Closure(name, outer.all), push(inner.lifted, made), inner.next + 1)
+        }
+        else {
+            got = flat_all(parts(x), lifted, next)
+            return Flat(with_parts(x, got.all), got.lifted, got.next)
+        }
+    }
+}
+fn flat_block(body: Array, start: Array, first: Int) -> FlatAll {
+    var out: Array = []
+    var lifted = start
+    var next = first
+    for one in body {
+        got = flat_step(one.step, lifted, next)
+        out = push(out, Line(one.line, got.step))
+        lifted = got.lifted
+        next = got.next
+    }
+    return FlatAll(out, lifted, next)
+}
+fn flat_step(s: Step, start: Array, first: Int) -> FlatStep {
+    values = flat_all(step_values(s), start, first)
+    var lifted = values.lifted
+    var next = values.next
+    var blocks: Array = []
+    for b in step_blocks(s) {
+        got = flat_block(b, lifted, next)
+        blocks = push(blocks, got.all)
+        lifted = got.lifted
+        next = got.next
+    }
+    return FlatStep(with_step(s, values.all, blocks), lifted, next)
+}
+// ทั้งโปรแกรม first คือเลขของฟังก์ชันไม่มีชื่อตัวแรก
+fn flat_program(steps: Array, first: Int) -> FlatAll {
+    var out: Array = []
+    var next = first
+    for one in steps {
+        got = flat_step(one.step, [], next)
+        for x in got.lifted { out = push(out, x) }
+        out = push(out, Line(one.line, got.step))
+        next = got.next
+    }
+    return FlatAll(out, [], next)
+}

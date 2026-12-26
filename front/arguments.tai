@@ -1,0 +1,209 @@
+// เรียงค่าที่ส่งให้ตรงกับลำดับของฟังก์ชันก่อนตรวจและรัน ค่าที่มีชื่อไปอยู่ที่ของมัน และค่าที่ไม่ได้
+// ส่งได้ค่าที่ฟังก์ชันบอกไว้ ตรงกับ src/arguments.rs
+
+// given คือค่าของตัวท้าย ๆ เมื่อการเรียกไม่ได้บอก
+struct Inputs { names: Array<String>, given: Array }
+
+fn has_label(args: Array) -> Bool {
+    for x in args { if label_name(x) != "" { return true } }
+    return false
+}
+fn label_name(x: Expr) -> String {
+    match x {
+        Labelled(n, _) { return n }
+        else { return "" }
+    }
+}
+fn without_label(x: Expr) -> Expr {
+    match x {
+        Labelled(_, inner) { return inner }
+        else { return x }
+    }
+}
+// ฟังก์ชันในตัวที่ค่าของมันมีชื่อ
+fn options(n: String) -> Array {
+    if n == "sort" { return [Inputs(["items", "order"], [])] }
+    if n == "chart" { return [Inputs(["kind", "x", "y", "title", "x_title", "y_title"], [Words(""), Words(""), Words(""), Words("")])] }
+    if n == "conv" { return [Inputs(["inputs", "outputs", "size", "stride", "padding"], [Whole(1), Whole(0)])] }
+    if n == "max_pool" { return [Inputs(["size", "stride"], [])] }
+    return []
+}
+fn place_args(shape: Inputs, n: String, args: Array) -> Renamed {
+    all = len(shape.names)
+    least = all - len(shape.given)
+    if !has_label(args) {
+        if len(shape.given) == 0 || len(args) == all { return Renamed(args, "") }
+        if len(args) < least || len(args) > all { return Renamed([], f"{n} expects {least} to {all} arguments") }
+        var out = args
+        for i in len(args) - least..len(shape.given) { out = push(out, shape.given[i]) }
+        return Renamed(out, "")
+    }
+    var places: Array = []
+    for i in 0..all { places = push(places, Nothing) }
+    for i in 0..len(args) {
+        name = label_name(args[i])
+        var at = i
+        if name != "" {
+            at = -1
+            for k in 0..all { if at < 0 && shape.names[k] == name { at = k } }
+            if at < 0 {
+                var listed = join(shape.names, ", ")
+                if all == 0 { listed = "none" }
+                return Renamed([], f"{n} has no parameter '{name}', it has {listed}")
+            }
+            if !is_nothing(places[at]) { return Renamed([], f"'{name}' has a value already") }
+        }
+        if at >= all {
+            if least == all { return Renamed([], f"{n} expects {all} arguments") }
+            return Renamed([], f"{n} expects {least} to {all} arguments")
+        }
+        places[at] = without_label(args[i])
+    }
+    for i in 0..all {
+        if is_nothing(places[i]) {
+            if i < least { return Renamed([], f"{n} needs a value for '{shape.names[i]}'") }
+            places[i] = shape.given[i - least]
+        }
+    }
+    return Renamed(places, "")
+}
+fn is_nothing(x: Expr) -> Bool {
+    match x {
+        Nothing { return true }
+        else { return false }
+    }
+}
+fn settle_all(own: Dict, all: Array) -> Renamed {
+    var out: Array = []
+    for x in all {
+        new = settle_expr(own, x)
+        e = wrong_in(new)
+        if e != "" { return Renamed([], e) }
+        out = push(out, new)
+    }
+    return Renamed(out, "")
+}
+fn settle_expr(own: Dict, x: Expr) -> Expr {
+    match x {
+        Whole, Real, Words, Truth, Variable, Global { return x }
+        else {}
+    }
+    got = settle_all(own, parts(x))
+    if got.error != "" { return Wrong(got.error) }
+    match x {
+        Apply(_, n, args) {
+            if has_label(args) {
+                if n == "" { return Wrong("a function in a value takes only values, no names") }
+                return Wrong(f"{n} is a variable, so its function takes only values, no names")
+            }
+        }
+        Invoke(n, _) {
+            var shape: Array = []
+            var shown = n
+            if has(own, n) {
+                shape = [own[n]]
+                shown = shown_name(n)
+            } else {
+                if has_label(got.all) || n == "chart" {
+                    shape = options(n)
+                    if len(shape) == 0 && is_built_in(n) { return Wrong("expected ')', found '='") }
+                }
+            }
+            if len(shape) > 0 {
+                done = place_args(shape[0], shown, got.all)
+                if done.error != "" { return Wrong(done.error) }
+                return Invoke(n, done.all)
+            }
+            // ตัวตรวจรู้ดีกว่าว่าจะบอกอะไรเมื่อชื่อไม่มีความหมาย
+            var plain: Array = []
+            for one in got.all { plain = push(plain, without_label(one)) }
+            return Invoke(n, plain)
+        }
+        else {}
+    }
+    return with_parts(x, got.all)
+}
+fn settle_block(own: Dict, body: Array) -> Renamed {
+    var out: Array = []
+    for one in body {
+        new = settle_step(own, one.step)
+        e = broken_in(new)
+        if e != "" { return Renamed([], at_line(one.line, e)) }
+        out = push(out, Line(one.line, new))
+    }
+    return Renamed(out, "")
+}
+fn settle_step(own: Dict, s: Step) -> Step {
+    var values = step_values(s)
+    // ค่าของพารามิเตอร์คงไว้ตามที่เขียน
+    if !is_define(s) {
+        got = settle_all(own, values)
+        if got.error != "" { return Broken(got.error) }
+        values = got.all
+    }
+    var blocks: Array = []
+    for b in step_blocks(s) {
+        got = settle_block(own, b)
+        if got.error != "" { return Broken(got.error) }
+        blocks = push(blocks, got.all)
+    }
+    return with_step(s, values, blocks)
+}
+fn settle_arguments(start: Settled) -> Settled {
+    var own: Dict = {}
+    for one in start.steps {
+        match one.step {
+            Define(n, params, _, given, _, _) { if !contains(n, "#") { own[n] = Inputs(params, given) } }
+            Shape(n, fields, _) { own[n] = Inputs(fields, []) }
+            else {}
+        }
+    }
+    var out: Array = []
+    for i in 0..len(start.steps) {
+        one: Line = start.steps[i]
+        new = settle_step(own, one.step)
+        e = broken_in(new)
+        if e != "" {
+            if is_define(one.step) { return Settled([], [], e, i) }
+            return Settled([], [], at_line(one.line, e), -1)
+        }
+        out = push(out, Line(one.line, new))
+    }
+    return Settled(out, start.owners, "", -1)
+}
+
+// อ่าน รวม และจัดชื่อกับค่าที่ส่งของทุกไฟล์ ไฟล์สุดท้ายคือตัวโปรแกรม
+struct Linked { steps: Array, owners: Array<Int>, error: String, line: Int, owner: Int, file: Int }
+// file: ไฟล์ที่อ่านไม่ได้ หรือ -1  owner: ไฟล์ของฟังก์ชันที่มีข้อผิดพลาด หรือ -1 กับบรรทัดของมัน
+fn link_program(sources: Array<String>, names: Array<String>, modules: Array, targets: Array) -> Linked {
+    var steps: Array = []
+    var owners: Array<Int> = []
+    var files: Array<File> = []
+    var next = 0
+    for i in 0..len(sources) {
+        files = push(files, File(names[i], modules[i], targets[i]))
+        program = parse_program(sources[i], [])
+        if program.error != "" { return Linked([], [], program.error, 0, -1, i) }
+        flat = flat_program(program.steps, next)
+        next = flat.next
+        for one in flat.all {
+            if len(sources) == 1 || !is_import(one.step) {
+                if i + 1 < len(sources) && defines(one.step) == "" {
+                    return Linked([], [], "modules accept definitions and imports only", one.line, -1, i)
+                }
+                steps = push(steps, one)
+                owners = push(owners, i)
+            }
+        }
+    }
+    var done = settle_names(steps, files, owners)
+    if done.error == "" { done = settle_arguments(done) }
+    if done.inside >= 0 { return Linked([], [], done.error, steps[done.inside].line, owners[done.inside], -1) }
+    return Linked(done.steps, owners, done.error, 0, -1, -1)
+}
+fn is_import(s: Step) -> Bool {
+    match s {
+        Import { return true }
+        else { return false }
+    }
+}
