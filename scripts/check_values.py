@@ -30,6 +30,10 @@ fn tell(e: E) -> String {
         C(t, more) { return t + str(more) }
     }
 }
+fn must(v, n: Int) {
+    if len(str(v)) % 5 == n { return fail("no " + str(v)) }
+    return v
+}
 """
 # What a variable holds. "any" may be everything.
 KINDS = ["Int", "Float64", "Bool", "String", "P", "Q", "E", "Array<Int>", "Array<Float64>", "Array<Bool>",
@@ -46,7 +50,17 @@ class Program:
         self.wild = 0.02 if seed % 3 == 0 else 0
         self.names = {}
         self.count = 0
-        self.text = HEAD + "\n".join(self.block(0, 14)) + "\n"
+        # Half of them fail at any place and go on, which is where memory is lost most easily.
+        self.fails = 0.05 if seed % 2 else 0
+        self.works = 0
+        self.text = HEAD
+        for i in range(3 if self.fails else 0):
+            self.names = {"a": ("any", False), "b": ("Array<String>", False), "c": ("Dict", False)}
+            body = self.inner(0)
+            self.text += f"fn work{i}(a, b: Array<String>, c: Dict) {{\n" + "\n".join(body) + f"\n    return {self.value(self.r.choice(KINDS))}\n}}\n"
+            self.works = i + 1
+        self.names = {}
+        self.text += "\n".join(self.block(0, 14)) + "\n"
         for n in self.names:
             self.text += f"print({n})\n"
 
@@ -60,6 +74,8 @@ class Program:
         r = self.r
         if r.random() < self.wild:
             kind = r.choice(KINDS)
+        if deep < 4 and r.random() < self.fails:
+            return f"must({self.value(kind, deep + 1)}, {r.randrange(5)})"
         if r.random() < 0.45 and self.known(kind):
             return r.choice(self.known(kind))
         if deep > 2:
@@ -119,6 +135,15 @@ class Program:
 
     def step(self, deep):
         r = self.r
+        if self.fails and r.random() < 0.4:
+            what = self.value(r.choice(KINDS))
+            if self.works and r.random() < 0.6:
+                what = f"work{r.randrange(self.works)}({self.value('any')}, {self.value('Array<String>')}, {self.value('Dict')})"
+            if r.random() < 0.3:
+                self.count += 1
+                self.names[f"v{self.count}"] = ("Dict", False)
+                return [f"v{self.count} = attempt({what})"]
+            return [f"print(attempt({what}))"]
         way = r.random()
         moving = [n for n, (_, c) in self.names.items() if c]
         if way < 0.3 or not moving:

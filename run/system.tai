@@ -91,3 +91,29 @@ fn explain(what: Int, line: Int) {
     places = memory_here(0) + memory_get(3, table + 24)
     for i in 0..memory_get(3, places) { if memory_get(3, places + 8 + i * 24) == line { say(places + 16 + i * 24) } }
 }
+
+// ---- attempt ----
+
+fn attempt_right(tag: Int, x: Int) -> Int = attempt_result(text_new(0), 1, tag, x)
+// ข้อความเดียวกับที่ explain พิมพ์ โดยไม่มีที่ คำแนะนำ และรหัส
+fn attempt_wrong() -> Int {
+    what = memory_get(3, memory_here(0)) - 1
+    more = memory_get(3, memory_here(48))
+    details = memory_here(0) + memory_get(3, memory_here(0) + memory_get(3, memory_here(40)) + 16)
+    var t = 0
+    if what < 32 {
+        from = memory_here(0) + memory_get(3, details + what * 48)
+        t = text_from(from, from + memory_get(3, details + what * 48 + 8))
+    } else {
+        wanted = (what - 32) / 10
+        if wanted == 0 { t = text_start("expected number") } else { t = text_append(text_start("expected "), type_name(wanted, 0)) }
+        t = text_append(t, ", got ")
+    }
+    if more != 0 {
+        if what >= 32 || what >= 11 && what <= 21 { t = text_append(t, more) }
+        text_drop(more)
+        memory_set(3, memory_here(48), 0)
+    }
+    return attempt_result(t, 0, 0, 0)
+}
+fn attempt_result(error: Int, ok: Int, tag: Int, x: Int) -> Int = dict_put(dict_put(dict_put(dict_new(3), "error", 4, error), "ok", 1, ok), "value", tag, x)
