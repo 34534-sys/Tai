@@ -43,7 +43,12 @@ fn expect(case: &Path, got: &str) {
     assert_eq!(got, want, "{case:?}");
 }
 fn passed(case: &Path, out: Output) -> String {
-    assert!(out.status.success(), "{case:?}: {}", clean(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{case:?}: {} {}",
+        out.status,
+        clean(&out.stderr)
+    );
     clean(&out.stdout)
 }
 

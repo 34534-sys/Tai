@@ -96,3 +96,7 @@ fn copy_bytes(to: Int, from: Int, count: Int) {
         memory_set(2, to + count - 4, memory_get(2, from + count - 4))
     } else { for i in 0..count { memory_set(0, to + i, memory_get(0, from + i)) } }
 }
+// จำนวนไบต์ของข้อความ หรือจำนวนสมาชิกของ Array และ Dict
+fn size_of(x: Int) -> Int = memory_get(3, x + 8)
+// ไบต์ที่ i ของข้อความ
+fn byte_of(t: Int, i: Int) -> Int = memory_get(0, t + 32 + i)

@@ -9,7 +9,7 @@ import lower
 import program
 fn runner_of(folder: String) -> Array {
     var runner: Array = []
-    for name in ["memory", "system", "number", "text", "value", "list", "dict", "shape"] {
+    for name in ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases"] {
         part = read_file(read_text(f"{folder}/{name}.tai"), 0)
         if part.error != "" { fail(f"{name}: {part.error}") }
         for x in part.steps { runner = push(runner, x) }

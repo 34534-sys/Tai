@@ -21,8 +21,8 @@ fn text_drop(t: Int) {
     if owners == 1 { give_back(t, memory_get(3, t + 16) + 32) } else if owners > 1 { memory_set(3, t, owners - 1) }
 }
 fn text_join(a: Int, b: Int) -> Int {
-    first = memory_get(3, a + 8)
-    second = memory_get(3, b + 8)
+    first = size_of(a)
+    second = size_of(b)
     t = text_new(first + second)
     copy_bytes(t + 32, a + 32, first)
     copy_bytes(t + 32 + first, b + 32, second)
@@ -31,7 +31,7 @@ fn text_join(a: Int, b: Int) -> Int {
 }
 // ข้อความเดียวกันที่มีที่ให้ต่ออีก
 fn text_start(a: Int) -> Int {
-    count = memory_get(3, a + 8)
+    count = size_of(a)
     t = text_new(count + 24)
     copy_bytes(t + 32, a + 32, count)
     memory_set(3, t + 8, count)
@@ -39,7 +39,7 @@ fn text_start(a: Int) -> Int {
 }
 // รับ a ไปเป็นของตัวเอง ให้ข้อความเดิมที่ต่อได้อีก more ไบต์ ใช้ที่เดิมถ้าไม่มีเจ้าของอื่นและมีที่พอ
 fn text_room(a: Int, more: Int) -> Int {
-    count = memory_get(3, a + 8)
+    count = size_of(a)
     all = count + more
     if memory_get(3, a) == 1 && all <= memory_get(3, a + 16) { return a }
     t = text_new(all + all / 2 + 16)
@@ -54,34 +54,34 @@ fn text_until(t: Int, end: Int) -> Int {
     return t
 }
 fn text_append(a: Int, b: Int) -> Int {
-    count = memory_get(3, b + 8)
+    count = size_of(b)
     t = text_room(a, count)
-    end = t + 32 + memory_get(3, t + 8)
+    end = t + 32 + size_of(t)
     copy_bytes(end, b + 32, count)
     return text_until(t, end + count)
 }
 fn text_add_whole(a: Int, x: Int) -> Int {
     t = text_room(a, 20)
-    return text_until(t, write_whole(t + 32 + memory_get(3, t + 8), x))
+    return text_until(t, write_whole(t + 32 + size_of(t), x))
 }
 fn text_add_real(a: Int, x: Float64) -> Int {
     from = scratch()
     count = write_real(from, x) - from
     t = text_room(a, count)
-    end = t + 32 + memory_get(3, t + 8)
+    end = t + 32 + size_of(t)
     copy_bytes(end, from, count)
     return text_until(t, end + count)
 }
 // -1, 0 หรือ 1 ตามลำดับของไบต์
 fn text_compare(a: Int, b: Int) -> Int {
-    first = memory_get(3, a + 8)
-    second = memory_get(3, b + 8)
+    first = size_of(a)
+    second = size_of(b)
     var count = first
     if second < first { count = second }
     var i = 0
     while i + 8 <= count && memory_get(3, a + 32 + i) == memory_get(3, b + 32 + i) { i = i + 8 }
     while i < count {
-        d = memory_get(0, a + 32 + i) - memory_get(0, b + 32 + i)
+        d = byte_of(a, i) - byte_of(b, i)
         if d > 0 { return 1 }
         if d < 0 { return 0 - 1 }
         i = i + 1
@@ -92,13 +92,22 @@ fn text_compare(a: Int, b: Int) -> Int {
 }
 fn text_same(a: Int, b: Int) -> Bool {
     if a == b { return true }
-    if memory_get(3, a + 8) != memory_get(3, b + 8) { return false }
-    return text_compare(a, b) == 0
+    if size_of(a) != size_of(b) { return false }
+    count = size_of(a)
+    var i = 0
+    while i + 8 <= count {
+        if memory_get(3, a + 32 + i) != memory_get(3, b + 32 + i) { return false }
+        i = i + 8
+    }
+    return i == count || last_bytes(a, i, count) == last_bytes(b, i, count)
 }
+// ไบต์ที่ i ถึง count ซึ่งไม่ถึงแปดไบต์ เลื่อนให้ไบต์ที่เกินมาหลุดไป
+// อ่านเกินข้อความได้ เพราะทุกก้อนมีขนาดที่หารด้วยแปดลงตัว
+fn last_bytes(t: Int, i: Int, count: Int) -> Int = shift_left(memory_get(3, t + 32 + i), 8 * (8 - count + i))
 fn text_len(t: Int) -> Int {
     known = memory_get(3, t + 24)
     if known >= 0 { return known }
-    size = memory_get(3, t + 8)
+    size = size_of(t)
     // ไบต์ที่ขึ้นต้นด้วยบิต 10 ไม่ใช่ตัวแรกของตัวอักษร นับทีละแปดไบต์ก่อน
     var count = size
     var at = 0
@@ -109,27 +118,27 @@ fn text_len(t: Int) -> Int {
         at = at + 8
     }
     while at < size {
-        if bit_and(memory_get(0, t + 32 + at), 192) == 128 { count = count - 1 }
+        if bit_and(byte_of(t, at), 192) == 128 { count = count - 1 }
         at = at + 1
     }
     memory_set(3, t + 24, count)
     return count
 }
 fn text_at(t: Int, part: Int, at: Int) -> Bool {
-    for i in 0..memory_get(3, part + 8) { if memory_get(0, t + 32 + at + i) != memory_get(0, part + 32 + i) { return false } }
+    for i in 0..size_of(part) { if memory_get(0, t + 32 + at + i) != byte_of(part, i) { return false } }
     return true
 }
-fn text_starts(t: Int, part: Int) -> Bool = memory_get(3, part + 8) <= memory_get(3, t + 8) && text_at(t, part, 0)
+fn text_starts(t: Int, part: Int) -> Bool = size_of(part) <= size_of(t) && text_at(t, part, 0)
 fn text_ends(t: Int, part: Int) -> Bool {
-    from = memory_get(3, t + 8) - memory_get(3, part + 8)
+    from = size_of(t) - size_of(part)
     return from >= 0 && text_at(t, part, from)
 }
 fn text_contains(t: Int, part: Int) -> Bool {
-    for at in 0..memory_get(3, t + 8) - memory_get(3, part + 8) + 1 { if text_at(t, part, at) { return true } }
+    for at in 0..size_of(t) - size_of(part) + 1 { if text_at(t, part, at) { return true } }
     return false
 }
 fn text_print(t: Int) {
-    count = memory_get(3, t + 8)
+    count = size_of(t)
     if count <= 512 {
         at = room_to_print(count)
         copy_bytes(at, t + 32, count)
@@ -161,13 +170,13 @@ fn text_of_truth(x: Int) -> Int {
 }
 // ที่ของตัวอักษรที่ n เริ่มนับจากศูนย์ เป็นระยะจากต้นข้อความ
 fn text_place(t: Int, n: Int) -> Int {
-    size = memory_get(3, t + 8)
+    size = size_of(t)
     if memory_get(3, t + 24) == size { return n }
     var at = 0
     var rest = n
     while rest > 0 {
         at = at + 1
-        while at < size && bit_and(memory_get(0, t + 32 + at), 192) == 128 { at = at + 1 }
+        while at < size && bit_and(byte_of(t, at), 192) == 128 { at = at + 1 }
         rest = rest - 1
     }
     return at

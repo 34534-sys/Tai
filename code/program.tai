@@ -47,13 +47,13 @@ fn details() -> Array<String> = [
     "invalid arguments to push", "invalid arguments to set_at", "invalid arguments to put", "a shift must be 0 to 63 places", "stopped",
     "assertion failed", "", "missing key ", "missing field ", "expected Array or String",
     "expected struct or Dict", "expected string key", "invalid arguments to contains", "invalid dictionary arguments", "",
-    "", "", "", "", "", "", "", "", "", "", "", ""
+    "", "", "join expects strings", "invalid Int", "expected finite Float64", "", "", "", "", "", "", ""
 ]
 fn code_text(what: Int) -> String {
     if what == 2 || what == 21 { return " [T201]" }
     if what == 1 { return " [T202]" }
     if what == 0 { return " [T203]" }
-    if what == 4 || what == 14 || what == 15 || what == 16 || what == 19 { return " [T110]" }
+    if what == 4 || what == 14 || what == 15 || what == 16 || what == 19 || what == 24 { return " [T110]" }
     return " [T100]"
 }
 // ที่ที่ผิดในโปรแกรม
@@ -83,12 +83,17 @@ fn helps_of(lines: Array<String>, marks: Array<Int>) -> Array {
         Help(0, 2, "Check 0 <= i && i < len(items) before reading items[i]"),
         Help(0, 3, "Add a stopping condition or replace recursion with a loop"),
         Help(0, 6, "For an Array write xs[0] = 5 with a whole number, for a Dict d[\"name\"] = 5 with text"),
+        Help(0, 7, "For an Array write xs[0] = 5 with a whole number, for a Dict d[\"name\"] = 5 with text"),
         Help(0, 12, "Check first, e.g. if has(d, \"name\") { print(d[\"name\"]) }"),
         Help(0, 16, "The keys of a Dict are text, e.g. {\"1\": \"one\"}"),
+        Help(0, 22, "Fill a list with str(x) for each item first, or use str(items)"),
+        Help(0, 23, "The text is not such a number. Check it first with r = attempt(parse_int(text)) and r.ok"),
+        Help(0, 24, "The text is not such a number. Check it first with r = attempt(parse_int(text)) and r.ok"),
         Help(0, 21, "Keep 0 <= start && start <= end && end <= len(items)"),
         Help(0, expected(3, 2), "Write a decimal such as 5.0, or f64(x)")
     ] { out = push(out, x) }
     for tag in 0..10 {
+        if tag != 4 { out = push(out, Help(0, expected(4, tag), "Convert the value with str(value)")) }
         if tag != 2 { out = push(out, Help(0, expected(2, tag), "Use a whole number, e.g. count: Int = 3")) }
         if tag != 1 { out = push(out, Help(0, expected(1, tag), "Use true, false or a comparison, e.g. if count > 0 { print(count) }")) }
         if tag != 9 { out = push(out, Help(0, expected(9, tag), "Give a function, e.g. map(items, fn(x) = x * 2)")) }
@@ -202,6 +207,14 @@ fn machine_code(cpu: Int, body: Body, done: Ordered) -> Machine {
 // steps คือโปรแกรมที่ตรวจแล้ว runner คือคำสั่งของทุกไฟล์ในโฟลเดอร์ run guard เป็น 1 คือโหมดเฝ้า
 fn mac_file(cpu: Int, guard: Int, steps: Array, runner: Array, source: String, name: String) -> Built {
     var all = routines(routines({}, runner, "@"), steps, "")
+    for n in keys(all) { if !starts_with(n, "%") {
+        f: Routine = all[n]
+        if !f.low {
+            var types: Array<String> = []
+            for t in f.types { types = push(types, split_type(all, t)) }
+            all[n] = Routine(f.params, types, split_type(all, f.result), f.body, false)
+        }
+    } }
     all[""] = Routine([], [], "Unit", steps, false)
     var shared = Shared({ "": 0, "@finish": 1 }, ["", "@finish"], { "mmap": 0 }, ["mmap"], [], [], {})
     var code: Array<Int> = []
@@ -211,7 +224,7 @@ fn mac_file(cpu: Int, guard: Int, steps: Array, runner: Array, source: String, n
     var i = 0
     while i < len(shared.queue) {
         n = shared.queue[i]
-        body = lowered(all, all[n], shared)
+        body = lowered(all, version_of(all, n), shared)
         if body.error != "" {
             if starts_with(n, "@") { return Built([], f"{n}: {body.error}") }
             return Built([], body.error)

@@ -1,0 +1,368 @@
+// ฟังก์ชันของข้อความที่ภาษาให้มา รับข้อความโดยไม่รับเป็นของตัวเอง ให้ก้อนใหม่ที่ผู้เรียกต้องคืน
+// ที่ทำไม่สำเร็จได้ให้เลขแบบเดียวกับใน value.tai
+
+fn char_size(first: Int) -> Int {
+    if first < 128 { return 1 }
+    if first < 224 { return 2 }
+    if first < 240 { return 3 }
+    return 4
+}
+fn char_at(p: Int) -> Int {
+    a = memory_get(0, p)
+    if a < 128 { return a }
+    b = bit_and(memory_get(0, p + 1), 63)
+    if a < 224 { return bit_and(a, 31) * 64 + b }
+    c = bit_and(memory_get(0, p + 2), 63)
+    if a < 240 { return (bit_and(a, 15) * 64 + b) * 64 + c }
+    return ((bit_and(a, 7) * 64 + b) * 64 + c) * 64 + bit_and(memory_get(0, p + 3), 63)
+}
+fn put_char(at: Int, c: Int) -> Int {
+    if c < 128 { return put_byte(at, c) }
+    if c < 2048 { return put_byte(put_byte(at, 192 + c / 64), 128 + c % 64) }
+    if c < 65536 { return put_byte(put_byte(put_byte(at, 224 + c / 4096), 128 + c / 64 % 64), 128 + c % 64) }
+    return put_byte(put_byte(put_byte(put_byte(at, 240 + c / 262144), 128 + c / 4096 % 64), 128 + c / 64 % 64), 128 + c % 64)
+}
+// ที่ของตัวอักษรก่อน p
+fn char_before(p: Int) -> Int {
+    var at = p - 1
+    while bit_and(memory_get(0, at), 192) == 128 { at = at - 1 }
+    return at
+}
+fn is_space(c: Int) -> Bool {
+    if c < 128 { return c == 32 || c >= 9 && c <= 13 }
+    return c == 133 || c == 160 || c == 5760 || c >= 8192 && c <= 8202 || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288
+}
+fn first_letter(t: Int) -> Int {
+    end = t + 32 + size_of(t)
+    var at = t + 32
+    while at < end && is_space(char_at(at)) { at = at + char_size(memory_get(0, at)) }
+    return at
+}
+fn last_letter(t: Int, from: Int) -> Int {
+    var at = t + 32 + size_of(t)
+    while at > from && is_space(char_at(char_before(at))) { at = char_before(at) }
+    return at
+}
+fn text_trim(t: Int) -> Int {
+    from = first_letter(t)
+    end = last_letter(t, from)
+    if end - from == size_of(t) {
+        text_keep(t)
+        return t
+    }
+    return text_from(from, end)
+}
+
+// ---- ตัวใหญ่ตัวเล็ก ----
+
+fn hex_at(p: Int, count: Int) -> Int {
+    var x = 0
+    for i in 0..count {
+        d = memory_get(0, p + i)
+        if d < 58 { x = x * 16 + d - 48 } else { x = x * 16 + d - 87 }
+    }
+    return x
+}
+fn in_ranges(table: Int, c: Int) -> Bool {
+    // แต่ละช่วงสิบหลัก เรียงจากน้อยไปมาก
+    var low = 0
+    var high = size_of(table) / 10
+    while low < high {
+        middle = (low + high) / 2
+        if hex_at(table + 37 + middle * 10, 5) < c { low = middle + 1 } else { high = middle }
+    }
+    return low < size_of(table) / 10 && hex_at(table + 32 + low * 10, 5) <= c
+}
+fn put_changed(at: Int, c: Int, ranges: Int, words: Int) -> Int {
+    all = size_of(ranges) / 16
+    var low = 0
+    var high = all
+    while low < high {
+        middle = (low + high) / 2
+        if hex_at(ranges + 37 + middle * 16, 5) < c { low = middle + 1 } else { high = middle }
+    }
+    if low < all {
+        p = ranges + 32 + low * 16
+        first = hex_at(p, 5)
+        if first <= c && (c - first) % hex_at(p + 10, 1) == 0 { return put_char(at, hex_at(p + 11, 5) + c - first) }
+    }
+    for i in 0..size_of(words) / 20 {
+        p = words + 32 + i * 20
+        if hex_at(p, 5) == c {
+            end = put_char(put_char(at, hex_at(p + 5, 5)), hex_at(p + 10, 5))
+            third = hex_at(p + 15, 5)
+            if third == 0 { return end }
+            return put_char(end, third)
+        }
+    }
+    return put_char(at, c)
+}
+fn text_upper(t: Int) -> Int = text_changed(t, 97, 0 - 32, upper_ranges(), upper_words())
+fn text_lower(t: Int) -> Int = text_changed(t, 65, 32, lower_ranges(), lower_words())
+fn text_changed(t: Int, first: Int, by: Int, ranges: Int, words: Int) -> Int {
+    count = size_of(t)
+    end = t + 32 + count
+    var out = text_new(count + 16)
+    var from = t + 32
+    var at = out + 32
+    while from < end {
+        c = char_at(from)
+        if c < 128 {
+            if c >= first && c < first + 26 { at = put_byte(at, c + by) } else { at = put_byte(at, c) }
+        } else if c >= 0xe00 && c < 0xe80 { at = put_char(at, c) } else if c == 931 && by > 0 {
+            if ends_word(t + 32, from, end) { at = put_char(at, 962) } else { at = put_char(at, 963) }
+        } else { at = put_changed(at, c, ranges, words) }
+        from = from + char_size(memory_get(0, from))
+        // ผลของหนึ่งตัวอักษรยาวไม่เกิน 12 ไบต์
+        left = end - from + 16
+        if at + left > out + 32 + memory_get(3, out + 16) {
+            done = at - out
+            out = text_room(text_until(out, at), left)
+            at = out + done
+        }
+    }
+    return text_until(out, at)
+}
+// Σ ที่ p อยู่ท้ายคำ: ก่อนหน้ามีตัวอักษรของคำ และถัดไปไม่มี โดยข้ามเครื่องหมาย
+fn ends_word(first: Int, p: Int, end: Int) -> Bool {
+    var at = p
+    while at > first && in_ranges(skipped_ranges(), char_at(char_before(at))) { at = char_before(at) }
+    if at == first { return false }
+    if !in_ranges(cased_ranges(), char_at(char_before(at))) { return false }
+    at = p + 2
+    while at < end && in_ranges(skipped_ranges(), char_at(at)) { at = at + char_size(memory_get(0, at)) }
+    return at == end || !in_ranges(cased_ranges(), char_at(at))
+}
+
+// ---- แยกและรวม ----
+
+// ที่ของ part ใน t ตั้งแต่ไบต์ที่ from หรือ -1
+fn text_find(t: Int, part: Int, from: Int) -> Int {
+    first = memory_get(0, part + 32)
+    last = size_of(t) - size_of(part)
+    var at = from
+    while at <= last {
+        if byte_of(t, at) == first && text_at(t, part, at) { return at }
+        at = at + 1
+    }
+    return 0 - 1
+}
+fn text_split(t: Int, by: Int) -> Int {
+    count = size_of(t)
+    size = size_of(by)
+    var out = list_new(4, 4)
+    var from = 0
+    if size == 0 {
+        while from < count {
+            next = from + char_size(byte_of(t, from))
+            out = list_push(out, 4, text_from(t + 32 + from, t + 32 + next))
+            from = next
+        }
+        return out
+    }
+    var at = text_find(t, by, 0)
+    while at >= 0 {
+        out = list_push(out, 4, text_from(t + 32 + from, t + 32 + at))
+        from = at + size
+        at = text_find(t, by, from)
+    }
+    return list_push(out, 4, text_from(t + 32 + from, t + 32 + count))
+}
+fn text_joined(a: Int, by: Int) -> Int {
+    count = size_of(a)
+    between = size_of(by)
+    var size = 0
+    for i in 0..count {
+        if list_tag(a, i) != 4 { return 23 }
+        size = size + memory_get(3, list_item(a, i) + 8) + between
+    }
+    out = text_new(size)
+    var at = out + 32
+    for i in 0..count {
+        if i > 0 {
+            copy_bytes(at, by + 32, between)
+            at = at + between
+        }
+        x = list_item(a, i)
+        copy_bytes(at, x + 32, size_of(x))
+        at = at + size_of(x)
+    }
+    return give(4, text_until(out, at))
+}
+fn text_replace(t: Int, old: Int, new: Int) -> Int {
+    size = size_of(old)
+    if size == 0 { return wrong_with(21, "replace needs text to look for, got an empty String") }
+    var at = text_find(t, old, 0)
+    if at < 0 {
+        text_keep(t)
+        return give(4, t)
+    }
+    more = size_of(new)
+    var out = text_new(size_of(t) + more)
+    var from = 0
+    while at >= 0 {
+        out = text_piece(text_piece(out, t + 32 + from, at - from), new + 32, more)
+        from = at + size
+        at = text_find(t, old, from)
+    }
+    return give(4, text_piece(out, t + 32 + from, size_of(t) - from))
+}
+// รับ out ไป ให้ข้อความที่ต่อด้วย count ไบต์
+fn text_piece(start: Int, from: Int, count: Int) -> Int {
+    out = text_room(start, count)
+    end = out + 32 + size_of(out)
+    copy_bytes(end, from, count)
+    return text_until(out, end + count)
+}
+
+// ---- ตัวอักษรและไบต์เป็นตัวเลข ----
+
+fn text_codes(t: Int) -> Int {
+    out = list_new(2, text_len(t))
+    end = t + 32 + size_of(t)
+    var at = t + 32
+    var i = 0
+    while at < end {
+        list_write(out, i, 2, char_at(at))
+        at = at + char_size(memory_get(0, at))
+        i = i + 1
+    }
+    memory_set(3, out + 8, i)
+    return out
+}
+fn text_to_bytes(t: Int) -> Int {
+    count = size_of(t)
+    out = list_new(2, count)
+    for i in 0..count { list_write(out, i, 2, byte_of(t, i)) }
+    memory_set(3, out + 8, count)
+    return out
+}
+// ค่าที่ i ของ a เป็น Int หรือเลขข้อผิดพลาด
+fn whole_in(a: Int, i: Int) -> Int {
+    if list_tag(a, i) == 2 { return 0 }
+    return misfit(2, list_tag(a, i), list_item(a, i))
+}
+fn text_from_codes(a: Int) -> Int {
+    count = size_of(a)
+    out = text_new(count * 4)
+    var at = out + 32
+    for i in 0..count {
+        var code = whole_in(a, i)
+        c = list_item(a, i)
+        if code == 0 && (c < 0 || c > 0x10ffff || c >= 0xd800 && c < 0xe000) { code = wrong_with(21, text_append(text_of_whole(c), " is not the code of a character")) }
+        if code != 0 {
+            text_drop(out)
+            return code
+        }
+        at = put_char(at, c)
+    }
+    return give(4, text_until(out, at))
+}
+fn text_from_bytes(a: Int) -> Int {
+    count = size_of(a)
+    out = text_new(count)
+    for i in 0..count {
+        var code = whole_in(a, i)
+        x = list_item(a, i)
+        if code == 0 && (x < 0 || x > 255) { code = wrong_with(21, text_add_whole(text_start("a byte must be 0 to 255, got "), x)) }
+        if code != 0 {
+            text_drop(out)
+            return code
+        }
+        memory_set(0, out + 32 + i, x)
+    }
+    var at = 0
+    while at < count {
+        size = whole_char(out + 32 + at, count - at)
+        if size == 0 {
+            text_drop(out)
+            return wrong_with(21, text_add_whole(text_start("no text in UTF-8, look at byte "), at))
+        }
+        at = at + size
+    }
+    return give(4, text_until(out, out + 32 + count))
+}
+// ขนาดของตัวอักษรที่ถูกต้องที่ p หรือ 0
+fn whole_char(p: Int, left: Int) -> Int {
+    first = memory_get(0, p)
+    if first < 128 { return 1 }
+    if first < 194 || first > 244 { return 0 }
+    size = char_size(first)
+    if size > left { return 0 }
+    for i in 1..size { if bit_and(memory_get(0, p + i), 192) != 128 { return 0 } }
+    c = char_at(p)
+    if size == 3 && (c < 2048 || c >= 0xd800 && c < 0xe000) || size == 4 && (c < 65536 || c > 0x10ffff) { return 0 }
+    return size
+}
+
+// ---- ตัวเลขจากข้อความ ----
+
+fn is_digit(p: Int, end: Int) -> Bool {
+    if p >= end { return false }
+    x = memory_get(0, p)
+    return x >= 48 && x <= 57
+}
+fn text_parse_int(t: Int) -> Int {
+    from = first_letter(t)
+    end = last_letter(t, from)
+    var at = from
+    var minus = false
+    if at < end {
+        x = memory_get(0, at)
+        if x == 45 || x == 43 {
+            minus = x == 45
+            at = at + 1
+        }
+    }
+    if at == end { return 24 }
+    // นับไปทางลบ เพราะจำนวนน้อยที่สุดไม่มีคู่ทางบวก
+    var x = 0
+    while at < end {
+        if !is_digit(at, end) { return 24 }
+        d = memory_get(0, at) - 48
+        if x < 0 - 922337203685477580 { return 24 }
+        next = x * 10 - d
+        if next > 0 { return 24 }
+        x = next
+        at = at + 1
+    }
+    if minus { return give(2, x) }
+    if x == 0 - 9223372036854775807 - 1 { return 24 }
+    return give(2, 0 - x)
+}
+fn after_digits(p: Int, end: Int) -> Int {
+    var at = p
+    while is_digit(at, end) { at = at + 1 }
+    return at
+}
+fn after_sign(p: Int, end: Int) -> Int {
+    if p < end { if memory_get(0, p) == 45 || memory_get(0, p) == 43 { return p + 1 } }
+    return p
+}
+fn text_parse_float(t: Int) -> Int {
+    from = first_letter(t)
+    end = last_letter(t, from)
+    first = after_sign(from, end)
+    var at = after_digits(first, end)
+    var digits = at - first
+    if at < end { if memory_get(0, at) == 46 {
+        rest = after_digits(at + 1, end)
+        digits = digits + rest - at - 1
+        at = rest
+    } }
+    if digits == 0 { return 25 }
+    if at < end { if bit_or(memory_get(0, at), 32) == 101 {
+        power = after_sign(at + 1, end)
+        at = after_digits(power, end)
+        if at == power { return 25 }
+    } }
+    if at != end { return 25 }
+    // ฟังก์ชันของระบบอ่านจนพบศูนย์
+    copy = text_new(end - from + 1)
+    copy_bytes(copy + 32, from, end - from)
+    memory_set(0, copy + 32 + end - from, 0)
+    x = system_real("strtod", copy + 32, 0)
+    text_drop(copy)
+    if bit_and(shift_right(memory_bits(x), 52), 2047) == 2047 { return 25 }
+    return give(3, memory_bits(x))
+}

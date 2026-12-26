@@ -51,7 +51,7 @@ fn release(tag: Int, x: Int) {
 }
 fn list_free(a: Int) {
     kind = memory_get(3, a + 24)
-    if kind == 0 || kind == 4 { for i in 0..memory_get(3, a + 8) { value_drop(list_tag(a, i), list_item(a, i)) } }
+    if kind == 0 || kind == 4 { for i in 0..size_of(a) { value_drop(list_tag(a, i), list_item(a, i)) } }
     give_back(a, memory_get(3, a + 16) * list_size(kind) + 32)
 }
 
@@ -191,7 +191,7 @@ fn value_get(tag: Int, x: Int, t: Int, k: Int, field: Int) -> Int {
     if tag != 5 && tag != 4 { return 15 }
     if t != 2 { return misfit(2, t, k) }
     if tag == 4 { return text_index(x, k) }
-    if k < 0 || k >= memory_get(3, x + 8) { return 3 }
+    if k < 0 || k >= size_of(x) { return 3 }
     return give_kept(list_tag(x, k), list_item(x, k))
 }
 fn give_kept(tag: Int, x: Int) -> Int {
@@ -204,9 +204,12 @@ fn give_whole(at: Int) -> Int {
 }
 // ใส่ค่าที่ k ได้หรือไม่ ไม่เปลี่ยนอะไร
 fn value_takes(tag: Int, x: Int, t: Int, k: Int) -> Int {
-    if tag == 6 && t == 4 { return 0 }
+    if t == 4 {
+        if tag == 6 { return 0 }
+        return 8
+    }
     if tag != 5 || t != 2 { return 7 }
-    if k < 0 || k >= memory_get(3, x + 8) { return 3 }
+    if k < 0 || k >= size_of(x) { return 3 }
     return 0
 }
 // รับ x และค่าใหม่ไป หลัง value_takes ให้ 0 ก้อนที่เปลี่ยนแล้ว
@@ -230,7 +233,7 @@ fn value_take(tag: Int, x: Int, k: Int) -> Int {
     return own
 }
 fn value_has(tag: Int, x: Int, t: Int, k: Int) -> Int {
-    if tag != 6 && tag != 7 || t != 4 { return 19 }
+    if tag != 6 && !is_struct(tag, x) || t != 4 { return 19 }
     var i = 0
     if tag == 6 { i = dict_find(x, k) } else { i = shape_find(x, k) }
     if i >= 0 { return give(1, 1) }
@@ -251,9 +254,11 @@ fn value_real(tag: Int, x: Int) -> Int {
     if tag == 3 { return give(3, x) }
     return misfit(0, tag, x)
 }
+fn is_struct(tag: Int, x: Int) -> Bool = tag == 7 && memory_get(3, shape_of(x) + 32) == 0
 fn value_len(tag: Int, x: Int) -> Int {
     if tag == 4 { return give(2, text_len(x)) }
-    if tag == 5 || tag == 6 { return give(2, memory_get(3, x + 8)) }
+    if tag == 5 || tag == 6 { return give(2, size_of(x)) }
+    if is_struct(tag, x) { return give(2, memory_get(3, shape_of(x) + 24)) }
     return cannot("len cannot accept ", tag, x)
 }
 fn value_contains(tag: Int, x: Int, t: Int, y: Int) -> Int {
@@ -265,7 +270,7 @@ fn value_contains(tag: Int, x: Int, t: Int, y: Int) -> Int {
 fn value_slice(tag: Int, x: Int, from: Int, to: Int) -> Int {
     if tag != 4 && tag != 5 { return cannot("slice expects String or Array, got ", tag, x) }
     var count = 0
-    if tag == 4 { count = text_len(x) } else { count = memory_get(3, x + 8) }
+    if tag == 4 { count = text_len(x) } else { count = size_of(x) }
     if from < 0 || to < from || to > count {
         t = text_add_whole(text_append(text_add_whole(text_start("slice out of bounds, got "), from), " to "), to)
         return wrong_with(22, text_add_whole(text_append(t, " for length "), count))
@@ -306,7 +311,7 @@ fn text_add(t: Int, tag: Int, x: Int) -> Int {
 }
 fn text_add_list(start: Int, a: Int) -> Int {
     var t = text_append(start, "[")
-    for i in 0..memory_get(3, a + 8) {
+    for i in 0..size_of(a) {
         if i > 0 { t = text_append(t, ", ") }
         t = text_add(t, list_tag(a, i), list_item(a, i))
     }
@@ -316,4 +321,10 @@ fn value_print(tag: Int, x: Int) {
     t = value_text(tag, x)
     text_print(t)
     text_drop(t)
+}
+// ตัวแปรที่มีค่า x แล้วรับค่า y ได้เมื่อเป็นชนิดเดียวกัน
+fn value_follows(tag: Int, x: Int, u: Int, y: Int) -> Int {
+    if tag != 7 { return value_fits(u, y, tag, 0, 0) }
+    shape = shape_of(x)
+    return value_fits(u, y, 7, memory_get(3, shape), memory_here(0) + memory_get(3, shape + 8))
 }

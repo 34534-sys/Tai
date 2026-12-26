@@ -280,3 +280,419 @@ var f: Array<Float64> = []
 f = push(f, 1.5)
 f[0] = f[0] * 3.0
 print(f)
+----
+struct P { x: Int, y: Float64, ok: Bool }
+fn move(p: P, n: Int) -> P = P(p.x + n, p.y * 2.0, !p.ok)
+var p = P(1, 1.5, true)
+for i in 0..5 { p = move(p, i) }
+q = p
+p = P(0, 0.0, false)
+print(p, q, p == q, q == q, str(q), [p, q], {"a": p}, q.ok)
+if q.ok { p = q } else { p = move(q, 9) }
+print(p["x"], p)
+fn any(x) { return x }
+r = any(q)
+print(r, r.y, any(r) == q)
+s: P = any(q)
+print(s.x)
+----
+struct P { x: Int, y: Float64, ok: Bool }
+fn f(a: Array<P>) -> Float64 {
+    var s = 0.0
+    for p in a { if p.ok { s += p.y } }
+    return s
+}
+var a: Array<P> = []
+for i in 0..20 { a = push(a, P(i, f64(i), i % 3 == 0)) }
+b = a
+a[3] = P(100, 1.5, true)
+a = set_at(a, 4, a[3])
+one = a[5]
+a[5] = P(7, 7.0, false)
+print(f(a), f(b), a[3], b[3], one, a[5], a[19])
+a[20] = one
+----
+struct P { x: Int }
+var a = []
+a = push(a, P(1))
+a = push(a, P(2))
+c = a[1]
+a[1] = P(3)
+a[1] = P(4)
+print(a, c)
+a[0] = 5
+print(a)
+----
+struct P { x: Int }
+fn f(p: P) -> Int = p.x
+x = [P(1), 2]
+print(f(x[0]))
+print(f(x[1]))
+----
+struct P { x: Int }
+struct Q { x: Int }
+fn g(p) { return p.x }
+print(g(P(3)), g(Q(4)), g({"x": 5}))
+print(g(3))
+----
+fn g(a, b) { return a + b }
+print(g(1, 2), g(1.5, 2), g("a", "b"), g(1, 2.5))
+x = [1, "a"]
+print(g(x[1], x[0]))
+----
+fn g(a) { if a > 1 { return "big" } return a }
+print(g(1), g(2), g(0.5))
+print(g("a"))
+----
+fn g(a: Array) { return a[0] }
+print(g([1, 2]), g(["a"]), g([1.5]), g([true]), g([[1]]), g([1, "a"]))
+print(g([]))
+----
+var a = []
+var b = []
+for i in 0..10 {
+    a = push(a, i * 2)
+    b = push(b, a[i])
+}
+b = push(b, "end")
+a = slice(a, 1, 4)
+print(a, b, a[0] + 1)
+a = [1.5]
+a = push(a, 2)
+print(a)
+----
+var d = {}
+for i in 0..20 { d[str(i)] = i * 1.5 }
+var e = d
+e["3"] = "x"
+d["4"] = 1.0
+print(d["3"] + 1.0, e["3"], d, e)
+----
+var g = [[0, 0], [0, 0]]
+for i in 0..10 { g[i % 2][i % 2] += i }
+h = g
+g[0] = [1]
+g[1][1] = 2.5
+g = push(g, [])
+print(g, h)
+----
+fn down(n, all) {
+    if n == 0 { return all }
+    return down(n - 1, push(all, n))
+}
+print(down(5, []), down(3, ["a"]), down(2, [1.5]))
+----
+fn deep(n) { return deep(n + 1) }
+print(deep(0))
+----
+struct P { x: Int, y: Int }
+fn swap(p: P) -> P {
+    if p.x == 7 { return P(p.y / (p.x - 7), 1) }
+    return P(p.y, p.x)
+}
+print(swap(P(1, 2)))
+print(swap(P(7, 2)))
+----
+var a = [3, 1, 2]
+for i in 0..3 {
+    var row = []
+    for j in 0..i { row = push(row, a[j] * j) }
+    print(row, len(row))
+}
+var words = []
+for w in ["x", "yy"] { words = push(words, w + "!") }
+print(words[1] + words[0])
+words[0] += "?"
+print(words)
+----
+enum E { A, B(v: Int) }
+var a = [A]
+a = push(a, B(2))
+a[0] = B(5)
+for x in a { match x { A { print("a") } B(v) { print(v) } } }
+print(a)
+----
+x = [1, 9223372036854775807, 2.5, "s", true]
+print(x[0] - 1, x[1] / 2, x[1] % 10, x[0] == 1, x[0] != x[1], x[0] >= x[1], x[2] > x[0], x[4] == true, x[3] == 1)
+print(x[1] * 2)
+----
+x = [1, 0, 5]
+y = [5, "a"]
+print(y[0] % x[0], y[0] / x[2])
+print(y[0] % x[1])
+----
+struct One { v: Float64 }
+fn half(o: One) -> One = One(o.v / 2.0)
+var o = One(9.0)
+while o.v > 1.0 { o = half(o) }
+print(o)
+fn pick(n: Int) { if n > 0 { return One(1.0) } return n }
+print(pick(1), pick(0))
+----
+struct Big { a: Int, b: Int, c: Int, d: Int, e: Float64 }
+struct More { a: Int, b: Int, c: Int, d: Int, e: Int, f: Int }
+fn b(x: Big) -> Big = Big(x.d, x.a, x.b, x.c, x.e + 1.0)
+fn m(x: More) -> More = More(x.f, x.a, x.b, x.c, x.d, x.e)
+print(b(b(Big(1, 2, 3, 4, 5.5))), m(m(More(1, 2, 3, 4, 5, 6))))
+----
+var s = "abcdefgh"
+d = {"abcdefgh": 1, "abcdefgi": 2, "abcdefg": 3, "": 4, "abcdefghi": 5}
+print(d[s], d["abcdefg"], d[""], d["abcdefghi"], "abcdefgx" == "abcdefgy", "abc" == "abd", "ab" + "c" == "abc")
+
+----
+x: Array<Int> = [1]
+z = [1, "a"]
+print(push(x, "a"), push(x, z[1]), set_at(x, 0, "b"), push(["a"], 1.5), push([true], z[0]))
+d: Dict<Int> = {"a": 1}
+print(put(d, "b", z[1]), put(d, "c", 2), d, push(push(x, 2), "c"))
+var y: Array<Int> = [1]
+y = push(y, z[1])
+----
+var y: Array<Int> = [1]
+z = [1, "a"]
+y[0] = z[0]
+print(y)
+y[0] = z[1]
+----
+struct P { x: Int }
+a = [P(1)]
+print(push(a, 5), push(a, P(2)), set_at(a, 0, "z"), set_at(a, 0, P(9)), a)
+----
+fn total(all) {
+    var s = 0
+    for x in all { s = s + x }
+    return s
+}
+print(total([1, 2]), total([]))
+print(total([true]))
+----
+fn same(v) { return v }
+struct P { x: Int }
+x = [1, "a", 2.5, [1], P(1)]
+var v = same(x[3])
+v = push(v, "b")
+v = ["a"]
+print(v)
+var p = x[4]
+p = P(2)
+print(p)
+var n = x[0]
+n = n + 1
+print(n)
+n = x[2]
+----
+struct P { x: Int }
+struct Q { x: Int }
+x = [P(1), Q(2)]
+var p = x[0]
+p = x[1]
+----
+x = [1, "a", 2.5]
+var v = x[1]
+v = v + "b"
+print(v)
+v = x[2]
+----
+fn f() -> Array<Int> { return [1] }
+z = [1, "a"]
+var v = f()
+v = push(v, z[0])
+print(v)
+v = push(v, z[1])
+----
+fn f(x: Array<Int>, z) {
+    var v = x
+    w = v
+    var u = w
+    u[0] = z
+    return u
+}
+print(f([1], 2))
+print(f([1], "a"))
+----
+x = [[1], "a"]
+d = put({"a": 1}, x[1], 5)
+print(d, put({"a": 1}, x[0], 5))
+----
+x = [[1], "a", {"b": 1}]
+print(set_at(x[0], 0, 2), put(x[2], "c", 3))
+print(set_at(x[1], 0, 1))
+----
+x = [[1], "a"]
+print(put(x[0], "a", 1))
+----
+struct P { x: Int, y: Int }
+enum E { A, B(v: Int) }
+fn n(x) { return len(x) }
+fn h(x) { return has(x, "x") }
+print(n(P(1, 2)), h(P(1, 2)), h({"y": 1}))
+print(n(B(1)))
+----
+enum E { A, B(v: Int) }
+fn h(x) { return has(x, "v") }
+print(h(B(1)))
+----
+struct P { x: Int, y: Int }
+fn n(x) {
+    var y = x
+    y["x"] = 5
+    return y
+}
+print(n({"a": 1}))
+print(n(P(1, 2)))
+----
+struct P { x: Int, y: Int }
+fn n(x) { for k, v in x { print(k, v) } }
+n([5])
+n({"a": 5})
+n(P(1, 2))
+----
+struct P { x: Int, y: Int }
+fn n(x) { return keys(x) }
+print(n({"a": 1}))
+print(n(P(1, 2)))
+----
+struct P { x: Int }
+fn more(x, y) { return push(x, y) }
+print(more([1], 2), more([1], "a"))
+print(more(P(1), 2))
+----
+fn more(x, y) { return push(x, y) }
+print(more("a", 2))
+----
+fn f(x) { return trim(x) }
+print(trim("  a b\t\n"), f("x"), trim(""), trim("   "), len(trim("　ก ")), f(" y "))
+print(f(1))
+----
+fn f(x) { return upper(x) }
+print(f("abc xyz Zz ไทย ß é ǆ ﬁ ŉ"), lower("ABC ÀÉ ΑΣ ΣΑΣ. Σ İ Ω"), upper(""), lower("ΑΣ'Σ"))
+print(f([1]))
+----
+fn f(x) { return split(x, ",") }
+print(f("a,b,,c"), split("", ","), split("กขa", ""), split("", ""), split("aaa", "aa"), split("a--b--", "--"))
+print(f(1))
+----
+fn f(x) { return split("a,b", x) }
+print(f(","), len(f("z")))
+print(f(1))
+----
+fn f(x) { return join(x, ", ") }
+print(f(["a", "b"]), f([]), f(["z"]), join(split("a b c", " "), ""))
+print(f([1, 2]))
+----
+fn f(x) { return join(x, ",") }
+print(f(1))
+----
+fn f(x) { return join(["a"], x) }
+print(f([1, 2]))
+----
+fn f(x) { return codes(x) }
+print(f("aกé😀"), codes(""), to_bytes("aก"), from_codes(codes("aกé😀")), from_bytes(to_bytes("aก😀")))
+print(f([1, 2]))
+----
+fn f(x) { return from_codes(x) }
+print(f([97, 3585]), f([]))
+print(f(["a"]))
+----
+fn f(x) { return from_codes(x) }
+print(f("a"))
+----
+fn f(x) { return from_codes(x) }
+print(f([1114112]))
+----
+fn f(x) { return from_codes(x) }
+print(f([97, 55296]))
+----
+fn f(x) { return from_bytes(x) }
+print(f([97]))
+print(f([256]))
+----
+fn f(x) { return from_bytes(x) }
+print(f([97, 200, 1]))
+----
+fn f(x) { return from_bytes(x) }
+print(f([1.5]))
+----
+fn f(x) { return from_bytes(x) }
+print(f([65, 224, 184]))
+----
+fn f(x) { return from_bytes(x) }
+print(f([65, 237, 160, 128]))
+----
+fn f(x) { return parse_int(x) }
+print(f(" +12 "), f("-0"), f("-9223372036854775808"), f("9223372036854775807"), f("007"))
+print(f("12a"))
+----
+print(parse_int("9223372036854775808"))
+----
+print(parse_int("-9223372036854775809"))
+----
+print(parse_int("99999999999999999999"))
+----
+print(parse_int("+"))
+----
+fn f(x) { return parse_int(x) }
+print(f(5))
+----
+fn f(x) { return parse_float(x) }
+print(f(".5"), f("5."), f("+1E-3"), f("-.5e2"), f("1e-400"), f(" 0.1 "), f("123456789012345678901234567890"), f("2.2250738585072011e-308"))
+print(f("1e400"))
+----
+print(parse_float("nan"))
+----
+print(parse_float("0x10"))
+----
+print(parse_float("."))
+----
+print(parse_float("1e"))
+----
+fn f(x) { return parse_float(x) }
+print(f(3))
+----
+fn f(x, y, z) { return replace(x, y, z) }
+print(f("aXbX", "X", "--"), f("ก.ข", ".", ""), f("abc", "z", "q"), f("aaaa", "aa", "b"))
+print(f("b", "", "a"))
+----
+fn f(x) { return replace(x, "a", "a") }
+print(f("a"))
+print(f(1))
+----
+fn f(x) { return starts_with(x, "a") }
+print(f("ab"), ends_with("ab", "b"))
+print(f(1))
+----
+var words = split("the cat the dog", " ")
+var count = {}
+for word in words { if has(count, word) { count[word] += 1 } else { count[word] = 1 } }
+print(count, words)
+words = push(words, "x")
+words[0] = "THE"
+print(join(words, " "))
+x = [1]
+both = [1, "b"]
+words = push(words, both[1])
+print(len(words))
+words = push(words, both[0])
+----
+struct P { x: Int }
+fn f(x) {
+    y: Dict<Int> = x
+    return y
+}
+print(f({"a": 1}))
+print(f(3))
+----
+struct P { x: Int }
+fn f(x) {
+    y: Array<P> = x
+    return y
+}
+print(f([P(1)]))
+print(f({}))
+----
+struct P { x: Int }
+fn f(x) {
+    y: Array<P> = x
+    return y
+}
+print(f([1]))

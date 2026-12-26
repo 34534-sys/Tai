@@ -69,7 +69,7 @@ fn same(name: &str, all: &[&str]) {
         false => eprintln!("x86-64 not tried: this Mac has no Rosetta"),
     }
     // Many programs are divided over a few builds.
-    let size = all.len().div_ceil(2).max(12);
+    let size = all.len().div_ceil(3).max(12);
     std::thread::scope(|s| {
         for cpu in cpus {
             for (part, all) in all.chunks(size).enumerate() {
@@ -298,6 +298,7 @@ fn places_that_touch_memory_are_counted() {
                     "memory_real(",
                     "memory_set_real(",
                     "system_call(",
+                    "system_real(",
                 ]
                 .iter()
                 .any(|w| x.contains(w))

@@ -23,6 +23,8 @@ CPU = os.environ.get("TAI_CPU", "arm64")
 
 
 class Program:
+    any_mistake = False
+
     def __init__(self, seed):
         self.r = random.Random(seed)
         # Most programs hold small numbers, or they would all stop at their first lines.
@@ -213,7 +215,11 @@ def some(tai, where, load, seeds):
             out.append((seed, "too long", ""))
             continue
         text = known.stderr.decode()
-        if "[T1" in text and not any(x in text for x in ("finite", "shift", "depth")):
+        if Program.any_mistake:
+            if subprocess.run([tai, "check", name], cwd=where, capture_output=True).returncode:
+                out.append((seed, "refused", ""))
+                continue
+        elif "[T1" in text and not any(x in text for x in ("finite", "shift", "depth")):
             out.append((seed, "bad", text))
             continue
         todo.append((seed, known))
@@ -261,10 +267,11 @@ def main():
             for job in concurrent.futures.as_completed(jobs):
                 for seed, how, text in job.result():
                     seen[how] = seen.get(how, 0) + 1
-                    if how not in ("right", "error", "too long") and seen[how] <= 4:
+                    if how not in ("right", "error", "refused", "too long") and seen[how] <= 4:
                         print(f"seed {seed}: {how}\n{text}")
     print(", ".join(f"{n} {how}" for how, n in sorted(seen.items())))
     sys.exit(any(how in seen for how in ("wrong", "open", "bad")))
 
 
-main()
+if __name__ == "__main__":
+    main()
