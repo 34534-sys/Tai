@@ -2,6 +2,11 @@
 //
 // ชนิดคือข้อความที่โปรแกรมจะเขียน ว่างคือรู้เมื่อรันเท่านั้น และข้อความที่ขึ้นต้นด้วย ! คือ
 // ข้อผิดพลาด ไม่มีชนิดใดขึ้นต้นแบบนั้น
+import builtins
+import known
+import names
+import parse
+import tree
 
 struct Takes { types: Array<String>, result: String }
 

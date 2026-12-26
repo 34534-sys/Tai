@@ -1,4 +1,6 @@
 // Puts a program for Linux or Windows into memory as those systems do, and runs it on a Mac.
+// It also does so with one for the Mac, which looks at every new file for a second before it
+// runs it. That is too long for thousands of random programs.
 // Functions of the system are those of the Mac, or small ones below with the calls of Windows.
 // It stops at everything in the file that is not as the format says.
 #include <dlfcn.h>
@@ -135,6 +137,59 @@ static void pe(void) {
 #else
 static void pe(void) { CHECK(!"this CPU"); }
 #endif
+static uint64_t sevens(size_t *at) {
+    uint64_t x = 0;
+    for (int by = 0;; by += 7) {
+        uint8_t b = get((*at)++, 1);
+        x |= (uint64_t)(b & 127) << by;
+        if (b < 128) return x;
+    }
+}
+static void mac(void) {
+#ifdef __x86_64__
+    int cpu = 0x01000007;
+#else
+    int cpu = 0x0100000c;
+#endif
+    CHECK(get(4, 4) == cpu && get(12, 4) == 2);
+    uint8_t *base = 0, *data = 0, *start = 0;
+    size_t code = 0;
+    uint64_t first = 0x100000000;
+    for (int pass = 0; pass < 2; pass++) for (size_t i = 0, h = 32; i < get(16, 4); i++, h += get(h + 4, 4)) {
+        CHECK(h + get(h + 4, 4) <= 32 + get(20, 4) && get(h + 4, 4) >= 8);
+        uint64_t kind = get(h, 4);
+        if (kind == 0x19 && get(h + 24, 8) >= first) {
+            uint64_t at = get(h + 24, 8) - first, bytes = get(h + 48, 8), may = get(h + 60, 4);
+            CHECK(may != 7 && (may & 6) != 6 && bytes <= get(h + 32, 8) && get(h + 40, 8) + bytes <= size);
+            if (!pass) { if (!base) base = room(1 << 24); CHECK(at + get(h + 32, 8) <= 1 << 24); continue; }
+            memcpy(base + at, file + get(h + 40, 8), bytes);
+            if (may & 4) code = get(h + 32, 8);
+            if (may & 2) data = base + at;
+        }
+        if (kind == 0x80000022 && pass) {
+            for (size_t at = get(h + 8, 4), end = at + get(h + 12, 4); at < end && get(at, 1);) {
+                CHECK(get(at, 1) == 0x11 && get(at + 1, 1) == 0x22);
+                at += 2;
+                uint64_t *to = (uint64_t *)(data + sevens(&at));
+                *to += base - (uint8_t *)first;
+                CHECK(get(at++, 1) == 0x51);
+            }
+            for (size_t at = get(h + 16, 4), end = at + get(h + 20, 4); at < end && get(at, 1);) {
+                CHECK(get(at, 1) == 0x11 && get(at + 1, 1) == 0x40 && get(at + 2, 1) == '_');
+                char *name = (char *)file + at + 3;
+                at += 4 + strlen(name);
+                CHECK(get(at, 1) == 0x51 && get(at + 1, 1) == 0x72);
+                at += 2;
+                uint64_t *to = (uint64_t *)(data + sevens(&at));
+                *to = (uint64_t)dlsym(RTLD_DEFAULT, name);
+                CHECK(*to && get(at++, 1) == 0x90);
+            }
+        }
+        if (kind == 0x80000028) start = base + get(h + 8, 8);
+    }
+    CHECK(start && code && !mprotect(base, code, PROT_READ | PROT_EXEC));
+    ((void (*)(void))start)();
+}
 int main(int n, char **args) {
     FILE *f = fopen(args[1], "rb");
     CHECK(n == 2 && f);
@@ -142,5 +197,6 @@ int main(int n, char **args) {
     size = fread(file, 1, 1 << 24, f);
     if (get(0, 4) == 0x464c457f) elf();
     else if (get(0, 2) == 0x5a4d) pe();
+    else if (get(0, 4) == 0xfeedfacf) mac();
     CHECK(!"a program that ends itself");
 }

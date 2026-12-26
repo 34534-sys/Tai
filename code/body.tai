@@ -13,6 +13,8 @@
 //   23 ถึง 26 บวกลบคูณหารทศนิยม 27 ราก 28 ค่าสัมบูรณ์ 29 เป็นทศนิยม 30 เป็นจำนวนเต็ม
 //   31 ถึง 33 บวกลบคูณที่บอกว่าล้น 34 ตัดให้สั้น 35 ขยาย 36 เรียก 37 เรียกตามที่อยู่
 //   38 กระโดด 39 กระโดดตามเงื่อนไข 40 จบฟังก์ชัน 41 ห้ามมาถึง
+//   42 ที่อยู่ในข้อมูลของโปรแกรม บันทึกไว้กับการเรียก เป็นเป้าหมาย -1 ลบระยะในข้อมูล
+import arm64
 
 // ช่องที่ไปต่อได้จากคำสั่งสุดท้ายของช่อง
 fn next_blocks(insts: Array<Int>, pool: Array<Int>, last: Int) -> Array<Int> {
@@ -28,7 +30,7 @@ fn inputs(insts: Array<Int>, pool: Array<Int>, i: Int) -> Array<Int> {
     at = i * 8
     for k in 3..6 { if insts[at + k] >= 0 { out = push(out, insts[at + k]) } }
     op = insts[at]
-    if op < 36 || op == 41 { return out }
+    if op < 36 || op >= 41 { return out }
     var from = insts[at + 7]
     if op == 38 || op == 39 {
         for side in 38..op + 1 {
@@ -41,7 +43,7 @@ fn inputs(insts: Array<Int>, pool: Array<Int>, i: Int) -> Array<Int> {
     return out
 }
 // ผลหายไปได้ถ้าไม่มีใครใช้
-fn is_quiet(op: Int) -> Bool = op < 36 && op != 19 && op != 20
+fn is_quiet(op: Int) -> Bool = op < 36 && op != 19 && op != 20 || op == 42
 
 // ลำดับที่ตัวที่ต้องผ่านก่อนมาก่อนเสมอ มีเฉพาะช่องที่ไปถึงได้
 fn walk(blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>) -> Array<Int> {

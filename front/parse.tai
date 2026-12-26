@@ -1310,12 +1310,12 @@ fn block(t: Source, outer: Dict<Int>, level: Int, depth: Int, loops: Bool, neste
 // if, while, for และ return อ่านก่อนดูคำถัดไป
 fn is_control(kind: Int) -> Bool = kind == 6 || kind == 11 || kind == 7 || kind == 5
 
-struct Program { steps: Array, error: String }
+struct Parsed { steps: Array, error: String }
 // known คือตัวแปรที่โปรแกรมก่อนหน้าสร้างไว้
-fn parse_program(src: String, known: Array<String>) -> Program {
+fn parse_program(src: String, known: Array<String>) -> Parsed {
     all = codes(src)
     words = lex(all)
-    if words.error != "" { return Program([], words.error) }
+    if words.error != "" { return Parsed([], words.error) }
     var ranges: Array<Int> = []
     for c in all { if c > 127 && !is_thai(c) && len(ranges) == 0 { ranges = letter_ranges() } }
     var modules: Dict<Int> = {}
@@ -1324,6 +1324,6 @@ fn parse_program(src: String, known: Array<String>) -> Program {
     }
     t = Source(words.kinds, words.texts, words.lines, modules, ranges, -1)
     got = block(t, with_names({}, known, 0), 0, 0, false, false, 0)
-    if got.error != "" { return Program([], f"line {t.lines[got.at]}: {got.error}") }
-    return Program(got.all, "")
+    if got.error != "" { return Parsed([], f"line {t.lines[got.at]}: {got.error}") }
+    return Parsed(got.all, "")
 }

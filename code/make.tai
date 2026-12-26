@@ -51,7 +51,7 @@ fn settle(w: Where, v: Int, s: Int) -> Array<Int> {
     if w.types[v] == 4 { kind = 4 }
     return [a_str(kind, s, 31, w.spill + (w.homes[v] - 64) * 8)]
 }
-fn is_number(w: Where, v: Int) -> Bool = w.fixed[v] == 1
+fn is_fixed(w: Where, v: Int) -> Bool = w.fixed[v] == 1
 
 // ย้ายหลายค่าพร้อมกัน ที่ตั้งแต่ 64 คือไบต์จาก sp บวก 64
 fn one_move(from: Int, to: Int) -> Array<Int> {
@@ -121,7 +121,7 @@ fn pass(w: Where, values: Array<Int>, targets: Array<Int>) -> Array<Int> {
         if w.fixed[v] == 0 {
             from = push(from, spot(w, w.homes[v]))
             to = push(to, t)
-        } else if t < 64 { later = joined(later, constant_into(w, v, t % 32)) } else if is_number(w, v) && w.numbers[v] == 0 { later = push(later, a_str(3, 31, 31, t - 64)) } else if w.fixed[v] == 2 { later = push(joined(later, constant_into(w, v, 30)), a_str(4, 30, 31, t - 64)) } else { later = push(joined(later, constant_into(w, v, 17)), a_str(3, 17, 31, t - 64)) }
+        } else if t < 64 { later = joined(later, constant_into(w, v, t % 32)) } else if is_fixed(w, v) && w.numbers[v] == 0 { later = push(later, a_str(3, 31, 31, t - 64)) } else if w.fixed[v] == 2 { later = push(joined(later, constant_into(w, v, 30)), a_str(4, 30, 31, t - 64)) } else { later = push(joined(later, constant_into(w, v, 17)), a_str(3, 17, 31, t - 64)) }
     }
     return joined(all_moves(from, to), later)
 }
@@ -165,8 +165,8 @@ fn compared(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, i:
         if w.fixed[b] == 2 && w.numbers[b] == 0 { return joined(fetch(w, a, 30), [a_fcmp_zero(seat(w, a, 30)), condition]) }
         return joined(joined(fetch(w, a, 30), fetch(w, b, 31)), [a_fcmp(seat(w, a, 30), seat(w, b, 31)), condition])
     }
-    if is_number(w, b) && fits_compare(w.numbers[b]) { return joined(fetch(w, a, 16), [compare_by(seat(w, a, 16), w.numbers[b]), condition]) }
-    if is_number(w, a) && fits_compare(w.numbers[a]) && w.fixed[b] == 0 && w.homes[b] >= 0 { return joined(fetch(w, b, 16), [compare_by(seat(w, b, 16), w.numbers[a]), turned(condition)]) }
+    if is_fixed(w, b) && fits_compare(w.numbers[b]) { return joined(fetch(w, a, 16), [compare_by(seat(w, a, 16), w.numbers[b]), condition]) }
+    if is_fixed(w, a) && fits_compare(w.numbers[a]) && w.fixed[b] == 0 && w.homes[b] >= 0 { return joined(fetch(w, b, 16), [compare_by(seat(w, b, 16), w.numbers[a]), turned(condition)]) }
     d = makers[b]
     if d >= 0 {
         if way[d] == 1 {
@@ -198,7 +198,7 @@ fn memory(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, read
         e = makers[b]
         var shifted = false
         if e >= 0 { shifted = way[e] == 1 }
-        if is_number(w, b) && w.numbers[b] > -16777216 && w.numbers[b] < 16777216 { far = at + w.numbers[b] } else {
+        if is_fixed(w, b) && w.numbers[b] > -16777216 && w.numbers[b] < 16777216 { far = at + w.numbers[b] } else {
             var m = 17
             var by = 0
             if shifted {
@@ -337,13 +337,13 @@ fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, 
     // ที่เหลือมีจำนวนเต็มสองตัว ค่าคงที่อยู่ทางขวาเมื่อสลับได้
     var x = a
     var y = b
-    if is_number(w, x) && !is_number(w, y) && (op == 3 || op == 5 || op >= 9 && op <= 11 || op == 31) {
+    if is_fixed(w, x) && !is_fixed(w, y) && (op == 3 || op == 5 || op >= 9 && op <= 11 || op == 31) {
         x = b
         y = a
     }
     var out = fetch(w, x, 16)
     n = seat(w, x, 16)
-    if is_number(w, y) {
+    if is_fixed(w, y) {
         c = w.numbers[y]
         near = c > -16777216 && c < 16777216
         if op == 3 && near {
@@ -560,7 +560,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
                         for word in memory(w, insts, makers, way, false, 4, seat(w, x, 30), insts[at + 4], insts[at + 6]) { out = push(out, word) }
                     } else {
                         var r = 31
-                        if !(is_number(w, x) && numbers[x] == 0) {
+                        if !(is_fixed(w, x) && numbers[x] == 0) {
                             for word in fetch(w, x, 15) { out = push(out, word) }
                             r = seat(w, x, 15)
                         }
@@ -632,7 +632,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
                         jump = a_b_if(test[end], 0)
                         right = insts[d * 8 + 4]
                         var zero = false
-                        if insts[d * 8] == 15 && test[end] < 2 && is_number(w, right) { zero = numbers[right] == 0 }
+                        if insts[d * 8] == 15 && test[end] < 2 && is_fixed(w, right) { zero = numbers[right] == 0 }
                         if zero {
                             // เทียบกับศูนย์รวมในคำสั่งกระโดดได้
                             left = insts[d * 8 + 3]
@@ -671,7 +671,12 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
                     args = slice(pool, more + 1, more + 1 + pool[more])
                     for word in pass(w, args, passing(0, types, args)) { out = push(out, word) }
                     for word in goodbye { out = push(out, word) }
-                } else if op == 41 { out = push(out, a_brk()) } else {
+                } else if op == 41 { out = push(out, a_brk()) } else if op == 42 {
+                    r = seat(w, v, 16)
+                    calls = push(push(calls, len(out)), -1 - insts[at + 6])
+                    out = push(push(out, a_adrp(r)), a_add_by(1, r, r, 0))
+                    for word in settle(w, v, 16) { out = push(out, word) }
+                } else {
                     for word in calculated(w, insts, makers, way, i) { out = push(out, word) }
                     if types[v] == 4 { for word in settle(w, v, 30) { out = push(out, word) } } else { for word in settle(w, v, 16) { out = push(out, word) } }
                     if way[i] == 0 && op >= 31 && op <= 33 {

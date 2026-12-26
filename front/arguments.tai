@@ -1,5 +1,10 @@
 // เรียงค่าที่ส่งให้ตรงกับลำดับของฟังก์ชันก่อนตรวจและรัน ค่าที่มีชื่อไปอยู่ที่ของมัน และค่าที่ไม่ได้
 // ส่งได้ค่าที่ฟังก์ชันบอกไว้ ตรงกับ src/arguments.rs
+import flat
+import known
+import names
+import parse
+import tree
 
 // given คือค่าของตัวท้าย ๆ เมื่อการเรียกไม่ได้บอก
 struct Inputs { names: Array<String>, given: Array }

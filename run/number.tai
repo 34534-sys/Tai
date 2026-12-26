@@ -1,0 +1,271 @@
+// พิมพ์ตัวเลข ทศนิยมใช้ตัวเลขน้อยที่สุดที่อ่านกลับแล้วได้ค่าเดิม และใกล้ค่าจริงที่สุด
+
+// ทุกฟังก์ชัน write เขียนที่ at แล้วให้ที่หลังไบต์สุดท้าย ข้อความยาวที่สุดคือ 5e-324 กับ 17 หลัก ไม่ถึง 400 ไบต์
+fn put_byte(at: Int, x: Int) -> Int {
+    memory_set(0, at, x)
+    return at + 1
+}
+// ที่ทด: ข้อความ 512 ไบต์ แล้วจำนวนใหญ่ห้าจำนวน
+fn scratch() -> Int {
+    var at = memory_get(3, memory_here(24))
+    if at == 0 {
+        at = system_call("malloc", 4096)
+        if at == 0 { no_memory() }
+        memory_set(3, memory_here(24), at)
+    }
+    return at
+}
+fn write_unit(at: Int) -> Int = put_byte(put_byte(at, 40), 41)
+fn write_truth(at: Int, x: Int) -> Int {
+    // true และ fals ทีละสี่ไบต์
+    if x != 0 {
+        memory_set(2, at, 0x65757274)
+        return at + 4
+    }
+    memory_set(2, at, 0x736c6166)
+    return put_byte(at + 4, 101)
+}
+fn write_whole(at: Int, x: Int) -> Int {
+    if x >= 0 { return write_digits(at, x) }
+    memory_set(0, at, 45)
+    // จำนวนที่น้อยที่สุดไม่มีคู่บวก จึงแยกหลักสุดท้ายก่อน
+    rest = x / 10
+    var end = at + 1
+    if rest != 0 { end = write_digits(end, 0 - rest) }
+    return put_byte(end, 48 + rest * 10 - x)
+}
+fn digits_of(x: Int) -> Int {
+    var count = 1
+    var top = 10
+    while count < 19 && x >= top {
+        count = count + 1
+        top = top * 10
+    }
+    // 10 ยกกำลัง 19 ล้น จึงหยุดที่ 18 รอบ
+    return count
+}
+fn write_digits(at: Int, x: Int) -> Int {
+    end = at + digits_of(x)
+    write_down(at, end, x)
+    return end
+}
+// เติมจากหลักท้ายจนเต็ม ทีละสองหลัก
+fn write_down(at: Int, end: Int, x: Int) {
+    var rest = x
+    var to = end
+    while to >= at + 2 {
+        // คูณแล้วเลื่อนเร็วกว่าหาร และเท่ากับหารด้วย 100 เมื่อจำนวนต่ำกว่า 2 ยกกำลัง 32
+        var next = shift_right(rest * 1374389535, 37)
+        if rest >= 0x100000000 { next = rest / 100 }
+        two = rest - next * 100
+        ten = shift_right(two * 103, 10)
+        to = to - 2
+        memory_set(0, to, 48 + ten)
+        memory_set(0, to + 1, 48 + two - ten * 10)
+        rest = next
+    }
+    if to > at { memory_set(0, at, 48 + rest % 10) }
+}
+
+// จำนวนใหญ่: ช่องแรกคือจำนวนหลัก แล้วหลักละ 32 บิตจากน้อยไปมาก ที่ละ 512 ไบต์
+fn big(k: Int) -> Int = scratch() + 512 + k * 512
+fn big_set(a: Int, x: Int, places: Int) {
+    first = places / 32
+    for i in 0..first { memory_set(3, a + 8 + i * 8, 0) }
+    // x ไม่เกิน 54 บิต จึงแบ่งครึ่งก่อนเลื่อน
+    by = places % 32
+    low = shift_left(bit_and(x, 0xffffffff), by)
+    high = shift_left(shift_right(x, 32), by) + shift_right(low, 32)
+    memory_set(3, a + 8 + first * 8, bit_and(low, 0xffffffff))
+    memory_set(3, a + 16 + first * 8, bit_and(high, 0xffffffff))
+    memory_set(3, a + 24 + first * 8, shift_right(high, 32))
+    memory_set(3, a, first + 3)
+    big_trim(a)
+}
+fn big_trim(a: Int) {
+    var n = memory_get(3, a)
+    while n > 0 && memory_get(3, a + n * 8) == 0 { n = n - 1 }
+    memory_set(3, a, n)
+}
+fn big_times(a: Int, by: Int) {
+    n = memory_get(3, a)
+    var more = 0
+    for i in 0..n {
+        x = memory_get(3, a + 8 + i * 8) * by + more
+        memory_set(3, a + 8 + i * 8, bit_and(x, 0xffffffff))
+        more = shift_right(x, 32)
+    }
+    if more != 0 {
+        memory_set(3, a + 8 + n * 8, more)
+        memory_set(3, a, n + 1)
+    }
+}
+fn big_digit(a: Int, i: Int) -> Int {
+    if i < memory_get(3, a) { return memory_get(3, a + 8 + i * 8) }
+    return 0
+}
+// เครื่องหมายของ a + b - c
+fn big_test(a: Int, b: Int, c: Int) -> Int {
+    var i = memory_get(3, a)
+    if memory_get(3, b) > i { i = memory_get(3, b) }
+    if memory_get(3, c) > i { i = memory_get(3, c) }
+    // ผลต่างของหลักบน เกิน 2 แล้วหลักล่างกลับเครื่องหมายไม่ได้
+    var d = 0
+    while i > 0 {
+        i = i - 1
+        d = d * 4294967296 + big_digit(a, i) + big_digit(b, i) - big_digit(c, i)
+        if d > 2 { return 1 }
+        if d < 0 - 2 { return 0 - 1 }
+    }
+    if d > 0 { return 1 }
+    if d < 0 { return 0 - 1 }
+    return 0
+}
+fn big_less(a: Int, b: Int) {
+    var under = 0
+    for i in 0..memory_get(3, a) {
+        var x = memory_get(3, a + 8 + i * 8) - big_digit(b, i) - under
+        under = 0
+        if x < 0 {
+            x = x + 4294967296
+            under = 1
+        }
+        memory_set(3, a + 8 + i * 8, x)
+    }
+    big_trim(a)
+}
+fn write_real(start: Int, x: Float64) -> Int {
+    bits = memory_bits(x)
+    power = bit_and(shift_right(bits, 52), 2047)
+    part = bit_and(bits, 4503599627370495)
+    if power == 2047 && part != 0 { return put_byte(put_byte(put_byte(start, 78), 97), 78) }
+    var at = start
+    if bits < 0 { at = put_byte(at, 45) }
+    if power == 2047 { return put_byte(put_byte(put_byte(at, 105), 110), 102) }
+    if power == 0 && part == 0 { return put_byte(at, 48) }
+    size = abs(x)
+    if size >= 0.0001 && size < 1000000000000000.0 {
+        done = write_usual(at, size)
+        if done != 0 { return done }
+    }
+    if power == 0 { return write_parts(at, part, 0 - 1074, false) }
+    return write_parts(at, part + 4503599627370496, power - 1075, part == 0 && power > 1)
+}
+// ไม่เกิน 15 หลัก: ข้อความแบบนี้ต่างกันเมื่อค่าต่างกัน จึงมีได้ข้อความเดียว ให้ 0 เมื่อค่าต้องการมากกว่านั้น
+fn write_usual(at: Int, size: Float64) -> Int {
+    whole = int(size)
+    var after = 15
+    if whole > 0 { after = 15 - digits_of(whole) }
+    var by = 1
+    for i in 0..after { by = by * 10 }
+    // จำนวนที่แน่นอนสองจำนวนหารกันปัดครั้งเดียว เหมือนตอนอ่านข้อความ
+    var n = int(size * f64(by) + 0.5)
+    if f64(n) / f64(by) != size { return 0 }
+    if after >= 8 && n % 100000000 == 0 {
+        n = n / 100000000
+        after = after - 8
+    }
+    while after > 0 && n % 10 == 0 {
+        n = n / 10
+        after = after - 1
+    }
+    if after == 0 { return write_digits(at, n) }
+    by = 1
+    for i in 0..after { by = by * 10 }
+    first = n / by
+    var end = put_byte(write_digits(at, first), 46)
+    write_down(end, end + after, n - first * by)
+    return end + after
+}
+// m คูณ 2 ยกกำลัง e ถ้า edge ค่าที่น้อยกว่าอยู่ใกล้กว่าครึ่งหนึ่ง
+fn write_parts(at: Int, m: Int, e: Int, edge: Bool) -> Int {
+    if e <= 0 && e > 0 - 53 && bit_and(m, shift_left(1, 0 - e) - 1) == 0 { return write_digits(at, shift_right(m, 0 - e)) }
+    return write_shortest(at, m, e, edge)
+}
+// ค่าคือ r / s ช่องว่างไปหาค่าข้างเคียงครึ่งหนึ่งคือ up / s และ down / s
+fn write_shortest(start: Int, m: Int, e: Int, edge: Bool) -> Int {
+    var out = start
+    r = big(0)
+    s = big(1)
+    up = big(2)
+    down = big(3)
+    none = big(4)
+    memory_set(3, none, 0)
+    var more = 1
+    if edge { more = 2 }
+    var above = 0
+    var below = 0
+    if e >= 0 { above = e } else { below = 0 - e }
+    big_set(r, m * 2 * more, above)
+    big_set(s, 2 * more, below)
+    big_set(up, more, above)
+    big_set(down, 1, above)
+    even = bit_and(m, 1) == 0
+    // ประมาณจำนวนหลักหน้าจุดจากจำนวนบิต แล้วแก้ให้ตรง
+    var places = 0
+    var top = m
+    var size = e
+    while top > 1 {
+        top = shift_right(top, 1)
+        size = size + 1
+    }
+    places = size * 30103 / 100000
+    if places > 0 { for i in 0..places { big_times(s, 10) } }
+    if places < 0 { for i in places..0 {
+        big_times(r, 10)
+        big_times(up, 10)
+        big_times(down, 10)
+    } }
+    while reaches(r, up, s, even) {
+        big_times(s, 10)
+        places = places + 1
+    }
+    var low = true
+    while low {
+        big_times(r, 10)
+        big_times(up, 10)
+        big_times(down, 10)
+        low = !reaches(r, up, s, even)
+        if low { places = places - 1 }
+    }
+    // ตัวเลขแรกอยู่ตำแหน่ง places นับจากหลังจุด
+    var at = places
+    if at <= 0 {
+        out = put_byte(out, 48)
+        out = put_byte(out, 46)
+        for i in at..0 { out = put_byte(out, 48) }
+    }
+    var going = true
+    while going {
+        var digit = 0
+        while big_test(r, none, s) >= 0 {
+            big_less(r, s)
+            digit = digit + 1
+        }
+        // เหลือน้อยกว่าช่องว่างข้างล่าง หรือปัดขึ้นแล้วยังอยู่ในช่องว่างข้างบน
+        test = big_test(r, none, down)
+        small = test < 0 || even && test == 0
+        large = reaches(r, up, s, even)
+        if small || large {
+            going = false
+            if small && large {
+                // ใกล้เท่ากันทั้งสองทาง ปัดขึ้น
+                if big_test(r, r, s) >= 0 { digit = digit + 1 }
+            } else if large { digit = digit + 1 }
+        }
+        if at == 0 && places > 0 { out = put_byte(out, 46) }
+        out = put_byte(out, 48 + digit)
+        at = at - 1
+        if going {
+            big_times(r, 10)
+            big_times(up, 10)
+            big_times(down, 10)
+        }
+    }
+    if places > 0 { for i in 0..at { out = put_byte(out, 48) } }
+    return out
+}
+fn reaches(r: Int, up: Int, s: Int, even: Bool) -> Bool {
+    test = big_test(r, up, s)
+    return test > 0 || even && test == 0
+}

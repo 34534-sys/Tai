@@ -47,7 +47,7 @@ fn settle(w: Where, v: Int, s: Int) -> Array<Int> {
     if w.homes[v] < 64 { return [] }
     return x_store(load_kind(w, v), s, 4, -1, 0, w.spill + (w.homes[v] - 64) * 8)
 }
-fn is_number(w: Where, v: Int) -> Bool = w.fixed[v] == 1
+fn is_fixed(w: Where, v: Int) -> Bool = w.fixed[v] == 1
 fn is_small(w: Where, v: Int) -> Bool = w.fixed[v] == 1 && is_half(w.numbers[v])
 
 fn moved(d: Int, m: Int) -> Array<Int> {
@@ -379,12 +379,12 @@ fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, 
     // ที่เหลือมีจำนวนเต็มสองตัว ค่าคงที่อยู่ทางขวาเมื่อสลับได้
     var x = a
     var y = b
-    if is_number(w, x) && !is_number(w, y) && (op == 3 || op == 5 || op >= 9 && op <= 11 || op == 31 || op == 33) {
+    if is_fixed(w, x) && !is_fixed(w, y) && (op == 3 || op == 5 || op >= 9 && op <= 11 || op == 31 || op == 33) {
         x = b
         y = a
     }
     if op == 7 || op == 8 {
-        if is_number(w, y) {
+        if is_fixed(w, y) {
             c = w.numbers[y]
             if fits_division(c) {
                 n = seat(w, x, 1)
@@ -407,7 +407,7 @@ fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, 
     n = seat(w, x, 0)
     if op >= 12 && op <= 14 {
         kind = [4, 5, 7][op - 12]
-        if is_number(w, y) { return joined(joined(out, moved(d, n)), x_shift_by(kind, 1, d, bit_and(w.numbers[y], 63))) }
+        if is_fixed(w, y) { return joined(joined(out, moved(d, n)), x_shift_by(kind, 1, d, bit_and(w.numbers[y], 63))) }
         return joined(joined(joined(out, fetch(w, y, 1)), moved(1, seat(w, y, 1))), joined(moved(d, n), x_shift(kind, 1, d)))
     }
     if is_small(w, y) {
@@ -419,7 +419,7 @@ fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, 
         if op == 9 { kind = 4 } else if op == 10 { kind = 1 } else if op == 11 { kind = 6 } else if op == 4 || op == 32 { kind = 5 }
         return joined(joined(out, moved(d, n)), x_by(kind, 1, d, c))
     }
-    if op == 9 && is_number(w, y) { if w.numbers[y] == 0xffffffff { return joined(out, x_mov(0, d, n)) } }
+    if op == 9 && is_fixed(w, y) { if w.numbers[y] == 0xffffffff { return joined(out, x_mov(0, d, n)) } }
     e = makers[y]
     if op == 3 && e >= 0 {
         if way[e] == 1 {
@@ -666,7 +666,11 @@ fn make_code64(cpu: Int, all_types: Array<Int>, all_blocks: Array<Int>, all_inst
                     args = slice(pool, more + 1, more + 1 + pool[more])
                     for byte in pass(w, args, answering(cpu, types, args)) { out = push(out, byte) }
                     for byte in goodbye { out = push(out, byte) }
-                } else if op == 41 { for byte in x_trap() { out = push(out, byte) } } else {
+                } else if op == 41 { for byte in x_trap() { out = push(out, byte) } } else if op == 42 {
+                    for byte in x_lea_near(seat(w, v, 0), 0) { out = push(out, byte) }
+                    calls = push(push(calls, len(out) - 4), -1 - insts[at + 6])
+                    for byte in settle(w, v, 0) { out = push(out, byte) }
+                } else {
                     for byte in calculated(w, insts, makers, way, i) { out = push(out, byte) }
                     if types[v] == 4 { for byte in settle(w, v, 14) { out = push(out, byte) } } else { for byte in settle(w, v, 0) { out = push(out, byte) } }
                     if way[i] == 0 && op >= 31 && op <= 33 {

@@ -1,0 +1,61 @@
+// สิ่งที่ตัวรันขอจากระบบ: การพิมพ์และการจบโปรแกรม
+//
+// ต้นของข้อมูล ทีละแปดไบต์
+//   0 ข้อผิดพลาดลำดับที่ (นับจาก 1), 8 ที่ของข้อความที่รอพิมพ์, 16 จำนวนไบต์ที่รอ, 24 ที่ทดของทศนิยม
+//   32 พิมพ์ทันทีหรือไม่, 40 ระยะไปตารางข้อความผิด, 48 ข้อความของ fail
+//   64 และ 72 ที่ว่างของก้อนเล็ก, 80 โหมดเฝ้า, 88 จำนวนก้อนในโหมดเฝ้า, 128 ถึง 383 รายการของก้อนที่คืนแล้ว
+//   448 ข้อความของตัวรันเอง, 512 เป็นต้นไปคือข้อความคงที่ของโปรแกรม แล้วตามด้วยตารางข้อความผิด
+
+// ที่ว่างสำหรับ count ไบต์ ซึ่งไม่เกิน 512
+fn room_to_print(count: Int) -> Int {
+    var at = memory_get(3, memory_here(8))
+    if at == 0 {
+        at = system_call("malloc", 65536)
+        if at == 0 { no_memory() }
+        memory_set(3, memory_here(8), at)
+        // จอเห็นทันที ไฟล์และท่อรอให้เต็มก่อน
+        memory_set(3, memory_here(32), bit_and(system_call("isatty", 1), 1))
+    }
+    if memory_get(3, memory_here(16)) + count > 65536 { send() }
+    return at + memory_get(3, memory_here(16))
+}
+fn print_until(end: Int) { memory_set(3, memory_here(16), end - memory_get(3, memory_here(8))) }
+fn print_byte(x: Int) {
+    at = room_to_print(1)
+    memory_set(0, at, x)
+    print_until(at + 1)
+}
+fn send() {
+    write_all(1, memory_get(3, memory_here(8)), memory_get(3, memory_here(16)))
+    memory_set(3, memory_here(16), 0)
+}
+fn write_all(file: Int, from: Int, count: Int) {
+    var at = from
+    var rest = count
+    while rest > 0 {
+        done = system_call("write", file, at, rest)
+        if done <= 0 { rest = 0 } else {
+            at = at + done
+            rest = rest - done
+        }
+    }
+}
+fn print_line() {
+    print_byte(10)
+    if memory_get(3, memory_here(32)) != 0 { send() }
+}
+fn print_unit() { print_until(write_unit(room_to_print(2))) }
+fn print_truth(x: Int) { print_until(write_truth(room_to_print(5), x)) }
+fn print_whole(x: Int) { print_until(write_whole(room_to_print(20), x)) }
+fn print_real(x: Float64) { print_until(write_real(room_to_print(400), x)) }
+fn finish(failed: Int) {
+    send()
+    if failed != 0 {
+        at = memory_here(0) + memory_get(3, memory_here(40)) + (memory_get(3, memory_here(0)) - 1) * 32
+        write_all(2, memory_here(0) + memory_get(3, at), memory_get(3, at + 8))
+        text = memory_get(3, memory_here(48))
+        if text != 0 { write_all(2, text + 32, memory_get(3, text + 8)) }
+        write_all(2, memory_here(0) + memory_get(3, at + 16), memory_get(3, at + 24))
+    } else if memory_get(3, memory_here(88)) != 0 { say_and_end(memory_here(493), 19, 71) }
+    system_call("exit", failed)
+}

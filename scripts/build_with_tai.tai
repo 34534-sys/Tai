@@ -1,0 +1,54 @@
+// สร้างไฟล์โปรแกรมด้วยส่วนหน้า ตัวแปลง ตัวสร้าง และตัวรันที่เขียนด้วย Tai
+// อาร์กิวเมนต์: โฟลเดอร์ run, CPU (arm64 หรือ x86_64 ต่อท้ายด้วย -guard คือโหมดเฝ้า) แล้วโปรแกรมกับไฟล์ที่สร้างทีละคู่
+import parse
+import flat
+import builtins
+import arguments
+import check
+import lower
+import program
+fn runner_of(folder: String) -> Array {
+    var runner: Array = []
+    for name in ["memory", "system", "number", "text"] {
+        part = read_file(read_text(f"{folder}/{name}.tai"), 0)
+        if part.error != "" { fail(f"{name}: {part.error}") }
+        for x in part.steps { runner = push(runner, x) }
+    }
+    return runner
+}
+// ข้อผิดพลาด หรือว่าง
+fn build_with_tai(cpu: Int, guard: Int, runner: Array, path: String, out: String) -> String {
+    source = read_text(path)
+    read = read_file(source, 0)
+    if read.error != "" { return read.error }
+    var owners: Array<Int> = []
+    var modules: Array<Bool> = []
+    for x in read.steps {
+        owners = push(owners, 0)
+        modules = push(modules, false)
+    }
+    settled = link_program(read.steps, owners, [""], [[]], [[]])
+    if settled.error != "" { return settled.error }
+    checked = check_program(settled.steps, modules, false)
+    if checked.error != "" { return checked.error }
+    done = mac_file(cpu, guard, settled.steps, runner, source, file_name(path))
+    if done.error == "" { overwrite_bytes(out, done.bytes) }
+    return done.error
+}
+asked = args()
+the_runner = runner_of(asked[0])
+var cpu = 0
+if starts_with(asked[1], "x86_64") { cpu = 1 }
+var guard = 0
+if ends_with(asked[1], "-guard") { guard = 1 }
+var wrong = 0
+var next = 2
+while next + 1 < len(asked) {
+    e = build_with_tai(cpu, guard, the_runner, asked[next], asked[next + 1])
+    if e != "" {
+        print(asked[next] + ":", e)
+        wrong += 1
+    }
+    next += 2
+}
+if wrong > 0 { fail(f"{wrong} not made") }

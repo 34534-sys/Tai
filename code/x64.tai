@@ -145,3 +145,4 @@ fn x_cvtsi2sd(d: Int, m: Int) -> Array<Int> = x_pair(0xf2, 1, [0x0f, 0x2a], d, m
 fn x_cvttsd2si(d: Int, m: Int) -> Array<Int> = x_pair(0xf2, 1, [0x0f, 0x2c], d, m)
 fn x_movq_from(d: Int, m: Int) -> Array<Int> = x_pair(0x66, 1, [0x0f, 0x6e], d, m)
 fn x_movq_to(d: Int, m: Int) -> Array<Int> = x_pair(0x66, 1, [0x0f, 0x7e], m, d)
+fn x_jmp_at(r: Int) -> Array<Int> = after(x_front(-1, 0, 0, 0, r, false, [0xff]), [224 + r % 8])

@@ -1,0 +1,86 @@
+// หน่วยความจำของโปรแกรม ไฟล์เดียวที่ขอและคืน
+//
+// ก้อนไม่เกิน 512 ไบต์มีขนาดทีละ 16 ไบต์ ก้อนที่คืนแล้วรอในรายการของขนาดนั้น ก้อนใหญ่กว่านั้นขอจากระบบทีละก้อน
+// โหมดเฝ้า (ที่ 80 ในต้นข้อมูลไม่เป็น 0): ทุกก้อนชิดหน้าที่ห้ามแตะ และเมื่อคืนแล้วแตะไม่ได้อีก
+
+fn allocate(size: Int) -> Int {
+    if memory_get(3, memory_here(80)) != 0 { return guarded(size) }
+    if size > 512 {
+        at = system_call("malloc", size)
+        if at == 0 { no_memory() }
+        return at
+    }
+    whole = bit_and(size + 15, 0 - 16)
+    list = memory_here(120) + whole / 2
+    at = memory_get(3, list)
+    if at != 0 {
+        memory_set(3, list, memory_get(3, at))
+        return at
+    }
+    var fresh = memory_get(3, memory_here(64))
+    if fresh + whole > memory_get(3, memory_here(72)) {
+        // ส่วนที่เหลือของก้อนก่อนน้อยกว่า 512 ไบต์ ปล่อยไว้
+        fresh = system_call("malloc", 65536)
+        if fresh == 0 { no_memory() }
+        memory_set(3, memory_here(72), fresh + 65536)
+    }
+    memory_set(3, memory_here(64), fresh + whole)
+    return fresh
+}
+fn give_back(at: Int, size: Int) {
+    if memory_get(3, memory_here(80)) != 0 { unguard(at, size) } else if size > 512 { system_call("free", at) } else {
+        list = memory_here(120) + bit_and(size + 15, 0 - 16) / 2
+        memory_set(3, at, memory_get(3, list))
+        memory_set(3, list, at)
+    }
+}
+fn no_memory() {
+    send()
+    memory_set(3, memory_here(24), 0)
+    say_and_end(memory_here(448), 21, 1)
+}
+fn say_and_end(from: Int, count: Int, code: Int) {
+    write_all(2, from, count)
+    system_call("exit", code)
+}
+// หน้าของ Mac คือ 16,384 ไบต์ ซึ่งหารด้วยขนาดหน้าของ x86-64 ลงตัว
+fn guarded_room(size: Int) -> Int = (size + 16383) / 16384 * 16384
+fn guarded(size: Int) -> Int {
+    room = guarded_room(size)
+    base = system_call("mmap", 0, room + 16384, 3, 0x1002, 0 - 1, 0)
+    if base == 0 - 1 { no_memory() }
+    system_call("mprotect", base + room, 16384, 0)
+    at = base + room - bit_and(size + 7, 0 - 8)
+    // ไบต์ก่อนก้อนและเศษท้ายก้อนต้องเป็นเหมือนเดิมตอนคืน
+    for i in 0..bit_and(at - base, 63) { memory_set(0, at - 1 - i, 0xa5) }
+    for i in size..bit_and(size + 7, 0 - 8) { memory_set(0, at + i, 0xa5) }
+    memory_set(3, memory_here(88), memory_get(3, memory_here(88)) + 1)
+    return at
+}
+fn unguard(at: Int, size: Int) {
+    room = guarded_room(size)
+    base = at + bit_and(size + 7, 0 - 8) - room
+    var wrong = 0
+    if bit_and(base, 16383) != 0 { wrong = 1 } else {
+        for i in 0..bit_and(at - base, 63) { if memory_get(0, at - 1 - i) != 0xa5 { wrong = 1 } }
+        for i in size..bit_and(size + 7, 0 - 8) { if memory_get(0, at + i) != 0xa5 { wrong = 1 } }
+    }
+    if wrong != 0 { say_and_end(memory_here(472), 21, 70) }
+    // ที่อยู่ไม่ถูกใช้ซ้ำ แต่คืนหน่วยความจำจริงให้ระบบ
+    system_call("mmap", base, room + 16384, 0, 0x1012, 0 - 1, 0)
+    memory_set(3, memory_here(88), memory_get(3, memory_here(88)) - 1)
+}
+// สองที่ไม่ทับกัน ท้ายก้อนคัดลอกซ้ำกับส่วนที่คัดลอกแล้วได้
+fn copy_bytes(to: Int, from: Int, count: Int) {
+    if count > 64 { system_call("memmove", to, from, count) } else if count >= 8 {
+        var i = 0
+        while i + 8 < count {
+            memory_set(3, to + i, memory_get(3, from + i))
+            i = i + 8
+        }
+        memory_set(3, to + count - 8, memory_get(3, from + count - 8))
+    } else if count >= 4 {
+        memory_set(2, to, memory_get(2, from))
+        memory_set(2, to + count - 4, memory_get(2, from + count - 4))
+    } else { for i in 0..count { memory_set(0, to + i, memory_get(0, from + i)) } }
+}

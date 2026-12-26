@@ -1,4 +1,5 @@
 // ยกฟังก์ชันไม่มีชื่อออกมาเป็นฟังก์ชันของโปรแกรม ตัวในสุดก่อน และอยู่ก่อนคำสั่งที่ใช้มัน
+import tree
 
 struct Flat { x: Expr, lifted: Array, next: Int }
 struct FlatAll { all: Array, lifted: Array, next: Int }

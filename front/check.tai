@@ -1,5 +1,10 @@
 // สิ่งที่ผิดในโปรแกรมก่อนรัน: ชื่อ ชนิด และจำนวนค่า ตรงกับ src/check.rs และ src/check/sql.rs
 // ชนิดและข้อผิดพลาดเป็นข้อความ ดู types.tai
+import known
+import names
+import parse
+import tree
+import types
 
 // สิ่งที่รู้เกี่ยวกับโปรแกรม
 struct World {

@@ -203,3 +203,6 @@ fn real_bits(x: Int) -> Int {
     return bit_and(shift_right(top, 8), 128) + bit_and(middle, 1) * 64 + bit_and(top, 63)
 }
 fn a_fmov_by(d: Int, bits: Int) -> Int = 0x1e601000 + bits * 8192 + d
+// ที่อยู่ของหน้า ซึ่งตัวเขียนไฟล์เติมระยะให้
+fn a_adrp(d: Int) -> Int = 0x90000000 + d
+fn a_br(n: Int) -> Int = 0xd61f0000 + n * 32
