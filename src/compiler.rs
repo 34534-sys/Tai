@@ -16,6 +16,7 @@ pub struct Needs {
     pub lists: Cell<bool>,
     pub files: Cell<bool>,
     pub bits: Cell<bool>,
+    pub chart: Cell<bool>,
     pub process: Cell<bool>,
     pub sqlite: Cell<bool>,
     pub html: Cell<bool>,
@@ -48,6 +49,10 @@ impl Needs {
         if bits::direct(n).is_some() {
             self.bits.set(true);
             return format!("bits::{n}({args})");
+        }
+        if chart::direct(n).is_some() {
+            self.chart.set(true);
+            return format!("chart::{n}({args})");
         }
         if files::signature(n).is_some() {
             self.bits.set(true);
@@ -242,6 +247,11 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
         ("parallel", full, include_str!("parallel.rs")),
         ("bytes", full, include_str!("bytes.rs")),
         ("sqlite", sqlite, include_str!("sqlite.rs")),
+        (
+            "chart",
+            needs.chart.get() || needs.html.get() || needs.ui.get(),
+            include_str!("chart.rs"),
+        ),
         ("html", needs.html.get(), include_str!("html.rs")),
         ("ui", needs.ui.get(), &page),
         ("web", needs.web.get(), include_str!("web.rs")),

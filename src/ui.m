@@ -14,6 +14,7 @@ static NSApplication *app;
 static NSWindow *win;
 static NSTextField *field, *message;
 static NSTableView *table;
+static NSImageView *chart;
 static NSArray *rows;
 static NSMutableArray *buttons;
 static NSData *input;
@@ -84,7 +85,9 @@ int tai_ui_open(const char *config,int test) {
             installController();
             NSDictionary *d=json(config);
             NSArray *headers=d[str("headers")];
-            CGFloat h=headers.count?478:246;
+            // Where the chart is, as wide as the rest and as high as most charts.
+            CGFloat room=[d[str("chart")] boolValue]?363:0;
+            CGFloat h=(headers.count?478:246)+room;
             win=[[CLS(NSWindow) alloc] initWithContentRect:NSMakeRect(0,0,660,h)
                 styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
             win.releasedWhenClosed=NO;
@@ -114,8 +117,13 @@ int tai_ui_open(const char *config,int test) {
             }
             message=label(str(""),NSMakeRect(26,h-201,608,30),15,0.0);
             message.textColor=[CLS(NSColor) secondaryLabelColor];
+            if (room) {
+                chart=[[CLS(NSImageView) alloc] initWithFrame:NSMakeRect(26,h-201-room,608,room-8)];
+                chart.imageScaling=NSImageScaleProportionallyUpOrDown;
+                [win.contentView addSubview:chart];
+            }
             if (headers.count) {
-                NSScrollView *scroll=[[CLS(NSScrollView) alloc] initWithFrame:NSMakeRect(26,24,608,h-234)];
+                NSScrollView *scroll=[[CLS(NSScrollView) alloc] initWithFrame:NSMakeRect(26,24,608,h-234-room)];
                 scroll.hasVerticalScroller=YES;
                 scroll.borderType=NSBezelBorder;
                 table=[[CLS(NSTableView) alloc] initWithFrame:scroll.bounds];
@@ -159,6 +167,11 @@ int tai_ui_update(const char *update) {
                 [table deselectAll:nil];
                 [table reloadData];
             }
+            if (d[str("chart")]) {
+                NSImage *image=[[CLS(NSImage) alloc] initWithData:[d[str("chart")] dataUsingEncoding:NSUTF8StringEncoding]];
+                if (!image || !chart) return -1;
+                chart.image=image;
+            }
             [win displayIfNeeded];
             return 0;
         } @catch (id e) { return -1; }
@@ -201,6 +214,6 @@ void tai_ui_close(void) {
             app.mainMenu=nil;
             [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         } @catch(id e) {}
-        win=nil; field=nil; message=nil; buttons=nil; rows=nil; table=nil; input=nil;
+        win=nil; field=nil; message=nil; buttons=nil; rows=nil; table=nil; chart=nil; input=nil;
     }
 }

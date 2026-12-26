@@ -7,7 +7,7 @@ pub struct Symbol {
     pub def: Option<(usize, usize)>,
 }
 pub type Symbols = BTreeMap<String, Symbol>;
-const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_write db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save overwrite_model load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice sort max min keys values input exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file overwrite_text run run_live write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv overwrite_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter map reduce sort_by bit_and bit_or bit_xor bit_not shift_left shift_right hex parse_hex codes from_codes to_bytes from_bytes read_bytes write_bytes overwrite_bytes";
+const FUNCTIONS: &str = "chart svg app_data_dir window window_test db_open db_execute db_many db_write db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save overwrite_model load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice sort max min keys values input exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file overwrite_text run run_live write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv overwrite_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter map reduce sort_by bit_and bit_or bit_xor bit_not shift_left shift_right hex parse_hex codes from_codes to_bytes from_bytes read_bytes write_bytes overwrite_bytes";
 fn info(name: &str) -> String {
     let usage = match name {
         "step" => "step(loss, learning_rate) -> Float64 (updates all connected parameters)",
@@ -70,6 +70,12 @@ fn info(name: &str) -> String {
         }
         "reduce" => "reduce(items, 0, fn(sum, x) = sum + x) -> the last result",
         "sort_by" => "sort_by(items, fn(x) = len(x)) -> Array (from the lowest key to the highest)",
+        "chart" => {
+            "chart(\"line\", x, y, title = \"...\", x_title = \"...\", y_title = \"...\") -> Dict for html_page, a window or svg (also \"bar\", \"scatter\" and \"histogram\")"
+        }
+        "svg" => {
+            "svg(chart) -> String, e.g. write_text(\"sales.svg\", svg(chart(\"bar\", names, values)))"
+        }
         "sort" => "sort(items) -> Array (from low to high), or sort(names, order = \"thai\")",
         "max" => "max(items) or max(a, b) -> the largest value",
         "min" => "min(items) or min(a, b) -> the smallest value",

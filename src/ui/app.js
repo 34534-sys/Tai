@@ -36,6 +36,10 @@
   function fill(view) {
     if (typeof view.message === "string") { show(view.message, false); }
     if (typeof view.text === "string") { input.value = view.text; }
+    if (view.chart) {
+      var svg = new DOMParser().parseFromString(view.chart, "image/svg+xml").documentElement;
+      $("chart").replaceChildren(document.importNode(svg, true));
+    }
     if (Array.isArray(view.rows)) {
       selected = -1;
       var body = document.createDocumentFragment();

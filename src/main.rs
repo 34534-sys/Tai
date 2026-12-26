@@ -5,6 +5,7 @@ mod bits;
 mod bounds;
 mod bytes;
 mod cells;
+mod chart;
 mod check;
 mod code;
 mod columns;
@@ -397,6 +398,7 @@ impl Vm {
         } else if let Some(f) = text::direct(n)
             .or_else(|| lists::direct(n))
             .or_else(|| bits::direct(n))
+            .or_else(|| chart::direct(n))
         {
             Callee::Direct(f)
         } else if files::signature(n).is_some()

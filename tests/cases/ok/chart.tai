@@ -1,0 +1,11 @@
+fn parts(text: String, part: String) -> Int = len(split(text, part)) - 1
+months = ["ม.ค.", "ก.พ.", "มี.ค."]
+sales = chart("bar", months, [120, na(), -30], title = "ยอด <ขาย>")
+s = svg(sales)
+print(parts(s, "<path"), contains(s, "ม.ค.: 120"), contains(s, "ยอด &lt;ขาย&gt;"))
+lines = chart("line", [1, 2, 3], {"ชา": [1.5, 2.5, 2.0], "กาแฟ": [3, 2, 1]}, y_title = "แก้ว")
+print(parts(svg(lines), "<circle"), contains(svg(lines), "กาแฟ, 2: 2"))
+page = html_page("กราฟ", element("main", [element("h1", "x"), lines, chart("histogram", [1, 1, 2, 9])]))
+print(parts(page, "<svg"), parts(page, "</svg></main>"))
+print(svg(chart("scatter", [], [])) |> contains("no data"))
+print(attempt(svg(put(sales, "attrs", {"kind": "bar"}))).ok)

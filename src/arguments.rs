@@ -74,10 +74,18 @@ impl Shape {
 }
 /// The parameters with names of a built-in function.
 fn options(n: &str) -> Option<Shape> {
-    (n == "sort").then(|| Shape {
-        names: ["items", "order"].map(shared).into(),
-        // What a call leaves out here stays out.
-        given: vec![],
+    Some(match n {
+        "sort" => Shape {
+            names: ["items", "order"].map(shared).into(),
+            // What a call leaves out here stays out.
+            given: vec![],
+        },
+        // The names of the axes, and `y` for a chart that has none.
+        "chart" => Shape {
+            names: chart::NAMES.map(shared).into(),
+            given: vec![Expr::Lit(Value::String("".into())); 4],
+        },
+        _ => return None,
     })
 }
 /// Settles all calls of a program. `known` finds what an earlier program defined.
@@ -147,7 +155,7 @@ fn expr(e: &mut Expr, known: Known) -> R<()> {
             all(args)?;
             match known(n) {
                 Some(shape) => shape.settle(called(n), args),
-                None if named(args)
+                None if (named(args) || n == "chart")
                     && let Some(shape) = options(n) =>
                 {
                     shape.settle(n, args)

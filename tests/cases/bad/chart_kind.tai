@@ -1,0 +1,1 @@
+print(chart("pie", ["ก"], [1]))

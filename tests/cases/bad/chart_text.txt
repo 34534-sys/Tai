@@ -1,0 +1,3 @@
+line 1: chart needs numbers in y, got String [T100]
+  1 | print(svg(chart("bar", ["ก", "ข"], [1, "สอง"])))
+    | ^

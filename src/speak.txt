@@ -569,3 +569,35 @@ two packages need …, one … and one …
   มี … อยู่แล้ว
 … does not work on this page, install Tai to use it
   … ใช้บนหน้านี้ไม่ได้ ต้องติดตั้ง Tai ในเครื่อง
+unknown chart '…', use "line", "bar", "scatter" or "histogram"
+  ไม่มีกราฟแบบ '…' ใช้ "line" (เส้น), "bar" (แท่ง), "scatter" (จุด) หรือ "histogram"
+chart needs numbers in …, got …
+  กราฟต้องใช้ตัวเลขใน …1 แต่ได้ …2
+chart needs names or numbers in x, got …
+  กราฟต้องใช้ชื่อหรือตัวเลขใน x แต่ได้ …
+chart cannot show a number of …, it is too large
+  กราฟแสดงตัวเลขใน … ไม่ได้ เพราะใหญ่เกินไปหรือไม่ใช่ตัวเลข
+chart needs an Array in y, '…' is none
+  กราฟต้องใช้ Array ใน y แต่ '…' ไม่ใช่
+chart needs an Array in y, or a Dict of them
+  กราฟต้องใช้ Array ใน y หรือ Dict ของ Array
+chart needs an Array in x
+  กราฟต้องใช้ Array ใน x
+chart needs text in …
+  กราฟต้องใช้ข้อความใน …
+chart has … values in x and … in y
+  กราฟมี x …1 ค่า แต่ y …2 ค่า ต้องเท่ากัน
+this chart needs x and y
+  กราฟนี้ต้องใช้ทั้ง x และ y
+a histogram has only x, it counts the values itself
+  histogram ใช้แค่ x เพราะนับจำนวนให้เอง
+one chart shows at most … groups here, make several charts
+  กราฟนี้แสดงได้ไม่เกิน … กลุ่ม ให้แยกเป็นหลายกราฟ
+a chart shows at most … bars, group the values first or use "line"
+  กราฟแสดงได้ไม่เกิน … แท่ง ให้รวมกลุ่มค่าก่อน หรือใช้ "line"
+a chart shows at most … values, group the values first
+  กราฟแสดงได้ไม่เกิน … ค่า ให้รวมกลุ่มค่าก่อน
+svg expects what chart gives
+  svg รับเฉพาะสิ่งที่ chart ให้
+the window has no room for a chart, add "chart": true to its config
+  หน้าต่างไม่มีที่สำหรับกราฟ เพิ่ม "chart": true ในค่าตั้งของหน้าต่าง

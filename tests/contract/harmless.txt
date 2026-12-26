@@ -12,6 +12,7 @@ bit_and
 bit_not
 bit_or
 bit_xor
+chart
 clock_ms
 codes
 column
@@ -124,6 +125,7 @@ str
 sum
 summarize
 summary
+svg
 tanh
 tensor
 tensor_at

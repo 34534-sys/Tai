@@ -1,0 +1,3 @@
+line 1: unknown chart 'pie', use "line", "bar", "scatter" or "histogram" [T100]
+  1 | print(chart("pie", ["ก"], [1]))
+    | ^

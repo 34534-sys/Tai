@@ -142,3 +142,19 @@ assert_eq(attempt(window_test({"buttons":["x"]},[{"action":"x","row":0}],h)).err
 "#,
     );
 }
+
+#[test]
+fn a_chart_is_shown() {
+    both(
+        r#"
+fn show(event: Dict) -> Dict {
+    if event.action == "open" { return {"message": "x"} }
+    return {"chart": chart("bar", ["ก", "ข"], [1, -2], title = "ยอด"), "rows": [{"n": 1}]}
+}
+cfg = {"buttons": ["draw"], "columns": ["n"], "chart": true}
+assert(has(window_test(cfg, [{"action": "draw"}, {"action": "draw"}], show), "chart"))
+none = attempt(window_test({"buttons": ["draw"]}, [{"action": "draw"}], show))
+assert_eq(none.error, "the window has no room for a chart, add \"chart\": true to its config")
+"#,
+    )
+}

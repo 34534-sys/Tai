@@ -1,0 +1,3 @@
+fn chart(x: Int) -> Int = x + 1
+fn svg(x: Int, y: Int) -> Int = x * y
+print(chart(1), svg(2, 3))

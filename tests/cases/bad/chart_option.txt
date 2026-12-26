@@ -1,0 +1,3 @@
+line 1: chart has no parameter 'name', it has kind, x, y, title, x_title, y_title [T100]
+  1 | print(svg(chart("bar", ["ก"], [1], name = "ยอด")))
+    | ^

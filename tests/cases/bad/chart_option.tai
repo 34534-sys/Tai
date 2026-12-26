@@ -1,0 +1,1 @@
+print(svg(chart("bar", ["ก"], [1], name = "ยอด")))

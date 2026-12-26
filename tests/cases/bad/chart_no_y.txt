@@ -1,0 +1,3 @@
+line 1: this chart needs x and y [T100]
+  1 | print(svg(chart("scatter", [1, 2])))
+    | ^

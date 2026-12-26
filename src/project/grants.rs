@@ -241,6 +241,7 @@ mod tests {
                 || text::signature(n).is_some()
                 || lists::direct(n).is_some()
                 || bits::direct(n).is_some()
+                || chart::direct(n).is_some()
                 || higher::gives(n).is_some()
                 || files::signature(n).is_some()
                 || process::signature(n).is_some()

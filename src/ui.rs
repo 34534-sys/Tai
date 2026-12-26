@@ -85,6 +85,8 @@ mod common {
         pub buttons: Vec<Value>,
         pub headers: Vec<Value>,
         pub columns: Vec<Value>,
+        /// Whether there is room for a chart.
+        pub chart: bool,
     }
     pub fn config(d: &Fields) -> R<Config> {
         let title = string(d, "title", "Tai")?;
@@ -104,6 +106,11 @@ mod common {
             buttons,
             headers,
             columns,
+            chart: match d.get("chart") {
+                None => false,
+                Some(Value::Bool(x)) => *x,
+                _ => return Err("expected Bool for chart".into()),
+            },
         })
     }
     /// What the handler's result asks the window to show.
@@ -113,10 +120,21 @@ mod common {
         pub text: Option<String>,
         /// Replaces the table (rendered cells) and clears the selection when present.
         pub rows: Option<Vec<Vec<String>>>,
+        /// The SVG of a new chart.
+        pub chart: Option<String>,
     }
     /// Validates a handler result. When it carries `rows`, the raw rows are stored in
     /// `raw` so a later selection can hand the original Dict back to the handler.
-    pub fn build_update(d: &Fields, columns: &[Value], raw: &mut Value) -> R<Update> {
+    pub fn build_update(d: &Fields, columns: &[Value], chart: bool, raw: &mut Value) -> R<Update> {
+        let chart = match d.get("chart") {
+            Some(_) if !chart => {
+                return Err(
+                    "the window has no room for a chart, add \"chart\": true to its config".into(),
+                );
+            }
+            Some(node) => Some(super::super::chart::draw(node)?),
+            None => None,
+        };
         let message = string(d, "message", "")?.to_owned();
         let text = if d.contains_key("text") {
             Some(string(d, "text", "")?.to_owned())
@@ -153,6 +171,7 @@ mod common {
             rows = Some(visible);
         }
         Ok(Update {
+            chart,
             message,
             text,
             rows,
@@ -245,7 +264,7 @@ mod headless {
             if let Some(s) = view.get("state") {
                 state = s.clone()
             }
-            let update = build_update(view, &cfg.columns, &mut raw)?;
+            let update = build_update(view, &cfg.columns, cfg.chart, &mut raw)?;
             if let Some(t) = update.text {
                 input = t;
             }
@@ -319,6 +338,9 @@ mod mac {
                 .collect();
             view.insert("rows".into(), array(rows));
         }
+        if let Some(s) = update.chart {
+            view.insert("chart".into(), text(s));
+        }
         let payload = json(view)?;
         // SAFETY: AppKit consumes the serialized view synchronously and retains no input pointer.
         if unsafe { tai_ui_update(payload.as_ptr()) } != 0 {
@@ -338,6 +360,7 @@ mod mac {
             ("placeholder".into(), text(cfg.placeholder.clone())),
             ("buttons".into(), array(cfg.buttons.clone())),
             ("headers".into(), array(cfg.headers.clone())),
+            ("chart".into(), Value::Bool(cfg.chart)),
         ]))?;
         let (buttons, columns) = (cfg.buttons, cfg.columns);
         let script_events = match events {
@@ -374,7 +397,7 @@ mod mac {
             if let Some(s) = view.get("state") {
                 state = s.clone()
             }
-            push(build_update(view, &columns, &mut rows)?)?;
+            push(build_update(view, &columns, cfg.chart, &mut rows)?)?;
             let step = script_events
                 .as_ref()
                 .map(|a| {
@@ -552,6 +575,8 @@ mod browser {
         cfg: Config,
         raw: Value,
         rows: Vec<Vec<String>>,
+        /// The SVG of the last chart, or nothing.
+        chart: String,
         message: String,
         input: String,
         state: Value,
@@ -579,7 +604,7 @@ mod browser {
             if let Some(s) = view.get("state") {
                 self.state = s.clone()
             }
-            let update = build_update(view, &self.cfg.columns, &mut self.raw)?;
+            let update = build_update(view, &self.cfg.columns, self.cfg.chart, &mut self.raw)?;
             self.message = update.message.clone();
             let mut delta = Fields::from([("message".into(), text(update.message))]);
             if let Some(t) = update.text {
@@ -589,6 +614,10 @@ mod browser {
             if let Some(rows) = update.rows {
                 delta.insert("rows".into(), cells(&rows));
                 self.rows = rows;
+            }
+            if let Some(s) = update.chart {
+                delta.insert("chart".into(), text(s.clone()));
+                self.chart = s;
             }
             self.last = result;
             Ok(delta)
@@ -603,6 +632,7 @@ mod browser {
                 ("message".into(), text(self.message.clone())),
                 ("text".into(), text(self.input.clone())),
                 ("rows".into(), cells(&self.rows)),
+                ("chart".into(), text(self.chart.clone())),
             ])
         }
     }
@@ -799,6 +829,7 @@ mod browser {
             cfg,
             raw: array(vec![]),
             rows: vec![],
+            chart: String::new(),
             message: String::new(),
             input: String::new(),
             state: dict(Fields::new()),

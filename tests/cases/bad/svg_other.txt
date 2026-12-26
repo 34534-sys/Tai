@@ -1,0 +1,3 @@
+line 1: svg expects what chart gives [T100]
+  1 | print(svg(element("p", "x")))
+    | ^

@@ -1,0 +1,2 @@
+x = [1, 2, 3]
+print(svg(chart("line", x, [1, 2])))

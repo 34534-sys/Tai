@@ -1,0 +1,3 @@
+line 1: expected Dict, got String [T110]
+  1 | print(svg("<b>"))
+    | ^

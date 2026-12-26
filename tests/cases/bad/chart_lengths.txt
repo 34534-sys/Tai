@@ -1,0 +1,3 @@
+line 2: chart has 3 values in x and 2 in y [T100]
+  2 | print(svg(chart("line", x, [1, 2])))
+    | ^

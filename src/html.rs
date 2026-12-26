@@ -186,6 +186,9 @@ impl Page {
                 else {
                     return Err("expected HTML node".into());
                 };
+                if tag.as_str() == super::chart::TAG {
+                    return self.add(&super::chart::draw(v)?);
+                }
                 let shadow = matches!(attrs, Text(_));
                 if shadow {
                     if !tag.contains('-')
