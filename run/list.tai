@@ -139,6 +139,11 @@ fn list_same(a: Int, b: Int) -> Bool {
     return true
 }
 fn list_contains(a: Int, tag: Int, x: Int) -> Bool {
+    if tag == 2 && memory_get(3, a + 24) == 2 {
+        // จำนวนเต็มล้วน เทียบทีละช่องได้เลย
+        for i in 0..size_of(a) { if memory_get(3, a + 32 + i * 8) == x { return true } }
+        return false
+    }
     for i in 0..size_of(a) { if value_same(list_tag(a, i), list_item(a, i), tag, x) { return true } }
     return false
 }

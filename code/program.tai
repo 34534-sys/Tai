@@ -322,12 +322,12 @@ fn way_out(cpu: Int) -> Array<Int> {
 struct Machine { bytes: Array<Int>, calls: Array<Int>, frame: Int, error: String }
 fn machine_code(cpu: Int, body: Body, done: Ordered) -> Machine {
     if cpu == 0 {
-        code = make_code(body.types, done.blocks, body.insts, done.pool, 0)
+        code = make_code(long_all(body.types), done.blocks, done.insts, done.pool, 0)
         var calls = code.calls
         for k in 0..len(calls) / 2 { calls[k * 2] = calls[k * 2] * 4 }
         return Machine(fours(code.words), calls, code.frame, code.error)
     }
-    code = make_code64(cpu, body.types, done.blocks, body.insts, done.pool, 0)
+    code = make_code64(cpu, long_all(body.types), done.blocks, done.insts, done.pool, 0)
     return Machine(code.bytes, code.calls, code.frame, code.error)
 }
 // steps คือโปรแกรมที่ตรวจแล้ว runner คือคำสั่งของทุกไฟล์ในโฟลเดอร์ run guard เป็น 1 คือโหมดเฝ้า
@@ -379,7 +379,7 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, ru
         for x in steps { begun = push(begun, x) }
     }
     all[""] = Routine([], [], "Unit", begun, false)
-    var shared = Shared({ "": 0, "@finish": 1 }, ["", "@finish"], { "mmap": 0 }, ["mmap"], [], [], {})
+    var shared = Shared({ "": 0, "@finish": 1 }, ["", "@finish"], { "mmap": 0 }, ["mmap"], long_of([]), long_of([]), {})
     var code: Array<Int> = []
     var starts: Array<Int> = []
     var calls: Array<Int> = []
@@ -395,9 +395,13 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, ru
         shared = body.shared
         part = machine_code(cpu, body, in_written_order(body))
         if part.error != "" { return Built([], f"{n}: {part.error}") }
-        code = padded(code, round_up(len(code), 16))
-        starts = push(starts, len(code))
-        calls = moved_calls(calls, part.calls, len(code))
+        while len(code) % 16 != 0 { code = push(code, 0) }
+        by = len(code)
+        starts = push(starts, by)
+        for k in 0..len(part.calls) / 2 {
+            calls = push(calls, part.calls[k * 2] + by)
+            calls = push(calls, part.calls[k * 2 + 1])
+        }
         for x in part.bytes { code = push(code, x) }
         frame = max(frame, part.frame)
         i += 1
@@ -435,13 +439,13 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, ru
     for x in eights([guard]) { data = push(data, x) }
     data = padded(all_bytes([padded(data, 448), to_bytes("error: out of memory\n")]), 472)
     data = padded(all_bytes([data, to_bytes("error: memory damage\n"), to_bytes("error: memory leak\n")]), 640)
-    data = all_bytes([data, shared.texts])
+    data = all_bytes([data, long_all(shared.texts)])
     // ที่ของตารางข้อความผิด อยู่ที่ 40 ในต้นข้อมูล
     table = len(data)
     var words: Array<String> = []
     for x in keys(shared.known) { if starts_with(x, from_codes([2]) + "word ") { words = push(words, x) } }
     for k, x in low_bytes(table, 8) { data[40 + k] = x }
-    for x in tables(files, shared.marks, words, table) { data = push(data, x) }
+    for x in tables(files, long_all(shared.marks), words, table) { data = push(data, x) }
     return Built(mac_program(Program(cpu, code, entry, data, 0, [], system_names(cpu, shared.system), links), files.names[0]), "")
 }
 // บน x86-64 ฟังก์ชันเหล่านี้ที่ชื่อสั้นเป็นรุ่นเก่า ซึ่งวางข้อมูลต่างกัน

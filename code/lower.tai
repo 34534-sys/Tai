@@ -8,16 +8,53 @@ import types
 import names
 
 struct Routine { params: Array<String>, types: Array<String>, result: String, body: Array, low: Bool }
+// รายการยาวที่เปลี่ยนทีละน้อยขณะที่ค่าเก่ายังมีคนถือ แบ่งเป็นส่วนละ 64 จำนวน การเพิ่มจึงคัดลอกแค่ส่วนท้าย
+struct Long { full: Array, last: Array<Int> }
+fn long_of(all: Array<Int>) -> Long = long_more(Long([], []), all)
+fn long_count(a: Long) -> Int = len(a.full) * 64 + len(a.last)
+fn long_at(a: Long, i: Int) -> Int {
+    k = i / 64
+    if k == len(a.full) { return a.last[i % 64] }
+    part: Array<Int> = a.full[k]
+    return part[i % 64]
+}
+fn long_more(a: Long, more: Array<Int>) -> Long {
+    var full = a.full
+    var last = a.last
+    for x in more {
+        last = push(last, x)
+        if len(last) == 64 {
+            full = push(full, last)
+            last = []
+        }
+    }
+    return Long(full, last)
+}
+fn long_with(a: Long, i: Int, x: Int) -> Long {
+    k = i / 64
+    if k == len(a.full) { return Long(a.full, set_at(a.last, i % 64, x)) }
+    part: Array<Int> = a.full[k]
+    return Long(set_at(a.full, k, set_at(part, i % 64, x)), a.last)
+}
+fn long_all(a: Long) -> Array<Int> {
+    var out: Array<Int> = []
+    for one in a.full {
+        part: Array<Int> = one
+        for x in part { out = push(out, x) }
+    }
+    for x in a.last { out = push(out, x) }
+    return out
+}
 // index: ชื่อ → เลขฟังก์ชัน queue: ชื่อตามเลข imports: ฟังก์ชันของระบบ marks: คู่ของบรรทัดกับแบบของข้อผิดพลาด
 // texts: ไบต์ของข้อความคงที่ ซึ่งเริ่มที่ 640 ในข้อมูล known: ข้อความ → ที่ในข้อมูล
-struct Shared { index: Dict<Int>, queue: Array<String>, imports: Dict<Int>, system: Array<String>, marks: Array<Int>, texts: Array<Int>, known: Dict<Int> }
+struct Shared { index: Dict<Int>, queue: Array<String>, imports: Dict<Int>, system: Array<String>, marks: Long, texts: Long, known: Dict<Int> }
 // ช่องที่จะกระโดดไป และตัวแปรที่ช่องนั้นรับ
 struct To { label: Int, slots: Array<Int> }
 // at: ช่องที่กำลังเขียน หรือ -1 เมื่อไปต่อไม่ได้ order: ช่องตามลำดับที่เขียน
 // now และ kinds: ค่าและชนิดของตัวแปรตามที่ของมัน ที่แรกคือจำนวนชั้นที่ยังเรียกได้ faults: ช่องกับเลขของข้อผิดพลาด
 // owned: ที่ของตัวแปรที่เป็นเจ้าของข้อความ ตามลำดับที่สร้าง
 struct Body {
-    types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, order: Array<Int>, at: Int,
+    types: Long, blocks: Long, insts: Long, pool: Long, order: Array<Int>, at: Int,
     now: Array<Int>, kinds: Array<String>, faults: Array<Int>, shared: Shared, line: Int, low: Bool, error: String, owned: Array<Int>, care: Care
 }
 // ค่าที่ต้องคืนเมื่อผิดกลางทาง ใช้เฉพาะโปรแกรมที่มี attempt เพราะโปรแกรมอื่นจบทันทีที่ผิด
@@ -374,11 +411,9 @@ fn all_words(all: Array<Int>) -> Array<Int> {
 // ข้อมูลใหม่ชื่อ name เริ่มที่ซึ่งหารด้วย 8 ลงตัว
 fn with_data(b: Body, name: String, first: Array<Int>, more: Array<Int>) -> Body {
     s = b.shared
-    var all = s.texts
-    for x in first { all = push(all, x) }
-    for x in more { all = push(all, x) }
-    while len(all) % 8 != 0 { all = push(all, 0) }
-    return sharing(b, Shared(s.index, s.queue, s.imports, s.system, s.marks, all, put(s.known, name, 640 + len(s.texts))))
+    var all = long_more(long_more(s.texts, first), more)
+    while long_count(all) % 8 != 0 { all = long_more(all, [0]) }
+    return sharing(b, Shared(s.index, s.queue, s.imports, s.system, s.marks, all, put(s.known, name, 640 + long_count(s.texts))))
 }
 // คำอธิบายของ struct ตามที่ run/shape.tai บอก ชื่อของข้อมูลมีอักขระที่ข้อความในโปรแกรมเขียนไม่ได้
 fn with_shape(w: Around, b: Body, n: String) -> Body {
@@ -418,14 +453,10 @@ fn comes_after(a: String, b: String) -> Bool {
 // ---- คำสั่งและช่อง ----
 
 fn act(b: Body, op: Int, type: Int, out: Int, x: Int, y: Int, z: Int, number: Int, more: Int) -> Body {
-    var insts = b.insts
-    for n in [op, type, out, x, y, z, number, more] { insts = push(insts, n) }
-    return Body(b.types, b.blocks, insts, b.pool, b.order, b.at, b.now, b.kinds, b.faults, b.shared, b.line, b.low, b.error, b.owned, b.care)
+    return Body(b.types, b.blocks, long_more(b.insts, [op, type, out, x, y, z, number, more]), b.pool, b.order, b.at, b.now, b.kinds, b.faults, b.shared, b.line, b.low, b.error, b.owned, b.care)
 }
 fn new_values(b: Body, more: Array<Int>) -> Body {
-    var types = b.types
-    for t in more { types = push(types, t) }
-    return Body(types, b.blocks, b.insts, b.pool, b.order, b.at, b.now, b.kinds, b.faults, b.shared, b.line, b.low, b.error, b.owned, b.care)
+    return Body(long_more(b.types, more), b.blocks, b.insts, b.pool, b.order, b.at, b.now, b.kinds, b.faults, b.shared, b.line, b.low, b.error, b.owned, b.care)
 }
 fn name_of_code(code: Int) -> String {
     if code == 4 { return "Float64" }
@@ -433,49 +464,45 @@ fn name_of_code(code: Int) -> String {
     return "Int"
 }
 fn made(b: Body, op: Int, type: Int, x: Int, y: Int, z: Int, number: Int) -> Got {
-    v = len(b.types)
+    v = long_count(b.types)
     var results = [type]
     if op >= 31 && op <= 33 { results = [type, 0] }
     return plain(act(new_values(b, results), op, type, v, x, y, z, number, -1), v, name_of_code(type))
 }
 fn whole(b: Body, x: Int) -> Got = made(b, 1, 3, -1, -1, -1, x)
-fn with_pool(b: Body, pool: Array<Int>) -> Body = Body(b.types, b.blocks, b.insts, pool, b.order, b.at, b.now, b.kinds, b.faults, b.shared, b.line, b.low, b.error, b.owned, b.care)
-fn with_blocks(b: Body, blocks: Array<Int>, order: Array<Int>, at: Int) -> Body = Body(b.types, blocks, b.insts, b.pool, order, at, b.now, b.kinds, b.faults, b.shared, b.line, b.low, b.error, b.owned, b.care)
+fn with_pool(b: Body, pool: Long) -> Body = Body(b.types, b.blocks, b.insts, pool, b.order, b.at, b.now, b.kinds, b.faults, b.shared, b.line, b.low, b.error, b.owned, b.care)
+fn with_blocks(b: Body, blocks: Long, order: Array<Int>, at: Int) -> Body = Body(b.types, blocks, b.insts, b.pool, order, at, b.now, b.kinds, b.faults, b.shared, b.line, b.low, b.error, b.owned, b.care)
 
 // ช่องใหม่คือเลขถัดไป ซึ่งผู้เรียกอ่านจาก next_label ก่อน
-fn next_label(b: Body) -> Int = len(b.blocks) / 5
+fn next_label(b: Body) -> Int = long_count(b.blocks) / 5
 fn label(b: Body, slots: Array<Int>, cold: Int) -> Body {
     var types: Array<Int> = []
     for s in slots { types = push(types, code_of(b.kinds[s])) }
-    first = len(b.types)
-    var blocks = b.blocks
-    for n in [-1, -1, first, len(slots), cold] { blocks = push(blocks, n) }
-    return new_values(with_blocks(b, blocks, b.order, b.at), types)
+    first = long_count(b.types)
+    return new_values(with_blocks(b, long_more(b.blocks, [-1, -1, first, len(slots), cold]), b.order, b.at), types)
 }
 fn start(b: Body, to: To) -> Body {
-    var blocks = b.blocks
-    blocks[to.label * 5] = len(b.insts) / 8
+    blocks = long_with(b.blocks, to.label * 5, long_count(b.insts) / 8)
+    first = long_at(blocks, to.label * 5 + 2)
     var now = b.now
-    for k, s in to.slots { now[s] = blocks[to.label * 5 + 2] + k }
+    for k, s in to.slots { now[s] = first + k }
     return with_now(with_blocks(b, blocks, push(b.order, to.label), to.label), now, b.kinds)
 }
 fn ended(b: Body) -> Body {
-    var blocks = b.blocks
-    blocks[b.at * 5 + 1] = len(b.insts) / 8
-    return with_blocks(b, blocks, b.order, -1)
+    return with_blocks(b, long_with(b.blocks, b.at * 5 + 1, long_count(b.insts) / 8), b.order, -1)
 }
-fn with_target(start: Array<Int>, b: Body, to: To) -> Array<Int> {
-    var pool = push(push(start, to.label), len(to.slots))
-    for s in to.slots { pool = push(pool, b.now[s]) }
-    return pool
+fn with_target(start: Long, b: Body, to: To) -> Long {
+    var more = [to.label, len(to.slots)]
+    for s in to.slots { more = push(more, b.now[s]) }
+    return long_more(start, more)
 }
 fn jump(b: Body, to: To) -> Body {
     if b.at < 0 { return b }
-    more = len(b.pool)
+    more = long_count(b.pool)
     return ended(act(with_pool(b, with_target(b.pool, b, to)), 38, 3, -1, -1, -1, -1, 0, more))
 }
 fn branch(b: Body, test: Int, yes: To, no: To) -> Body {
-    more = len(b.pool)
+    more = long_count(b.pool)
     return ended(act(with_pool(b, with_target(with_target(b.pool, b, yes), b, no)), 39, 3, -1, test, -1, -1, 0, more))
 }
 
@@ -505,7 +532,7 @@ fn path_label(b: Body, what: Int) -> Got {
     new = next_label(c)
     if what == -1 { c = label(c, [len(c.now) - 1], 1) } else { c = label(c, [], 1) }
     k = c.care
-    code = c.blocks[new * 5 + 2]
+    code = long_at(c.blocks, new * 5 + 2)
     return plain(with_care(c, Care(k.held, k.gone, push(k.paths, Path(new, mark, drops, k.catch, code)), k.catch, k.from)), new, "")
 }
 fn same_drops(a: Array, b: Array) -> Bool {
@@ -515,25 +542,27 @@ fn same_drops(a: Array, b: Array) -> Bool {
 }
 // เลขของคู่บรรทัดกับแบบของข้อผิดพลาด
 fn marked(b: Body, what: Int) -> Got {
-    marks = b.shared.marks
-    for i in 0..len(marks) / 2 { if marks[i * 2] == b.line && marks[i * 2 + 1] == what { return plain(b, i, "") } }
     s = b.shared
-    return plain(sharing(b, Shared(s.index, s.queue, s.imports, s.system, push(push(marks, b.line), what), s.texts, s.known)), len(marks) / 2, "")
+    // คู่เดิมซ้ำได้ ดูเฉพาะที่เพิ่งจดก็พอ
+    count = long_count(s.marks) / 2
+    for i in max(0, count - 16)..count { if long_at(s.marks, i * 2) == b.line && long_at(s.marks, i * 2 + 1) == what { return plain(b, i, "") } }
+    return plain(sharing(b, Shared(s.index, s.queue, s.imports, s.system, long_more(s.marks, [b.line, what]), s.texts, s.known)), count, "")
 }
 fn fault_label(b: Body, what: Int) -> Got {
     if b.care.catch >= 0 { return path_label(b, what) }
     marks = b.shared.marks
     var mark = -1
-    var i = max(0, len(marks) - 16)
-    while i < len(marks) {
-        if marks[i] == b.line && marks[i + 1] == what { mark = i / 2 }
+    count = long_count(marks)
+    var i = max(0, count - 16)
+    while i < count {
+        if long_at(marks, i) == b.line && long_at(marks, i + 1) == what { mark = i / 2 }
         i += 2
     }
     var c = b
     if mark < 0 {
-        mark = len(marks) / 2
+        mark = count / 2
         s = b.shared
-        c = sharing(b, Shared(s.index, s.queue, s.imports, s.system, push(push(marks, b.line), what), s.texts, s.known))
+        c = sharing(b, Shared(s.index, s.queue, s.imports, s.system, long_more(marks, [b.line, what]), s.texts, s.known))
     }
     i = 0
     while i < len(c.faults) {
@@ -620,6 +649,7 @@ fn value_of(w: Around, b: Body, x: Expr) -> Got {
             return made(b, 1, 0, -1, -1, -1, 0)
         }
         Variable(n, _, _) {
+            if !has(w.names, n) { return no_value(b, f"the function that takes {n}") }
             slot = w.names[n]
             return in_slot(b, slot, slot == w.moved)
         }
@@ -866,10 +896,10 @@ fn cell(b: Body, at: Int, off: Int, t: String) -> Got {
 }
 fn text_known(b: Body, v: Int) -> String {
     // ค่าคงที่ที่เพิ่งสร้างคือคำสั่งท้ายสุด
-    at = len(b.insts) - 8
+    at = long_count(b.insts) - 8
     if at < 0 { return "" }
-    if b.insts[at] != 42 || b.insts[at + 2] != v { return "" }
-    for n, place in b.shared.known { if place == b.insts[at + 6] { return n } }
+    if long_at(b.insts, at) != 42 || long_at(b.insts, at + 2) != v { return "" }
+    for n, place in b.shared.known { if place == long_at(b.insts, at + 6) { return n } }
     return ""
 }
 // of[i] หรือ of.i เมื่อ field เป็น 1
@@ -1081,14 +1111,12 @@ fn decide(w: Around, b: Body, x: Expr, yes: To, no: To) -> Body {
 // ---- การเรียก ----
 
 fn list_of(b: Body, args: Array<Int>, results: Int) -> Body {
-    var pool = push(b.pool, len(args))
-    for v in args { pool = push(pool, v) }
-    return with_pool(b, push(pool, results))
+    return with_pool(b, long_more(long_more(long_more(b.pool, [len(args)]), args), [results]))
 }
 // results คือชนิดของผลตามลำดับ ผลแรกคือค่าถัดไป
 fn called(b: Body, target: Int, args: Array<Int>, results: Array<Int>) -> Body {
-    more = len(b.pool)
-    v = len(b.types)
+    more = long_count(b.pool)
+    v = long_count(b.types)
     var first = -1
     var type = 3
     if len(results) > 0 {
@@ -1102,7 +1130,7 @@ fn from_system(b: Body, name: String, args: Array<Int>, type: Int) -> Got {
     s = b.shared
     var c = b
     if !has(s.imports, name) { c = sharing(b, Shared(s.index, s.queue, put(s.imports, name, len(s.system)), push(s.system, name), s.marks, s.texts, s.known)) }
-    v = len(c.types)
+    v = long_count(c.types)
     return plain(called(c, 1000000 + c.shared.imports[name], args, [type]), v, name_of_code(type))
 }
 // เลขของฟังก์ชัน เข้าคิวเมื่อพบครั้งแรก ฟังก์ชันที่ไม่มีใครเรียกจึงไม่อยู่ในไฟล์
@@ -1146,7 +1174,7 @@ fn low_call(w: Around, b: Body, name: String, args: Array<Int>) -> Got {
     } }
     f: Routine = w.all[name]
     to = number_of(b, name)
-    v = len(to.b.types)
+    v = long_count(to.b.types)
     return plain(called(to.b, to.v, args, result_codes(f.result)), v, f.result)
 }
 // ฟังก์ชันที่ไม่บอกชนิดของพารามิเตอร์มีโค้ดแยกตามชนิดที่ผู้เรียกรู้ ชื่อในตารางตามด้วยชนิดเหล่านั้น
@@ -1194,7 +1222,7 @@ fn own_call_of(w: Around, b: Body, start: String, args: Array) -> Got {
         deeper = made(one.b, 4, 3, c.now[0], one.v, -1, 0)
     }
     to = number_of(deeper.b, name)
-    v = len(to.b.types)
+    v = long_count(to.b.types)
     results = result_codes(f.result)
     c = called(to.b, to.v, push(values, deeper.v), push(results, 0))
     var wrong = 1
@@ -2356,7 +2384,7 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
         at = evaluate(w, x.b, args[1])
         one = whole(at.b, 1)
         to = number_of(one.b, "@map_one " + w.all["?mapper"])
-        v = len(to.b.types)
+        v = long_count(to.b.types)
         c = called(to.b, to.v, [x.v, one.v], [3, 0])
         return plain(act(c, 19, 3, -1, v, at.v, -1, 0, -1), v + 1, "Bool")
     }
@@ -2369,7 +2397,7 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
         if kind != 0 && kind != 2 && kind != 3 { return no_value(b, "this kind of memory") }
         at = evaluate(w, b, args[1])
         if n == "memory_get" {
-            if kind != 2 { return plain(act(new_values(at.b, [3]), 18, kind, len(at.b.types), at.v, -1, -1, 0, -1), len(at.b.types), "Int") }
+            if kind != 2 { return plain(act(new_values(at.b, [3]), 18, kind, long_count(at.b.types), at.v, -1, -1, 0, -1), long_count(at.b.types), "Int") }
             half = made(at.b, 18, 2, at.v, -1, -1, 0)
             return made(half.b, 35, 3, half.v, -1, -1, 0)
         }
@@ -2754,11 +2782,11 @@ fn each_of(w: Around, b: Body, n: String, x: Expr, body: Array) -> Body {
 }
 fn leave(b: Body, values: Array<Int>) -> Body {
     if b.low {
-        more = len(b.pool)
+        more = long_count(b.pool)
         return ended(act(list_of(b, values, 0), 40, 3, -1, -1, -1, -1, 0, more))
     }
     fine = made(b, 1, 0, -1, -1, -1, 0)
-    more = len(b.pool)
+    more = long_count(b.pool)
     return ended(act(list_of(fine.b, push(values, fine.v), 0), 40, 3, -1, -1, -1, -1, 0, more))
 }
 
@@ -2824,7 +2852,7 @@ fn lowered_once(all: Dict, f: Routine, shared: Shared) -> Body {
         now[0] = len(types)
         types = push(types, 3)
     }
-    var b = Body(types, [0, -1, 0, len(types), 0], [], [], [0], 0, now, kinds, [], shared, 0, f.low, "", [], Care([], [], [], first_catch(all, f), 0))
+    var b = Body(long_of(types), long_of([0, -1, 0, len(types), 0]), long_of([]), long_of([]), [0], 0, now, kinds, [], shared, 0, f.low, "", [], Care([], [], [], first_catch(all, f), 0))
     for i in 0..len(f.params) { if !has_value(f.types[i]) { b = not_yet(b, f"'{f.params[i]}' of type {f.types[i]}") } }
     if b.error != "" { return b }
     // ชนิดที่บอกไว้ของพารามิเตอร์ไม่ติดไปกับตัวแปรอื่นที่รับค่าจากมัน
@@ -2845,14 +2873,14 @@ fn lowered_once(all: Dict, f: Routine, shared: Shared) -> Body {
         at = b.faults[i]
         mark = b.faults[i + 1] * 2
         b = start(b, To(at, []))
-        var what = b.blocks[at * 5 + 2]
-        if b.shared.marks[mark + 1] >= 0 {
-            known = whole(b, b.shared.marks[mark + 1] + 1)
+        var what = long_at(b.blocks, at * 5 + 2)
+        if long_at(b.shared.marks, mark + 1) >= 0 {
+            known = whole(b, long_at(b.shared.marks, mark + 1) + 1)
             what = known.v
             b = known.b
         }
         place = made(b, 42, 3, -1, -1, -1, 0)
-        line = whole(place.b, b.shared.marks[mark])
+        line = whole(place.b, long_at(b.shared.marks, mark))
         b = act(act(line.b, 19, 3, -1, what, place.v, -1, 0, -1), 19, 3, -1, line.v, place.v, -1, 56, -1)
         b = jump(b, nowhere)
         i += 2
@@ -2864,13 +2892,13 @@ fn lowered_once(all: Dict, f: Routine, shared: Shared) -> Body {
         b = with_held(start(b, To(path.label, [])), [])
         if path.mark >= 0 {
             var what = path.code
-            if b.shared.marks[path.mark * 2 + 1] >= 0 {
-                known = whole(b, b.shared.marks[path.mark * 2 + 1] + 1)
+            if long_at(b.shared.marks, path.mark * 2 + 1) >= 0 {
+                known = whole(b, long_at(b.shared.marks, path.mark * 2 + 1) + 1)
                 what = known.v
                 b = known.b
             }
             place = made(b, 42, 3, -1, -1, -1, 0)
-            line = whole(place.b, b.shared.marks[path.mark * 2])
+            line = whole(place.b, long_at(b.shared.marks, path.mark * 2))
             b = act(act(line.b, 19, 3, -1, what, place.v, -1, 0, -1), 19, 3, -1, line.v, place.v, -1, 56, -1)
         }
         var left = path.drops
@@ -2893,25 +2921,27 @@ fn lowered_once(all: Dict, f: Routine, shared: Shared) -> Body {
         values = push(values, none.v)
     }
     bad = made(b, 1, 0, -1, -1, -1, 1)
-    more = len(b.pool)
+    more = long_count(b.pool)
     return ended(act(list_of(bad.b, push(values, bad.v), 0), 40, 3, -1, -1, -1, -1, 0, more))
 }
 // ช่องตามลำดับที่เขียน เพราะตัวสร้างวางโค้ดตามเลขของช่อง
-struct Ordered { blocks: Array<Int>, pool: Array<Int> }
+struct Ordered { blocks: Array<Int>, insts: Array<Int>, pool: Array<Int> }
 fn in_written_order(b: Body) -> Ordered {
+    all = long_all(b.blocks)
+    insts = long_all(b.insts)
     var places: Array<Int> = []
-    for i in 0..len(b.blocks) / 5 { places = push(places, -1) }
+    for i in 0..len(all) / 5 { places = push(places, -1) }
     var blocks: Array<Int> = []
     for k, old in b.order {
         places[old] = k
-        for j in 0..5 { blocks = push(blocks, b.blocks[old * 5 + j]) }
+        for j in 0..5 { blocks = push(blocks, all[old * 5 + j]) }
     }
-    var pool = b.pool
+    var pool = long_all(b.pool)
     var i = 0
-    while i < len(b.insts) {
-        op = b.insts[i]
+    while i < len(insts) {
+        op = insts[i]
         if op == 38 || op == 39 {
-            var at = b.insts[i + 7]
+            var at = insts[i + 7]
             for side in 38..op + 1 {
                 pool[at] = places[pool[at]]
                 at += 2 + pool[at + 1]
@@ -2919,5 +2949,5 @@ fn in_written_order(b: Body) -> Ordered {
         }
         i += 8
     }
-    return Ordered(blocks, pool)
+    return Ordered(blocks, insts, pool)
 }

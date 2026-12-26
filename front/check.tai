@@ -996,8 +996,9 @@ fn callees_of(s: Step, functions: Dict<Int>) -> Array<Int> {
     for n in called_by(function_of(s).body, []) { if has(functions, n) { out = push(out, functions[n]) } }
     return out
 }
+// ดูทีละคำสั่ง รายชื่อจึงสั้น การต่อรายชื่อเดียวของทั้งโปรแกรมช้าตามกำลังสองของขนาด
 fn uses_sql(steps: Array) -> Bool {
-    for n in called_by(steps, []) { if starts_with(n, "db_") { return true } }
+    for one in steps { for n in called_by([one], []) { if starts_with(n, "db_") { return true } } }
     return false
 }
 

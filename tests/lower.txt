@@ -1628,3 +1628,24 @@ show(f)
 show(g)
 show(h)
 show(fn(z) = z)
+----
+fn f(x) = x + 1
+fn g(f: Int) = f(f)
+print(g(3))
+fn h(f) = f(1)
+print(h(fn(x) = x * 10))
+print(h(5), h("a"), h([1, 2]))
+fn k(f, y) { for i in 0..3 { print(f(y)) } }
+k(fn(x) = [x, x], "q")
+k(7, 2)
+print(attempt(k(7, "w")).error)
+fn m(len) = len([1, 2]) + 1
+print(m(3), m(fn(x) = 40))
+fn n(f) { f(1) }
+n(fn(x) { print(x) })
+n(4)
+fn both(f, g) = f(g(f(1)))
+print(both(1, 2), both(fn(x) = x + 100, 2), both(1, fn(x) = x * 50))
+print(attempt(both(1, fn(x) = x / 0)).error, attempt(both(fn(x) = "t", 1)).error)
+print(both(fn(x) = "text", fn(x) = x + "!"))
+print(n(4))

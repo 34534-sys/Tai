@@ -19,6 +19,15 @@ fn stack_address(d: Int, at: Int) -> Array<Int> {
     if fits_add(at) { return [a_add_by(1, d, 31, at)] }
     return [a_add_by(1, d, 31, at / 4096 * 4096), a_add_by(1, d, d, at % 4096)]
 }
+// อ่านหรือเขียนที่ at ไบต์จาก sp ที่ไกลเกินคำสั่งเดียวใช้ x30 ซึ่งฟังก์ชันที่กรอบใหญ่เก็บค่าเดิมไว้แล้ว
+fn from_stack(kind: Int, r: Int, at: Int) -> Array<Int> {
+    if at < 32768 { return [a_ldr(kind, r, 31, at)] }
+    return [a_add_by(1, 30, 31, at / 4096 * 4096), a_ldr(kind, r, 30, at % 4096)]
+}
+fn to_stack(kind: Int, r: Int, at: Int) -> Array<Int> {
+    if at < 32768 { return [a_str(kind, r, 31, at)] }
+    return [a_add_by(1, 30, 31, at / 4096 * 4096), a_str(kind, r, 30, at % 4096)]
+}
 fn real_constant(d: Int, x: Int) -> Array<Int> {
     if x == 0 { return [a_fmov_from(d, 31)] }
     bits = real_bits(x)
@@ -42,14 +51,14 @@ fn fetch(w: Where, v: Int, s: Int) -> Array<Int> {
     if w.fixed[v] > 0 { return constant_into(w, v, s) }
     var kind = 3
     if w.types[v] == 4 { kind = 4 }
-    return [a_ldr(kind, s, 31, w.spill + (home - 64) * 8)]
+    return from_stack(kind, s, w.spill + (home - 64) * 8)
 }
 // เก็บผลจากที่พักลงที่ของมัน
 fn settle(w: Where, v: Int, s: Int) -> Array<Int> {
     if w.homes[v] < 64 { return [] }
     var kind = 3
     if w.types[v] == 4 { kind = 4 }
-    return [a_str(kind, s, 31, w.spill + (w.homes[v] - 64) * 8)]
+    return to_stack(kind, s, w.spill + (w.homes[v] - 64) * 8)
 }
 fn is_fixed(w: Where, v: Int) -> Bool = w.fixed[v] == 1
 
@@ -57,15 +66,15 @@ fn is_fixed(w: Where, v: Int) -> Bool = w.fixed[v] == 1
 fn one_move(from: Int, to: Int) -> Array<Int> {
     if to < 32 {
         if from < 32 { return [a_mov(1, to, from)] }
-        return [a_ldr(3, to, 31, from - 64)]
+        return from_stack(3, to, from - 64)
     }
     if to < 64 {
         if from < 64 { return [a_fmov(to - 32, from - 32)] }
-        return [a_ldr(4, to - 32, 31, from - 64)]
+        return from_stack(4, to - 32, from - 64)
     }
-    if from < 32 { return [a_str(3, from, 31, to - 64)] }
-    if from < 64 { return [a_str(4, from - 32, 31, to - 64)] }
-    return [a_ldr(3, 17, 31, from - 64), a_str(3, 17, 31, to - 64)]
+    if from < 32 { return to_stack(3, from, to - 64) }
+    if from < 64 { return to_stack(4, from - 32, to - 64) }
+    return joined(from_stack(3, 17, from - 64), to_stack(3, 17, to - 64))
 }
 fn all_moves(sources: Array<Int>, targets: Array<Int>) -> Array<Int> {
     var out: Array<Int> = []
@@ -121,7 +130,7 @@ fn pass(w: Where, values: Array<Int>, targets: Array<Int>) -> Array<Int> {
         if w.fixed[v] == 0 {
             from = push(from, spot(w, w.homes[v]))
             to = push(to, t)
-        } else if t < 64 { later = joined(later, constant_into(w, v, t % 32)) } else if is_fixed(w, v) && w.numbers[v] == 0 { later = push(later, a_str(3, 31, 31, t - 64)) } else if w.fixed[v] == 2 { later = push(joined(later, constant_into(w, v, 30)), a_str(4, 30, 31, t - 64)) } else { later = push(joined(later, constant_into(w, v, 17)), a_str(3, 17, 31, t - 64)) }
+        } else if t < 64 { later = joined(later, constant_into(w, v, t % 32)) } else if is_fixed(w, v) && w.numbers[v] == 0 { later = joined(later, to_stack(3, 31, t - 64)) } else if w.fixed[v] == 2 { later = joined(joined(later, constant_into(w, v, 30)), to_stack(4, 30, t - 64)) } else { later = joined(joined(later, constant_into(w, v, 17)), to_stack(3, 17, t - 64)) }
     }
     return joined(all_moves(from, to), later)
 }
@@ -473,7 +482,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
     frame = used + room
     var kept_whole: Array<Int> = []
     var kept_real: Array<Int> = []
-    if calls_others { kept_whole = [30] }
+    if calls_others || frame + blocks[3] * 8 > 30000 { kept_whole = [30] }
     var taken = filled(64, 0)
     for home in places.homes { if home >= 0 && home < 64 { taken[home] = 1 } }
     for r in 0..64 {
@@ -484,7 +493,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
     if len(kept_whole) % 2 == 1 { kept_whole = push(kept_whole, 31) }
     if len(kept_real) % 2 == 1 { kept_real = push(kept_real, 31) }
     top = (len(kept_whole) + len(kept_real)) * 8
-    if used > 32000 || frame > 16000000 { return Code([], [], 0, "the frame is too large") }
+    if frame > 16000000 { return Code([], [], 0, "the frame is too large") }
     w = Where(places.homes, fixed, numbers, types, spill, used)
 
     var out: Array<Int> = []
@@ -529,7 +538,6 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
             to = push(to, spot(w, places.homes[given[k]]))
         }
     }
-    if frame + top > 32000 && len(arrive) > 8 { return Code([], [], 0, "the frame is too large") }
     for x in all_moves(from, to) { out = push(out, x) }
 
     // ช่องที่รันบ่อยอยู่ติดกันตามลำดับที่เขียน ช่องอื่นอยู่ท้าย
@@ -586,7 +594,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
                         if !given_away { keep = push(keep, r) }
                         e = places.saved_next[e]
                     }
-                    for r in keep { out = push(out, one_move(r, 64 + saved_at[r])[0]) }
+                    for r in keep { for word in one_move(r, 64 + saved_at[r]) { out = push(out, word) } }
                     if op == 37 {
                         for word in fetch(w, insts[at + 3], 15) { out = push(out, word) }
                         r = seat(w, insts[at + 3], 15)
@@ -612,7 +620,7 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
                         }
                     }
                     for word in all_moves(sources, targets) { out = push(out, word) }
-                    for r in keep { out = push(out, one_move(64 + saved_at[r], r)[0]) }
+                    for r in keep { for word in one_move(64 + saved_at[r], r) { out = push(out, word) } }
                 } else if op == 38 {
                     for word in edge(w, blocks, pool, insts[at + 7]) { out = push(out, word) }
                     if pool[insts[at + 7]] != next {

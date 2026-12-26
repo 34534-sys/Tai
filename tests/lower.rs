@@ -37,14 +37,34 @@ fn text(o: &Output) -> String {
 fn build(d: &Dir, cpu: &str, all: &[&str]) -> Output {
     build_with(d, &home().join("run"), cpu, all)
 }
+/// The maker, made by itself once: in a test build that takes two minutes, and every program after
+/// it a moment.
+fn maker() -> &'static Path {
+    static MADE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| {
+        let d = dir("maker");
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
+        c.current_dir(&d.0)
+            .env("PATH", "/bin")
+            .env("TAI_JIT", "always");
+        c.args(["run", "tool.tai"]).arg(home().join("run"));
+        let o = c.args(["arm64", "tool.tai", "maker"]).output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        let own = d.0.join("maker");
+        Command::new("chmod").arg("+x").arg(&own).status().unwrap();
+        // Outside the folder that goes away, and in one step: two test runs may meet here.
+        let made = Path::new(env!("CARGO_TARGET_TMPDIR")).join("maker");
+        fs::rename(&own, &made)
+            .or_else(|_| fs::copy(&own, &made).map(|_| ()))
+            .unwrap();
+        made
+    })
+}
 /// With the runner in another folder.
 fn build_with(d: &Dir, runner: &Path, cpu: &str, all: &[&str]) -> Output {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
-    // Machine code of the makers themselves would take ten seconds in a test build.
-    c.current_dir(&d.0)
-        .env("PATH", "/bin")
-        .env("TAI_JIT", "off");
-    c.args(["run", "tool.tai"]).arg(runner).arg(cpu);
+    let mut c = Command::new(maker());
+    c.current_dir(&d.0).env("PATH", "/bin");
+    c.arg(runner).arg(cpu);
     for (i, src) in all.iter().enumerate() {
         fs::write(d.0.join(format!("{i}.tai")), src).unwrap();
         c.args([format!("{i}.tai"), i.to_string()]);
@@ -79,7 +99,14 @@ fn same(name: &str, all: &[&str]) {
     })
 }
 fn same_on(name: &str, cpu: &str, all: &[&str]) {
+    same_with(name, cpu, &[], all)
+}
+/// With the files of modules next to the programs.
+fn same_with(name: &str, cpu: &str, modules: &[(&str, &str)], all: &[&str]) {
     let d = dir(name);
+    for (file, src) in modules {
+        fs::write(d.0.join(file), src).unwrap();
+    }
     let o = build(&d, cpu, all);
     assert!(o.status.success(), "{}", text(&o));
     loader(&d, cpu.trim_end_matches("-guard"));
@@ -375,6 +402,43 @@ fn guards_find_mistakes_of_the_runner() {
         assert_eq!(o.status.success(), i == 0, "{new}: {:?}", o.status)
     }
 }
+/// Names of modules, and the line of the main file when a module that another module calls fails.
+#[test]
+fn programs_of_several_files() {
+    let modules = [
+        (
+            "one.tai",
+            "import two\nstruct Pair { a: Int, b: Int }\nfn hidden(x) { return 100 / x }\nfn half(x) { return hidden(x) / 2 + twice(0) }\n",
+        ),
+        ("two.tai", "fn hidden(x) = x + x\nfn twice(x) = hidden(x)\n"),
+    ];
+    let all = [
+        "import one\nimport two\nprint(half(10), twice(4))\nprint(attempt(half(0)).error)\nprint(two.twice(3))\nt = Pair(1, 2)\nprint(t)\nprint(half(0))\n",
+        "import one\nfn inner(x) {\n  return half(x)\n}\nprint(1)\nprint(inner(0))\n",
+        "import one\nprint(map([1, 0], half))\n",
+        "import one\nprint(attempt(map([1, 0], half)).error)\nprint(half(\"a\"))\n",
+    ];
+    for cpu in ["arm64", "arm64-guard"] {
+        same_with(&format!("modules-{cpu}"), cpu, &modules, &all)
+    }
+}
+/// More values at once than one instruction of ARM64 can reach in the stack.
+/// scripts/check_large.py tries more of them.
+#[test]
+fn a_function_with_thousands_of_values() {
+    let (mut all, mut sums, mut shown) = (String::new(), String::new(), String::new());
+    for i in 0..4500 {
+        all += &format!("    x{i} = a * {} + {}\n", i + 3, i % 7);
+        sums += &format!("        s = s + x{i}\n");
+        if i % 50 == 0 {
+            shown += &format!("    print(x{i} % 3, f64(x{i}) * b)\n")
+        }
+    }
+    let src = format!(
+        "fn many(a: Int, b: Float64) {{\n{all}{shown}    var s = 0\n    for k in 0..2 {{\n{sums}    }}\n    print(s)\n}}\nmany(-7, 0.5)\n"
+    );
+    same("large", &[&src])
+}
 /// A program that needs more than there is gets a reason and no file.
 #[test]
 fn what_does_not_work_yet_is_said() {
@@ -384,7 +448,19 @@ fn what_does_not_work_yet_is_said() {
     let wanted =
         "0.tai: line 2: tensor of Array<Float64> does not work in the runner written in Tai yet";
     assert!(text(&o).contains(wanted), "{}", text(&o));
-    assert!(!d.0.join("0").exists())
+    assert!(!d.0.join("0").exists());
+    // A function given by name to something of the language that is not there yet.
+    let o = build(
+        &d,
+        "arm64",
+        &["fn api(req: Dict) -> Dict { return json_response(200, req) }\nserve(8080, api)\n"],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        text(&o).contains("line 2: the function that takes api does not work in the runner"),
+        "{}",
+        text(&o)
+    )
 }
 /// Text that waits goes out within a moment, although the program goes on without printing, and
 /// a reader that is gone is a mistake with a place, not a signal.

@@ -257,3 +257,35 @@ match colors.Shape.Square { colors.Shape.Square { print(\"square\") } }
     ];
     embedded("enum", &files, &wanted);
 }
+/// A mistake in a module that another module calls: the line of the main file, not of that call.
+#[test]
+fn a_mistake_two_modules_deep_names_the_line_of_the_main_file() {
+    let files = [
+        (
+            "main.tai",
+            "import one\n\n\n\nprint(half(5))\nprint(half(0))\n",
+        ),
+        (
+            "one.tai",
+            "import two\nfn half(x) {\n    return inner(x) / 2\n}\n",
+        ),
+        ("two.tai", "fn inner(x) {\n    return 100 / x\n}\n"),
+    ];
+    let d = Dir::new("deep", &files);
+    let wanted = "main.tai: line 6: two.tai: line 2: ";
+    for jit in [None, Some("off"), Some("always")] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
+        c.current_dir(&d.0).args(["run", "main.tai"]);
+        match jit {
+            Some(way) => c.env("TAI_JIT", way),
+            None => c.env_remove("TAI_JIT"),
+        };
+        let o = c.output().unwrap();
+        assert_eq!(text(&o.stdout), "10\n", "{jit:?}");
+        assert!(
+            text(&o.stderr).contains(wanted),
+            "{jit:?}: {}",
+            text(&o.stderr)
+        )
+    }
+}
