@@ -1,0 +1,174 @@
+// เขียนไฟล์โปรแกรมจากโค้ดเครื่อง ข้อมูล และรายชื่อฟังก์ชันของระบบที่เรียก โดยไม่ใช้ linker หรือ codesign
+//
+// ที่ในหน่วยความจำของ Mac: หัวไฟล์, โค้ด, ที่อยู่ของฟังก์ชันของระบบ (got), ข้อมูล, ที่ว่าง
+import sha256
+
+// code      ไบต์ของโค้ด
+// start     ไบต์ที่เริ่มรัน นับจากต้นโค้ด
+// data      ไบต์ของข้อมูล และ empty คือไบต์ที่เป็นศูนย์ซึ่งต่อท้ายตอนรัน แต่ไม่อยู่ในไฟล์
+// pointers  ที่ในข้อมูลซึ่งเก็บแปดไบต์เป็นระยะในข้อมูล ให้กลายเป็นที่อยู่จริง
+// imports   ชื่อฟังก์ชันของระบบ
+// links     ของที่ต้องเติมในโค้ด ทีละสามตัว: ไบต์ในโค้ด, แบบ, เป้าหมาย
+//   แบบ 1 adrp แล้ว add ให้เป็นที่อยู่ของข้อมูล
+//   แบบ 2 adrp แล้ว ldr ให้เป็นฟังก์ชันของระบบลำดับนั้น
+struct Program { code: Array<Int>, start: Int, data: Array<Int>, empty: Int, pointers: Array<Int>, imports: Array<String>, links: Array<Int> }
+
+fn low_bytes(x: Int, count: Int) -> Array<Int> {
+    var out: Array<Int> = []
+    for i in 0..count { out = push(out, bit_and(shift_right(x, 8 * i), 255)) }
+    return out
+}
+fn high_bytes(x: Int, count: Int) -> Array<Int> {
+    var out: Array<Int> = []
+    for i in 0..count { out = push(out, bit_and(shift_right(x, 8 * (count - 1 - i)), 255)) }
+    return out
+}
+fn all_bytes(parts: Array) -> Array<Int> {
+    var out: Array<Int> = []
+    for part in parts { for x in part { out = push(out, x) } }
+    return out
+}
+fn fours(numbers: Array<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    for x in numbers { for b in low_bytes(x, 4) { out = push(out, b) } }
+    return out
+}
+fn eights(numbers: Array<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    for x in numbers { for b in low_bytes(x, 8) { out = push(out, b) } }
+    return out
+}
+fn padded(bytes: Array<Int>, size: Int) -> Array<Int> {
+    var out = bytes
+    while len(out) < size { out = push(out, 0) }
+    return out
+}
+fn round_up(x: Int, to: Int) -> Int = (x + to - 1) / to * to
+fn read_four(bytes: Array<Int>, at: Int) -> Int = bytes[at] + bytes[at + 1] * 0x100 + bytes[at + 2] * 0x10000 + bytes[at + 3] * 0x1000000
+// ตัวเลขทีละเจ็ดบิต
+fn sevens(number: Int) -> Array<Int> {
+    var out: Array<Int> = []
+    var x = number
+    while x >= 128 {
+        out = push(out, x % 128 + 128)
+        x = x / 128
+    }
+    return push(out, x)
+}
+
+// ---- Mac ----
+
+// หน้าของหน่วยความจำ และที่เริ่มของโปรแกรม
+fn m_page() -> Int = 16384
+fn m_base() -> Int = 0x100000000
+// โค้ดเริ่มที่นี่เสมอ หัวไฟล์สั้นกว่านี้
+fn m_code() -> Int = 4096
+
+fn m_section(name: String, inside: String, at: Int, size: Int, from: Int, line: Int, flags: Int) -> Array<Int> {
+    top = all_bytes([padded(to_bytes(name), 16), padded(to_bytes(inside), 16), eights([at, size])])
+    return all_bytes([top, fours([from, line, 0, 0, flags, 0, 0, 0])])
+}
+fn m_segment(name: String, at: Int, room: Int, from: Int, size: Int, may: Int, sections: Array<Int>) -> Array<Int> {
+    top = all_bytes([fours([0x19, 72 + len(sections)]), padded(to_bytes(name), 16), eights([at, room, from, size])])
+    return all_bytes([top, fours([may, may, len(sections) / 80, 0]), sections])
+}
+// ระบบไม่รันโปรแกรม ARM64 ที่ไม่มีลายเซ็น แบบ ad hoc มีเพียงค่า SHA-256 ของทุก 4096 ไบต์
+fn m_signature_size(file: Int, name: String) -> Int = 20 + 88 + len(to_bytes(name)) + 1 + 32 * ((file + 4095) / 4096)
+fn m_signature(file: Array<Int>, text: Int, name: String) -> Array<Int> {
+    count = (len(file) + 4095) / 4096
+    label = push(to_bytes(name), 0)
+    size = m_signature_size(len(file), name)
+    var out: Array<Int> = []
+    for x in [0xfade0cc0, size, 1, 0, 20, 0xfade0c02, size - 20, 0x20400, 0x20002, 88 + len(label), 88, 0, count, len(file), 0x2002000c] {
+        for b in high_bytes(x, 4) { out = push(out, b) }
+    }
+    // ช่องที่ไม่ใช้ แล้วจึงบอกว่าส่วนที่รันได้อยู่ที่ไหน
+    out = all_bytes([padded(out, len(out) + 32), high_bytes(text, 8), high_bytes(1, 8), label])
+    for i in 0..count { for b in sha256(slice(file, i * 4096, min(i * 4096 + 4096, len(file)))) { out = push(out, b) } }
+    return out
+}
+// เติมที่อยู่ในคำสั่ง ARM64 สองตัวที่ติดกัน: หน้าของที่นั้น แล้วที่ในหน้า
+fn m_linked(bytes: Array<Int>, at: Int, here: Int, to: Int, reads: Bool) -> Array<Int> {
+    pages = to / 4096 - here / 4096
+    first = read_four(bytes, at) + bit_and(pages, 3) * 0x20000000 + bit_and(shift_right(pages, 2), 0x7ffff) * 32
+    var second = read_four(bytes, at + 4)
+    if reads { second += to % 4096 / 8 * 1024 } else { second += to % 4096 * 1024 }
+    return fours([first, second])
+}
+// name คือชื่อในลายเซ็น ปกติเป็นชื่อไฟล์
+fn mac_program(p: Program, name: String) -> Array<Int> {
+    text = round_up(m_code() + len(p.code), m_page())
+    got = m_base() + text
+    data = round_up(got + 8 * len(p.imports), 16)
+    before = data - got
+    has_data = before + len(p.data) + p.empty > 0
+    file_data = round_up(before + len(p.data), m_page())
+    room = round_up(before + len(p.data) + p.empty, m_page())
+
+    var code = p.code
+    var i = 0
+    while i < len(p.links) {
+        at = p.links[i]
+        kind = p.links[i + 1]
+        if kind != 1 && kind != 2 { fail("mac_program: a link of kind " + str(kind) + " is not known") }
+        var to = data + p.links[i + 2]
+        if kind == 2 { to = got + 8 * p.links[i + 2] }
+        for k, b in m_linked(code, at, m_base() + m_code() + at, to, kind == 2) { code[at + k] = b }
+        i += 3
+    }
+    var filled = p.data
+    var moves: Array<Int> = []
+    for at in p.pointers {
+        to = data + read_four(filled, at) + read_four(filled, at + 4) * 0x100000000
+        for k, b in low_bytes(to, 8) { filled[at + k] = b }
+        // เลื่อนตามที่ที่ระบบวางโปรแกรมจริง: ชนิดที่อยู่, ส่วนที่สอง, ที่, หนึ่งครั้ง
+        moves = all_bytes([moves, [0x11, 0x22], sevens(before + at), [0x51]])
+    }
+    if len(moves) > 0 { moves = push(moves, 0) }
+    // แต่ละชื่อ: จากไฟล์ที่โหลดลำดับหนึ่ง, ชื่อ, ชนิดที่อยู่, ส่วนที่สอง, ที่, ใส่เลย
+    var names: Array<Int> = []
+    for k, x in p.imports { names = all_bytes([names, [0x11, 0x40], to_bytes("_" + x), [0, 0x51, 0x72], sevens(8 * k), [0x90]]) }
+    if len(names) > 0 { names = push(names, 0) }
+    moves = padded(moves, round_up(len(moves), 8))
+    names = padded(names, round_up(len(names), 8))
+
+    var linked = text
+    if has_data { linked += file_data }
+    signature_at = round_up(linked + len(moves) + len(names), 16)
+    signature = m_signature_size(signature_at, name)
+    var from_moves = 0
+    if len(moves) > 0 { from_moves = linked }
+    var from_names = 0
+    if len(names) > 0 { from_names = linked + len(moves) }
+
+    var parts: Array = [m_segment("__PAGEZERO", 0, m_base(), 0, 0, 0, [])]
+    parts = push(parts, m_segment("__TEXT", m_base(), text, 0, text, 5, m_section("__text", "__TEXT", m_base() + m_code(), len(p.code), m_code(), 2, 0x80000400)))
+    if has_data {
+        sections = all_bytes([
+            m_section("__got", "__DATA", got, 8 * len(p.imports), text, 3, 0),
+            m_section("__data", "__DATA", data, len(p.data), text + before, 4, 0)
+        ])
+        parts = push(parts, m_segment("__DATA", got, room, text, file_data, 3, sections))
+    }
+    end = signature_at + signature - linked
+    var last = got
+    if has_data { last += room }
+    for x in [
+        m_segment("__LINKEDIT", last, round_up(end, m_page()), linked, end, 1, []),
+        fours([0x80000022, 48, from_moves, len(moves), from_names, len(names), 0, 0, 0, 0, 0, 0]),
+        fours([2, 24, linked, 0, linked, 0]),
+        padded(fours([11, 80]), 80),
+        all_bytes([fours([14, 32, 12]), padded(to_bytes("/usr/lib/dyld"), 20)]),
+        all_bytes([fours([27, 24]), slice(sha256(all_bytes([code, filled])), 0, 16)]),
+        fours([50, 24, 1, 0x000b0000, 0x000b0000, 0]),
+        all_bytes([fours([0x80000028, 24]), eights([m_code() + p.start, 0])]),
+        all_bytes([fours([12, 56, 24, 2, 0x00010000, 0x00010000]), padded(to_bytes("/usr/lib/libSystem.B.dylib"), 32)]),
+        fours([29, 16, signature_at, signature])
+    ] { parts = push(parts, x) }
+    body = all_bytes(parts)
+    top = fours([0xfeedfacf, 0x0100000c, 0, 2, len(parts), len(body), 0x200085, 0])
+    var out = padded(all_bytes([padded(all_bytes([top, body]), m_code()), code]), text)
+    if has_data { out = padded(padded(all_bytes([padded(out, text + before), filled]), linked), linked) }
+    out = padded(all_bytes([out, moves, names]), signature_at)
+    return all_bytes([out, m_signature(out, text, name)])
+}
