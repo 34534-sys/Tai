@@ -1,0 +1,97 @@
+// เขียนไฟล์โปรแกรมของ Linux ทั้ง ARM64 และ x86-64
+//
+// ระบบวางโปรแกรมไว้ที่ใดก็ได้ ที่อยู่ในไฟล์จึงนับจากศูนย์
+// ในหน่วยความจำ: หัวไฟล์ ตารางชื่อ และโค้ดซึ่งอ่านและรันได้ แล้วข้อมูลซึ่งเขียนได้แต่รันไม่ได้
+// จุดเริ่มไม่ได้ถูกเรียกแบบฟังก์ชัน จึงต้องจบด้วย exit และ stack ตรง 16 ไบต์พอดี
+import file
+
+// ARM64 บางเครื่องมีหน้าละ 64 KB
+fn e_page() -> Int = 65536
+fn e_segment(kind: Int, may: Int, at: Int, size: Int, room: Int, line: Int) -> Array<Int> = all_bytes([fours([kind, may]), eights([at, at, at, size, room, line])])
+fn position(all: Array<String>, x: String) -> Int {
+    for i, y in all { if y == x { return i } }
+    return -1
+}
+
+fn linux_program(p: Program) -> Array<Int> {
+    let_in = ["/lib/ld-linux-aarch64.so.1", "/lib64/ld-linux-x86-64.so.2"][p.cpu]
+    reader = push(to_bytes(let_in), 0)
+    // ชื่อทั้งหมดต่อกัน ตัวแรกว่าง
+    var texts = [0]
+    var owners: Array<String> = []
+    var owners_at: Array<Int> = []
+    var symbols = padded([], 24)
+    for x in p.imports {
+        both = owner_and_name(x, "libc.so.6")
+        if position(owners, both[0]) < 0 {
+            owners = push(owners, both[0])
+            owners_at = push(owners_at, len(texts))
+            texts = push(all_bytes([texts, to_bytes(both[0])]), 0)
+        }
+        // ฟังก์ชันที่อยู่ในไฟล์อื่น
+        symbols = all_bytes([symbols, fours([len(texts)]), [0x12, 0, 0, 0], eights([0, 0])])
+        texts = push(all_bytes([texts, to_bytes(both[1])]), 0)
+    }
+    // ตารางค้นชื่อที่มีช่องเดียว
+    count = len(p.imports) + 1
+    var search = [1, count, count - 1]
+    for i in 0..count { search = push(search, max(i - 1, 0)) }
+
+    reader_at = 64 + 56 * 6
+    search_at = round_up(reader_at + len(reader), 8)
+    symbols_at = round_up(search_at + 4 * len(search), 8)
+    texts_at = symbols_at + len(symbols)
+    moves_at = round_up(texts_at + len(texts), 8)
+    moves_size = 24 * (len(p.pointers) + len(p.imports))
+    code_at = round_up(moves_at + moves_size, 64)
+    // ข้อมูลเริ่มในหน้าใหม่ รายการสำหรับตัวโหลดอยู่ก่อน
+    known_at = round_up(code_at + len(p.code), e_page())
+    known_size = 16 * (len(owners) + 11)
+    got = known_at + known_size
+    data = round_up(got + 8 * len(p.imports), 16)
+    end = data + len(p.data)
+
+    move_kind = [1027, 8][p.cpu]
+    name_kind = [1025, 6][p.cpu]
+    var moves: Array<Int> = []
+    var filled = p.data
+    for at in p.pointers {
+        to = data + read_eight(filled, at)
+        moves = all_bytes([moves, eights([data + at, move_kind, to])])
+        for k, b in low_bytes(to, 8) { filled[at + k] = b }
+    }
+    for k in 0..len(p.imports) { moves = all_bytes([moves, eights([got + 8 * k, (k + 1) * 0x100000000 + name_kind, 0])]) }
+    var known: Array<Int> = []
+    for at in owners_at { known = all_bytes([known, eights([1, at])]) }
+    // หาชื่อทุกชื่อให้ครบก่อนเริ่มรัน
+    known = all_bytes([
+        known,
+        eights([4, search_at, 5, texts_at, 6, symbols_at, 10, len(texts), 11, 24, 7, moves_at, 8, moves_size, 9, 24, 30, 8, 0x6ffffffb, 0x08000001, 0, 0])
+    ])
+
+    machine = [183, 62][p.cpu]
+    top = all_bytes([
+        [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        low_bytes(3, 2),
+        low_bytes(machine, 2),
+        fours([1]),
+        eights([code_at + p.start, 64, 0]),
+        fours([0]),
+        low_bytes(64, 2),
+        low_bytes(56, 2),
+        low_bytes(6, 2),
+        low_bytes(64, 2),
+        [0, 0, 0, 0]
+    ])
+    segments = all_bytes([
+        e_segment(6, 4, 64, 56 * 6, 56 * 6, 8),
+        e_segment(3, 4, reader_at, len(reader), len(reader), 1),
+        e_segment(1, 5, 0, code_at + len(p.code), code_at + len(p.code), e_page()),
+        e_segment(1, 6, known_at, end - known_at, end - known_at + p.empty, e_page()),
+        e_segment(2, 6, known_at, known_size, known_size, 8),
+        e_segment(0x6474e551, 6, 0, 0, 0, 16)
+    ])
+    var out = all_bytes([top, segments, reader])
+    for piece in [[search_at, fours(search)], [symbols_at, symbols], [texts_at, texts], [moves_at, moves], [code_at, linked_code(p, code_at, data, got)], [known_at, known], [data, filled]] { out = all_bytes([padded(out, piece[0]), piece[1]]) }
+    return out
+}

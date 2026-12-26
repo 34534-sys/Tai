@@ -20,6 +20,8 @@ BYTE, HALF, INT, REAL = 0, 2, 3, 4
 CONST, REALC, ADD, SUB, MUL, HIGH, DIV, REM, AND, OR, XOR, SHL, SHR, SAR, CMP, FCMP, SELECT = range(1, 18)
 LOAD, STORE, ATOMIC, STACK, CAST, FADD, FSUB, FMUL, FDIV, SQRT, ABS, TO_REAL, TO_INT = range(18, 31)
 ADDO, SUBO, MULO, CUT, WIDEN, CALL, CALL_AT, JUMP, BRANCH, END = range(31, 41)
+# The CPU, and how a C function is called there.
+WAYS = [("arm64", ""), ("x86_64", ""), ("x86_64", "__attribute__((ms_abi))")]
 ROOM = 64
 MEMORY = 512
 INTS = [0, 1, -1, 2, 7, 10, 255, 4095, 4096, 65535, 2**31 - 1, 2**31, -(2**31), 2**32 - 1, 2**62, 2**63 - 1, -(2**63)]
@@ -425,12 +427,12 @@ def literal(x):
 
 
 def told(tai, folder, functions):
-    """The code of each function for both CPUs, as (words or bytes, calls)."""
+    """The code of each function for each way in WAYS, as (words or bytes, calls)."""
     lines = ["import make", "import make64", "fn show(all: Array<Int>) {", "    print(all)", "}"]
     for f in functions:
         given = ", ".join("[" + ", ".join(map(literal, x)) + "]" for x in f.flat()) + f", {f.room}"
-        for call, name in (("make_code", "words"), ("make_code64", "bytes")):
-            lines += [f"c = {call}({given})", 'if c.error != "" { fail(c.error) }', f"show(c.{name})", "show(c.calls)"]
+        for call, name in (("make_code(", "words"), ("make_code64(1, ", "bytes"), ("make_code64(2, ", "bytes")):
+            lines += [f"c = {call}{given})", 'if c.error != "" { fail(c.error) }', f"show(c.{name})", "show(c.calls)"]
     # Every name gets its value once, so each has another one.
     text, n = [], 0
     for line in lines:
@@ -441,7 +443,7 @@ def told(tai, folder, functions):
     if o.returncode:
         sys.exit((o.stdout[-300:] + o.stderr)[-1500:])
     rows = [eval(x) for x in o.stdout.splitlines()]
-    return [[(rows[i], rows[i + 1]), (rows[i + 2], rows[i + 3])] for i in range(0, len(rows), 4)]
+    return [[(rows[k], rows[k + 1]) for k in (i, i + 2, i + 4)] for i in range(0, len(rows), 6)]
 
 
 def assembly(codes, cpu):
@@ -468,7 +470,7 @@ def kinds(all_):
     return ["double" if t == REAL else "long" for t in all_]
 
 
-def driver(functions, rounds):
+def driver(functions, rounds, way):
     """Calls each function, and says what it gave and left in the memory. Registers that a function
     must give back are watched by the compiler: it keeps its own values in them."""
     out = [
@@ -476,7 +478,8 @@ def driver(functions, rounds):
         "static uint8_t memory[512] __attribute__((aligned(16)));",
         "static long of(double x) { long y; if (x != x) return 1; memcpy(&y, &x, 8); return y; }",
         "static double to(long y) { double x; memcpy(&x, &y, 8); return x; }",
-        "long helper(long a, long b, long c, long d, long e, long f, long g, double h, long i, double j) {"
+        f"#define OURS {way}",
+        "OURS long helper(long a, long b, long c, long d, long e, long f, long g, double h, long i, double j) {"
         " unsigned long x = 0; long all[10] = {a, b, c, d, e, f, g, 0, i, 0}; memcpy(all + 7, &h, 8); memcpy(all + 9, &j, 8);"
         " for (int k = 0; k < 10; k++) x = x * 31 + all[k] + k; volatile char low[4096]; low[0] = 1;"
         " __asm__ volatile(\"\" ::: \"memory\"); if ((long)__builtin_frame_address(0) % 16) return -1; return x; }",
@@ -485,7 +488,7 @@ def driver(functions, rounds):
     for n, f in enumerate(functions):
         if len(f.results) > 1:
             continue
-        out.append(f"{kinds(f.results)[0]} f{n}({', '.join(kinds(f.params[:-3]) + ['void*', 'void*', 'long'])});")
+        out.append(f"OURS {kinds(f.results)[0]} f{n}({', '.join(kinds(f.params[:-3]) + ['void*', 'void*', 'long'])});")
         for args, left in rounds[n]:
             given = [f"to({hex(bits(x) & MASK)}L)" if t == REAL else f"(long){hex(x & MASK)}UL" for t, x in zip(f.params, args)]
             show = f"of(f{n}({', '.join(given + ['memory', 'helper', str(left)])}))"
@@ -547,8 +550,8 @@ def main():
         for file in (ROOT / "code").glob("*.tai"):
             shutil.copy(file, folder)
         codes = told(tai, folder, functions)
-        (folder / "main.c").write_text(driver(functions, rounds))
-        for cpu, arch in enumerate(("arm64", "x86_64")):
+        for cpu, (arch, way) in enumerate(WAYS):
+            (folder / "main.c").write_text(driver(functions, rounds, way))
             (folder / f"{arch}.s").write_text(assembly(codes, cpu))
             command = ["clang", "-w", "-O1", "-arch", arch, "-o", arch, "main.c", f"{arch}.s"]
             subprocess.run(command, cwd=folder, check=True)
@@ -556,7 +559,7 @@ def main():
             got = o.stdout.splitlines()
             wrong = [(g, w) for g, w in zip(got, want) if g != w]
             size = sum(len(both[cpu][0]) for both in codes) * (4 if cpu == 0 else 1)
-            print(f"seed {seed} {arch}: {len(got) - len(wrong)} of {len(want)} calls are right, {len(codes)} functions, {size} bytes")
+            print(f"seed {seed} {arch}{' as Windows calls' if way else ''}: {len(got) - len(wrong)} of {len(want)} calls are right, {len(codes)} functions, {size} bytes")
             if o.returncode or wrong or len(got) != len(want):
                 bad = 1
                 print(f"  ended with {o.returncode}; the first wrong ones (got, wanted): {wrong[:3]}")

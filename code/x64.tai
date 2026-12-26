@@ -46,6 +46,7 @@ fn x_memory(first: Int, wide: Int, ops: Array<Int>, r: Int, base: Int, index: In
 // ---- จำนวนเต็ม ----
 
 fn x_mov(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x89], m, d)
+fn x_xchg(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x87], d, m)
 fn x_add(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x01], m, d)
 fn x_or(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x09], m, d)
 fn x_and(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x21], m, d)
@@ -126,6 +127,9 @@ fn x_trap() -> Array<Int> = [0x0f, 0x0b]
 
 // ---- ทศนิยม ----
 
+// ทั้ง 16 ไบต์ของรีจิสเตอร์ทศนิยม
+fn x_load_all(d: Int, base: Int, at: Int) -> Array<Int> = x_memory(-1, 0, [0x0f, 0x10], d, base, -1, 0, at, false)
+fn x_store_all(r: Int, base: Int, at: Int) -> Array<Int> = x_memory(-1, 0, [0x0f, 0x11], r, base, -1, 0, at, false)
 fn x_movd(d: Int, m: Int) -> Array<Int> = x_pair(-1, 0, [0x0f, 0x28], d, m)
 fn x_addsd(d: Int, m: Int) -> Array<Int> = x_pair(0xf2, 0, [0x0f, 0x58], d, m)
 fn x_mulsd(d: Int, m: Int) -> Array<Int> = x_pair(0xf2, 0, [0x0f, 0x59], d, m)

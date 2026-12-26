@@ -1,0 +1,130 @@
+// เขียนไฟล์โปรแกรมของ Windows สำหรับ x86-64
+//
+// ระบบวางโปรแกรมไว้ที่ใดก็ได้ จึงมีรายการที่อยู่ที่ต้องเลื่อนเสมอ แม้ว่าง
+// จุดเริ่มถูกเรียกแบบฟังก์ชัน: stack ห่างจาก 16 ไบต์อยู่ 8 และมีที่ว่าง 32 ไบต์
+import file
+
+fn w_base() -> Int = 0x140000000
+fn w_page() -> Int = 4096
+fn w_line() -> Int = 512
+fn w_section(name: String, room: Int, at: Int, size: Int, from: Int, may: Int) -> Array<Int> = all_bytes([padded(to_bytes(name), 8), fours([room, at, size, from, 0, 0, 0, may])])
+
+// window เป็น true เมื่อไม่ต้องการหน้าต่างข้อความ
+fn windows_program(p: Program, window: Bool) -> Array<Int> {
+    if p.cpu != 1 { fail("windows_program: only x86-64 is known") }
+    code_at = w_page()
+    data_at = code_at + round_up(max(len(p.code), 1), w_page())
+
+    // ชื่อเรียงตามไฟล์ เพราะตารางของแต่ละไฟล์ต้องอยู่ติดกัน แต่ละตารางจบด้วยศูนย์
+    var owners: Array<String> = []
+    for x in p.imports {
+        owner = owner_and_name(x, "msvcrt.dll")[0]
+        if !contains(owners, owner) { owners = push(owners, owner) }
+    }
+    slots = len(p.imports) + len(owners)
+    // ในส่วนข้อมูล: ที่อยู่ที่ระบบเติม, ตารางเดียวกันที่ระบบอ่าน, รายการไฟล์, ชื่อ, ข้อมูลของโปรแกรม
+    asked = 8 * slots
+    files = asked + 8 * slots
+    names_at = files + 20 * (len(owners) + 1)
+    var names: Array<Int> = []
+    var table: Array<Int> = []
+    var list: Array<Int> = []
+    var slot_of: Array<Int> = []
+    for x in p.imports { slot_of = push(slot_of, 0) }
+    for owner in owners {
+        first = 8 * (len(table) / 8)
+        for i, x in p.imports {
+            both = owner_and_name(x, "msvcrt.dll")
+            if both[0] == owner {
+                slot_of[i] = len(table) / 8
+                table = all_bytes([table, eights([data_at + names_at + len(names)])])
+                names = push(all_bytes([names, [0, 0], to_bytes(both[1])]), 0)
+                if len(names) % 2 == 1 { names = push(names, 0) }
+            }
+        }
+        table = all_bytes([table, eights([0])])
+        list = all_bytes([list, fours([data_at + asked + first, 0, 0, data_at + names_at + len(names), data_at + first])])
+        names = push(all_bytes([names, to_bytes(owner)]), 0)
+        if len(names) % 2 == 1 { names = push(names, 0) }
+    }
+    list = all_bytes([list, padded([], 20)])
+    own = round_up(names_at + len(names), 16)
+    data = w_base() + data_at + own
+
+    // เลขลำดับในโปรแกรมเปลี่ยนเป็นช่องในตาราง
+    var links = p.links
+    var i = 0
+    while i < len(links) {
+        if links[i + 1] == 4 { links[i + 2] = slot_of[links[i + 2]] }
+        i += 3
+    }
+    moved = Program(p.cpu, p.code, p.start, p.data, p.empty, p.pointers, p.imports, links)
+    code = linked_code(moved, w_base() + code_at, data, w_base() + data_at)
+
+    // ที่อยู่ที่ต้องเลื่อน รวมเป็นหน้า แต่ละหน้ามีจำนวนคู่
+    var filled = p.data
+    var moves: Array<Int> = []
+    var page = -1
+    var entries: Array<Int> = []
+    for at in push(sort(p.pointers), -1) {
+        where = data_at + own + at
+        if at < 0 || where / w_page() * w_page() != page {
+            if page >= 0 || at < 0 {
+                if len(entries) == 0 { page = code_at }
+                while len(entries) % 4 != 0 || len(entries) == 0 { entries = push(push(entries, 0), 0) }
+                moves = all_bytes([moves, fours([page, 8 + len(entries)]), entries])
+                entries = []
+            }
+            page = where / w_page() * w_page()
+        }
+        if at >= 0 {
+            entries = all_bytes([entries, low_bytes(0xa000 + where - page, 2)])
+            for k, b in low_bytes(data + read_eight(filled, at), 8) { filled[at + k] = b }
+        }
+    }
+
+    file_code = round_up(len(code), w_line())
+    all_data = all_bytes([padded(all_bytes([table, table, list, names]), own), filled])
+    file_data = round_up(len(all_data), w_line())
+    room = len(all_data) + p.empty
+    moves_at = data_at + round_up(max(room, 1), w_page())
+    file_moves = round_up(len(moves), w_line())
+    end = moves_at + round_up(len(moves), w_page())
+    head = 1024
+    var kind = 3
+    if window { kind = 2 }
+    old = all_bytes([[0x4d, 0x5a], padded([], 58), fours([64])])
+    about = all_bytes([
+        to_bytes("PE"),
+        [0, 0],
+        low_bytes(0x8664, 2),
+        low_bytes(3, 2),
+        fours([0, 0, 0]),
+        low_bytes(240, 2),
+        low_bytes(0x22, 2)
+    ])
+    more = all_bytes([
+        low_bytes(0x20b, 2),
+        [1, 0],
+        fours([file_code, file_data + file_moves, 0, code_at + p.start, code_at]),
+        eights([w_base()]),
+        fours([w_page(), w_line(), 6, 0, 6, 0, end, head, 0]),
+        low_bytes(kind, 2),
+        low_bytes(0x8160, 2),
+        eights([0x800000, 0x10000, 0x100000, 0x1000]),
+        fours([0, 16])
+    ])
+    var places = padded([], 128)
+    if len(p.imports) > 0 { for k, b in fours([data_at + files, len(list)]) { places[8 + k] = b } }
+    for k, b in fours([moves_at, len(moves)]) { places[40 + k] = b }
+    if len(p.imports) > 0 { for k, b in fours([data_at, len(table)]) { places[96 + k] = b } }
+    sections = all_bytes([
+        w_section(".text", len(code), code_at, file_code, head, 0x60000020),
+        w_section(".data", room, data_at, file_data, head + file_code, 0xc0000040),
+        w_section(".reloc", len(moves), moves_at, file_moves, head + file_code + file_data, 0x42000040)
+    ])
+    var out = padded(all_bytes([old, about, more, places, sections]), head)
+    out = padded(all_bytes([out, code]), head + file_code)
+    out = padded(all_bytes([out, all_data]), head + file_code + file_data)
+    return padded(all_bytes([out, moves]), head + file_code + file_data + file_moves)
+}

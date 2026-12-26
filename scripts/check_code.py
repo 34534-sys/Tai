@@ -170,6 +170,9 @@ def x64(pick):
         k = pick.choice([pick.randrange(-128, 128), pick.randrange(-(2**31), 2**31), 127, 128, -128, -129])
         for name in ("mov", "add", "or", "and", "sub", "xor", "cmp", "test"):
             add(f"x_{name}({w}, {d}, {m})", f"{name}{end} %{R[m]}, %{R[d]}")
+        # clang writes the exchange with rax in a shorter way.
+        if d and m and d != m:
+            add(f"x_xchg({w}, {d}, {m})", f"xchg{end} %{R[m]}, %{R[d]}")
         for kind, name in {0: "add", 1: "or", 4: "and", 5: "sub", 6: "xor", 7: "cmp"}.items():
             add(f"x_by({kind}, {w}, {d}, {k})", f"{name}{end} ${k}, %{R[d]}")
         add(f"x_imul({w}, {d}, {m})", f"imul{end} %{R[m]}, %{R[d]}")
@@ -203,6 +206,9 @@ def x64(pick):
                 small = pick.choice([k, pick.randrange(-128, 128)]) if kind else pick.randrange(-128, 128)
                 add(f"x_store_by({kind}, {base}, {index}, {times}, {at}, {small})", f"mov{'b_lq'[kind]} ${small}, {where}")
         big = pick.choice([-1, 1]) * pick.randrange(1000, 2**31)
+        plain = f"{at if at else ''}(%{LONG[base]})"
+        add(f"x_load_all({d}, {base}, {at})", f"movups {plain}, %xmm{d}")
+        add(f"x_store_all({d}, {base}, {at})", f"movups %xmm{d}, {plain}")
         add(f"x_add_to({base}, {at}, {big})", f"addq ${big}, {at if at else ''}(%{LONG[base]})")
         add(f"x_lea({all_})", f"leaq {where}, %{LONG[d]}")
         far = pick.randrange(-(2**30), 2**30)

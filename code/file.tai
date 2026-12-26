@@ -8,7 +8,7 @@ import sha256
 // start     ไบต์ที่เริ่มรัน นับจากต้นโค้ด
 // data      ไบต์ของข้อมูล และ empty คือไบต์ที่เป็นศูนย์ซึ่งต่อท้ายตอนรัน แต่ไม่อยู่ในไฟล์
 // pointers  ที่ในข้อมูลซึ่งเก็บแปดไบต์เป็นระยะในข้อมูล ให้กลายเป็นที่อยู่จริง
-// imports   ชื่อฟังก์ชันของระบบ
+// imports   ชื่อฟังก์ชันของระบบ บน Linux และ Windows เขียนชื่อไฟล์ที่มีมันไว้ข้างหน้าได้ เช่น KERNEL32.dll:ExitProcess
 // links     ของที่ต้องเติมในโค้ด ทีละสามตัว: ไบต์ในโค้ด, แบบ, เป้าหมาย
 //   แบบ 1 adrp แล้ว add ให้เป็นที่อยู่ของข้อมูล
 //   แบบ 2 adrp แล้ว ldr ให้เป็นฟังก์ชันของระบบลำดับนั้น
@@ -56,6 +56,33 @@ fn sevens(number: Int) -> Array<Int> {
         x = x / 128
     }
     return push(out, x)
+}
+
+// เติมที่อยู่ในโค้ด ซึ่งเริ่มที่ code_at ข้อมูลอยู่ที่ data และที่อยู่ของฟังก์ชันของระบบอยู่ที่ got
+fn linked_code(p: Program, code_at: Int, data: Int, got: Int) -> Array<Int> {
+    var code = p.code
+    var i = 0
+    while i < len(p.links) {
+        at = p.links[i]
+        kind = p.links[i + 1]
+        if (kind + 1) / 2 != p.cpu + 1 { fail("a link of kind " + str(kind) + " is not of this CPU") }
+        var to = data + p.links[i + 2]
+        if kind % 2 == 0 { to = got + 8 * p.links[i + 2] }
+        here = code_at + at
+        var bytes = low_bytes(to - here - 4, 4)
+        if p.cpu == 0 { bytes = m_linked(code, at, here, to, kind == 2) }
+        for k, b in bytes { code[at + k] = b }
+        i += 3
+    }
+    return code
+}
+// แปดไบต์ที่ at เป็นจำนวนเต็ม
+fn read_eight(bytes: Array<Int>, at: Int) -> Int = read_four(bytes, at) + read_four(bytes, at + 4) * 0x100000000
+// ไฟล์และชื่อของฟังก์ชันของระบบ ใช้ usual ถ้าไม่ได้บอกไฟล์
+fn owner_and_name(x: String, usual: String) -> Array<String> {
+    parts = split(x, ":")
+    if len(parts) == 1 { return [usual, x] }
+    return parts
 }
 
 // ---- Mac ----
@@ -107,24 +134,11 @@ fn mac_program(p: Program, name: String) -> Array<Int> {
     file_data = round_up(before + len(p.data), m_page())
     room = round_up(before + len(p.data) + p.empty, m_page())
 
-    var code = p.code
-    var i = 0
-    while i < len(p.links) {
-        at = p.links[i]
-        kind = p.links[i + 1]
-        if (kind + 1) / 2 != p.cpu + 1 { fail("mac_program: a link of kind " + str(kind) + " is not of this CPU") }
-        var to = data + p.links[i + 2]
-        if kind % 2 == 0 { to = got + 8 * p.links[i + 2] }
-        here = m_base() + m_code() + at
-        var filled_in = low_bytes(to - here - 4, 4)
-        if p.cpu == 0 { filled_in = m_linked(code, at, here, to, kind == 2) }
-        for k, b in filled_in { code[at + k] = b }
-        i += 3
-    }
+    code = linked_code(p, m_base() + m_code(), data, got)
     var filled = p.data
     var moves: Array<Int> = []
     for at in p.pointers {
-        to = data + read_four(filled, at) + read_four(filled, at + 4) * 0x100000000
+        to = data + read_eight(filled, at)
         for k, b in low_bytes(to, 8) { filled[at + k] = b }
         // เลื่อนตามที่ที่ระบบวางโปรแกรมจริง: ชนิดที่อยู่, ส่วนที่สอง, ที่, หนึ่งครั้ง
         moves = all_bytes([moves, [0x11, 0x22], sevens(before + at), [0x51]])

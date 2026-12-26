@@ -1,4 +1,4 @@
-// เขียนฟังก์ชันเป็นคำสั่ง x86-64 สำหรับระบบที่เรียกฟังก์ชันแบบ System V คือ Mac และ Linux
+// เขียนฟังก์ชันเป็นคำสั่ง x86-64 cpu เป็น 1 สำหรับ Mac และ Linux หรือ 2 สำหรับ Windows
 //
 // ใช้ส่วนวิเคราะห์และจัดรีจิสเตอร์เดียวกับ code/make.tai ต่างที่คำสั่งเขียนทับตัวแรก และยาวไม่เท่ากัน
 // ที่พัก: rax สำหรับผลและค่าแรก rcx สำหรับค่าที่สอง rdx สำหรับข้อมูลที่จะเขียน xmm14 และ xmm15 สำหรับทศนิยม
@@ -95,10 +95,23 @@ fn all_moves(sources: Array<Int>, targets: Array<Int>) -> Array<Int> {
             }
         }
         if ready < 0 {
-            // วนเป็นวง พักตัวหนึ่งไว้ใน xmm14
-            old = from[0]
-            out = joined(out, one_move(old, 46))
-            for k in 0..len(from) { if from[k] == old { from[k] = 46 } }
+            // วนเป็นวง สลับรีจิสเตอร์สองตัวถ้าได้ ไม่อย่างนั้นพักตัวหนึ่งไว้ใน xmm14
+            for i in 0..len(from) { if from[i] < 32 && to[i] < 32 { ready = i } }
+            if ready >= 0 {
+                a = from[ready]
+                b = to[ready]
+                out = joined(out, x_xchg(1, a, b))
+                for k in 0..len(from) { if from[k] == b { from[k] = a } else if from[k] == a { from[k] = b } }
+                end = len(from) - 1
+                from[ready] = from[end]
+                to[ready] = to[end]
+                from = slice(from, 0, end)
+                to = slice(to, 0, end)
+            } else {
+                old = from[0]
+                out = joined(out, one_move(old, 46))
+                for k in 0..len(from) { if from[k] == old { from[k] = 46 } }
+            }
         } else {
             out = joined(out, one_move(from[ready], to[ready]))
             end = len(from) - 1
@@ -422,7 +435,7 @@ fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, 
     return joined(joined(out, moved(0, n)), joined(by_kind(op, 0, m), x_mov(1, d, 0)))
 }
 
-fn make_code64(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int>, all_pool: Array<Int>, room: Int) -> Code64 {
+fn make_code64(cpu: Int, all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int>, all_pool: Array<Int>, room: Int) -> Code64 {
     order = walk(all_blocks, all_insts, all_pool)
     slim = slimmed(all_types, all_blocks, all_insts, all_pool, order)
     types = slim.types
@@ -432,8 +445,8 @@ fn make_code64(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<I
     values = len(types)
     known = uses(types, blocks, insts, pool, order)
     makers = known.makers
-    way = ways(1, insts, pool, blocks, order, makers, known.counts, known.inside)
-    places = place_all(1, types, blocks, insts, pool, order, makers, known.counts, known.inside, way)
+    way = ways(cpu, insts, pool, blocks, order, makers, known.counts, known.inside)
+    places = place_all(cpu, types, blocks, insts, pool, order, makers, known.counts, known.inside, way)
 
     var fixed = filled(values, 0)
     var numbers = filled(values, 0)
@@ -452,8 +465,11 @@ fn make_code64(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<I
                 at = insts[i * 8 + 7]
                 args = slice(pool, at + 1, at + 1 + pool[at])
                 if op == 40 {
-                    for to in answering(1, types, args) { if to >= 64 { return Code64([], [], 0, "too many results") } }
-                } else { for to in passing(1, types, args) { outside = max(outside, to - 63) } }
+                    for to in answering(cpu, types, args) { if to >= 64 { return Code64([], [], 0, "too many results") } }
+                } else {
+                    if cpu == 2 { outside = max(outside, 4) }
+                    for to in passing(cpu, types, args) { outside = max(outside, to - 63) }
+                }
             }
         }
     }
@@ -468,8 +484,16 @@ fn make_code64(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<I
         }
     }
     used = (used + 15) / 16 * 16
+    // ที่พักทศนิยมก็เป็นของผู้เรียกใน Windows ใช้เมื่อมีทศนิยมหรือย้ายค่าใน stack เท่านั้น
+    var kept_real: Array<Int> = []
+    if cpu == 2 {
+        for r in 38..46 { if contains(places.homes, r) { kept_real = push(kept_real, r - 32) } }
+        if contains(types, 4) || outside > 4 || places.slots > 0 { kept_real = push(push(kept_real, 14), 15) }
+    }
+    reals_at = used
+    used += len(kept_real) * 16
     var kept: Array<Int> = []
-    for r in 0..16 { if is_kept(1, r) { if contains(places.homes, r) { kept = push(kept, r) } } }
+    for r in 0..16 { if is_kept(cpu, r) { if contains(places.homes, r) { kept = push(kept, r) } } }
     top = len(kept) * 8
     // ก่อนเรียกฟังก์ชัน rsp ต้องหารด้วย 16 ลงตัว
     frame = used + room + (len(kept) + 1) % 2 * 8
@@ -480,14 +504,27 @@ fn make_code64(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<I
     var calls: Array<Int> = []
     var goodbye: Array<Int> = x_by(0, 1, 4, frame)
     for r in kept { for x in x_push(r) { out = push(out, x) } }
-    for x in x_by(5, 1, 4, frame) { out = push(out, x) }
+    if cpu == 2 && frame >= 4096 {
+        // Windows ให้ stack เพิ่มทีละหน้า จึงต้องแตะทุกหน้าตามลำดับ
+        for x in x_constant(0, frame / 4096) { out = push(out, x) }
+        page = joined(joined(x_by(5, 1, 4, 4096), x_store_by(2, 4, -1, 0, 0, 0)), x_by(5, 1, 0, 1))
+        for x in page { out = push(out, x) }
+        for x in x_jump_if(1, 0 - len(page) - 6) { out = push(out, x) }
+        for x in x_by(5, 1, 4, frame % 4096) { out = push(out, x) }
+    } else { for x in x_by(5, 1, 4, frame) { out = push(out, x) } }
+    var back: Array<Int> = []
+    for k, r in kept_real {
+        for x in x_store_all(r, 4, reals_at + 16 * k) { out = push(out, x) }
+        back = joined(back, x_load_all(r, 4, reals_at + 16 * k))
+    }
+    goodbye = joined(back, goodbye)
     for k in 0..len(kept) { goodbye = joined(goodbye, x_pop(kept[len(kept) - 1 - k])) }
     goodbye = joined(goodbye, x_ret())
     var given: Array<Int> = []
     for k in 0..blocks[3] { given = push(given, blocks[2] + k) }
     var from: Array<Int> = []
     var to: Array<Int> = []
-    arrive = passing(1, types, given)
+    arrive = passing(cpu, types, given)
     for k in 0..len(given) {
         if places.homes[given[k]] >= 0 {
             var s = arrive[k]
@@ -554,7 +591,7 @@ fn make_code64(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<I
                     if op == 37 { for byte in joined(fetch(w, insts[at + 3], 0), moved(0, seat(w, insts[at + 3], 0))) { out = push(out, byte) } }
                     args = slice(pool, more + 1, more + 1 + pool[more])
                     var targets: Array<Int> = []
-                    for t in passing(1, types, args) {
+                    for t in passing(cpu, types, args) {
                         if t < 64 { targets = push(targets, t) } else { targets = push(targets, 64 + (t - 64) * 8) }
                     }
                     for byte in pass(w, args, targets) { out = push(out, byte) }
@@ -562,7 +599,7 @@ fn make_code64(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<I
                         for byte in x_call(0) { out = push(out, byte) }
                         calls = push(push(calls, len(out) - 4), insts[at + 6])
                     } else { for byte in x_call_at(0) { out = push(out, byte) } }
-                    answers = answering(1, types, results)
+                    answers = answering(cpu, types, results)
                     var sources: Array<Int> = []
                     targets = []
                     for k in 0..len(results) {
@@ -627,7 +664,7 @@ fn make_code64(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<I
                 } else if op == 40 {
                     more = insts[at + 7]
                     args = slice(pool, more + 1, more + 1 + pool[more])
-                    for byte in pass(w, args, answering(1, types, args)) { out = push(out, byte) }
+                    for byte in pass(w, args, answering(cpu, types, args)) { out = push(out, byte) }
                     for byte in goodbye { out = push(out, byte) }
                 } else if op == 41 { for byte in x_trap() { out = push(out, byte) } } else {
                     for byte in calculated(w, insts, makers, way, i) { out = push(out, byte) }
