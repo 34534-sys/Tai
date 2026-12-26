@@ -1,4 +1,4 @@
-# Tai 1.0.0-rc.1
+# Tai 1.0.0-rc.2
 
 A small programming language that is easy to read and lets you name things in Thai or any other language. Tables, SQLite, a local web server and training of small models are part of the one program, with nothing else to install. · [ภาษาไทย](README.md)
 
