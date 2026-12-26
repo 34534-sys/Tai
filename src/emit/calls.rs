@@ -20,6 +20,8 @@ pub(super) struct Plan {
     pub(super) uses: Vec<Vec<Uses>>,
     /// Which units are written out in place of their calls.
     pub(super) short: Vec<bool>,
+    /// By unit and variable: whether it has the fields of its struct in registers.
+    pub(super) apart: Vec<Vec<bool>>,
 }
 impl Plan {
     /// The most nodes of a short function, together with the short ones that it calls.
@@ -28,7 +30,7 @@ impl Plan {
     const ONCE: usize = 200;
     /// How many nodes all copies of one function may have.
     const COPIES: usize = 400;
-    pub(super) fn new(units: &[&Unit]) -> Self {
+    pub(super) fn new(units: &[&Unit], types: &Types) -> Self {
         let mut found = Order {
             units,
             open: vec![],
@@ -66,11 +68,16 @@ impl Plan {
         for &u in &order {
             uses[u] = uses::uses(units[u], &keeps, |v| short[v].then(|| &*uses[v]))
         }
+        let mut apart = vec![vec![]; units.len()];
+        for &u in &order {
+            apart[u] = apart::find(u, units, &short, &apart, types)
+        }
         Self {
             order,
             keeps,
             uses,
             short,
+            apart,
         }
     }
 }
@@ -128,8 +135,10 @@ fn has_loop(steps: &[Step]) -> bool {
 }
 
 /// An argument that is ready for the call.
-enum Passed {
+pub(super) enum Passed {
     Number(V),
+    /// The fields of a struct.
+    Apart(Vec<V>),
     /// The unit looks at it there. Maybe it is the value of this variable.
     Lent(Spot, Option<usize>),
     /// The unit takes it, from a cell of its own.
@@ -140,17 +149,19 @@ enum Passed {
 /// A function that is written out in place of a call.
 #[derive(Clone, Copy)]
 pub(super) struct Within {
-    back: Back,
+    pub(super) back: Back,
     /// What was there before its variables, and stays.
     pub(super) live: Option<usize>,
     /// Whether it ever gives an answer.
-    reached: bool,
+    pub(super) reached: bool,
 }
 /// Where the code goes on after the function.
 #[derive(Clone, Copy)]
 pub(super) enum Back {
     /// With the answer, if it is a number.
     One(Block),
+    /// With the fields of a struct.
+    Apart(Block),
     /// For true and for false. All values above this end before that.
     Two([Block; 2], Option<usize>),
 }
@@ -172,12 +183,24 @@ impl<'e> Emit<'e, '_, '_> {
     pub(super) fn deeper(&mut self, more: i64) -> V {
         self.b.ins().iadd_imm_s(self.depth, self.level + more)
     }
-    fn arguments(&mut self, u: usize, args: &'e [Node], checks: &[Option<Rc<str>>]) -> Vec<Passed> {
+    pub(super) fn arguments(
+        &mut self,
+        u: usize,
+        args: &'e [Node],
+        checks: &[Option<Rc<str>>],
+    ) -> Vec<Passed> {
         let unit = &self.program.units[u].unit;
         let mut passed = vec![];
         for (i, (x, t)) in args.iter().zip(&unit.args).enumerate() {
             passed.push(if register(t).is_some() && checks[i].is_none() {
                 Passed::Number(self.number(x))
+            } else if self.plan.short[u]
+                && self.plan.apart[u][i]
+                && checks[i].is_none()
+                && x.ty == *t
+                && self.is_apart(x)
+            {
+                Passed::Apart(self.parts(x))
             } else if !self.plan.keeps[u][i] {
                 let var = match x.kind {
                     Kind::Var(v) => Some(v),
@@ -192,7 +215,9 @@ impl<'e> Emit<'e, '_, '_> {
                 Passed::Lent(self.seen(x), var)
             } else if !unit.takes[i] {
                 Passed::Lent(self.value(x), None)
-            } else if let Kind::Take(place) = &x.kind {
+            } else if let Kind::Take(place) = &x.kind
+                && !self.is_apart(x)
+            {
                 Passed::Last(self.source(place))
             } else {
                 match self.eval(x, None) {
@@ -205,7 +230,7 @@ impl<'e> Emit<'e, '_, '_> {
         for (x, t) in passed.iter().zip(checks) {
             let Some(t) = t else { continue };
             match x {
-                Passed::Number(_) => {}
+                Passed::Number(_) | Passed::Apart(_) => {}
                 Passed::Lent(s, _) | Passed::Shared(s) => self.check(*s, t),
                 Passed::Own(c) => self.check(Spot::Cell(*c), t),
                 Passed::Last(from) => self.check(from.at, t),
@@ -218,6 +243,7 @@ impl<'e> Emit<'e, '_, '_> {
     fn home(&mut self, x: Passed, a: &Node, t: &Ty) -> (Home, Option<usize>) {
         let words = match x {
             Passed::Number(x) => return (Home::Fixed(x), None),
+            Passed::Apart(parts) => return (self.new_room(&parts), None),
             Passed::Lent(s, _) => {
                 let home = match register(t) {
                     Some(r) => Home::Fixed(self.load(r, s, 8)),
@@ -334,7 +360,7 @@ impl<'e> Emit<'e, '_, '_> {
         self.open = open
     }
     /// The code of a unit in place of a call. Says whether the program goes on after it.
-    fn write_out(
+    pub(super) fn write_out(
         &mut self,
         u: usize,
         passed: Vec<Passed>,
@@ -373,6 +399,7 @@ impl<'e> Emit<'e, '_, '_> {
         let outer = (
             std::mem::replace(&mut self.unit, unit),
             std::mem::replace(&mut self.uses, &self.plan.uses[u]),
+            std::mem::replace(&mut self.apart, &self.plan.apart[u]),
             std::mem::replace(&mut self.homes, homes),
             std::mem::replace(&mut self.views, views),
             std::mem::replace(&mut self.facts, facts),
@@ -392,6 +419,7 @@ impl<'e> Emit<'e, '_, '_> {
         (
             self.unit,
             self.uses,
+            self.apart,
             self.homes,
             self.views,
             self.facts,
@@ -420,6 +448,11 @@ impl<'e> Emit<'e, '_, '_> {
             Back::One(done) => {
                 let x = x.map(Into::into);
                 self.b.ins().jump(done, x.as_slice());
+            }
+            Back::Apart(done) => {
+                let parts = self.no_parts(&self.unit.result);
+                let parts: Vec<_> = parts.into_iter().map(Into::into).collect();
+                self.b.ins().jump(done, &parts);
             }
             Back::Two([yes, no], live) => {
                 let x = x.expect("a Bool");

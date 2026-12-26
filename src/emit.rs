@@ -36,6 +36,7 @@ use cranelift_module::{FuncId, Linkage, Module};
 use facts::{Facts, Limits};
 use std::{any::Any, borrow::Cow};
 
+mod apart;
 mod calls;
 mod facts;
 mod loose;
@@ -123,6 +124,8 @@ enum Home {
     Value(Spot),
     /// The address of a value that something else owns.
     Lent(Variable),
+    /// The fields of a struct are in registers, by their number in `rooms`.
+    Apart(usize),
 }
 /// Where a value is that can be taken away if nobody else sees that.
 struct Source {
@@ -172,6 +175,9 @@ pub struct Emit<'e, 'b, 'p> {
     used: usize,
     most: usize,
     homes: Vec<Home>,
+    rooms: Vec<Vec<Variable>>,
+    /// The variables that have such fields.
+    apart: &'e [bool],
     uses: &'e [Uses],
     views: Vec<Option<views::View>>,
     plan: &'e Plan,
@@ -248,7 +254,7 @@ impl Engine {
     pub fn program(&mut self, program: &Program, shared: &mut Shared) -> Option<*const u8> {
         let _writing = memory::Writing::start();
         let units: Vec<_> = program.units.iter().map(|u| &u.unit).collect();
-        let plan = Plan::new(&units);
+        let plan = Plan::new(&units, program.types);
         // All others are in place of their calls.
         let own = plan.order.iter().copied().filter(|u| !plan.short[*u]);
         let own: Vec<_> = own.collect();
@@ -348,6 +354,8 @@ impl Engine {
             used: 0,
             most: 0,
             homes: vec![Home::Nothing; unit.vars.len()],
+            rooms: vec![],
+            apart: &plan.apart[u],
             uses: &plan.uses[u],
             views: vec![None; unit.vars.len()],
             plan,
@@ -1006,6 +1014,7 @@ impl<'e> Emit<'e, '_, '_> {
     /// The same for a value that gets no other owner there.
     fn seen(&mut self, x: &'e Node) -> Spot {
         match x.kind {
+            _ if self.is_apart(x) => self.value(x),
             Kind::Var(v) if counted(&x.ty) => self.array(v),
             Kind::Element(_) | Kind::Field(..) if counted(&x.ty) => {
                 let got = self.look_at(x);
@@ -1034,6 +1043,9 @@ impl<'e> Emit<'e, '_, '_> {
                 let Ty::Struct(id) = a.ty else {
                     unreachable!("only structs have fields")
                 };
+                if self.is_apart(a) {
+                    return Got::Number(self.parts(a)[*i]);
+                }
                 let s = self.seen(a);
                 let at = self.field_of(s, id, *i);
                 self.lent(at, &x.ty)
@@ -1054,7 +1066,9 @@ impl<'e> Emit<'e, '_, '_> {
     }
     /// Puts a value of its own there. The place must have none.
     fn into(&mut self, x: &'e Node, to: Spot) {
-        if let Kind::Take(place) = &x.kind {
+        if let Kind::Take(place) = &x.kind
+            && !self.is_apart(x)
+        {
             let from = self.source(place);
             let words = self.take(&from, &x.ty);
             return self.write(words, to);
@@ -1077,7 +1091,9 @@ impl<'e> Emit<'e, '_, '_> {
     }
     /// The words of a value of its own, which nobody ends if the program fails now.
     fn taken(&mut self, x: &'e Node) -> [V; 2] {
-        if let Kind::Take(place) = &x.kind {
+        if let Kind::Take(place) = &x.kind
+            && !self.is_apart(x)
+        {
             let from = self.source(place);
             return self.take(&from, &x.ty);
         }
@@ -1156,7 +1172,10 @@ impl<'e> Emit<'e, '_, '_> {
         if let Some(v) = self.known(x) {
             return Got::Number(v);
         }
-        let got = self.open_eval(x, to);
+        let got = match self.whole_struct(x, to) {
+            Some(got) => got,
+            None => self.open_eval(x, to),
+        };
         if x.ty == Ty::Never && self.open {
             self.dead()
         }
@@ -1184,6 +1203,7 @@ impl<'e> Emit<'e, '_, '_> {
                     Home::Number(r) => Got::Number(self.b.use_var(r)),
                     Home::Fixed(x) => Got::Number(x),
                     Home::Value(_) | Home::Lent(_) => Got::Lent(self.array(*v)),
+                    Home::Apart(_) => unreachable!("the whole struct was made before"),
                 }
             }
             Kind::Given(i) => Got::Number(self.given[*i]),
@@ -2007,7 +2027,15 @@ impl<'e> Emit<'e, '_, '_> {
             self.homes[i] = match register(t) {
                 _ if *t == Ty::Unit => Home::Nothing,
                 Some(_) => Home::Fixed(params.next().expect("a parameter")),
-                None => Home::Value(Spot::At(params.next().expect("a parameter"), 0)),
+                None => {
+                    let s = Spot::At(params.next().expect("a parameter"), 0);
+                    if self.apart[i] {
+                        let parts = self.parts_at(s, t);
+                        self.new_room(&parts)
+                    } else {
+                        Home::Value(s)
+                    }
+                }
             };
             self.view(i)
         }
@@ -2080,6 +2108,10 @@ impl<'e> Emit<'e, '_, '_> {
                     self.b.def_var(var, x);
                     Home::Number(var)
                 }
+                None if self.apart[*i] => {
+                    let parts = self.parts_at(s, ty);
+                    self.new_room(&parts)
+                }
                 None => Home::Value(s),
             };
             self.view(*i)
@@ -2095,12 +2127,20 @@ impl<'e> Emit<'e, '_, '_> {
         self.enter(self.failed);
         self.leave_loop(FAILED)
     }
-    /// Puts the numbers back into the variables around the loop.
+    /// Puts the numbers, also those of structs, back into the variables around the loop.
     fn leave_loop(&mut self, status: i32) {
         let frame = self.frame.expect("a loop has variables around it");
         let around = self.unit.vars.iter().enumerate().filter(|(_, v)| v.outer);
-        let around: Vec<_> = around.map(|(i, v)| (i, v.written)).collect();
-        for (at, (i, written)) in around.into_iter().enumerate() {
+        let around: Vec<_> = around.map(|(i, v)| (i, v.written, v.ty.clone())).collect();
+        for (at, (i, written, ty)) in around.into_iter().enumerate() {
+            if let Home::Apart(room) = self.homes[i]
+                && written
+            {
+                let to = Spot::At(frame, (at * CELL) as i32);
+                let words = self.gathered(room, &ty);
+                self.drop_value(to, &ty);
+                self.write(words, to)
+            }
             if let Home::Number(var) = self.homes[i]
                 && written
             {
@@ -2167,6 +2207,13 @@ impl<'e> Emit<'e, '_, '_> {
                             self.drop_value(s, &ty);
                             self.write(words, s);
                             self.refresh(*v)
+                        }
+                        self.facts.lose(*v)
+                    }
+                    Home::Apart(i) => {
+                        let parts = self.parts(x);
+                        if self.open {
+                            self.set_room(i, &parts)
                         }
                         self.facts.lose(*v)
                     }
@@ -2318,11 +2365,15 @@ impl<'e> Emit<'e, '_, '_> {
         }
     }
     fn give_answer(&mut self, x: &'e Node) {
+        if self.give_apart(x) {
+            return;
+        }
         // Numbers of a loop always go through memory.
         let there = self.frame.is_some() || counted(&self.unit.result);
         if there && counted(&x.ty) {
             let out = self.out.expect("a place for the answer");
-            if let Kind::Take(place) = &x.kind
+            if !self.is_apart(x)
+                && let Kind::Take(place) = &x.kind
                 && let Kind::Var(v) = place.kind
                 && let Spot::Cell(c) = self.variable(v)
                 && self.ends_here(c)
@@ -2519,6 +2570,13 @@ impl<'e> Emit<'e, '_, '_> {
         if !counted(&ty) {
             let mark = self.mark();
             self.eval(x, None);
+            return self.clear(mark);
+        }
+        if self.apart[v] {
+            let mark = self.mark();
+            let parts = self.parts(x);
+            self.homes[v] = self.new_room(&parts);
+            self.facts.lose(v);
             return self.clear(mark);
         }
         let c = self.cell();

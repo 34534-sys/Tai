@@ -167,6 +167,7 @@ pub fn programs(random: std::ops::Range<u64>) -> Vec<String> {
         loops_by_hand,
         rows_by_hand,
         large_structs,
+        structs_by_hand,
         functions_by_hand,
         moves_by_hand,
         arrays_by_hand,
@@ -471,6 +472,132 @@ fn large_structs() {
         );
         let (all, made) = agree(&src);
         assert_eq!((all[0].as_str(), made[0]), ("", 1), "{count}")
+    }
+}
+/// Structs whose fields are in registers, and the places where somebody needs all of one.
+#[test]
+fn structs_by_hand() {
+    let start = "struct P { y: Float64, x: Float64 }\nstruct Q { z: Float64, n: Int, ok: Bool }\nstruct Wide { a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int }\nstruct None { }\nfn step(p: P) -> P = P(p.x * 0.5 + p.y, p.y * 0.5 + 1.0)\nfn next(q: Q) -> Q {\n if q.n % 5 == 4 { return Q(q.z, q.n + 1, !q.ok) }\n return Q(q.z + 0.5, q.n + 1, q.ok)\n}\n";
+    let cases = [
+        // The loop puts it back, whether it changed or not.
+        ("var p = P(1.0, 2.0)\nfor i in 0..40 { p = step(p) }", ""),
+        (
+            "var p = P(1.0, 2.0)\nold = p\nfor i in 0..40 { if i > 50 { p = step(p) } }",
+            "",
+        ),
+        (
+            "var p = P(1.0, 2.0)\nall = [p, p]\nfor i in 0..40 { p = P(p.x, p.y + all[0].x) }",
+            "",
+        ),
+        // Both fields are read before one changes.
+        (
+            "var p = P(1.0, 2.0)\nfor i in 0..41 { p = P(p.x, p.y) }",
+            "",
+        ),
+        (
+            "var a = P(1.0, 2.0)\nvar b = P(3.0, 4.0)\nfor i in 0..41 {\n t = a\n a = b\n b = t\n}",
+            "",
+        ),
+        (
+            "var q = Q(0.0, 0, true)\nfor i in 0..40 { q = next(next(q)) }",
+            "",
+        ),
+        (
+            "var n = 0\nfor i in 0..40 { n = n + next(Q(0.5, i, false)).n + Q(1.0, i, true).n }",
+            "",
+        ),
+        // Somebody needs all of it.
+        (
+            "var all = []\nvar q = Q(0.0, 0, true)\nfor i in 0..40 {\n q = next(q)\n if i % 9 == 0 { all = push(all, q) }\n}",
+            "",
+        ),
+        (
+            "var s = \"\"\nvar q = Q(0.0, 0, true)\nfor i in 0..40 {\n q = next(q)\n q = next(q)\n if i % 9 == 0 { s = s + str(q) }\n}",
+            "",
+        ),
+        (
+            "var d = {}\nvar q = Q(0.0, 0, true)\nfor i in 0..40 {\n q = next(q)\n d = put(d, str(i % 3), q)\n r = d[\"0\"]\n q = Q(r.z, q.n, r.ok)\n}",
+            "",
+        ),
+        (
+            "fn f(n) {\n var q = Q(0.0, 0, true)\n for i in 0..n { q = next(q) }\n return q\n}\nvar l = []\nfor i in 0..20 { l = push(l, f(i)) }",
+            "",
+        ),
+        (
+            "fn f(q: Q, n: Int) -> Q {\n var r = q\n var i = 0\n while i < n {\n  r = next(r)\n  i = i + 1\n  if r.n > 12 { return r }\n }\n return q\n}\nvar l = []\nvar q = Q(9.0, 1, false)\nfor i in 0..20 { l = push(l, f(q, i)) }",
+            "",
+        ),
+        (
+            "fn f(q: Q, n: Int) -> Q {\n if n == 0 { return q }\n return f(next(q), n - 1)\n}\nvar q = Q(9.0, 1, false)\nfor i in 0..20 { q = f(q, i) }",
+            "",
+        ),
+        (
+            "struct R { q: Q, s: String }\nvar r = R(Q(0.0, 0, true), \"a\")\nfor i in 0..40 {\n q = next(r.q)\n t = next(q)\n r = R(t, r.s)\n}",
+            "",
+        ),
+        (
+            "var qs = [Q(0.0, 0, true), Q(1.0, 1, false)]\nfor i in 0..40 {\n var q = qs[i % 2]\n q = next(q)\n q = Q(q.z, q.n + 1, q.ok)\n qs = set_at(qs, i % 2, q)\n}",
+            "",
+        ),
+        // Values of no known type, NaN, and the sign of zero.
+        (
+            "var p = P(0.0, -0.0)\nfor i in 0..40 { p = P(p.y, 0.0 - p.x) }",
+            "",
+        ),
+        (
+            "var p = P(1.0, 2.0)\nfor i in 0..40 { p = P(p.x * 1e300, p.x * 1e300 - p.y * 1e300) }",
+            "",
+        ),
+        (
+            "vs = json_decode(\"[1, 2, 3]\")\nvar q = Q(0.0, 0, true)\nfor i in 0..40 { q = Q(q.z, vs[i % 3], q.ok) }",
+            "",
+        ),
+        // Too many fields, and none.
+        (
+            "var w = Wide(1, 2, 3, 4, 5, 6, 7, 8, 9)\nfor i in 0..40 { w = Wide(w.b, w.c, w.d, w.e, w.f, w.g, w.h, w.i, w.a) }",
+            "",
+        ),
+        ("var e = None()\nfor i in 0..40 { e = None() }", ""),
+        // The struct is as it was before the line with the error.
+        (
+            "var q = Q(0.0, 9223372036854775800, true)\nfor i in 0..40 { q = next(q) }",
+            "integer overflow",
+        ),
+        (
+            "var q = Q(0.0, 0, true)\nfor i in 0..40 {\n q = next(q)\n q = Q(1.0 / f64(30 - i), q.n, q.ok)\n}",
+            "zero",
+        ),
+        (
+            "var q = Q(0.0, 0, true)\nfor i in 0..40 {\n q = next(q)\n if i == 33 { q = Q(q.z, q.z, q.ok) }\n}",
+            "expected Int",
+        ),
+        (
+            "var q = Q(0.0, 0, true)\nfor i in 0..40 {\n q = next(q)\n if i == 33 { q = push(q, 1) }\n}",
+            "line",
+        ),
+        (
+            "var q = Q(0.0, 0, true)\nfor i in 0..40 {\n q = next(q)\n if i == 33 { x = q.no }\n}",
+            "line",
+        ),
+        // Errors that somebody catches.
+        (
+            "fn f(n: Int) -> Q {\n var q = Q(0.0, 0, true)\n for i in 0..n { q = Q(q.z, 100 / (8 - i), q.ok) }\n return q\n}\nvar l = []\nfor i in 0..20 { l = push(l, attempt(f(i))) }",
+            "",
+        ),
+        (
+            "var q = Q(0.0, 0, true)\nvar l = []\nfor i in 0..40 {\n q = next(q)\n q = next(q)\n if i % 10 == 9 { l = push(l, attempt(Q(q.z, 7 / (i - 19), q.ok))) }\n}",
+            "",
+        ),
+    ];
+    for (src, error) in cases {
+        let (all, made) = agree(&format!("{start}{src}"));
+        let same = if error.is_empty() {
+            all[0].is_empty()
+        } else {
+            all[0].contains(error)
+        };
+        assert!(same, "{}\n{src}", all[0]);
+        assert!(made != [0, 0], "no code for\n{src}")
     }
 }
 #[test]
@@ -1409,6 +1536,8 @@ enum T {
     Bool,
     Text,
     Point,
+    /// A struct that has only numbers.
+    Spot,
     /// A struct with values that have owners of their own.
     Bag,
     List(Box<T>),
@@ -1496,7 +1625,18 @@ impl Writer {
         format!("v{}", self.names)
     }
     fn plain_type(&mut self) -> T {
-        [T::Int, T::Int, T::Real, T::Bool, T::Text, T::Text, T::Point][self.next(7)].clone()
+        [
+            T::Int,
+            T::Int,
+            T::Real,
+            T::Bool,
+            T::Text,
+            T::Text,
+            T::Point,
+            T::Spot,
+            T::Spot,
+        ][self.next(9)]
+        .clone()
     }
     fn some_type(&mut self) -> T {
         match self.next(18) {
@@ -1527,6 +1667,7 @@ impl Writer {
             T::Bool => "Bool",
             T::Text => "String",
             T::Point => "P",
+            T::Spot => "Q",
             T::Bag => "B",
             T::List(t) => match **t {
                 T::Int => "Array<Int>",
@@ -1534,6 +1675,7 @@ impl Writer {
                 T::Bool => "Array<Bool>",
                 T::Text => "Array<String>",
                 T::Point => "Array<P>",
+                T::Spot => "Array<Q>",
                 _ => "Array",
             },
             T::Dict(t) => match **t {
@@ -1646,6 +1788,14 @@ impl Writer {
             };
         }
         match t {
+            T::Int | T::Real | T::Bool if self.one_in(5) => {
+                let field = match t {
+                    T::Int => "n",
+                    T::Real => "z",
+                    _ => "ok",
+                };
+                format!("{}.{field}", self.expr(&T::Spot, d))
+            }
             T::Int => match self.next(9) {
                 0..5 => {
                     let op = self.pick(&["+", "-", "*", "/", "%", "+", "-"]);
@@ -1722,6 +1872,17 @@ impl Writer {
                     Some(s) => format!("({s} + \"é\")[{}]", self.next(2)),
                     None => self.leaf(t),
                 },
+            },
+            T::Spot => match self.next(5) {
+                0 => {
+                    let (q, k) = (self.expr(t, d), self.expr(&T::Real, d));
+                    format!("moved({q}, {k})")
+                }
+                1 => format!("nearer({}, {})", self.expr(t, d), self.expr(t, d)),
+                _ => {
+                    let (z, n) = (self.expr(&T::Real, d), self.expr(&T::Int, d));
+                    format!("Q({z}, {n}, {})", self.expr(&T::Bool, d))
+                }
             },
             T::Point => format!(
                 "P({}, {}, {})",
@@ -1915,6 +2076,10 @@ impl Writer {
             T::Real => self.pick(&["0.5", "1.0", "2.25", "0.1", "100.0"]),
             T::Bool => self.pick(&["true", "false"]),
             T::Text => self.pick(&["\"\"", "\"a\"", "\"b c\"", "\"ก\"", "\"xyz\""]),
+            T::Spot => {
+                let (n, ok) = (self.leaf(&T::Int), self.leaf(&T::Bool));
+                format!("Q(1.5, {n}, {ok})")
+            }
             T::Point => {
                 let (a, s) = (self.leaf(&T::Int), self.leaf(&T::Text));
                 format!("P({a}, 0.5, {s})")
@@ -2637,6 +2802,10 @@ impl Writer {
     fn program(mut self) -> String {
         self.line("struct P { a: Int, x: Float64, s: String }");
         self.line("struct B { xs: Array<Int>, d: Dict<Int>, s: String, n: Int }");
+        // Its fields are in registers when nobody needs all of it.
+        self.line("struct Q { z: Float64, n: Int, ok: Bool }");
+        self.line("fn moved(q: Q, k) -> Q {\n if q.n % 7 == 6 { return q }\n return Q(q.z * 0.5 + k, q.n % 1000 + 1, !q.ok)\n}");
+        self.line("fn nearer(a, b) {\n var c = a\n if b.z < a.z { c = b }\n return c\n}");
         self.line("fn abs_int(n: Int) -> Int { if n < 0 { return 0 - n }\n return n }");
         // They look at an array, keep it for a while or change it.
         self.line("fn look(a, i) { return a[i % len(a)] }");
