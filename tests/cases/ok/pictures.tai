@@ -1,0 +1,30 @@
+seed(1)
+var xs: Array<Float64> = []
+var ys: Array = []
+for i in 0..40 {
+    upright = i % 2 == 0
+    at = i / 2 % 4
+    for y in 0..4 { for x in 0..4 {
+        on = (upright && x == at) || (!upright && y == at)
+        if on { xs = push(xs, 1.0) } else { xs = push(xs, 0.0) }
+    } }
+    if upright { ys = push(ys, [1, 0]) } else { ys = push(ys, [0, 1]) }
+}
+x = reshape(tensor(xs), [40, 1, 4, 4])
+model = sequential([
+    conv(1, 4, 3, padding = 1), batch_norm(4), relu(), max_pool(2),
+    flatten(), dropout(0.2), dense(16, 2), softmax()
+])
+print(model)
+loss = train(model, x, ys, epochs = 60, batch_size = 8)
+print(loss < 0.05, accuracy(predict(model, x), ys))
+one = reshape(tensor(slice(xs, 0, 16)), [1, 4, 4])
+print(shape(predict(model, one)))
+
+path = join([args()[0], "lines.model"], "/")
+save(model, path)
+print(predict(load(path), x) == predict(model, x))
+print(conv(1, 2, 3), max_pool(3, 1), batch_norm(2), flatten(), len(flatten(x)))
+print(attempt(predict(model, tensor([[1, 2]]))).error)
+print(attempt(predict(model, reshape(tensor(slice(xs, 0, 16)), [1, 2, 2, 4]))).error)
+print(attempt(predict(model, reshape(tensor(slice(xs, 0, 36)), [1, 1, 6, 6]))).error)

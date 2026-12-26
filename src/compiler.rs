@@ -248,6 +248,7 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
         ("metal", full, include_str!("metal.rs")),
         ("curves", full, include_str!("curves.rs")),
         ("nn", full, include_str!("nn.rs")),
+        ("layers", full, include_str!("layers.rs")),
         ("tensor", full, include_str!("tensor.rs")),
         ("autograd", full, include_str!("autograd.rs")),
         ("parallel", full, include_str!("parallel.rs")),

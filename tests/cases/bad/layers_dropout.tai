@@ -1,0 +1,1 @@
+print(dropout(1.0))

@@ -8,7 +8,7 @@ pub struct Tensor {
     pub(super) shape: Vec<usize>,
     pub(super) data: Rc<metal::Storage>,
 }
-fn size(shape: &[usize]) -> R<usize> {
+pub(super) fn size(shape: &[usize]) -> R<usize> {
     if shape.len() > RANK {
         return Err("tensor rank exceeds 16".into());
     }

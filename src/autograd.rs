@@ -30,6 +30,8 @@ struct Input {
 pub struct Node {
     data: RefCell<Rc<Tensor>>,
     op: String,
+    /// How a layer for pictures goes backward.
+    back: Option<layers::Back>,
     inputs: Vec<Input>,
     depth: usize,
     version: Cell<u64>,
@@ -44,7 +46,12 @@ impl Node {
     pub fn value(&self) -> Rc<Tensor> {
         self.data.borrow().clone()
     }
-    fn create(data: Rc<Tensor>, op: &str, inputs: Vec<Input>) -> R<Value> {
+    fn create(
+        data: Rc<Tensor>,
+        op: &str,
+        back: Option<layers::Back>,
+        inputs: Vec<Input>,
+    ) -> R<Value> {
         let depth = inputs
             .iter()
             .filter_map(|x| x.parent.as_ref().map(|p| p.depth + 1))
@@ -56,6 +63,7 @@ impl Node {
         Ok(G(Rc::new(Self {
             data: RefCell::new(data),
             op: op.into(),
+            back,
             inputs,
             depth,
             version: Cell::new(0),
@@ -151,7 +159,7 @@ pub fn call(op: &str, args: &[Value], workers: usize) -> R<Value> {
                 _ => as_tensor(v)?,
             };
             finite(&x.data)?;
-            return Node::create(x, op, vec![]);
+            return Node::create(x, op, None, vec![]);
         }
         ("detach", [v]) => return Ok(T(as_tensor(v)?)),
         ("backward", [G(root)]) => {
@@ -223,17 +231,29 @@ pub fn call(op: &str, args: &[Value], workers: usize) -> R<Value> {
     if !args.iter().any(|x| matches!(x, G(_))) {
         return Ok(T(data));
     }
-    let mut inputs = Vec::new();
-    for x in &args[..if op == "reshape" { 1 } else { args.len() }] {
+    let inputs = &args[..if op == "reshape" { 1 } else { args.len() }];
+    Node::create(data, op, None, edges(inputs)?)
+}
+fn edges(args: &[Value]) -> R<Vec<Input>> {
+    let input = |x: &Value| {
         let parent = if let G(p) = x { Some(p.clone()) } else { None };
         let version = parent.as_ref().map_or(0, |p| p.version.get());
-        inputs.push(Input {
+        Ok(Input {
             value: as_tensor(x)?,
             parent,
             version,
-        });
+        })
+    };
+    args.iter().map(input).collect()
+}
+/// What a layer made of its inputs, with the way back when one of them can change.
+pub(super) fn layer(out: Value, op: &str, inputs: &[Value], back: layers::Back) -> R<Value> {
+    match out {
+        T(data) if inputs.iter().any(|x| matches!(x, G(_))) => {
+            Node::create(data, op, Some(back), edges(inputs)?)
+        }
+        out => Ok(out),
     }
-    Node::create(data, op, inputs)
 }
 
 fn transpose(x: &Rc<Tensor>) -> R<Rc<Tensor>> {
@@ -482,7 +502,13 @@ pub(super) fn gradients(root: &Rc<Node>, workers: usize, what: Use) -> R<Changes
             let Some(parent) = &input.parent else {
                 continue;
             };
-            let dx = derivative(&node, &grad, side, workers)?;
+            let dx = match &node.back {
+                Some(back) => {
+                    let inputs: Vec<_> = node.inputs.iter().map(|x| &*x.value).collect();
+                    layers::derivative(back, &inputs, &grad, side, workers)?
+                }
+                None => derivative(&node, &grad, side, workers)?,
+            };
             accumulate(&mut pending, parent, dx, false, workers);
         }
     }

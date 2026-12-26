@@ -28,6 +28,7 @@ mod hot;
 mod html;
 mod ir;
 mod jit;
+mod layers;
 mod lists;
 mod lsp;
 mod math;

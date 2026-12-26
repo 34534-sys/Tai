@@ -1,0 +1,8 @@
+Model(1 channels, 2 outputs, 8 layers, 82 parameters)
+true 1
+[1, 2]
+true
+Conv(1, 2, size 3, stride 1, padding 0) MaxPool(size 3, stride 1, padding 0) BatchNorm(2) Flatten 640
+this model takes pictures of [count, channels, rows, columns], got [1, 2]
+model expects 1 input channels, got 2
+dense expected 36 inputs, got 16

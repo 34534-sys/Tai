@@ -1,5 +1,6 @@
 use super::*;
 use Value::{Array, F64, Int, Layer, Model, String as Text, Tensor as T, Tracked};
+use layers::Window;
 use std::io::{Read, Write};
 use tensor::Tensor;
 
@@ -8,6 +9,12 @@ pub fn signature(n: &str, argc: usize) -> Option<(&'static [&'static str], &'sta
         "dense" => (&["Int", "Int"], "Layer"),
         "sigmoid" | "relu" | "tanh" | "softmax" if argc == 0 => (&[], "Layer"),
         "sigmoid" | "tanh" | "softmax" => (&["Tensor"], "Tensor"),
+        // The last ones may be left out.
+        "conv" => (&["Int"; 5][..argc.clamp(3, 5)], "Layer"),
+        "max_pool" => (&["Int"; 2][..argc.clamp(1, 2)], "Layer"),
+        "batch_norm" => (&["Int"], "Layer"),
+        "dropout" => (&["number"], "Layer"),
+        "flatten" if argc == 0 => (&[], "Layer"),
         "sequential" => (&["Array"], "Model"),
         "train" if argc == 3 => (&["Model", "", ""], "Float64"),
         "train" => (&["Model", "", "", "Dict"], "Float64"),
@@ -25,6 +32,12 @@ pub enum Kind {
     Tanh,
     Sigmoid,
     Softmax,
+    /// Channels in and out.
+    Conv(usize, usize, Window),
+    MaxPool(Window),
+    BatchNorm(usize),
+    Dropout(f32),
+    Flatten,
 }
 use Kind::*;
 impl Kind {
@@ -35,25 +48,52 @@ impl Kind {
             Tanh => "tanh",
             Sigmoid => "sigmoid",
             Softmax => "softmax",
+            Conv(..) => "conv",
+            MaxPool(_) => "max_pool",
+            BatchNorm(_) => "batch_norm",
+            Dropout(_) => "dropout",
+            Flatten => "flatten",
         }
+    }
+    /// The shapes of the numbers in the layer. Training by gradient changes the first two, and
+    /// the others follow the samples.
+    fn shapes(self) -> Vec<Vec<usize>> {
+        match self {
+            Dense(i, o) => vec![vec![i, o], vec![o]],
+            Conv(i, o, w) => vec![vec![o, i, w.size, w.size], vec![o]],
+            BatchNorm(n) => vec![vec![n]; 4],
+            _ => vec![],
+        }
+    }
+    /// For pictures, or for training only. Files with them have a format of their own.
+    fn is_new(self) -> bool {
+        matches!(
+            self,
+            Conv(..) | MaxPool(_) | BatchNorm(_) | Dropout(_) | Flatten
+        )
     }
 }
 struct BlockLayer {
     kind: Kind,
     params: Vec<Value>,
+    /// What `batch_norm` knows about all samples so far.
+    known: std::cell::RefCell<layers::Statistics>,
 }
 pub struct Network {
     layers: Vec<BlockLayer>,
     inputs: usize,
     outputs: usize,
     count: usize,
+    /// Whether it takes pictures instead of rows.
+    pictures: bool,
 }
 impl std::fmt::Display for Network {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Model({} inputs, {} outputs, {} layers, {} parameters)",
+            "Model({} {}, {} outputs, {} layers, {} parameters)",
             self.inputs,
+            if self.pictures { "channels" } else { "inputs" },
             self.outputs,
             self.layers.len(),
             self.count
@@ -72,31 +112,142 @@ fn dense(i: usize, o: usize) -> R<Kind> {
     }
     Ok(Dense(i, o))
 }
-fn validate(kinds: &[Kind]) -> R<(usize, usize, usize)> {
-    let Some(Dense(inputs, _)) = kinds.first() else {
-        return Err("sequential must start with dense".into());
+/// No side of a square and no step may be longer.
+const WIDEST: usize = 1024;
+fn conv(i: usize, o: usize, window: Window) -> R<Kind> {
+    let count = [o, window.size, window.size]
+        .iter()
+        .try_fold(i, |n, x| n.checked_mul(*x).filter(|n| *n <= LIMIT));
+    let sizes = [window.size, window.stride];
+    if i == 0
+        || o == 0
+        || count.is_none()
+        || sizes.iter().any(|x| !(1..=WIDEST).contains(x))
+        || window.padding >= window.size
+    {
+        return Err("invalid conv: sizes and stride start at 1, padding is below the size".into());
+    }
+    Ok(Conv(i, o, window))
+}
+fn max_pool(size: usize, stride: usize) -> R<Kind> {
+    if !(1..=WIDEST).contains(&size) || !(1..=WIDEST).contains(&stride) {
+        return Err("max_pool needs a size and a stride from 1 to 1024".into());
+    }
+    let padding = 0;
+    Ok(MaxPool(Window {
+        size,
+        stride,
+        padding,
+    }))
+}
+fn batch_norm(n: usize) -> R<Kind> {
+    if !(1..=LIMIT / 4).contains(&n) {
+        return Err("batch_norm needs the number of channels or columns".into());
+    }
+    Ok(BatchNorm(n))
+}
+fn dropout(rate: f32) -> R<Kind> {
+    if !(0. ..1.).contains(&rate) {
+        return Err("dropout needs a rate from 0 to below 1".into());
+    }
+    Ok(Dropout(rate))
+}
+/// What goes from one layer to the next.
+#[derive(Clone, Copy)]
+enum Between {
+    /// Pictures with so many channels.
+    Pictures(usize),
+    /// Rows of so many columns, which depends on the pictures right after `flatten`.
+    Rows(Option<usize>),
+}
+use Between::*;
+struct Plan {
+    inputs: usize,
+    outputs: usize,
+    count: usize,
+    pictures: bool,
+}
+fn validate(kinds: &[Kind]) -> R<Plan> {
+    let (inputs, pictures) = match kinds.first() {
+        Some(Dense(i, _)) => (*i, false),
+        Some(Conv(i, ..)) => (*i, true),
+        _ => return Err("sequential must start with dense or conv".into()),
     };
     if kinds.len() > 128 {
         return Err("maximum 128 layers".into());
     }
-    let (mut width, mut count) = (*inputs, 0);
+    let mut now = if pictures {
+        Pictures(inputs)
+    } else {
+        Rows(Some(inputs))
+    };
+    let mut count = 0;
     for &kind in kinds {
-        if let Dense(i, o) = kind {
-            dense(i, o)?;
-            if width != i {
-                return Err(format!("dense expected {width} inputs, got {i}"));
+        let name = kind.name();
+        now = match (kind, now) {
+            (Dense(i, o), Rows(width)) => {
+                dense(i, o)?;
+                if let Some(width) = width.filter(|w| *w != i) {
+                    return Err(format!("dense expected {width} inputs, got {i}"));
+                }
+                Rows(Some(o))
             }
-            count += (i + 1) * o;
-            if count > LIMIT {
-                return Err("model exceeds 67108864 parameters".into());
+            (Conv(i, o, window), Pictures(channels)) => {
+                conv(i, o, window)?;
+                if channels != i {
+                    return Err(format!("conv expected {channels} channels, got {i}"));
+                }
+                Pictures(o)
             }
-            width = o;
-        }
-        if kind == Softmax && width < 2 {
+            (MaxPool(w), Pictures(_)) => {
+                max_pool(w.size, w.stride)?;
+                now
+            }
+            (Flatten, Pictures(_)) => Rows(None),
+            (Softmax, Rows(_)) => now,
+            (Dense(..) | Softmax | Flatten, _) => {
+                return Err(match kind {
+                    Flatten => "flatten() needs pictures, the values before it are rows".into(),
+                    _ => format!("{name} needs flatten() between the pictures and it"),
+                });
+            }
+            (Conv(..) | MaxPool(_), Rows(_)) => {
+                return Err(format!(
+                    "{name} needs pictures, the values before it are rows"
+                ));
+            }
+            (BatchNorm(n), Pictures(have) | Rows(Some(have))) if n != have => {
+                return Err(format!("batch_norm expected {have}, got {n}"));
+            }
+            (BatchNorm(n), Rows(None)) => Rows(Some(n)),
+            (Dropout(rate), _) => {
+                dropout(rate)?;
+                now
+            }
+            _ => now,
+        };
+        if kind == Softmax && matches!(now, Rows(Some(..2))) {
             return Err("softmax needs at least two outputs".into());
         }
+        let own = kind.shapes();
+        count += own
+            .iter()
+            .take(2)
+            .map(|s| s.iter().product::<usize>())
+            .sum::<usize>();
+        if count > LIMIT {
+            return Err("model exceeds 67108864 parameters".into());
+        }
     }
-    Ok((*inputs, width, count))
+    let Rows(Some(outputs)) = now else {
+        return Err("a model for pictures needs flatten() and dense after its last conv".into());
+    };
+    Ok(Plan {
+        inputs,
+        outputs,
+        count,
+        pictures,
+    })
 }
 fn random(vm: &mut Vm) -> f64 {
     vm.rng = vm.rng.wrapping_add(0x9e3779b97f4a7c15);
@@ -105,29 +256,42 @@ fn random(vm: &mut Vm) -> f64 {
     z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
     ((z ^ (z >> 31)) >> 11) as f64 / 9007199254740992.
 }
-fn create(kinds: &[Kind], mut init: impl FnMut(usize, usize, bool) -> R<Vec<f32>>) -> R<Value> {
-    let (inputs, outputs, count) = validate(kinds)?;
-    let mut layers = vec![];
+/// `init` gives the numbers of a layer: which of them, and how many there are.
+fn create(kinds: &[Kind], mut init: impl FnMut(Kind, usize, usize) -> R<Vec<f32>>) -> R<Value> {
+    let plan = validate(kinds)?;
+    let mut all = vec![];
     for &kind in kinds {
-        let mut params = vec![];
-        if let Dense(i, o) = kind {
-            for bias in [false, true] {
-                let values = init(i, o, bias)?;
-                let shape = if bias { vec![o] } else { vec![i, o] };
-                params.push(autograd::call(
-                    "parameter",
-                    &[tensor::make(shape, values)],
-                    1,
-                )?);
+        let (mut params, mut known) = (vec![], vec![]);
+        for (i, shape) in kind.shapes().into_iter().enumerate() {
+            let values = init(kind, i, shape.iter().product())?;
+            if i > 1 {
+                autograd::finite(&values)?;
+                known.push(values);
+                continue;
             }
+            params.push(autograd::call(
+                "parameter",
+                &[tensor::make(shape, values)],
+                1,
+            )?);
         }
-        layers.push(BlockLayer { kind, params });
+        let known = match <[_; 2]>::try_from(known) {
+            Ok([mean, variance]) if variance.iter().all(|x| *x >= 0.) => (mean, variance),
+            Ok(_) => return Err("invalid model: a variance is negative".into()),
+            Err(_) => Default::default(),
+        };
+        all.push(BlockLayer {
+            kind,
+            params,
+            known: known.into(),
+        });
     }
     Ok(Model(Rc::new(Network {
-        layers,
-        inputs,
-        outputs,
-        count,
+        layers: all,
+        inputs: plan.inputs,
+        outputs: plan.outputs,
+        count: plan.count,
+        pictures: plan.pictures,
     })))
 }
 
@@ -195,35 +359,140 @@ fn matrix(v: &Value) -> R<Rc<Tensor>> {
         _ => Err("expected samples by features (rank 2)".into()),
     }
 }
+/// What training needs besides the values, and what it finds out on the way.
+struct Practice<'a> {
+    random: &'a mut dyn FnMut() -> f64,
+    /// For each `batch_norm`, what the samples of this step say.
+    seen: Vec<(usize, layers::Statistics)>,
+}
 impl Network {
-    fn forward(&self, mut x: Value, train: bool, workers: usize) -> R<Value> {
+    /// The input as this model takes it.
+    fn input(&self, x: &Value) -> R<Rc<Tensor>> {
+        if !self.pictures {
+            return matrix(x);
+        }
+        let T(t) = autograd::plain(x) else {
+            return Err(
+                "this model takes pictures: a Tensor of [count, channels, rows, columns]".into(),
+            );
+        };
+        autograd::finite(&t.data)?;
+        match t.shape.as_slice() {
+            [_, _, _, _] => Ok(t),
+            // One picture, as `read_image` gives it.
+            &[c, h, w] => Ok(Rc::new(Tensor {
+                shape: vec![1, c, h, w],
+                data: t.data.clone(),
+            })),
+            shape => Err(format!(
+                "this model takes pictures of [count, channels, rows, columns], got {shape:?}"
+            )),
+        }
+    }
+    fn forward(&self, mut x: Value, mut train: Option<&mut Practice>, workers: usize) -> R<Value> {
         let T(input) = &x else {
             return Err("expected input matrix".into());
         };
         if input.shape[1] != self.inputs {
             return Err(format!(
-                "model expects {} input columns, got {}",
-                self.inputs, input.shape[1]
+                "model expects {} input {}, got {}",
+                self.inputs,
+                if self.pictures { "channels" } else { "columns" },
+                input.shape[1]
             ));
         }
-        for l in &self.layers {
-            let op = l.kind.name();
-            x = if matches!(l.kind, Dense(..)) {
+        for (at, l) in self.layers.iter().enumerate() {
+            x = self.layer(at, l, x, train.as_deref_mut(), workers)?;
+        }
+        Ok(x)
+    }
+    fn layer(
+        &self,
+        at: usize,
+        l: &BlockLayer,
+        x: Value,
+        train: Option<&mut Practice>,
+        workers: usize,
+    ) -> R<Value> {
+        let tensor = || match autograd::plain(&x) {
+            T(t) => Ok(t),
+            _ => Err("expected Tensor".to_string()),
+        };
+        let part = |i: usize| match autograd::plain(&l.params[i]) {
+            T(t) => t,
+            _ => unreachable!(),
+        };
+        let inputs = |x: Value| match train {
+            Some(_) => vec![x, l.params[0].clone(), l.params[1].clone()],
+            None => vec![],
+        };
+        match l.kind {
+            Dense(width, _) => {
+                let t = tensor()?;
+                if t.shape[1] != width {
+                    return Err(format!("dense expected {} inputs, got {width}", t.shape[1]));
+                }
                 let [w, b] = l.params.as_slice() else {
                     unreachable!()
                 };
-                if train {
+                if train.is_some() {
                     let z = autograd::call("matmul", &[x, w.clone()], workers)?;
-                    autograd::call("+", &[z, b.clone()], workers)?
+                    autograd::call("+", &[z, b.clone()], workers)
                 } else {
                     let z = tensor::call("matmul", &[x, autograd::plain(w)], workers)?;
-                    tensor::binary(&z, "+", &autograd::plain(b), workers)?
+                    tensor::binary(&z, "+", &autograd::plain(b), workers)
                 }
-            } else {
-                autograd::call(op, &[x], workers)?
-            };
+            }
+            Conv(_, _, window) => {
+                let out = layers::conv(&*tensor()?, &part(0), &part(1), window, workers)?;
+                autograd::layer(out, "conv", &inputs(x), layers::Back::Conv(window))
+            }
+            MaxPool(window) => {
+                let (out, back) = layers::pool(&*tensor()?, window)?;
+                autograd::layer(out, "max_pool", &[x], back)
+            }
+            BatchNorm(n) => {
+                let t = tensor()?;
+                let mut own = None;
+                if let Some(practice) = train.as_ref().map(|_| layers::statistics(&t, n)) {
+                    own = practice?
+                }
+                let known = l.known.borrow();
+                let used = own.as_ref().map_or(&*known, |(now, _)| now);
+                let (out, back) = layers::norm(&t, &part(0), &part(1), used, own.is_some())?;
+                let out = autograd::layer(out, "batch_norm", &inputs(x), back)?;
+                if let (Some(practice), Some((_, later))) = (train, own) {
+                    practice.seen.push((at, later))
+                }
+                Ok(out)
+            }
+            Dropout(rate) => match train {
+                Some(practice) if rate > 0. => {
+                    let (out, back) = layers::drop(&*tensor()?, rate, &mut *practice.random);
+                    autograd::layer(out, "dropout", &[x], back)
+                }
+                _ => Ok(x),
+            },
+            Flatten => {
+                let t = tensor()?;
+                let shape = [t.shape[0], t.data.len() / t.shape[0]].map(|x| x as i64);
+                let shape = Array(Rc::new(Buffer::Int(shape.to_vec())));
+                autograd::call("reshape", &[x, shape], workers)
+            }
+            Relu | Tanh | Sigmoid | Softmax => autograd::call(l.kind.name(), &[x], workers),
         }
-        Ok(x)
+    }
+    /// After a step that worked. New samples count for a tenth.
+    fn learn(&self, seen: Vec<(usize, layers::Statistics)>) {
+        for (at, (mean, variance)) in seen {
+            let mut known = self.layers[at].known.borrow_mut();
+            let (old_mean, old_variance) = &mut *known;
+            for (old, new) in [(old_mean, mean), (old_variance, variance)] {
+                for (old, new) in old.iter_mut().zip(new) {
+                    *old = (0.9 * *old as f64 + 0.1 * new as f64) as f32
+                }
+            }
+        }
     }
 }
 fn accuracy(pred: &Tensor, y: &Tensor) -> R<Value> {
@@ -383,6 +652,16 @@ fn numeric(c: &Buffer, i: usize, name: &str) -> R<f32> {
     Ok(value)
 }
 impl<'a> Samples<'a> {
+    fn pictures(net: &Network, v: &Value) -> R<Self> {
+        let t = net.input(v)?;
+        if t.shape[1] != net.inputs {
+            return Err(format!(
+                "model expects {} input channels, got {}",
+                net.inputs, t.shape[1]
+            ));
+        }
+        Ok(Self::Tensor(t))
+    }
     fn new(v: &'a Value, width: usize) -> R<Self> {
         if let Value::Frame(df) = v {
             if df.len() == 0 || df.columns.len() != width {
@@ -416,7 +695,11 @@ impl<'a> Samples<'a> {
         let cols = match self {
             Self::Frame(df) => df.columns.len(),
             Self::Tensor(t) if count == self.len() && order.is_none() => return Ok(T(t.clone())),
-            Self::Tensor(t) => t.shape[1],
+            Self::Tensor(t) => t.data.len() / t.shape[0],
+        };
+        let shape = || match self {
+            Self::Frame(_) => vec![count, cols],
+            Self::Tensor(t) => [&[count], &t.shape[1..]].concat(),
         };
         if count.saturating_mul(cols) > LIMIT {
             return Err("batch too large, reduce batch_size".into());
@@ -425,7 +708,7 @@ impl<'a> Samples<'a> {
             && order.is_none()
         {
             let data = t.data[range.start * cols..range.end * cols].to_vec();
-            return Ok(tensor::make(vec![count, cols], data));
+            return Ok(tensor::make(shape(), data));
         }
         let mut data = Vec::with_capacity(count * cols);
         for j in range {
@@ -440,11 +723,14 @@ impl<'a> Samples<'a> {
                 Self::Tensor(t) => data.extend_from_slice(&t.data[idx * cols..(idx + 1) * cols]),
             }
         }
-        Ok(tensor::make(vec![count, cols], data))
+        Ok(tensor::make(shape(), data))
     }
 }
 fn train(net: &Network, features: &Value, labels: &Value, opts: &Fields, vm: &mut Vm) -> R<Value> {
-    let x = Samples::new(features, net.inputs)?;
+    let x = match net.pictures {
+        true => Samples::pictures(net, features)?,
+        false => Samples::new(features, net.inputs)?,
+    };
     let y = Samples::new(labels, net.outputs)?;
     let n = x.len();
     if y.len() != n {
@@ -485,7 +771,13 @@ fn train(net: &Network, features: &Value, labels: &Value, opts: &Fields, vm: &mu
             let end = (start + width).min(n);
             let input = x.batch(start..end, order.as_deref())?;
             let target = y.batch(start..end, order.as_deref())?;
-            let pred = net.forward(input, true, vm.workers)?;
+            let workers = vm.workers;
+            let mut practice = Practice {
+                random: &mut || random(vm),
+                seen: vec![],
+            };
+            let pred = net.forward(input, Some(&mut practice), workers)?;
+            let seen = practice.seen;
             let loss = autograd::call("mse", &[pred, target], vm.workers)?;
             let Tracked(root) = &loss else { unreachable!() };
             total += root.value().data[0] as f64 * (end - start) as f64;
@@ -494,6 +786,7 @@ fn train(net: &Network, features: &Value, labels: &Value, opts: &Fields, vm: &mu
             } else {
                 autograd::call("step", &[loss, F64(lr as f64)], vm.workers)?;
             }
+            net.learn(seen);
         }
     }
     Ok(F64(total / n as f64))
@@ -502,27 +795,42 @@ fn train(net: &Network, features: &Value, labels: &Value, opts: &Fields, vm: &mu
 // Data-only little-endian format. Validate layout and byte count before
 // allocating weights. Never deserialize source code or executable objects.
 const MAGIC: &[u8; 7] = b"TAI-NN\0";
+/// Files with only the layers of Tai 1.0 keep its format, so that it can read them.
 const FORMAT: u8 = 1;
+const PICTURES: u8 = 2;
 fn write_network(net: &Network, file: std::fs::File) -> std::io::Result<()> {
     let mut out = std::io::BufWriter::with_capacity(65536, file);
     out.write_all(MAGIC)?;
-    out.write_all(&[FORMAT])?;
+    let new = net.layers.iter().any(|l| l.kind.is_new());
+    out.write_all(&[if new { PICTURES } else { FORMAT }])?;
     out.write_all(&(net.layers.len() as u32).to_le_bytes())?;
     for l in &net.layers {
-        let (id, a, b) = match l.kind {
-            Dense(i, o) => (0, i, o),
-            Relu => (1, 0, 0),
-            Sigmoid => (2, 0, 0),
-            Tanh => (3, 0, 0),
-            Softmax => (4, 0, 0),
+        let (id, sizes) = match l.kind {
+            Dense(i, o) => (0, [i, o, 0, 0, 0]),
+            Relu => (1, [0; 5]),
+            Sigmoid => (2, [0; 5]),
+            Tanh => (3, [0; 5]),
+            Softmax => (4, [0; 5]),
+            Conv(i, o, w) => (5, [i, o, w.size, w.stride, w.padding]),
+            MaxPool(w) => (6, [w.size, w.stride, 0, 0, 0]),
+            BatchNorm(n) => (7, [n, 0, 0, 0, 0]),
+            Dropout(rate) => (8, [rate.to_bits() as usize, 0, 0, 0, 0]),
+            Flatten => (9, [0; 5]),
         };
         out.write_all(&[id])?;
-        out.write_all(&(a as u32).to_le_bytes())?;
-        out.write_all(&(b as u32).to_le_bytes())?;
+        for x in &sizes[..if new { 5 } else { 2 }] {
+            out.write_all(&(*x as u32).to_le_bytes())?;
+        }
     }
-    for v in net.layers.iter().flat_map(|l| &l.params) {
-        let Tracked(p) = v else { unreachable!() };
-        for &x in p.value().data.iter() {
+    for l in &net.layers {
+        for v in &l.params {
+            let Tracked(p) = v else { unreachable!() };
+            for &x in p.value().data.iter() {
+                out.write_all(&x.to_le_bytes())?
+            }
+        }
+        let known = l.known.borrow();
+        for x in known.0.iter().chain(&known.1) {
             out.write_all(&x.to_le_bytes())?
         }
     }
@@ -566,9 +874,9 @@ fn load(path: &str) -> R<Value> {
         return Err(format!("{path} is not a Tai model file"));
     }
     let [format] = read(&mut r)?;
-    if format != FORMAT {
+    if format != FORMAT && format != PICTURES {
         return Err(format!(
-            "{path} has model format {format}, this Tai reads format {FORMAT}. Use a newer Tai"
+            "{path} has model format {format}, this Tai reads formats {FORMAT} and {PICTURES}. Use a newer Tai"
         ));
     }
     let n = u32::from_le_bytes(read(&mut r)?) as usize;
@@ -578,23 +886,41 @@ fn load(path: &str) -> R<Value> {
     let mut kinds = Vec::with_capacity(n);
     for _ in 0..n {
         let [id] = read(&mut r)?;
-        let a = u32::from_le_bytes(read(&mut r)?) as usize;
-        let b = u32::from_le_bytes(read(&mut r)?) as usize;
-        kinds.push(match (id, a, b) {
-            (0, i, o) => dense(i, o)?,
-            (1, 0, 0) => Relu,
-            (2, 0, 0) => Sigmoid,
-            (3, 0, 0) => Tanh,
-            (4, 0, 0) => Softmax,
+        let mut sizes = [0; 5];
+        let used = if format == FORMAT { 2 } else { 5 };
+        for x in &mut sizes[..used] {
+            *x = u32::from_le_bytes(read(&mut r)?) as usize
+        }
+        kinds.push(match (id, sizes) {
+            (0, [i, o, 0, 0, 0]) => dense(i, o)?,
+            (1, [0, 0, 0, 0, 0]) => Relu,
+            (2, [0, 0, 0, 0, 0]) => Sigmoid,
+            (3, [0, 0, 0, 0, 0]) => Tanh,
+            (4, [0, 0, 0, 0, 0]) => Softmax,
+            (5, [i, o, size, stride, padding]) => conv(
+                i,
+                o,
+                Window {
+                    size,
+                    stride,
+                    padding,
+                },
+            )?,
+            (6, [size, stride, 0, 0, 0]) => max_pool(size, stride)?,
+            (7, [n, 0, 0, 0, 0]) => batch_norm(n)?,
+            (8, [rate, 0, 0, 0, 0]) => dropout(f32::from_bits(rate as u32))?,
+            (9, [0, 0, 0, 0, 0]) => Flatten,
             _ => return Err("invalid layer".into()),
         });
     }
-    let (_, _, count) = validate(&kinds)?;
-    if meta.len() != (12 + 9 * n + 4 * count) as u64 {
+    validate(&kinds)?;
+    let numbers = kinds.iter().flat_map(|k| k.shapes());
+    let numbers: usize = numbers.map(|s| s.iter().product::<usize>()).sum();
+    let record = if format == FORMAT { 9 } else { 21 };
+    if meta.len() != (12 + record * n + 4 * numbers) as u64 {
         return Err("invalid model length".into());
     }
-    create(&kinds, |i, o, bias| {
-        let len = if bias { o } else { i * o };
+    create(&kinds, |_, _, len| {
         let mut v = Vec::with_capacity(len);
         for _ in 0..len {
             v.push(f32::from_le_bytes(read(&mut r)?))
@@ -603,6 +929,10 @@ fn load(path: &str) -> R<Value> {
     })
 }
 
+/// A size or a count that a program gives.
+fn whole(x: &Value) -> R<usize> {
+    usize::try_from(x.int()?).map_err(|_| "a layer needs sizes from 0 up".into())
+}
 pub fn call(name: &str, args: &[Value], vm: &mut Vm) -> R<Value> {
     match (name, args) {
         ("dense", [Int(i), Int(o)]) if *i > 0 && *o > 0 => {
@@ -612,6 +942,24 @@ pub fn call(name: &str, args: &[Value], vm: &mut Vm) -> R<Value> {
         ("tanh", []) => Ok(Layer(Rc::new(Tanh))),
         ("sigmoid", []) => Ok(Layer(Rc::new(Sigmoid))),
         ("softmax", []) => Ok(Layer(Rc::new(Softmax))),
+        ("flatten", []) => Ok(Layer(Rc::new(Flatten))),
+        ("conv", [i, o, size, more @ ..]) if more.len() < 3 => {
+            let stride = more.first().map_or(Ok(1), whole)?;
+            let padding = more.get(1).map_or(Ok(0), whole)?;
+            let size = whole(size)?;
+            let window = Window {
+                size,
+                stride,
+                padding,
+            };
+            Ok(Layer(Rc::new(conv(whole(i)?, whole(o)?, window)?)))
+        }
+        ("max_pool", [size, more @ ..]) if more.len() < 2 => {
+            let stride = more.first().unwrap_or(size);
+            Ok(Layer(Rc::new(max_pool(whole(size)?, whole(stride)?)?)))
+        }
+        ("batch_norm", [n]) => Ok(Layer(Rc::new(batch_norm(whole(n)?)?))),
+        ("dropout", [rate]) => Ok(Layer(Rc::new(dropout(rate.num()? as f32)?))),
         ("tanh" | "sigmoid" | "softmax", [_]) => autograd::call(name, args, vm.workers),
         ("sequential", [Array(list)]) => {
             if list.len() > 128 {
@@ -627,19 +975,25 @@ pub fn call(name: &str, args: &[Value], vm: &mut Vm) -> R<Value> {
                     }
                 })
                 .collect::<R<Vec<_>>>()?;
-            create(&kinds, |i, o, bias| {
-                if bias {
-                    return Ok(vec![0.; o]);
+            create(&kinds, |kind, which, len| {
+                let around = match kind {
+                    Dense(i, o) => i + o,
+                    Conv(i, o, w) => (i + o) * w.size * w.size,
+                    // Changes nothing at first.
+                    _ => return Ok(vec![if matches!(which, 0 | 3) { 1. } else { 0. }; len]),
+                };
+                if which == 1 {
+                    return Ok(vec![0.; len]);
                 }
-                let scale = (6. / (i + o) as f64).sqrt();
-                Ok((0..i * o)
+                let scale = (6. / around as f64).sqrt();
+                Ok((0..len)
                     .map(|_| ((random(vm) * 2. - 1.) * scale) as f32)
                     .collect())
             })
         }
         ("train", [Model(m), x, y]) => train(m, x, y, &Fields::new(), vm),
         ("train", [Model(m), x, y, Value::Dict(opts)]) => train(m, x, y, opts, vm),
-        ("predict", [Model(m), x]) => m.forward(T(matrix(x)?), false, vm.workers),
+        ("predict", [Model(m), x]) => m.forward(T(m.input(x)?), None, vm.workers),
         ("accuracy", [a, b]) => accuracy(matrix(a)?.as_ref(), matrix(b)?.as_ref()),
         ("save", [Model(m), Text(path)]) => save(m, path),
         ("overwrite_model", [Model(m), Text(path)]) => overwrite(m, path),

@@ -1,0 +1,3 @@
+line 1: a model for pictures needs flatten() and dense after its last conv [T100]
+  1 | model = sequential([conv(1, 2, 3), relu()])
+    | ^

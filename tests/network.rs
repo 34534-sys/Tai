@@ -72,9 +72,12 @@ fn model_files_say_what_they_are() {
         "files of Tai 0.2 must stay readable"
     );
     let mut newer = model.clone();
-    newer[7] = 2;
+    newer[7] = 3;
     for (bytes, reason) in [
-        (newer, "a.model has model format 2, this Tai reads format 1"),
+        (
+            newer,
+            "a.model has model format 3, this Tai reads formats 1 and 2",
+        ),
         (b"name,score\n".to_vec(), "a.model is not a Tai model file"),
         (model[..5].to_vec(), "invalid model"),
         (model[..20].to_vec(), "invalid model"),

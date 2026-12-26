@@ -1,0 +1,1 @@
+model = sequential([conv(1, 2, 3), relu()])

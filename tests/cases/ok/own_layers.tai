@@ -1,0 +1,7 @@
+// ฟังก์ชันของโปรแกรมชนะชื่อที่เพิ่มใน 1.4
+fn conv(x) = x + 1
+fn dropout(x) = x * 2
+struct Pool { size: Int }
+fn max_pool(size) = Pool(size)
+batch_norm = 5
+print(conv(1), dropout(4), max_pool(2).size, batch_norm)

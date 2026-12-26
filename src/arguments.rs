@@ -85,6 +85,16 @@ fn options(n: &str) -> Option<Shape> {
             names: chart::NAMES.map(shared).into(),
             given: vec![Expr::Lit(Value::String("".into())); 4],
         },
+        "conv" => Shape {
+            names: ["inputs", "outputs", "size", "stride", "padding"]
+                .map(shared)
+                .into(),
+            given: vec![Expr::Lit(Value::Int(1)), Expr::Lit(Value::Int(0))],
+        },
+        "max_pool" => Shape {
+            names: ["size", "stride"].map(shared).into(),
+            given: vec![],
+        },
         _ => return None,
     })
 }

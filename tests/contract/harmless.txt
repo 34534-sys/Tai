@@ -8,6 +8,7 @@ assert_eq
 at
 attempt
 await_text
+batch_norm
 bit_and
 bit_not
 bit_or
@@ -18,6 +19,7 @@ codes
 column
 component
 contains
+conv
 cor
 cos
 cpu_count
@@ -37,6 +39,7 @@ db_write
 dense
 dot
 drop_na
+dropout
 element
 ends_with
 exp
@@ -78,6 +81,7 @@ map
 matmul
 matrix
 max
+max_pool
 mean
 median
 min

@@ -2,6 +2,12 @@
 
 เลขรุ่นใช้แบบ MAJOR.MINOR.PATCH ส่วนที่รับรองว่าจะไม่เปลี่ยนใน 1.x อยู่ใน [docs/STABILITY-TH.md](docs/STABILITY-TH.md) วิธีย้ายโปรแกรมและข้อมูลอยู่ใน [MIGRATION.md](MIGRATION.md)
 
+## 1.4 (กำลังพัฒนา)
+
+### ใหม่
+
+- **โมเดลสำหรับภาพ:** ชั้น `conv`, `max_pool`, `batch_norm`, `dropout` และ `flatten()` ใช้ใน `sequential` ได้ ไฟล์โมเดลที่มีเพียงชั้นเดิมไม่เปลี่ยน
+
 ## 1.3 (กำลังพัฒนา)
 
 ### ใหม่

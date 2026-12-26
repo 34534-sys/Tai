@@ -336,6 +336,20 @@ fn models() {
         call("save", &[net, path]).unwrap();
         all.push(fs::read(&file.0).unwrap())
     }
+    let int = |x: &i64| Value::Int(*x);
+    let layer = |n: &str, args: &[i64]| call(n, &args.iter().map(int).collect::<Vec<_>>()).unwrap();
+    let layers = vec![
+        layer("conv", &[1, 2, 3, 2, 1]),
+        layer("batch_norm", &[2]),
+        layer("max_pool", &[2]),
+        layer("dropout", &[0]),
+        layer("flatten", &[]),
+        layer("dense", &[2, 1]),
+    ];
+    let net = call("sequential", &[Value::Array(Rc::new(layers.into()))]).unwrap();
+    let path = Value::String(file.0.to_str().unwrap().into());
+    call("overwrite_model", &[net, path]).unwrap();
+    all.push(fs::read(&file.0).unwrap());
     let words = [
         "\0\0\0\0",
         "\u{7f}\u{7f}\u{7f}\u{7f}",

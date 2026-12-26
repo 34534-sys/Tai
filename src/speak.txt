@@ -625,3 +625,39 @@ expected {"run": ...}, {"stop": true} or {"answer": ...}
   มี '…' อยู่แล้วและหน้าตาไม่เหมือนกัน ต้องเริ่มใหม่ก่อนจึงเปลี่ยนได้
 input: nobody can answer
   input: ไม่มีใครตอบได้
+the picture has … rows or columns, too few for a square of …
+  ภาพมี …1 แถวหรือคอลัมน์ น้อยกว่าช่องขนาด …2
+invalid conv: sizes and stride start at 1, padding is below the size
+  conv ไม่ถูกต้อง: ขนาดและ stride เริ่มที่ 1 และ padding ต้องน้อยกว่าขนาด
+max_pool needs a size and a stride from 1 to 1024
+  max_pool ต้องได้ขนาดและ stride ตั้งแต่ 1 ถึง 1024
+batch_norm needs the number of channels or columns
+  batch_norm ต้องได้จำนวนช่องสีหรือคอลัมน์
+batch_norm expected …, got …
+  batch_norm ต้องได้ …1 แต่ได้ …2
+batch_norm(…) cannot take a Tensor of …
+  batch_norm(…1) รับ Tensor ขนาด …2 ไม่ได้
+dropout needs a rate from 0 to below 1
+  dropout ต้องได้อัตราตั้งแต่ 0 แต่น้อยกว่า 1
+sequential must start with dense or conv
+  sequential ต้องเริ่มด้วย dense หรือ conv
+dense expected … inputs, got …
+  dense ต้องรับ …1 ค่า แต่เขียนไว้ …2
+conv expected … channels, got …
+  conv ต้องรับ …1 ช่อง แต่ได้ …2
+flatten() needs pictures, the values before it are rows
+  flatten() ต้องได้ภาพ แต่ค่าก่อนหน้าเป็นแถวแล้ว
+… needs flatten() between the pictures and it
+  ต้องมี flatten() คั่นระหว่างภาพกับ …
+… needs pictures, the values before it are rows
+  … ต้องได้ภาพ แต่ค่าก่อนหน้าเป็นแถว
+a model for pictures needs flatten() and dense after its last conv
+  โมเดลภาพต้องมี flatten() และ dense หลัง conv ตัวสุดท้าย
+a layer needs sizes from 0 up
+  ขนาดของชั้นต้องไม่ติดลบ
+model expects … input channels, got …
+  โมเดลต้องได้ภาพ …1 ช่องสี แต่ได้ …2
+this model takes pictures: a Tensor of [count, channels, rows, columns]
+  โมเดลนี้รับภาพ: Tensor ขนาด [จำนวน, ช่องสี, สูง, กว้าง]
+this model takes pictures of [count, channels, rows, columns], got …
+  โมเดลนี้รับภาพขนาด [จำนวน, ช่องสี, สูง, กว้าง] แต่ได้ …

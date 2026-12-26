@@ -1,0 +1,3 @@
+line 1: conv has no parameter 'pad', it has inputs, outputs, size, stride, padding [T100]
+  1 | print(conv(1, 2, 3, pad = 1))
+    | ^
