@@ -7,6 +7,7 @@ use std::cmp::Ordering::{self, Equal, Greater, Less};
 const MOST: usize = 16;
 pub fn signature(name: &str, count: usize) -> Option<(&'static [&'static str], &'static str)> {
     Some(match name {
+        "sort" if count == 2 => (&["Array", "String"], "Array"),
         "sort" => (&["Array"], "Array"),
         "keys" => (&["Dict"], "Array<String>"),
         "values" => (&["Dict"], "Array"),
@@ -95,8 +96,26 @@ pub fn places(name: &str, items: &Buffer) -> R<Vec<usize>> {
     there.extend(missing);
     Ok(there)
 }
+/// From the first to the last in a Thai dictionary.
+fn sort_thai(items: &Buffer) -> R<Value> {
+    let (there, missing): (Vec<_>, Vec<_>) = items.iter().partition(|x| !matches!(x, Missing));
+    let texts = there.iter().map(|x| match x {
+        Text(s) => Ok(s.as_str()),
+        x => Err(x.unexpected("String")),
+    });
+    let texts = texts.collect::<R<Vec<_>>>()?;
+    let places = thai::places(texts.into_iter());
+    let mut all: Vec<_> = places.into_iter().map(|(_, i)| there[i].clone()).collect();
+    all.extend(missing);
+    Ok(Array(Rc::new(Buffer::from(all))))
+}
 /// From low to high. Missing values go to the end, as `arrange` puts them.
 pub fn sort(args: &[Value]) -> R<Value> {
+    if let [Array(items), Text(order)] = args
+        && thai::wanted(order)?
+    {
+        return sort_thai(items);
+    }
     let [Array(items)] = args else {
         return Err(misused("sort", args));
     };

@@ -26,8 +26,7 @@ impl Shape {
     fn settle(&self, n: &str, args: &mut Vec<Expr>) -> R<()> {
         let all = self.names.len();
         let least = all - self.given.len();
-        let named = args.iter().any(|x| matches!(x, Expr::Named(..)));
-        if !named {
+        if !named(args) {
             if self.given.is_empty() || args.len() == all {
                 return Ok(());
             }
@@ -76,8 +75,11 @@ impl Shape {
 }
 /// The parameters with names of a built-in function.
 fn options(n: &str) -> Option<Shape> {
-    let _ = n;
-    None
+    (n == "sort").then(|| Shape {
+        names: ["items", "order"].map(shared).into(),
+        // What a call leaves out here stays out.
+        given: vec![],
+    })
 }
 /// Settles all calls of a program. `known` finds what an earlier program defined.
 pub fn settle(b: &mut Block, known: &dyn Fn(&str) -> Option<Shape>) -> R<()> {
@@ -89,12 +91,7 @@ pub fn settle(b: &mut Block, known: &dyn Fn(&str) -> Option<Shape>) -> R<()> {
             _ => None,
         };
     }
-    let all = |n: &str| {
-        own.get(n)
-            .cloned()
-            .or_else(|| known(n))
-            .or_else(|| options(n))
-    };
+    let all = |n: &str| own.get(n).cloned().or_else(|| known(n));
     block(b, &all)
 }
 type Known<'a> = &'a dyn Fn(&str) -> Option<Shape>;
@@ -122,6 +119,9 @@ fn block(b: &mut Block, known: Known) -> R<()> {
     }
     Ok(())
 }
+fn named(args: &[Expr]) -> bool {
+    args.iter().any(|x| matches!(x, Expr::Named(..)))
+}
 fn expr(e: &mut Expr, known: Known) -> R<()> {
     use Expr::*;
     let all = |all: &mut Vec<Expr>| all.iter_mut().try_for_each(|x| expr(x, known));
@@ -134,7 +134,7 @@ fn expr(e: &mut Expr, known: Known) -> R<()> {
         Apply(f, n, args) => {
             expr(f, known)?;
             all(args)?;
-            match args.iter().any(|x| matches!(x, Named(..))) {
+            match named(args) {
                 true if n.is_empty() => {
                     Err("a function in a value takes only values, no names".into())
                 }
@@ -148,7 +148,12 @@ fn expr(e: &mut Expr, known: Known) -> R<()> {
             all(args)?;
             match known(n) {
                 Some(shape) => shape.settle(n, args),
-                None if args.iter().any(|x| matches!(x, Named(..))) && check::is_built_in(n) => {
+                None if named(args)
+                    && let Some(shape) = options(n) =>
+                {
+                    shape.settle(n, args)
+                }
+                None if named(args) && check::is_built_in(n) => {
                     Err("expected ')', found '='".into())
                 }
                 // The check knows best what to say about a name that means nothing.

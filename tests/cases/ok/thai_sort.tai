@@ -1,0 +1,9 @@
+names = ["แก้ว", "ขวัญ", "เก่ง", "กาน", "น้ำ", "นาม", "ไก่", "Tai", "10", "โอ๋"]
+print(sort(names, order = "thai"))
+print(sort(names))
+print(sort(names, "thai")[0])
+print(sort(["ก้า", "กา", "ก๋า", "ก่า", "กาก"], order = "thai"))
+none: Array<String> = []
+print(sort(none, order = "thai"))
+fn own(items, order) = order
+print(own([1], order = "x"))

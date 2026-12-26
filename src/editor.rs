@@ -39,7 +39,7 @@ fn info(name: &str) -> String {
         "mutate" => "df |> mutate(total = price * qty)",
         "group_by" => "df |> group_by(region, category)",
         "summarize" => "df |> summarize(total = sum(price), orders = count())",
-        "arrange" => "df |> arrange(category, desc(price))",
+        "arrange" => "df |> arrange(category, desc(price)), or arrange(name, order = \"thai\")",
         "fill_na" => "df |> fill_na(price, 0)",
         "drop_na" => "df |> drop_na(price)",
         "print" => "print(values...) -> Unit",
@@ -70,7 +70,7 @@ fn info(name: &str) -> String {
         }
         "reduce" => "reduce(items, 0, fn(sum, x) = sum + x) -> the last result",
         "sort_by" => "sort_by(items, fn(x) = len(x)) -> Array (from the lowest key to the highest)",
-        "sort" => "sort(items) -> Array (from low to high)",
+        "sort" => "sort(items) -> Array (from low to high), or sort(names, order = \"thai\")",
         "max" => "max(items) or max(a, b) -> the largest value",
         "min" => "min(items) or min(a, b) -> the smallest value",
         "keys" => "keys(dict) -> Array<String> (from a to z)",

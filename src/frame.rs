@@ -780,7 +780,7 @@ fn comparable(c: &Buffer, ids: &[usize]) -> R<()> {
 /// Sorts rows by a comparable column and keeps the order of equal ones, so sorting by the
 /// last column first sorts by several. Missing values come last, also from high to low,
 /// and so does NaN, whose sign differs between processors.
-fn sort(c: &Buffer, down: bool, ids: &mut Vec<usize>) {
+fn sort(c: &Buffer, thai: bool, down: bool, ids: &mut Vec<usize>) {
     const SIGN: u64 = 1 << 63;
     // Numbers without a sign that are in the same order. Zero has one place.
     let int = |x: i64| x as u64 ^ SIGN;
@@ -790,6 +790,15 @@ fn sort(c: &Buffer, down: bool, ids: &mut Vec<usize>) {
     };
     let mut missing = vec![];
     let mut rows: Vec<(u64, usize)> = Vec::with_capacity(ids.len());
+    // Texts in the order of a dictionary become numbers in the same order.
+    let ranks = |texts: &[Str]| {
+        let mut rank = vec![0; texts.len()];
+        let places = thai::places(texts.iter().map(|s| s.as_str()));
+        for pair in places.windows(2) {
+            rank[pair[1].1] = rank[pair[0].1] + u64::from(pair[0].0 != pair[1].0)
+        }
+        rank
+    };
     match c {
         Buffer::Int(v) => rows.extend(ids.iter().map(|&i| (int(v[i]), i))),
         Buffer::MaybeInt(v) => {
@@ -812,19 +821,35 @@ fn sort(c: &Buffer, down: bool, ids: &mut Vec<usize>) {
             }
         }
         Buffer::Categories(keys, dict) | Buffer::MaybeCategories(keys, dict) => {
-            let mut sorted: Vec<_> = (0..dict.len()).collect();
-            sorted.sort_by(|&a, &b| dict[a].cmp(&dict[b]));
-            let mut rank = vec![0; dict.len()];
-            for pair in sorted.windows(2) {
-                // The same text can be in a dictionary twice.
-                rank[pair[1]] = rank[pair[0]] + u64::from(dict[pair[0]] != dict[pair[1]])
-            }
+            let rank = if thai {
+                ranks(dict)
+            } else {
+                let mut sorted: Vec<_> = (0..dict.len()).collect();
+                sorted.sort_by(|&a, &b| dict[a].cmp(&dict[b]));
+                let mut rank = vec![0; dict.len()];
+                for pair in sorted.windows(2) {
+                    // The same text can be in a dictionary twice.
+                    rank[pair[1]] = rank[pair[0]] + u64::from(dict[pair[0]] != dict[pair[1]])
+                }
+                rank
+            };
             for &i in ids.iter() {
                 match rank.get(keys[i] as usize) {
                     Some(rank) => rows.push((*rank, i)),
                     None => missing.push(i),
                 }
             }
+        }
+        Buffer::Mixed(v) if thai && ids.iter().any(|&i| matches!(v[i], Text(_))) => {
+            let mut there = vec![];
+            for &i in ids.iter() {
+                match &v[i] {
+                    Text(s) => there.push((i, s.clone())),
+                    _ => missing.push(i),
+                }
+            }
+            let (places, texts): (Vec<_>, Vec<_>) = there.into_iter().unzip();
+            rows.extend(ranks(&texts).into_iter().zip(places))
         }
         Buffer::Mixed(v) => {
             let whole = ids.iter().all(|&i| matches!(v[i], Int(_) | Value::Missing));
@@ -1122,8 +1147,14 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
         // sorted from high to low.
         ("arrange", [keys]) => {
             let mut cols = vec![];
+            let mut thai = false;
             let mut add = |item: &Value| {
                 let (name, down) = match item {
+                    // No column, but the order of the texts.
+                    Array(two) if two.len() == 2 => {
+                        thai = thai::wanted(text(&two.get(1).unwrap())?)?;
+                        return Ok(());
+                    }
                     Array(one) if one.len() == 1 => (one.get(0).unwrap(), true),
                     _ => (item.clone(), false),
                 };
@@ -1142,7 +1173,7 @@ pub fn call(name: &str, args: &[Value], workers: usize) -> R<Value> {
                 comparable(col, &ids)?
             }
             for (col, down) in cols.iter().rev() {
-                sort(col, *down, &mut ids)
+                sort(col, thai, *down, &mut ids)
             }
             result.rows = Some(Rc::new(RowMap::Ids(ids)))
         }

@@ -949,6 +949,13 @@ impl Parser {
             "arrange" => {
                 let mut cols = vec![];
                 loop {
+                    if self.peek() == "order" && self.tokens[self.i + 1].1 == "=" {
+                        self.i += 2;
+                        // No column has a name without letters.
+                        let mark = Expr::Lit(Value::String("".into()));
+                        cols.push(Expr::Array(vec![mark, self.expr(0)?]));
+                        break;
+                    }
                     // `desc(price)` sorts from high to low. `desc` alone is a column.
                     let col = self.column_name()?;
                     cols.push(

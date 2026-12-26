@@ -1,0 +1,45 @@
+DataFrame (5 x 2)
+age	name
+20	กบ
+10	กบ
+25	แก้ว
+40	ขาว
+30	เอก
+DataFrame (5 x 2)
+age	name
+20	กบ
+10	กบ
+25	แก้ว
+40	ขาว
+30	เอก
+DataFrame (5 x 2)
+age	name
+30	เอก
+40	ขาว
+25	แก้ว
+20	กบ
+10	กบ
+DataFrame (5 x 2)
+age	name
+20	กบ
+10	กบ
+40	ขาว
+30	เอก
+25	แก้ว
+DataFrame (5 x 2)
+age	name
+10	กบ
+20	กบ
+25	แก้ว
+30	เอก
+40	ขาว
+DataFrame (5 x 2)
+name	order
+กา	2
+ก่า	5
+เกม	4
+ไก่	1
+NA	3
+DataFrame (1 x 2)
+name	order
+ก่า	5

@@ -57,6 +57,7 @@ mod process;
 mod project;
 mod stats;
 mod text;
+mod thai;
 #[cfg(not(test))]
 #[global_allocator]
 static MEMORY: pool::Pool = pool::Pool;

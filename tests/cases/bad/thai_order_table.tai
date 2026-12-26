@@ -1,0 +1,2 @@
+df = dataframe({"name": ["a", "b"]})
+print(df |> arrange(name, order = "down"))

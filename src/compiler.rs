@@ -225,6 +225,7 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
         ("stats", needs.stats.get(), include_str!("stats.rs")),
         ("text", needs.text.get(), include_str!("text.rs")),
         ("lists", needs.lists.get(), include_str!("lists.rs")),
+        ("thai", needs.lists.get() || tables, include_str!("thai.rs")),
         ("bits", needs.bits.get(), include_str!("bits.rs")),
         ("files", needs.files.get(), include_str!("files.rs")),
         ("process", needs.process.get(), include_str!("process.rs")),

@@ -1,0 +1,3 @@
+line 2: unknown order 'down', use "thai" [T100]
+  2 | print(df |> arrange(name, order = "down"))
+    | ^
