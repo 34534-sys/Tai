@@ -1,7 +1,7 @@
 // The front end that is written in Tai, in the folder `front`. The one in Rust is what
 // counts; `TAI_FRONT=tai` asks for this one, and the tests compare the two.
 use super::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 const FILES: [(&str, &str); 13] = [
     ("letters.tai", include_str!("../front/letters.tai")),
@@ -20,24 +20,48 @@ const FILES: [(&str, &str); 13] = [
 ];
 thread_local! {
     static OPEN: RefCell<Option<Vm>> = const { RefCell::new(None) };
+    /// The bytes that it was given to read, and whether it has machine code.
+    static GIVEN: Cell<(usize, bool)> = const { Cell::new((0, false)) };
+}
+/// Making its machine code takes 0.6 s, which only pays after this many bytes: a program of
+/// 10,000 lines, or an editor that asks again after every change.
+const WORTH: usize = 350_000;
+/// The machine code that the front end itself gets: none at first. `TAI_JIT` decides if it is set.
+fn own_jit(given: usize) -> jit::Jit {
+    if std::env::var_os("TAI_JIT").is_some() {
+        return Vm::default().jit.into_inner();
+    }
+    // Without optimization Cranelift takes longer than all of the front end.
+    let quick = given >= WORTH && !cfg!(debug_assertions);
+    jit::Jit::new(if quick {
+        jit::Mode::Auto
+    } else {
+        jit::Mode::Off
+    })
 }
 pub fn wanted() -> bool {
     std::env::var("TAI_FRONT").is_ok_and(|x| x == "tai")
 }
 /// Calls one of its functions. It has its own `Vm`, so the program never meets its names.
 fn call(name: &str, args: &[Value]) -> R<Value> {
+    let (before, quick) = GIVEN.get();
+    let new = args.iter().map(|x| match x {
+        Value::String(x) => x.len(),
+        _ => 0,
+    });
+    let given = before + new.sum::<usize>();
+    GIVEN.set((given, given >= WORTH));
     OPEN.with_borrow_mut(|open| {
-        if open.is_none() {
+        if open.is_none() || quick != (given >= WORTH) {
             let files = FILES.map(|(name, src)| (name.to_owned(), src.to_owned()));
             let block = embed::block(&files)?;
-            check::program(&block)?;
-            let mut vm = Vm::default();
-            // Without optimization Cranelift takes longer than all of the front end. With
-            // `TAI_JIT=always` it is used anyway.
+            // It is the same in every program, so the tests look at it once.
             #[cfg(debug_assertions)]
-            if std::env::var_os("TAI_JIT").is_none() {
-                vm.jit = jit::Jit::for_any_values(jit::Mode::Off, u64::MAX).into()
-            }
+            check::program(&block)?;
+            let mut vm = Vm {
+                jit: own_jit(given).into(),
+                ..Vm::default()
+            };
             vm.program(&block, false)?;
             *open = Some(vm)
         }
@@ -1596,5 +1620,17 @@ mod tests {
             _ => panic!(),
         });
         Ok(both.collect())
+    }
+    #[test]
+    fn much_text_gives_the_same_with_other_machine_code() {
+        close();
+        GIVEN.set((0, false));
+        let src = "fn double(x: Int) -> Int = x * 2\nprint(double(4))\n";
+        let before = format!("{:?}", read(src).unwrap());
+        assert!(!GIVEN.get().1);
+        GIVEN.set((WORTH, false));
+        assert_eq!(before, format!("{:?}", read(src).unwrap()));
+        assert!(GIVEN.get().1);
+        close()
     }
 }

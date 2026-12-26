@@ -313,7 +313,7 @@ impl Jit {
         }
     }
     /// Only what `hot` does, for its tests.
-    #[cfg(any(test, debug_assertions))]
+    #[cfg(test)]
     pub fn for_any_values(mode: Mode, limit: u64) -> Self {
         Self {
             limit,
