@@ -44,4 +44,9 @@ fn main() {
         println!("cargo:rustc-link-arg={}", obj.display());
     }
     println!("cargo:rustc-link-lib=objc");
+    // The linker counts the places of object files into the UUID of a program, unless it leaves
+    // them out. A release has no debug information anyway, and others must get the same bytes.
+    if env::var("PROFILE").as_deref() == Ok("release") {
+        println!("cargo:rustc-link-arg-bin=tai=-Wl,-S");
+    }
 }
