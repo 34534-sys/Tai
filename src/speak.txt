@@ -615,8 +615,6 @@ same_secret expects Secret or String, got …
   same_secret รับ Secret หรือ String แต่ได้ …
 … gives a Secret, but the program has its own type with this name
   … ให้ค่าชนิด Secret แต่โปรแกรมมีชนิดชื่อนี้ของตัวเองแล้ว
-a web page has no random bytes for Tai
-  หน้าเว็บยังไม่มีไบต์สุ่มให้ Tai ใช้
 Show the text with reveal(value) where nobody else sees it
   ใช้ reveal(value) เพื่อเอาข้อความออกมา ในที่ที่คนอื่นไม่เห็น
 stopped

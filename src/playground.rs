@@ -8,6 +8,8 @@ unsafe extern "C" {
     fn tai_print(text: *const u8, len: usize);
     /// Milliseconds since some moment.
     fn tai_now() -> f64;
+    /// Fills this room with bytes that nobody can guess.
+    fn tai_random(to: *mut u8, len: usize);
 }
 pub struct Screen;
 impl Write for Screen {
@@ -19,6 +21,10 @@ impl Write for Screen {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+pub fn random(bytes: &mut [u8]) {
+    // SAFETY: the page writes as many bytes as there are, before this returns.
+    unsafe { tai_random(bytes.as_mut_ptr(), bytes.len()) }
 }
 /// Milliseconds since the first call.
 pub fn clock() -> f64 {

@@ -6,6 +6,13 @@ export async function run(module, source, thai, print) {
     tai_print: (at, length) =>
       print(text.decode(new Uint8Array(memory.buffer, at, length), { stream: true })),
     tai_now: () => performance.now(),
+    // The browser gives no more than this at once.
+    tai_random: (at, length) => {
+      for (let i = 0; i < length; i += 65536) {
+        const room = new Uint8Array(memory.buffer, at + i, Math.min(65536, length - i));
+        crypto.getRandomValues(room);
+      }
+    },
   };
   // What is left of databases is never called.
   for (const { module: from, name } of WebAssembly.Module.imports(module)) {

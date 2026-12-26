@@ -154,8 +154,9 @@ fn fill(bytes: &mut [u8]) -> R<()> {
     }
 }
 #[cfg(not(any(unix, windows)))]
-fn fill(_: &mut [u8]) -> R<()> {
-    Err("a web page has no random bytes for Tai".into())
+fn fill(bytes: &mut [u8]) -> R<()> {
+    super::playground::random(bytes);
+    Ok(())
 }
 
 #[cfg(test)]
