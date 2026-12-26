@@ -117,6 +117,7 @@ def arm64(pick):
                     more = f", lsl #{shift}" if times else ""
                     add(f"a_{name}_at({kind}, {d}, {n}, {m}, {times})", f"{name}{end} {v}, [{base}, {W[2]}{more}]")
         add(f"a_ldar({d}, {n})", f"ldar {W[0]}, [{base}]")
+        add(f"a_ldarb({d}, {n})", f"ldarb {x(0, d)}, [{base}]")
         at = pick.randrange(-64, 64) * 8
         # The CPU does not allow the address to be one of the two when it changes.
         far = pick.choice([i for i in range(31) if i not in (e, f)])

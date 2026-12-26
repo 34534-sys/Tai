@@ -316,9 +316,9 @@ fn open() -> R<Vm> {
     let block = embed::block(&files)?;
     check::program(&block)?;
     let mut vm = Vm::default();
-    // As for the front end in Tai.
+    // As for the front end in Tai. Programs that tests start are over too soon to gain from it.
     #[cfg(debug_assertions)]
-    if std::env::var_os("TAI_JIT").is_none() {
+    if cfg!(not(test)) || std::env::var_os("TAI_JIT").is_none() {
         vm.jit = jit::Jit::for_any_values(jit::Mode::Off, u64::MAX).into()
     }
     vm.program(&block, false)?;
@@ -376,7 +376,7 @@ fn made(f: &Body) -> R<Made> {
         bytes.extend(u32::try_from(x).map_err(|_| wrong())?.to_le_bytes())
     }
     let mut calls = vec![];
-    for pair in places.chunks_exact(2) {
+    for pair in places.as_chunks::<2>().0 {
         let at = u32::try_from(pair[0]).map_err(|_| wrong())?;
         let f_ref = u32::try_from(pair[1]).map_err(|_| wrong())?;
         let known = f.dfg.ext_funcs.iter().find(|x| x.0.as_u32() == f_ref);
