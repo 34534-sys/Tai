@@ -1,0 +1,3 @@
+line 2: area needs a value for 'w' [T100]
+  2 | print(area(h = 4))
+    | ^

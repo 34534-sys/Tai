@@ -1,0 +1,3 @@
+line 2: a value without a name comes after 'w =' [T100]
+  2 | print(area(w = 3, 4))
+    | ^

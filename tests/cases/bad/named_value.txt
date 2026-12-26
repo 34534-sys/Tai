@@ -1,0 +1,3 @@
+line 2: f is a variable, so its function takes only values, no names [T100]
+  2 | print(f(x = 1))
+    | ^

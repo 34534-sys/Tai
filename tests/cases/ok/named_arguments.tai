@@ -1,0 +1,10 @@
+struct Point { x: Int, y: Int }
+fn area(w, h) = w * h
+fn minus(a, b) = a - b
+print(area(w = 3, h = 4), area(3, h = 5))
+print(minus(b = 1, a = 10))
+p = Point(y = 2, x = 1)
+print(p.x, p.y)
+print(5 |> minus(b = 3))
+fn show(name: String, size: Int) -> String = name + str(size)
+for i in 0..2 { print(show(size = i, name = "n")) }

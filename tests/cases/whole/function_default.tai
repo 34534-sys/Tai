@@ -1,0 +1,17 @@
+print(attempt(fn(x) = x).ok)
+var xs = [1, 2, 3]
+f = fn(x) = x + 1
+for i in 0..3 { xs[i] = f(xs[i]) }
+print(xs)
+fn outer() {
+  var fs: Array<fn> = []
+  for i in 0..3 { fs = push(fs, fn() = i) }
+  return map(fs, fn(f) = f())
+}
+print(outer())
+print(json_encode({"a": 1}))
+g = fn(a, b = 5) = a + b
+print(g(1), g(1, 2))
+fn h(a, b = [1], c = "x") = str(a) + str(b) + c
+print(h(1), h(1, 2), h(1, 2, "z"))
+print(map([1, 2], g))

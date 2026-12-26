@@ -1,0 +1,3 @@
+k = 2
+fn f(a, b = k + 1) = a + b
+print(f(1))

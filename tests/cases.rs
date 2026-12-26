@@ -95,29 +95,38 @@ fn correct_programs_agree_in_every_mode() {
 fn programs_that_native_cannot_build_agree_in_the_others() {
     let dir = std::env::temp_dir().join(format!("tai-whole-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    for case in cases("whole") {
-        let run = passed(&case, tai().arg("run").arg(&case).output().unwrap());
-        expect(&case, &run);
-        for mode in ["off", "always"] {
-            let out = tai().arg("run").arg(&case).env("TAI_JIT", mode).output();
-            assert_eq!(passed(&case, out.unwrap()), run, "{case:?} {mode}");
+    let files = cases("whole");
+    std::thread::scope(|s| {
+        for worker in 0..4 {
+            let (files, dir) = (&files, &dir);
+            s.spawn(move || {
+                for case in files.iter().skip(worker).step_by(4) {
+                    let stem = case.file_stem().unwrap().to_str().unwrap();
+                    let run = passed(case, tai().arg("run").arg(case).output().unwrap());
+                    expect(case, &run);
+                    for mode in ["off", "always"] {
+                        let out = tai().arg("run").arg(case).env("TAI_JIT", mode).output();
+                        assert_eq!(passed(case, out.unwrap()), run, "{case:?} {mode}");
+                    }
+                    passed(case, tai().arg("check").arg(case).output().unwrap());
+                    let exe = dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX));
+                    let build = |more: &[&str]| {
+                        let mut build = tai();
+                        build.arg("build").arg(case).arg("-o").arg(&exe).args(more);
+                        build.output().unwrap()
+                    };
+                    passed(case, build(&[]));
+                    let out = passed(case, command(&exe).output().unwrap());
+                    assert_eq!(out, run, "{case:?} built");
+                    fs::remove_file(&exe).unwrap();
+                    let native = build(&["--native"]);
+                    assert!(!native.status.success(), "{case:?} can be in ok/ now");
+                    let err = clean(&native.stderr);
+                    assert!(err.contains("build it without --native"), "{case:?}: {err}");
+                }
+            });
         }
-        passed(&case, tai().arg("check").arg(&case).output().unwrap());
-        let exe = dir.join(format!("built{}", std::env::consts::EXE_SUFFIX));
-        let build = |more: &[&str]| {
-            let mut build = tai();
-            build.arg("build").arg(&case).arg("-o").arg(&exe).args(more);
-            build.output().unwrap()
-        };
-        passed(&case, build(&[]));
-        let out = passed(&case, command(&exe).output().unwrap());
-        assert_eq!(out, run, "{case:?} built");
-        fs::remove_file(&exe).unwrap();
-        let native = build(&["--native"]);
-        assert!(!native.status.success(), "{case:?} can be in ok/ now");
-        let err = clean(&native.stderr);
-        assert!(err.contains("build it without --native"), "{case:?}: {err}");
-    }
+    });
     fs::remove_dir_all(dir).unwrap();
 }
 

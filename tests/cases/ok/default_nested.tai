@@ -1,0 +1,11 @@
+fn add(a, b = 10) = a + b
+fn twice(x = 3) = add(add(x), b = 1)
+print(twice(), twice(1))
+if add(1) > 5 { print(add(add(1), add(2))) }
+xs = [add(1), add(b = 2, a = 1)]
+print(xs, {"k": add(5)}["k"])
+fn count(n, all = 0) {
+  if n == 0 { return all }
+  return count(n - 1, all + n)
+}
+print(count(100))

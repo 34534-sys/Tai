@@ -1,4 +1,5 @@
 mod allow;
+mod arguments;
 mod autograd;
 mod bounds;
 mod bytes;
@@ -952,7 +953,12 @@ impl Vm {
     }
     fn execute(&mut self, src: &str, echo: bool) -> R<()> {
         let known = self.stack.iter().map(|(n, _)| n.clone()).collect();
-        self.program(&parser::parse_after(src, known)?, echo)
+        let mut block = parser::parse_after(src, known)?;
+        arguments::settle(&mut block, &|n| {
+            let own = self.functions.get(n).map(|f| arguments::Shape::function(f));
+            own.or_else(|| Some(arguments::Shape::fields(&self.structs.get(n)?.fields)))
+        })?;
+        self.program(&block, echo)
     }
 }
 // `tai run` and built programs share this, so they cannot drift apart.

@@ -118,6 +118,8 @@ pub fn block(files: &[(String, String)]) -> R<Block> {
             }
         }
     }
+    let main = files.last().map_or("", |f| &f.0);
+    arguments::settle(&mut out, &|_| None).map_err(|e| format!("{main}: {e}"))?;
     Ok(out)
 }
 

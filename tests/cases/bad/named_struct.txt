@@ -1,0 +1,3 @@
+line 2: P has no parameter 'z', it has x and y [T100]
+  2 | p = P(x = 1, z = 2)
+    | ^

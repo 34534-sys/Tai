@@ -1,0 +1,3 @@
+line 2: the value for 'b' must be a constant, such as 10, "text" or [] [T100]
+  2 | fn f(a, b = k + 1) = a + b
+    | ^

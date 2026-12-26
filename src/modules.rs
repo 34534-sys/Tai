@@ -77,6 +77,7 @@ fn whole(
     let mut out = Out::default();
     let (stack, loaded) = (&mut vec![], &mut HashSet::new());
     expand(graph, file, stack, loaded, &mut out, buffer, files)?;
+    arguments::settle(&mut out.block, &|_| None).map_err(|e| format!("{}: {e}", file.display()))?;
     graph.check(&out.block, &out.owners)?;
     Ok(out.block)
 }

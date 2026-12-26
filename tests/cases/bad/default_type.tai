@@ -1,0 +1,2 @@
+fn f(a, b: Int = "x") = a
+print(f(1))

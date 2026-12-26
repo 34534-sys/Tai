@@ -1,0 +1,2 @@
+fn show(name: String, size: Int) = name
+print(show(size = "a", name = "b"))
