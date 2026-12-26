@@ -689,3 +689,37 @@ a side of a picture is from 1 to …
   …: หน้าเว็บเขียนภาพไม่ได้
 --native cannot use pictures yet, build it without --native
   --native ยังใช้กับคำสั่งรูปภาพไม่ได้ ให้ build โดยไม่ใส่ --native
+…: the file is damaged
+  …: ไฟล์เสีย
+…: is not an ONNX model
+  …: ไม่ใช่โมเดล ONNX
+…: the model needs …, which Tai cannot do yet
+  …1: โมเดลใช้คำสั่ง …2 ซึ่ง Tai ยังทำไม่ได้
+…: the model uses version … of ONNX, Tai reads 7 to 25
+  …1: โมเดลใช้ ONNX รุ่น …2 แต่ Tai อ่านรุ่น 7 ถึง 25
+…: the model has … inputs, Tai reads models with one
+  …1: โมเดลมีข้อมูลเข้า …2 ชุด แต่ Tai อ่านโมเดลที่มีชุดเดียว
+…: the model has … outputs, Tai reads models with one
+  …1: โมเดลมีผลลัพธ์ …2 ชุด แต่ Tai อ่านโมเดลที่มีชุดเดียว
+…: the model has numbers of type …, Tai reads Float32
+  …1: โมเดลเก็บตัวเลขชนิดที่ …2 แต่ Tai อ่าน Float32
+…: the model has whole numbers where Tai expects decimals
+  …: โมเดลมีจำนวนเต็มในที่ที่ Tai ต้องการทศนิยม
+…: the model has too many operations
+  …: โมเดลมีคำสั่งมากเกินไป
+…: the operations of the model are not in order
+  …: ลำดับคำสั่งในโมเดลไม่ถูกต้อง
+…: the numbers of the model are in another file
+  …: ตัวเลขของโมเดลอยู่ในอีกไฟล์
+…: the model is larger than 512 MB
+  …: โมเดลใหญ่กว่า 512 MB
+the model needs more than 2 GB for its values
+  โมเดลต้องใช้หน่วยความจำเกิน 2 GB
+the model gives a value that is not finite
+  โมเดลให้ค่าที่ไม่ใช่ตัวเลขจำกัด
+… cannot take a Tensor of …
+  …1 รับ Tensor ขนาด …2 ไม่ได้
+… '…' in the model: …
+  คำสั่ง …1 '…2' ในโมเดล: …3
+… cannot use a model from ONNX, it only predicts
+  …1 ใช้กับโมเดล ONNX ไม่ได้ โมเดลนี้ใช้ทำนายอย่างเดียว

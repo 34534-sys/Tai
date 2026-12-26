@@ -39,6 +39,8 @@ impl Window {
         first.min(count)..end.min(count)
     }
 }
+/// Added to a variance, so that nothing is divided by 0.
+pub const SMALL: f64 = 1e-5;
 /// What a layer keeps to go backward.
 pub enum Back {
     Conv(Window),
@@ -58,7 +60,7 @@ pub struct Norm {
 /// Means and variances of the channels.
 pub type Statistics = (Vec<f32>, Vec<f32>);
 
-fn picture(x: &Tensor, layer: &str) -> R<[usize; 4]> {
+pub fn picture(x: &Tensor, layer: &str) -> R<[usize; 4]> {
     x.shape.as_slice().try_into().map_err(|_| {
         format!(
             "{layer} needs pictures of [count, channels, rows, columns], got {:?}",
@@ -229,15 +231,22 @@ fn conv_back(
 pub fn pool(x: &Tensor, window: Window) -> R<(Value, Back)> {
     let [count, channels, rows, columns] = picture(x, "max_pool")?;
     let (high, wide) = (window.count(rows)?, window.count(columns)?);
-    let len = count * channels * high * wide;
+    let shape = vec![count, channels, high, wide];
+    let len = tensor::size(&shape)?;
+    // The part of a square that lies in the picture. Padding never counts.
+    let part = |i: usize, n: usize| {
+        let first = i * window.stride;
+        first.saturating_sub(window.padding)..(first + window.size - window.padding).min(n)
+    };
     let (mut out, mut from) = (Vec::with_capacity(len), Vec::with_capacity(len));
     for start in (0..x.data.len()).step_by(rows * columns) {
         for oy in 0..high {
             for ox in 0..wide {
-                let first = start + (oy * columns + ox) * window.stride;
-                let mut best = first;
-                for y in 0..window.size {
-                    for i in first + y * columns..first + y * columns + window.size {
+                let (down, across) = (part(oy, rows), part(ox, columns));
+                let mut best = start + down.start * columns + across.start;
+                for y in down {
+                    let row = start + y * columns;
+                    for i in row + across.start..row + across.end {
                         if x.data[i] > x.data[best] {
                             best = i
                         }
@@ -248,10 +257,7 @@ pub fn pool(x: &Tensor, window: Window) -> R<(Value, Back)> {
             }
         }
     }
-    Ok((
-        tensor::make(vec![count, channels, high, wide], out),
-        Back::Pool(from),
-    ))
+    Ok((tensor::make(shape, out), Back::Pool(from)))
 }
 /// How many channels there are, and how many values belong together in each.
 fn channels(x: &Tensor, wanted: usize) -> R<(usize, usize)> {
@@ -285,18 +291,19 @@ pub fn statistics(x: &Tensor, wanted: usize) -> R<Option<(Statistics, Statistics
     // What stays for later is the variance that the samples tell about all others.
     Ok(Some(((mean.clone(), of(many)), (mean, of(many - 1)))))
 }
-/// `own` tells whether the statistics come from `x`.
+/// `own` tells whether the statistics come from `x`, and `small` is added to each variance.
 pub fn norm(
     x: &Tensor,
     scale: &Tensor,
     shift: &Tensor,
     (mean, variance): &Statistics,
     own: bool,
+    small: f64,
 ) -> R<(Value, Back)> {
     let (c, plane) = channels(x, scale.data.len())?;
     let inverse: Vec<_> = variance
         .iter()
-        .map(|v| (1. / (*v as f64 + 1e-5).sqrt()) as f32)
+        .map(|v| (1. / (*v as f64 + small).sqrt()) as f32)
         .collect();
     let mut plain = Vec::with_capacity(x.data.len());
     let mut out = Vec::with_capacity(x.data.len());
@@ -483,10 +490,12 @@ mod tests {
             let inputs = [values(shape, 4), values(&[3], 5), values(&[3], 6)];
             slopes(&inputs, &|x| {
                 let (own, _) = statistics(x[0], 3).unwrap().unwrap();
-                norm(x[0], x[1], x[2], &own, true).unwrap()
+                norm(x[0], x[1], x[2], &own, true, SMALL).unwrap()
             });
             let fixed = (vec![0.5, -0.5, 0.1], vec![1., 2., 0.3]);
-            slopes(&inputs, &|x| norm(x[0], x[1], x[2], &fixed, false).unwrap());
+            slopes(&inputs, &|x| {
+                norm(x[0], x[1], x[2], &fixed, false, SMALL).unwrap()
+            });
         }
         slopes(&[values(&[2, 6], 7)], &|x| {
             let mut i = 0;

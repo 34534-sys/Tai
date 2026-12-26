@@ -20,7 +20,7 @@ pub fn signature(n: &str, argc: usize) -> Option<(&'static [&'static str], &'sta
         "train" => (&["Model", "", "", "Dict"], "Float64"),
         "accuracy" => (&["", ""], "Float64"),
         "save" | "overwrite_model" => (&["Model", "String"], "Unit"),
-        "load" => (&["String"], "Model"),
+        "load" | "load_onnx" => (&["String"], "Model"),
         _ => return None,
     })
 }
@@ -86,9 +86,14 @@ pub struct Network {
     count: usize,
     /// Whether it takes pictures instead of rows.
     pictures: bool,
+    /// From an ONNX file, which has no layers here.
+    graph: Option<onnx::Graph>,
 }
 impl std::fmt::Display for Network {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(graph) = &self.graph {
+            return graph.fmt(f);
+        }
         write!(
             f,
             "Model({} {}, {} outputs, {} layers, {} parameters)",
@@ -292,6 +297,7 @@ fn create(kinds: &[Kind], mut init: impl FnMut(Kind, usize, usize) -> R<Vec<f32>
         outputs: plan.outputs,
         count: plan.count,
         pictures: plan.pictures,
+        graph: None,
     })))
 }
 
@@ -459,7 +465,8 @@ impl Network {
                 }
                 let known = l.known.borrow();
                 let used = own.as_ref().map_or(&*known, |(now, _)| now);
-                let (out, back) = layers::norm(&t, &part(0), &part(1), used, own.is_some())?;
+                let (out, back) =
+                    layers::norm(&t, &part(0), &part(1), used, own.is_some(), layers::SMALL)?;
                 let out = autograd::layer(out, "batch_norm", &inputs(x), back)?;
                 if let (Some(practice), Some((_, later))) = (train, own) {
                     practice.seen.push((at, later))
@@ -991,9 +998,26 @@ pub fn call(name: &str, args: &[Value], vm: &mut Vm) -> R<Value> {
                     .collect())
             })
         }
+        ("load_onnx", [Text(path)]) => {
+            let graph = onnx::load(path)?;
+            Ok(Model(Rc::new(Network {
+                layers: vec![],
+                inputs: 0,
+                outputs: 0,
+                count: graph.count,
+                pictures: false,
+                graph: Some(graph),
+            })))
+        }
+        ("train" | "save" | "overwrite_model", [Model(m), ..]) if m.graph.is_some() => Err(
+            format!("{name} cannot use a model from ONNX, it only predicts"),
+        ),
         ("train", [Model(m), x, y]) => train(m, x, y, &Fields::new(), vm),
         ("train", [Model(m), x, y, Value::Dict(opts)]) => train(m, x, y, opts, vm),
-        ("predict", [Model(m), x]) => m.forward(T(m.input(x)?), None, vm.workers),
+        ("predict", [Model(m), x]) => match &m.graph {
+            Some(graph) => graph.predict(x, vm.workers),
+            None => m.forward(T(m.input(x)?), None, vm.workers),
+        },
         ("accuracy", [a, b]) => accuracy(matrix(a)?.as_ref(), matrix(b)?.as_ref()),
         ("save", [Model(m), Text(path)]) => save(m, path),
         ("overwrite_model", [Model(m), Text(path)]) => overwrite(m, path),

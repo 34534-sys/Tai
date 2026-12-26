@@ -138,3 +138,50 @@ serve_n(0, 3, page)
     );
     std::fs::remove_file(file).unwrap();
 }
+/// The model comes from PyTorch and the numbers from ONNX Runtime, see scripts/check_onnx.py.
+#[test]
+fn onnx_models_predict_and_do_nothing_else() {
+    let dir = std::env::temp_dir().join(format!("tai-onnx-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let model = include_bytes!("models/branches.onnx");
+    fs::write(dir.join("a.onnx"), model).unwrap();
+    fs::write(dir.join("cut.onnx"), &model[..model.len() - 9]).unwrap();
+    fs::write(dir.join("text.onnx"), "a text").unwrap();
+    let source = r#"
+var xs: Array<Float64> = []
+for i in 0..288 { xs = push(xs, f64(i % 7) / 7.0) }
+x = reshape(tensor(xs), [1, 3, 12, 8])
+model = load_onnx("a.onnx")
+print(model)
+y = predict(model, x)
+want = [0.20364113, 0.19154508, 0.15142755, 0.14109077, 0.13990538, 0.17239004]
+for i, w in want { assert(abs(tensor_at(y, [0, 0, i]) - w) < 0.000001) }
+print(shape(y))
+print(attempt(predict(model, tensor([1]))).ok, attempt(save(model, "b")).error)
+print(attempt(train(model, x, y)).error)
+print(attempt(load_onnx("cut.onnx")).error)
+print(attempt(load_onnx("text.onnx")).ok, attempt(load("a.onnx")).error)
+"#;
+    fs::write(dir.join("main.tai"), source).unwrap();
+    let wanted = "Model(ONNX, input [1, 3, 12, 8], 18 operations, 958 parameters)\n[1, 24, 6]\n\
+         false save cannot use a model from ONNX, it only predicts\n\
+         train cannot use a model from ONNX, it only predicts\n\
+         cut.onnx: the file is damaged\n\
+         false a.onnx is not a Tai model file\n";
+    for mode in ["off", "always"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tai"));
+        let out = command
+            .args(["run", "main.tai"])
+            .current_dir(&dir)
+            .env("TAI_JIT", mode)
+            .output();
+        let out = out.unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            wanted,
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

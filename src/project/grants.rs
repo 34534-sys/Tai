@@ -22,8 +22,8 @@ fn bit(kind: &str) -> Option<u8> {
 pub(super) fn needs(n: &str) -> &'static [&'static str] {
     match n {
         "read_text" | "read_async" | "read_csv" | "read_csv_as" | "scan_csv" | "scan_csv_as"
-        | "csv_rows" | "load" | "read_bytes" | "read_image" | "exists" | "is_dir" | "list_dir"
-        | "list_files" => &["read"],
+        | "csv_rows" | "load" | "load_onnx" | "read_bytes" | "read_image" | "exists" | "is_dir"
+        | "list_dir" | "list_files" => &["read"],
         "write_text" | "write_csv" | "overwrite_csv" | "save" | "overwrite_model" | "make_dir"
         | "overwrite_text" | "write_bytes" | "overwrite_bytes" | "write_image"
         | "overwrite_image" => &["write"],

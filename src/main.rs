@@ -39,6 +39,7 @@ mod moves;
 mod names;
 mod nn;
 mod notebook;
+mod onnx;
 mod parallel;
 mod pictures;
 #[cfg(target_arch = "wasm32")]

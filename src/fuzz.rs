@@ -390,6 +390,30 @@ fn images() {
     });
 }
 #[test]
+fn onnx_files() {
+    let good = include_bytes!("../tests/models/branches.onnx").to_vec();
+    let x = tensor::make(vec![1, 3, 12, 8], vec![0.5; 288]);
+    let words = [
+        "Conv",
+        "MaxPool",
+        "Slice",
+        "axis",
+        "pads",
+        "\u{1}",
+        "\u{7f}\u{7f}\u{7f}\u{7f}",
+        "\0",
+    ];
+    let mut ran = 0;
+    rounds(vec![good], &words, 10_000, |bytes| {
+        let Ok(graph) = onnx::parse(bytes) else {
+            return false;
+        };
+        ran += usize::from(graph.predict(&x, 1).is_ok());
+        true
+    });
+    assert!(ran > 0)
+}
+#[test]
 fn projects() {
     let all = [
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\ntai = \"1.0\"\n",

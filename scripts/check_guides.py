@@ -39,7 +39,7 @@ def one(job):
     home.mkdir()
     shutil.copytree(ROOT / "examples", home / "examples")
     (home / "program.tai").write_text(code, encoding="utf-8")
-    only_check = re.search(r"\b(serve|serve_n|window)\(", code) is not None
+    only_check = re.search(r"\b(serve|serve_n|window|load_onnx)\(", code) is not None
     done = sp.run([tai, "check" if only_check else "run", "program.tai"], cwd=home,
                   input="5\n" * 9 if "input(" in code else "", capture_output=True, text=True, encoding="utf-8", timeout=60)
     return place, "checked" if only_check else "ran", done.returncode, done.stdout + done.stderr

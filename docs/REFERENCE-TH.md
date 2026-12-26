@@ -671,6 +671,20 @@ print(shape(ใหญ่))
 - รวมหลายภาพขนาดเท่ากันเพื่อฝึก: ต่อ `flatten` ของแต่ละภาพแล้ว `reshape` เป็น `[จำนวน, ช่องสี, สูง, กว้าง]`
 - `tai build --native` ยังใช้คำสั่งรูปภาพไม่ได้ ให้ใช้ `tai build`
 
+### ใช้โมเดล ONNX
+
+```tai
+model = load_onnx("best.onnx")
+print(model)
+ภาพ = resize_image(read_image("photo.jpg"), 224, 224)
+print(predict(model, reshape(ภาพ, [1, 3, 224, 224])))
+```
+
+- `load_onnx(path)` เปิดโมเดลที่ฝึกจากเครื่องมืออื่นเพื่อทำนาย `print(model)` บอกขนาดของข้อมูลเข้า ใช้กับ `train` และ `save` ไม่ได้
+- โมเดลต้องมีข้อมูลเข้าและผลลัพธ์อย่างละหนึ่งชุด ตัวเลขเป็น Float32 และไฟล์ไม่เกิน 512 MB ไฟล์โมเดลเป็นข้อมูลเท่านั้น รันโค้ดไม่ได้
+- คำสั่งที่รองรับ: Add, Sub, Mul, Div, MatMul, Gemm, Conv, MaxPool, GlobalAveragePool, BatchNormalization, Relu, Sigmoid, Tanh, Softmax, Flatten, Reshape, Transpose, Concat, Shape, Slice, Identity, Dropout และ Constant ถ้าโมเดลใช้คำสั่งอื่น ข้อผิดพลาดจะบอกชื่อทั้งหมด
+- Conv และ MaxPool ต้องใช้ช่องสี่เหลี่ยมจัตุรัส ไม่มี dilation และ Conv ไม่แบ่งกลุ่ม
+
 ### เขียนการฝึกเอง
 
 ```tai
