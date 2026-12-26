@@ -1,0 +1,136 @@
+// คำสั่งของ CPU แบบ x86-64 คำสั่งละหลายไบต์ แต่ละฟังก์ชันให้ Array ของไบต์
+// รีจิสเตอร์จำนวนเต็ม: 0 rax 1 rcx 2 rdx 3 rbx 4 rsp 5 rbp 6 rsi 7 rdi 8 ถึง 15 คือ r8 ถึง r15 ทศนิยม 0 ถึง 15 คือ xmm
+// wide คือ 1 เมื่อใช้ทั้ง 64 บิต และ 0 เมื่อใช้ 32 บิต
+// คำสั่งส่วนใหญ่เขียนทับตัวแรก d = d + m
+// เงื่อนไขใช้เลขเดียวกับ code/arm64.tai
+
+fn x_condition(condition: Int) -> Int = [4, 5, 3, 2, 8, 9, 0, 1, 7, 6, 13, 12, 15, 14][condition]
+fn is_byte(x: Int) -> Bool = x >= -128 && x < 128
+fn is_half(x: Int) -> Bool = x >= -2147483648 && x < 2147483648
+fn some_bytes(x: Int, count: Int) -> Array<Int> {
+    var out: Array<Int> = []
+    for i in 0..count { out = push(out, bit_and(shift_right(x, 8 * i), 255)) }
+    return out
+}
+fn after(first: Array<Int>, rest: Array<Int>) -> Array<Int> {
+    var out = first
+    for x in rest { out = push(out, x) }
+    return out
+}
+// ไบต์นำของคำสั่ง: first คือไบต์บังคับหน้าสุดหรือ -1 needed บอกว่าต้องมีไบต์ REX แม้ว่างเปล่า
+fn x_front(first: Int, wide: Int, r: Int, index: Int, base: Int, needed: Bool, ops: Array<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    if first >= 0 { out = [first] }
+    rex = 64 + wide * 8 + r / 8 * 4 + index / 8 * 2 + base / 8
+    if rex > 64 || needed { out = push(out, rex) }
+    return after(out, ops)
+}
+// ตัวที่สองเป็นรีจิสเตอร์
+fn x_pair(first: Int, wide: Int, ops: Array<Int>, r: Int, m: Int) -> Array<Int> = push(x_front(first, wide, r, 0, m, false, ops), 192 + r % 8 * 8 + m % 8)
+// ตัวที่สองเป็นหน่วยความจำที่ base บวก index คูณ 2 ** times บวก at โดย index เป็น -1 คือไม่มี และห้ามเป็น 4
+fn x_memory(first: Int, wide: Int, ops: Array<Int>, r: Int, base: Int, index: Int, times: Int, at: Int, needed: Bool) -> Array<Int> {
+    var out = x_front(first, wide, r, max(index, 0), base, needed, ops)
+    var far = 128
+    if is_byte(at) { far = 64 }
+    if at == 0 && base % 8 != 5 { far = 0 }
+    if index >= 0 || base % 8 == 4 {
+        var middle = 4
+        if index >= 0 { middle = index % 8 }
+        out = push(push(out, far + r % 8 * 8 + 4), times * 64 + middle * 8 + base % 8)
+    } else { out = push(out, far + r % 8 * 8 + base % 8) }
+    if far == 64 { return after(out, some_bytes(at, 1)) }
+    if far == 128 { return after(out, some_bytes(at, 4)) }
+    return out
+}
+
+// ---- จำนวนเต็ม ----
+
+fn x_mov(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x89], m, d)
+fn x_add(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x01], m, d)
+fn x_or(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x09], m, d)
+fn x_and(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x21], m, d)
+fn x_sub(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x29], m, d)
+fn x_xor(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x31], m, d)
+fn x_cmp(wide: Int, n: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x39], m, n)
+fn x_test(wide: Int, n: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x85], m, n)
+// กับตัวเลขที่ลงใน 32 บิตแบบมีเครื่องหมาย kind: 0 บวก 1 or 4 and 5 ลบ 6 xor 7 เทียบ
+fn x_by(kind: Int, wide: Int, d: Int, c: Int) -> Array<Int> {
+    if is_byte(c) { return push(x_pair(-1, wide, [0x83], kind, d), bit_and(c, 255)) }
+    if d == 0 { return after(x_front(-1, wide, 0, 0, 0, false, [kind * 8 + 5]), some_bytes(c, 4)) }
+    return after(x_pair(-1, wide, [0x81], kind, d), some_bytes(c, 4))
+}
+fn x_imul(wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x0f, 0xaf], d, m)
+fn x_imul_by(wide: Int, d: Int, m: Int, c: Int) -> Array<Int> {
+    if is_byte(c) { return push(x_pair(-1, wide, [0x6b], d, m), bit_and(c, 255)) }
+    return after(x_pair(-1, wide, [0x69], d, m), some_bytes(c, 4))
+}
+// rdx:rax = rax * m แบบมีเครื่องหมาย
+fn x_imul_wide(m: Int) -> Array<Int> = x_pair(-1, 1, [0xf7], 5, m)
+// rax, rdx = ผลหารและเศษของ rdx:rax กับ m ต้อง x_cqo ก่อน
+fn x_idiv(wide: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0xf7], 7, m)
+fn x_cqo() -> Array<Int> = [0x48, 0x99]
+fn x_neg(wide: Int, d: Int) -> Array<Int> = x_pair(-1, wide, [0xf7], 3, d)
+// kind: 4 ซ้าย 5 ขวา 7 ขวาคงเครื่องหมาย จำนวนบิตอยู่ใน rcx
+fn x_shift(kind: Int, wide: Int, d: Int) -> Array<Int> = x_pair(-1, wide, [0xd3], kind, d)
+fn x_shift_by(kind: Int, wide: Int, d: Int, by: Int) -> Array<Int> {
+    if by == 1 { return x_pair(-1, wide, [0xd1], kind, d) }
+    return push(x_pair(-1, wide, [0xc1], kind, d), by)
+}
+// ไบต์ล่างของ m โดยบิตที่เหลือเป็นศูนย์
+fn x_movzx(d: Int, m: Int) -> Array<Int> = push(x_front(-1, 0, d, 0, m, m >= 4, [0x0f, 0xb6]), 192 + d % 8 * 8 + m % 8)
+// เขียนเฉพาะไบต์ล่าง
+fn x_set(condition: Int, d: Int) -> Array<Int> = push(x_front(-1, 0, 0, 0, d, d >= 4, [0x0f, 0x90 + x_condition(condition)]), 192 + d % 8)
+fn x_cmov(condition: Int, wide: Int, d: Int, m: Int) -> Array<Int> = x_pair(-1, wide, [0x0f, 0x40 + x_condition(condition)], d, m)
+// ตัวเลขใด ๆ ไม่เปลี่ยนผลของการเทียบก่อนหน้า
+fn x_constant(d: Int, x: Int) -> Array<Int> {
+    if x >= 0 && x < 4294967296 { return after(x_front(-1, 0, 0, 0, d, false, [0xb8 + d % 8]), some_bytes(x, 4)) }
+    if is_half(x) { return after(x_pair(-1, 1, [0xc7], 0, d), some_bytes(x, 4)) }
+    return after(x_front(-1, 1, 0, 0, d, false, [0xb8 + d % 8]), some_bytes(x, 8))
+}
+
+// ---- หน่วยความจำ ----
+// kind: 0 หนึ่งไบต์ 2 สี่ไบต์ 3 แปดไบต์ 4 ทศนิยม
+
+fn x_load(kind: Int, d: Int, base: Int, index: Int, times: Int, at: Int) -> Array<Int> {
+    if kind == 0 { return x_memory(-1, 0, [0x0f, 0xb6], d, base, index, times, at, false) }
+    if kind == 4 { return x_memory(0xf2, 0, [0x0f, 0x10], d, base, index, times, at, false) }
+    return x_memory(-1, kind - 2, [0x8b], d, base, index, times, at, false)
+}
+fn x_store(kind: Int, r: Int, base: Int, index: Int, times: Int, at: Int) -> Array<Int> {
+    if kind == 0 { return x_memory(-1, 0, [0x88], r, base, index, times, at, r >= 4) }
+    if kind == 4 { return x_memory(0xf2, 0, [0x0f, 0x11], r, base, index, times, at, false) }
+    return x_memory(-1, kind - 2, [0x89], r, base, index, times, at, false)
+}
+fn x_lea(d: Int, base: Int, index: Int, times: Int, at: Int) -> Array<Int> = x_memory(-1, 1, [0x8d], d, base, index, times, at, false)
+// ที่ซึ่งอยู่ห่างจากท้ายคำสั่งนี้ far ไบต์
+fn x_lea_near(d: Int, far: Int) -> Array<Int> = after(push(x_front(-1, 1, d, 0, 0, false, [0x8d]), d % 8 * 8 + 5), some_bytes(far, 4))
+fn x_load_near(d: Int, far: Int) -> Array<Int> = after(push(x_front(-1, 1, d, 0, 0, false, [0x8b]), d % 8 * 8 + 5), some_bytes(far, 4))
+fn x_push(r: Int) -> Array<Int> = x_front(-1, 0, 0, 0, r, false, [0x50 + r % 8])
+fn x_pop(r: Int) -> Array<Int> = x_front(-1, 0, 0, 0, r, false, [0x58 + r % 8])
+
+// ---- กระโดด: far นับจากท้ายคำสั่ง เป็นสี่ไบต์สุดท้ายเสมอ ----
+
+fn x_jmp(far: Int) -> Array<Int> = after([0xe9], some_bytes(far, 4))
+fn x_jump_if(condition: Int, far: Int) -> Array<Int> = after([0x0f, 0x80 + x_condition(condition)], some_bytes(far, 4))
+fn x_call(far: Int) -> Array<Int> = after([0xe8], some_bytes(far, 4))
+fn x_call_at(m: Int) -> Array<Int> = x_pair(-1, 0, [0xff], 2, m)
+fn x_ret() -> Array<Int> = [0xc3]
+fn x_trap() -> Array<Int> = [0x0f, 0x0b]
+
+// ---- ทศนิยม ----
+
+fn x_movd(d: Int, m: Int) -> Array<Int> = x_pair(-1, 0, [0x0f, 0x28], d, m)
+fn x_addsd(d: Int, m: Int) -> Array<Int> = x_pair(0xf2, 0, [0x0f, 0x58], d, m)
+fn x_mulsd(d: Int, m: Int) -> Array<Int> = x_pair(0xf2, 0, [0x0f, 0x59], d, m)
+fn x_subsd(d: Int, m: Int) -> Array<Int> = x_pair(0xf2, 0, [0x0f, 0x5c], d, m)
+fn x_divsd(d: Int, m: Int) -> Array<Int> = x_pair(0xf2, 0, [0x0f, 0x5e], d, m)
+fn x_sqrtsd(d: Int, m: Int) -> Array<Int> = x_pair(0xf2, 0, [0x0f, 0x51], d, m)
+fn x_andpd(d: Int, m: Int) -> Array<Int> = x_pair(0x66, 0, [0x0f, 0x54], d, m)
+fn x_xorpd(d: Int, m: Int) -> Array<Int> = x_pair(0x66, 0, [0x0f, 0x57], d, m)
+// NaN ทำให้บิต parity เป็นหนึ่ง ผู้เรียกต้องดูเอง
+fn x_ucomisd(n: Int, m: Int) -> Array<Int> = x_pair(0x66, 0, [0x0f, 0x2e], n, m)
+fn x_cvtsi2sd(d: Int, m: Int) -> Array<Int> = x_pair(0xf2, 1, [0x0f, 0x2a], d, m)
+// ค่าที่ไม่ลงใน 64 บิตได้จำนวนที่น้อยที่สุด
+fn x_cvttsd2si(d: Int, m: Int) -> Array<Int> = x_pair(0xf2, 1, [0x0f, 0x2c], d, m)
+fn x_movq_from(d: Int, m: Int) -> Array<Int> = x_pair(0x66, 1, [0x0f, 0x6e], d, m)
+fn x_movq_to(d: Int, m: Int) -> Array<Int> = x_pair(0x66, 1, [0x0f, 0x7e], m, d)

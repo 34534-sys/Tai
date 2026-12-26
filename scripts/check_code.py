@@ -147,6 +147,108 @@ def arm64(pick):
     return out
 
 
+LONG = "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15".split()
+SHORT = "eax ecx edx ebx esp ebp esi edi".split() + [f"r{i}d" for i in range(8, 16)]
+BYTE = "al cl dl bl spl bpl sil dil".split() + [f"r{i}b" for i in range(8, 16)]
+FLAGS = "e ne ae b s ns o no a be ge l g le".split()
+
+
+def x64(pick):
+    """The same for x86-64, in the order from, to."""
+    out = []
+
+    def add(call, text):
+        out.append((call, text))
+
+    for _ in range(TIMES * 2):
+        w = pick.randrange(2)
+        end, R = "lq"[w], (SHORT, LONG)[w]
+        d, m, base = (pick.randrange(16) for _ in range(3))
+        index = pick.choice([-1] + [i for i in range(16) if i != 4])
+        times = pick.randrange(4) if index >= 0 else 0
+        c = pick.randrange(14)
+        k = pick.choice([pick.randrange(-128, 128), pick.randrange(-(2**31), 2**31), 127, 128, -128, -129])
+        for name in ("mov", "add", "or", "and", "sub", "xor", "cmp", "test"):
+            add(f"x_{name}({w}, {d}, {m})", f"{name}{end} %{R[m]}, %{R[d]}")
+        for kind, name in {0: "add", 1: "or", 4: "and", 5: "sub", 6: "xor", 7: "cmp"}.items():
+            add(f"x_by({kind}, {w}, {d}, {k})", f"{name}{end} ${k}, %{R[d]}")
+        add(f"x_imul({w}, {d}, {m})", f"imul{end} %{R[m]}, %{R[d]}")
+        add(f"x_imul_by({w}, {d}, {m}, {k})", f"imul{end} ${k}, %{R[m]}, %{R[d]}")
+        add(f"x_imul_wide({m})", f"imulq %{LONG[m]}")
+        add(f"x_idiv({w}, {m})", f"idiv{end} %{R[m]}")
+        add(f"x_neg({w}, {d})", f"neg{end} %{R[d]}")
+        by = pick.randrange(1, 32 + 32 * w)
+        for kind, name in {4: "shl", 5: "shr", 7: "sar"}.items():
+            add(f"x_shift({kind}, {w}, {d})", f"{name}{end} %cl, %{R[d]}")
+            add(f"x_shift_by({kind}, {w}, {d}, {by})", f"{name}{end} ${by}, %{R[d]}")
+        add(f"x_movzx({d}, {m})", f"movzbl %{BYTE[m]}, %{SHORT[d]}")
+        add(f"x_set({c}, {d})", f"set{FLAGS[c]} %{BYTE[d]}")
+        add(f"x_cmov({c}, {w}, {d}, {m})", f"cmov{FLAGS[c]}{end} %{R[m]}, %{R[d]}")
+        x = pick.choice([pick.randrange(2**32), pick.randrange(-(2**31), 0), pick.getrandbits(64) - 2**63, 0, -1])
+        how = "movl" if 0 <= x < 2**32 else "movq" if -(2**31) <= x < 0 else "movabsq"
+        add(f"x_constant({d}, {number(x)})", f"{how} ${x}, %{(SHORT if how == 'movl' else LONG)[d]}")
+        at = pick.choice([0, pick.randrange(-128, 128), pick.randrange(-(2**31), 2**31), 127, 128, -128, -129])
+        more = f", %{LONG[index]}, {1 << times}" if index >= 0 else ""
+        where = f"{at}(%{LONG[base]}{more})" if at else f"(%{LONG[base]}{more})"
+        all_ = f"{d}, {base}, {index}, {times}, {at}"
+        for kind, load, store, name in (
+            (0, "movzbl", "movb", (SHORT, BYTE)),
+            (2, "movl", "movl", (SHORT, SHORT)),
+            (3, "movq", "movq", (LONG, LONG)),
+            (4, "movsd", "movsd", ([f"xmm{i}" for i in range(16)],) * 2),
+        ):
+            add(f"x_load({kind}, {all_})", f"{load} {where}, %{name[0][d]}")
+            add(f"x_store({kind}, {all_})", f"{store} %{name[1][d]}, {where}")
+        add(f"x_lea({all_})", f"leaq {where}, %{LONG[d]}")
+        far = pick.randrange(-(2**30), 2**30)
+        add(f"x_lea_near({d}, {far})", f"leaq {far}(%rip), %{LONG[d]}")
+        add(f"x_load_near({d}, {far})", f"movq {far}(%rip), %{LONG[d]}")
+        add(f"x_push({d})", f"pushq %{LONG[d]}")
+        add(f"x_pop({d})", f"popq %{LONG[d]}")
+        add(f"x_call_at({m})", f"callq *%{LONG[m]}")
+        # From the start of the instruction, which is 5 or 6 bytes long.
+        for name, text, size in ((f"x_jmp(", "jmp", 5), (f"x_jump_if({c}, ", f"j{FLAGS[c]}", 6), ("x_call(", "callq", 5)):
+            to = pick.choice([-1, 1]) * pick.randrange(1000, 2**30)
+            add(f"{name}{to - size})", f"{text} .{to:+d}")
+        X = [f"%xmm{i}" for i in (d, m)]
+        add(f"x_movd({d}, {m})", f"movaps {X[1]}, {X[0]}")
+        for name in ("addsd", "mulsd", "subsd", "divsd", "sqrtsd", "andpd", "xorpd", "ucomisd"):
+            add(f"x_{name}({d}, {m})", f"{name} {X[1]}, {X[0]}")
+        add(f"x_cvtsi2sd({d}, {m})", f"cvtsi2sdq %{LONG[m]}, {X[0]}")
+        add(f"x_cvttsd2si({d}, {m})", f"cvttsd2si {X[1]}, %{LONG[d]}")
+        add(f"x_movq_from({d}, {m})", f"movq %{LONG[m]}, {X[0]}")
+        add(f"x_movq_to({d}, {m})", f"movq {X[1]}, %{LONG[d]}")
+    for name, text in (("cqo", "cqto"), ("ret", "retq"), ("trap", "ud2")):
+        add(f"x_{name}()", text)
+    return out
+
+
+def missing(file, pairs, others):
+    """The instructions of a file that no pair looks at."""
+    kinds = {c.split("(")[0] for c, _ in pairs}
+    lines = (ROOT / "code" / file).read_text().splitlines()
+    left = {x[3:].split("(")[0] for x in lines if x.startswith(("fn a_", "fn x_"))} - kinds - others
+    if left:
+        print("not looked at:", ", ".join(sorted(left)))
+    return left
+
+
+def compare_x64(tai, folder, pick):
+    """Each instruction has 16 bytes for itself, because they are not equally long."""
+    pairs = x64(pick)
+    got = [bytes(eval(x)) for x in told(tai, folder, [c for c, _ in pairs], "x64")]
+    code = assembled(folder, "".join(f".p2align 4, 0xcc\n{t}\n" for _, t in pairs) + ".p2align 4, 0xcc\n", "x86_64")
+    assert len(code) == 16 * len(got), (len(code), len(got))
+    want = [code[16 * i : 16 * i + 16] for i in range(len(got))]
+    bad = [(c, t, g, w) for (c, t), g, w in zip(pairs, got, want) if g.ljust(16, b"\xcc") != w]
+    for call, text, g, w in bad[:20]:
+        print(f"{call}: {g.hex()}, but clang makes {w.hex()} of {text}")
+    left = missing("x64.tai", pairs, {"x_condition", "x_front", "x_pair", "x_memory"})
+    kinds = len({c.split("(")[0] for c, _ in pairs})
+    print(f"x86-64: {len(pairs) - len(bad)} of {len(pairs)} instructions of {kinds} kinds are the same")
+    return bad or left
+
+
 def constants(pick):
     """Numbers for `a_constant`, which chooses the instructions itself. They are run."""
     edges = [0, 1, -1, 65535, 65536, -65536, 2**63 - 1, -(2**63), 0x5555555555555555, 0xFFFF0000FFFF]
@@ -155,10 +257,10 @@ def constants(pick):
     return edges + some + [p - 2**64 if p >> 63 else p for p in parts]
 
 
-def told(tai, folder, calls):
+def told(tai, folder, calls, file="arm64"):
     """What the calls give, one answer to a line."""
     # A loop takes one line of a list at a time, so no function is too long.
-    lines = ["import arm64"] + [f"print({c})" for c in calls]
+    lines = [f"import {file}"] + [f"print({c})" for c in calls]
     (folder / "ask.tai").write_text("\n".join(lines) + "\n")
     done = subprocess.run([tai, "run", str(folder / "ask.tai")], capture_output=True, text=True)
     if done.returncode:
@@ -166,9 +268,9 @@ def told(tai, folder, calls):
     return done.stdout.splitlines()
 
 
-def assembled(folder, text):
+def assembled(folder, text, cpu="arm64"):
     (folder / "x.s").write_text(text)
-    clang = ["clang", "-arch", "arm64", "-c", str(folder / "x.s"), "-o", str(folder / "x.o")]
+    clang = ["clang", "-arch", cpu, "-c", str(folder / "x.s"), "-o", str(folder / "x.o")]
     subprocess.run(clang, check=True)
     return section(folder / "x.o")
 
@@ -179,7 +281,8 @@ def main():
     pick = random.Random(seed)
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
-        shutil.copy(ROOT / "code/arm64.tai", folder)
+        for file in ("arm64.tai", "x64.tai"):
+            shutil.copy(ROOT / "code" / file, folder)
         pairs = arm64(pick)
         got = [int(x) for x in told(tai, folder, [c for c, _ in pairs])]
         code = assembled(folder, "\n".join(t for _, t in pairs) + "\n")
@@ -189,14 +292,8 @@ def main():
         for call, text, g, w in bad[:20]:
             print(f"{call}: {g & 0xFFFFFFFF:#010x}, but clang makes {w:#010x} of {text}")
         kinds = {c.split("(")[0] for c, _ in pairs}
-        written = {
-            line[3:].split("(")[0]
-            for line in (ROOT / "code/arm64.tai").read_text().splitlines()
-            if line.startswith("fn a_")
-        }
-        missing = written - kinds - {"a_constant", "a_ubfm", "a_sbfm"}
-        if missing:
-            print("not looked at:", ", ".join(sorted(missing)))
+        left = missing("arm64.tai", pairs, {"a_constant", "a_ubfm", "a_sbfm"})
+        other = compare_x64(tai, folder, pick)
 
         # Constants run on the CPU: each function gives one, and C compares.
         numbers = constants(pick)
@@ -217,7 +314,7 @@ def main():
         most = max(len(w) for w in words)
     print(f"seed {seed}: {len(pairs) - len(bad)} of {len(pairs)} instructions of {len(kinds)} kinds are the same,")
     print(f"{len(numbers)} constants of at most {most} instructions {'are wrong' if wrong else 'are right'}")
-    sys.exit(bool(bad or missing or wrong))
+    sys.exit(bool(bad or left or other or wrong))
 
 
 if __name__ == "__main__":
