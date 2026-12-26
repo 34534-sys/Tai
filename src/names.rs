@@ -75,6 +75,13 @@ pub fn alone<'a>(b: &mut Block, old: impl Iterator<Item = (&'a str, &'a Fields)>
     b.truncate(count);
     done
 }
+/// A program that is only this text, ready for the checker.
+pub fn one_file(src: &str) -> R<Block> {
+    let mut block = parse(src)?;
+    alone(&mut block, std::iter::empty())?;
+    arguments::settle(&mut block, &|_| None)?;
+    Ok(block)
+}
 /// Gives every name of the program its place. `owners` has the file of each statement.
 pub fn settle(b: &mut Block, files: &[File], owners: &[usize]) -> R<()> {
     let mut known: HashMap<String, Vec<(usize, Rc<str>)>> = HashMap::new();

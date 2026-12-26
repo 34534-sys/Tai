@@ -1,0 +1,3 @@
+line 2: expected '}', found '' — help: Close the block with } [T110]
+  2 |     f = fn(a) { return a
+    |                         ^

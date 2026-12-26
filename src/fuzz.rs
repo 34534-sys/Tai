@@ -167,7 +167,9 @@ fn programs() {
     ];
     rounds(all, &words, 3000, |x| {
         let x = text(x);
-        let Ok(block) = parse(&x) else { return true };
+        let Ok(block) = names::one_file(&x) else {
+            return true;
+        };
         // The notes and the explanations look at more of it.
         let done = check::notes(&block, false);
         done.map_err(|e| editor::render(&x, e)).is_ok() || true

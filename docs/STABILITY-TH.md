@@ -20,7 +20,7 @@
 
 ใช้ได้จริง แต่อาจเปลี่ยนใน 1.x โดยบอกใน CHANGELOG
 
-- `[permissions]`, สิทธิ์ของแพ็กเกจ, `--max-time` และ `--max-memory` รุ่นถัดไปอาจห้ามเพิ่มเมื่อพบทางหลบ
+- `[permissions]`, สิทธิ์ของแพ็กเกจ, `--max-time`, `--max-memory`, `--sandbox`, `--no-jit` และ `separate` รุ่นถัดไปอาจห้ามเพิ่มเมื่อพบทางหลบ
 - `window`, `window_test`, `component` และ `tai build --app`
 - `tai build --native` ใช้ได้กับโปรแกรมส่วนใหญ่ ถ้าแปลงไม่ได้ให้ใช้ `tai build`
 - การเลือกอุปกรณ์และคำสั่งของ Metal

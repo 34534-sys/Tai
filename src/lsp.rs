@@ -49,7 +49,7 @@ impl Document {
         let items = editor::symbols(src);
         let checked = match path(uri) {
             Some(file) => modules::load_buffer(&file, Some(src)),
-            None => parse(src),
+            None => names::one_file(src),
         }
         .and_then(|block| check::program(&block));
         let issue = checked.err().map(|e| editor::issue(src, &e, &items));
@@ -215,8 +215,17 @@ pub fn serve() -> R<()> {
 }
 #[cfg(test)]
 mod tests {
-    use super::path_for;
+    use super::{Document, path_for};
     use std::path::PathBuf;
+    #[test]
+    fn a_file_that_has_no_place_yet() {
+        let issue = |src: &str| Document::new("untitled:Untitled-1", src, 1).issue;
+        let shape = "enum Shape { Dot, Line(x: Int) }\nfn f(s: Shape) -> Int {\n    match s {\n        Dot { return 0 }\n        Line(x) { return x }\n    }\n}\n";
+        assert!(issue(&format!("{shape}print(f(Line(3)))\n")).is_none());
+        assert!(issue("fn f(a, b = 2) = a + b\nprint(f(1), f(a = 1))\n").is_none());
+        let wrong = issue(&format!("{shape}print(f(1))\n")).unwrap();
+        assert_eq!(wrong.line, 7);
+    }
     #[test]
     fn unix_file_uri() {
         assert_eq!(

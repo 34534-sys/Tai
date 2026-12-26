@@ -556,8 +556,9 @@ impl Parser {
         let own = args.iter().map(|(a, _)| a.clone()).collect();
         self.scopes.push(own);
         let loops = std::mem::take(&mut self.loops);
-        let (ty, body) = self.result()?;
+        let result = self.result();
         self.loops = loops;
+        let (ty, body) = result?;
         self.scopes.pop();
         let takes = self.inside.pop().expect("this function").takes;
         let names: Vec<_> = args.iter().map(|(a, _)| &**a).collect();
