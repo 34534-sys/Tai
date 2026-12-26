@@ -2439,8 +2439,18 @@ impl<'e> Emit<'e, '_, '_> {
         self.look_ahead(&news, v, condition, b);
         (rows, self.facts.clone())
     }
+    /// Fails if somebody wants to stop the program, which only happens in a notebook.
+    fn stops(&mut self) {
+        if notebook::on() {
+            let place = self.b.ins().iconst(I64, notebook::place());
+            // Read again every time, because another thread writes it.
+            let stop = self.b.ins().atomic_load(I8, MemFlagsData::trusted(), place);
+            self.fault_if(stop, fault::STOP)
+        }
+    }
     /// The body of a loop. Says whether some round ends the loop.
     fn around(&mut self, next: Block, end: Block, steps: &'e [Step]) -> bool {
+        self.stops();
         self.loops.push(Around {
             next,
             end,

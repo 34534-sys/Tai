@@ -488,7 +488,7 @@ fn encode_csv(rows: &Buffer) -> R<Value> {
     }
     Ok(text(out))
 }
-fn quote(s: &str, out: &mut String) {
+pub(super) fn quote(s: &str, out: &mut String) {
     use std::fmt::Write;
     out.push('"');
     let mut rest = s;

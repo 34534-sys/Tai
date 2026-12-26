@@ -441,8 +441,17 @@ pub fn calls_where(block: &Block, hit: &mut dyn FnMut(&str) -> bool) -> bool {
         _ => false,
     })
 }
+/// The names of all variables in a piece of a program.
+pub fn variables(block: &[(usize, Stmt)], found: &mut dyn FnMut(&str)) {
+    has(block, &mut |e| {
+        if let Expr::Name(n) | Expr::Apply(_, n, _) = e {
+            found(&n.name)
+        }
+        false
+    });
+}
 /// Visits everything that gives a value until `hit` accepts one.
-fn has(block: &Block, hit: &mut dyn FnMut(&Expr) -> bool) -> bool {
+fn has(block: &[(usize, Stmt)], hit: &mut dyn FnMut(&Expr) -> bool) -> bool {
     fn expr(e: &Expr, hit: &mut dyn FnMut(&Expr) -> bool) -> bool {
         use Expr::*;
         hit(e)

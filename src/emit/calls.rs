@@ -172,6 +172,7 @@ pub(super) enum Back {
 impl<'e> Emit<'e, '_, '_> {
     /// Fails if this is one call too many.
     fn go_deeper(&mut self) {
+        self.stops();
         if self.facts.goes_deeper(self.level) {
             return;
         }

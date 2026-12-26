@@ -112,10 +112,31 @@ fn ask(question: &str) -> std::io::Result<()> {
     }
     out.send()
 }
+/// For a program that another one runs piece by piece: what to do with text for the screen, and
+/// who answers `input`.
+struct Instead {
+    print: fn(&[u8]) -> std::io::Result<()>,
+    answer: fn(&str) -> R<String>,
+}
+static INSTEAD: std::sync::OnceLock<Instead> = std::sync::OnceLock::new();
+#[cfg(not(target_arch = "wasm32"))]
+struct Screen(std::io::StdoutLock<'static>);
+#[cfg(not(target_arch = "wasm32"))]
+impl std::io::Write for Screen {
+    fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+        match INSTEAD.get() {
+            Some(x) => (x.print)(text).map(|()| text.len()),
+            None => self.0.write(text),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
 /// Where a program prints.
 #[cfg(not(target_arch = "wasm32"))]
 fn screen() -> impl std::io::Write {
-    std::io::stdout().lock()
+    Screen(std::io::stdout().lock())
 }
 #[cfg(target_arch = "wasm32")]
 fn screen() -> impl std::io::Write {

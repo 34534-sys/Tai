@@ -295,7 +295,8 @@ impl Jit {
             loops: HashMap::new(),
             sites: vec![],
             hot: hot::Hot::default(),
-            kinds: [true; 2],
+            // Code for arithmetic looks for nobody who wants to stop it.
+            kinds: [!notebook::on(), true],
             #[cfg(test)]
             compiled: [0; 2],
         }

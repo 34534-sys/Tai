@@ -619,3 +619,11 @@ a web page has no random bytes for Tai
   หน้าเว็บยังไม่มีไบต์สุ่มให้ Tai ใช้
 Show the text with reveal(value) where nobody else sees it
   ใช้ reveal(value) เพื่อเอาข้อความออกมา ในที่ที่คนอื่นไม่เห็น
+stopped
+  หยุดตามที่สั่ง
+expected {"run": ...}, {"stop": true} or {"answer": ...}
+  ต้องเป็น {"run": ...}, {"stop": true} หรือ {"answer": ...}
+'…' is there already and looks different, start again to change it
+  มี '…' อยู่แล้วและหน้าตาไม่เหมือนกัน ต้องเริ่มใหม่ก่อนจึงเปลี่ยนได้
+input: nobody can answer
+  input: ไม่มีใครตอบได้

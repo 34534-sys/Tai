@@ -191,7 +191,8 @@ pub mod fault {
     pub const SET_AT: i64 = 6;
     pub const PUT: i64 = 7;
     pub const SHIFT: i64 = 8;
-    pub const ALL: [&str; 9] = [
+    pub const STOP: i64 = 9;
+    pub const ALL: [&str; 10] = [
         "integer overflow",
         "division by zero",
         "index out of bounds",
@@ -201,6 +202,7 @@ pub mod fault {
         "invalid arguments to set_at",
         "invalid arguments to put",
         "a shift must be 0 to 63 places",
+        "stopped",
     ];
 }
 /// A call that the code cannot make itself. Its address is part of the code.

@@ -37,6 +37,7 @@ mod modules;
 mod moves;
 mod names;
 mod nn;
+mod notebook;
 mod parallel;
 #[cfg(target_arch = "wasm32")]
 mod playground;
@@ -542,6 +543,7 @@ impl Vm {
         if self.depth >= stack::DEEPEST || self.end.near() {
             return Err("call depth exceeded".into());
         }
+        notebook::look()?;
         let start = self.stack.len();
         let mut fits = Ok(());
         for ((k, t), x) in f.0.iter().zip(args) {
@@ -742,7 +744,8 @@ impl Vm {
                 if self.structs.contains_key(n) || self.functions.contains_key(n) {
                     return Err(format!("duplicate function '{n}'"));
                 }
-                if let Some(pure) = fast::Pure::new(n, f) {
+                // Such code looks for nobody who wants to stop it, and knows other functions.
+                if let Some(pure) = fast::Pure::new(n, f).filter(|_| !notebook::on()) {
                     self.pure.insert(n.clone(), Rc::new(pure));
                 }
                 self.functions.insert(n.clone(), Rc::new(f.clone()));
@@ -781,10 +784,16 @@ impl Vm {
                 let x = self.eval(e)?;
                 if echo && x != Value::Unit {
                     all_printed()?;
-                    println!("{}", x.show());
+                    if notebook::on() {
+                        notebook::show(&x)?
+                    } else {
+                        println!("{}", x.show())
+                    }
                     if let Some(note) = check::lost_fraction(e).filter(|_| !self.told) {
                         self.told = matches!(x, Value::Int(_));
-                        if self.told {
+                        if self.told && notebook::on() {
+                            notebook::note(&note)
+                        } else if self.told {
                             eprintln!("note: {note}")
                         }
                     }
@@ -811,6 +820,7 @@ impl Vm {
                             Fast::From(more) => (rounds, wait) = (0, more),
                         }
                     }
+                    notebook::look()?;
                     if !self.boolean(c)? {
                         break;
                     }
@@ -886,6 +896,7 @@ impl Vm {
     /// Runs the body of a loop with a value for its variable.
     #[inline(always)]
     fn round(&mut self, n: &Rc<str>, x: Value, b: &Block) -> R<Flow> {
+        notebook::look()?;
         let start = self.stack.len();
         self.stack.push((n.clone(), (x, false, None)));
         self.nested(b, start)
@@ -972,13 +983,17 @@ impl Vm {
     fn execute(&mut self, src: &str, echo: bool) -> R<()> {
         let known = self.stack.iter().map(|(n, _)| n.clone()).collect();
         let mut block = parser::parse_after(src, known)?;
+        self.settle(&mut block)?;
+        self.program(&block, echo)
+    }
+    /// Gives names and arguments their places, for a piece that goes on after others.
+    fn settle(&self, block: &mut Block) -> R<()> {
         let old = self.structs.iter();
-        names::alone(&mut block, old.map(|(n, s)| (n.as_str(), &s.fields[..])))?;
-        arguments::settle(&mut block, &|n| {
+        names::alone(block, old.map(|(n, s)| (n.as_str(), &s.fields[..])))?;
+        arguments::settle(block, &|n| {
             let own = self.functions.get(n).map(|f| arguments::Shape::function(f));
             own.or_else(|| Some(arguments::Shape::fields(&self.structs.get(n)?.fields)))
-        })?;
-        self.program(&block, echo)
+        })
     }
 }
 // `tai run` and built programs share this, so they cannot drift apart.
@@ -1054,10 +1069,11 @@ fn cli() -> R<()> {
         Some("--version" | "-V") => println!("Tai Core {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h") => {
             println!(
-                "Tai Core {}\n  tai FILE.tai [ARGS...]\n  tai new NAME [--lib | --studio]\n  tai add PATH | add URL --tag TAG | fetch | audit | remove NAME\n  tai list | tree | lock [--check] | vendor [DIR]\n  tai run [--max-time SECONDS] [--max-memory MB] [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai compare FILE.tai FILE.tai... [--min-score N] [--runs N] [-- ARGS...]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl | --version",
+                "Tai Core {}\n  tai FILE.tai [ARGS...]\n  tai new NAME [--lib | --studio]\n  tai add PATH | add URL --tag TAG | fetch | audit | remove NAME\n  tai list | tree | lock [--check] | vendor [DIR]\n  tai run [--max-time SECONDS] [--max-memory MB] [FILE.tai] [-- ARGS...]\n  tai check [FILE.tai] | test | bench [FILE.tai]\n  tai compare FILE.tai FILE.tai... [--min-score N] [--runs N] [-- ARGS...]\n  tai build [FILE.tai] [--native [--release]] [--app] [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai lsp\n  tai repl [--json] | --version",
                 env!("CARGO_PKG_VERSION")
             );
         }
+        Some("repl") if args[1..] == ["--json"] => notebook::start()?,
         None | Some("repl") => {
             println!("Tai Core {}  (:quit to exit)", env!("CARGO_PKG_VERSION"));
             loop {

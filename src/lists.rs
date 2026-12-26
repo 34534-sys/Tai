@@ -202,6 +202,10 @@ pub fn input(args: &[Value]) -> R<Value> {
         [Text(question)] => question,
         _ => return Err(misused("input", args)),
     };
+    if let Some(x) = INSTEAD.get() {
+        printed().map_err(|e| format!("input: {e}"))?;
+        return (x.answer)(question).map(|s| Text(s.as_str().into()));
+    }
     ask(question).map_err(|e| format!("input: {e}"))?;
     let mut line = String::new();
     match std::io::stdin().read_line(&mut line) {

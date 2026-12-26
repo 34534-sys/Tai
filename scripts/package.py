@@ -32,7 +32,7 @@ SYSTEM = f"{'windows' if WINDOWS else 'macos' if MAC else 'linux'}-{CPU}"
 EXE = ".exe" if WINDOWS else ""
 FILES = ["install.ps1" if WINDOWS else "install.sh", "main.tai", "README.md", "README-EN.md", "START-TH.md",
          "LANGUAGE-TH.md", "CHANGELOG.md", "MIGRATION.md", "SECURITY.md", "docs/REFERENCE-TH.md",
-         "docs/STABILITY-TH.md", "LICENSE", "THIRD-PARTY.txt"]
+         "docs/STABILITY-TH.md", "editors/jupyter/tai_kernel.py", "LICENSE", "THIRD-PARTY.txt"]
 
 
 def pack(tai, version, out):
