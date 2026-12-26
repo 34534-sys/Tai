@@ -103,3 +103,12 @@ fn printed() -> std::io::Result<()> {
     }
     out.send()
 }
+/// Prints a question without a new line, where the answer goes behind it.
+fn ask(question: &str) -> std::io::Result<()> {
+    let mut out = Printed::now();
+    out.text.extend_from_slice(question.as_bytes());
+    if out.text.is_empty() {
+        return Ok(());
+    }
+    out.send()
+}

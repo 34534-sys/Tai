@@ -925,6 +925,7 @@ impl Maker<'_, '_> {
     /// `x = push(x, ...)` and the like, which change the value in place.
     fn update(&mut self, v: usize, op: &str, args: &[Expr]) -> Option<Act> {
         let mut args = self.exprs(args)?;
+        let op = named_change(op, args.first());
         if let Some(guard) = self.vars[v].guard.clone()
             && let Some(last) = args.pop()
         {
@@ -1231,8 +1232,23 @@ fn compare(test: Test, a: Node, b: Node) -> Node {
         _ => node(Bool, Kind::AnyTest(test, pair(a, b))),
     }
 }
+/// The function that changes a value like this. With a place of a known type `xs[i] = v` is
+/// `set_at` or `put`.
+fn named_change<'n>(op: &'n str, place: Option<&Node>) -> &'n str {
+    match place.map(|x| &x.ty) {
+        Some(Text) if op == SET_ITEM => "put",
+        Some(ty) if op == SET_ITEM && !matches!(ty, Any | Never) => "set_at",
+        _ => op,
+    }
+}
 /// A call of a built-in function.
 fn built_in(n: &Rc<str>, mut args: Vec<Node>) -> Node {
+    let known = named_change(n, args.get(1));
+    let n = &if *known == **n {
+        n.clone()
+    } else {
+        known.into()
+    };
     let types: Vec<_> = args.iter().map(|x| x.ty.clone()).collect();
     match (&**n, types.as_slice()) {
         ("len", [Text | List(_) | Dict(_) | Any]) => {
@@ -1280,7 +1296,15 @@ fn answer_of(n: &str, args: &[Ty]) -> Ty {
         ("slice", [t @ (Text | List(_)), ..]) => t.clone(),
         ("push", [List(t), x]) | ("set_at", [List(t), _, x]) => t.clone().join(x).list(),
         ("put", [Dict(t), _, x]) => t.clone().join(x).dict(),
-        ("split" | "args", _) => Text.list(),
+        ("sort", [t @ List(_)]) => t.clone(),
+        ("max" | "min", [List(t)]) if matches!(**t, Int | Real | Text) => (**t).clone(),
+        ("max" | "min", [t @ (Int | Real | Text), rest @ ..])
+            if !rest.is_empty() && rest.iter().all(|x| x == t) =>
+        {
+            t.clone()
+        }
+        ("values", [Dict(t)]) => t.clone().list(),
+        ("split" | "args" | "keys", _) => Text.list(),
         ("vadd", _) => Real.list(),
         ("csv_decode", _) => Any.list().list(),
         (
@@ -1297,7 +1321,8 @@ fn answer_of(n: &str, args: &[Ty]) -> Ty {
         ("contains" | "starts_with" | "ends_with" | "has" | "is_na", _) => Bool,
         (
             "read_text" | "trim" | "upper" | "lower" | "str" | "json_encode" | "join"
-            | "csv_encode" | "replace" | "fixed" | "device" | "last_backend" | "await_text",
+            | "csv_encode" | "replace" | "fixed" | "input" | "device" | "last_backend"
+            | "await_text",
             _,
         ) => Text,
         _ => Any,

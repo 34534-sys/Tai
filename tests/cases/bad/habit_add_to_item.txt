@@ -1,3 +1,0 @@
-line 3: expected newline or ';' — help: Write counts = set_at(counts, i % 2, counts[i % 2] + i) for an Array, or counts = put(counts, i % 2, counts[i % 2] + i) for a Dict [T110]
-  3 |     counts[i % 2] += i // odd and even
-    |     ^

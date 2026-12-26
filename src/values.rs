@@ -681,6 +681,7 @@ fn basic(n: &str) -> Option<Direct> {
         "put" => |v| changed("put", v),
         "push" => |v| changed("push", v),
         "set_at" => |v| changed("set_at", v),
+        SET_ITEM => |v| changed(SET_ITEM, v),
         _ => return None,
     })
 }
@@ -718,6 +719,13 @@ fn holds(x: &Value, key: &Value) -> R<bool> {
         _ => Err("invalid dictionary arguments".into()),
     }
 }
+/// What `xs[i] = v` does, which no program can write as a name. The place says whether it is
+/// for an Array or a Dict.
+pub const SET_ITEM: &str = "[]=";
+/// The function that does it for a place of this type.
+pub fn item_change(place: &str) -> &'static str {
+    if place == "String" { "put" } else { "set_at" }
+}
 fn changed(n: &str, v: &[Value]) -> R<Value> {
     match v {
         [first, rest @ ..] => {
@@ -747,6 +755,7 @@ impl Value {
                 }
                 Buffer::write(items, Some(i), v)
             }
+            (SET_ITEM, old, [at, _]) => return old.update(item_change(at.ty()), args),
             ("+", Self::String(s), [Self::String(t)]) => s.push_str(t),
             ("+", old @ Self::String(_), [x]) => return Err(Self::wrong_operand(op, old, x)),
             _ => return Err(format!("invalid arguments to {op}")),

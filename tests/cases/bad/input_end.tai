@@ -1,0 +1,2 @@
+name = input("ชื่ออะไร? ")
+print(name)

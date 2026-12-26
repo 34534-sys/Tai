@@ -1,0 +1,3 @@
+line 1: max of an empty Array [T100]
+  1 | print(max([]))
+    | ^

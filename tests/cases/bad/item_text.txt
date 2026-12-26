@@ -1,0 +1,3 @@
+line 2: the letters of a String do not change, make a new String [T100]
+  2 | s[0] = "x"
+    | ^

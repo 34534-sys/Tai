@@ -12,7 +12,40 @@ use std::collections::HashSet;
 /// callees first, because a caller finds out more from a function already seen. The first
 /// mistake in source order is still the one reported.
 pub fn program(b: &Block) -> R<()> {
-    Checker::default().program(b)
+    notes(b).map(|_| ())
+}
+/// The same, and gives what is correct but likely not what somebody wants.
+pub fn notes(b: &Block) -> R<Vec<String>> {
+    let mut checker = Checker::default();
+    checker.program(b)?;
+    let mut notes = checker.notes.into_inner();
+    notes.sort_by_key(|(line, _)| *line);
+    Ok(notes.into_iter().map(|(_, note)| note).collect())
+}
+/// What to say about a whole number that lost its fraction on the way to a decimal.
+pub fn lost_fraction(e: &Expr) -> Option<String> {
+    let Expr::Binary(Operator::Calc(ir::Op::Div), a, b) = e else {
+        return None;
+    };
+    let shown = |e: &Expr| match e {
+        Expr::Name(n) => Some(n.to_string()),
+        Expr::Lit(Value::Int(x)) => Some(x.to_string()),
+        _ => None,
+    };
+    let (left, right) = match (&**a, &**b) {
+        (Expr::Lit(Value::Int(a)), Expr::Lit(Value::Int(b))) if b == &0 || a % b == 0 => {
+            return None;
+        }
+        (a, Expr::Lit(Value::Int(b))) => (shown(a), format!("{b}.0")),
+        (a, b) => (
+            shown(a),
+            format!("f64({})", shown(b).unwrap_or("...".into())),
+        ),
+    };
+    let left = left.unwrap_or("...".into());
+    Some(format!(
+        "Int / Int drops the fraction, to keep it write {left} / {right}"
+    ))
 }
 /// The types of the parameters, and the one of the result.
 type Signature<'a> = (Vec<&'a str>, &'a str);
@@ -37,6 +70,9 @@ struct Checker<'a> {
     whole: HashSet<&'a str>,
     /// The type that `return` must have.
     returns: Option<&'a str>,
+    /// The line of the statement, for notes.
+    line: std::cell::Cell<usize>,
+    notes: std::cell::RefCell<Vec<(usize, String)>>,
 }
 
 /// Whether all of it is about whole numbers when the arguments are.
@@ -93,8 +129,23 @@ fn fits(t: &str, expected: &str) -> R<()> {
         Err(format!("expected {expected}, got {t}"))
     }
 }
+/// The type of an Array or Dict after `xs[i] = v`.
+fn set_item(all: &str, place: &str) -> R<&'static str> {
+    match collection(all).0 {
+        "Array" if matches!(place, "Int" | "") => Ok("Array"),
+        "Array" => Err(format!("a place in an Array is an Int, got {place}")),
+        "Dict" if matches!(place, "String" | "") => Ok("Dict"),
+        "Dict" => Err(format!("a name in a Dict is a String, got {place}")),
+        "" => Ok(""),
+        "String" => Err("the letters of a String do not change, make a new String".into()),
+        t => Err(format!("[ ] = changes an Array or Dict, got {t}")),
+    }
+}
 /// The type of what a built-in function gives.
 fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
+    if let (SET_ITEM, [all, place, _]) = (n, args) {
+        return set_item(all, place);
+    }
     let (signature, result): (&[&str], &str) =
         if n == "predict" && args.first().is_some_and(|a| *a == "Model" || a.is_empty()) {
             if args[0].is_empty() {
@@ -108,6 +159,7 @@ fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
             .or_else(|| data::signature(n))
             .or_else(|| stats::signature(n))
             .or_else(|| text::signature(n))
+            .or_else(|| lists::signature(n, args.len()))
             .or_else(|| files::signature(n))
             .or_else(|| process::signature(n))
             .or_else(|| frame::signature(n))
@@ -209,6 +261,15 @@ fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
         {
             return Err(format!("{n} cannot accept {t}"));
         }
+    }
+    // The largest of some whole numbers is one too.
+    if let ("max" | "min", [first, _, ..]) = (n, args)
+        && args.iter().all(|a| a == first)
+    {
+        return Ok(["Int", "Float64", "String", "Bool"]
+            .into_iter()
+            .find(|t| t == first)
+            .unwrap_or(""));
     }
     if deferred && scan {
         return Ok("CsvScan");
@@ -327,9 +388,29 @@ impl<'a> Checker<'a> {
                 }
                 if t == "String" { t } else { collection(t).1 }
             }
-            Binary(op, a, b) => self.binary(*op, self.expression(a)?, self.expression(b)?)?,
+            Binary(op, a, b) => {
+                let (t, u) = (self.expression(a)?, self.expression(b)?);
+                if matches!(op, Operator::Calc(_)) {
+                    for (e, t, other) in [(a, t, u), (b, u, t)] {
+                        if t == "Int" && matches!(other, "Float32" | "Float64") {
+                            self.keeps_fraction(e)
+                        }
+                    }
+                }
+                self.binary(*op, t, u)?
+            }
             Call(n, args) => self.call(n, args)?,
         })
+    }
+    /// Makes a note when a whole number that becomes a decimal had a fraction before.
+    fn keeps_fraction(&self, e: &Expr) {
+        if let Some(note) = lost_fraction(e) {
+            let note = (self.line.get(), at_line(&self.line.get(), note));
+            let mut all = self.notes.borrow_mut();
+            if !all.contains(&note) {
+                all.push(note)
+            }
+        }
     }
     fn binary(&self, op: Operator, t: &str, u: &str) -> R<&'static str> {
         let (add, equal) = match op {
@@ -440,6 +521,12 @@ impl<'a> Checker<'a> {
         let types = types.collect::<R<Vec<_>>>()?;
         let Some((inputs, result)) = self.defs.get(n) else {
             let ty = builtin(n, &types)?;
+            // Not for f64, which says that a decimal is wanted from here on.
+            if matches!((n, args), ("fixed", [_, digits]) if !matches!(digits, Expr::Lit(Value::Int(0))))
+                || n == "sqrt"
+            {
+                self.keeps_fraction(&args[0])
+            }
             return Ok(match n {
                 "slice" => collection(types[0]).0,
                 "attempt" => "Dict",
@@ -532,6 +619,7 @@ impl<'a> Checker<'a> {
                 return Err(at_line(line, e));
             }
             if !matches!(s, Stmt::Struct(..) | Stmt::Def(..)) {
+                self.line.set(*line);
                 self.statement(s).map_err(|e| at_line(line, e))?
             }
         }
@@ -623,10 +711,16 @@ impl<'a> Checker<'a> {
             self.valid(t)?;
             self.declare(k, t, false)?;
         }
-        self.block(&f.2).map_err(|e| f.annotate(e))
+        let first = self.notes.borrow().len();
+        self.block(&f.2).map_err(|e| f.annotate(e))?;
+        for (_, note) in &mut self.notes.borrow_mut()[first..] {
+            *note = f.annotate(std::mem::take(note))
+        }
+        Ok(())
     }
     fn block(&mut self, b: &'a Block) -> R<()> {
         for (line, s) in b {
+            self.line.set(*line);
             self.statement(s).map_err(|e| at_line(line, e))?
         }
         Ok(())

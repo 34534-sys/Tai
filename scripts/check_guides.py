@@ -3,7 +3,7 @@
 Usage: python3 scripts/check_guides.py TAI [GUIDE.md ...]
 
 A block that begins with `// ต่อจากตัวอย่างข้างบน` goes on after the one before it. Programs that
-wait for somebody (serve, window) or read files of the reader are only checked.
+wait for somebody (serve, window) or read files of the reader are only checked. `input` reads 5.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -40,8 +40,8 @@ def one(job):
     shutil.copytree(ROOT / "examples", home / "examples")
     (home / "program.tai").write_text(code, encoding="utf-8")
     only_check = re.search(r"\b(serve|serve_n|window)\(", code) is not None
-    done = sp.run([tai, "check" if only_check else "run", "program.tai"], cwd=home, stdin=sp.DEVNULL,
-                  capture_output=True, text=True, encoding="utf-8", timeout=60)
+    done = sp.run([tai, "check" if only_check else "run", "program.tai"], cwd=home,
+                  input="5\n" * 9 if "input(" in code else "", capture_output=True, text=True, encoding="utf-8", timeout=60)
     return place, "checked" if only_check else "ran", done.returncode, done.stdout + done.stderr
 
 

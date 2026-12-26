@@ -82,7 +82,6 @@ The full guides are in Thai: [start](START-TH.md), [language](LANGUAGE-TH.md), [
 - The web server answers only on 127.0.0.1, one request at a time and without HTTPS. It is for your own computer.
 - Models have dense layers only. The GPU is used only on macOS.
 - Tai is not a sandbox. A program can read files and start programs with your rights, so run only code that you trust.
-- There is no reading from the keyboard yet, no `xs[0] = 1`, no sorting of arrays and no loop over the keys of a Dict. Use `args()`, `set_at` and `arrange` on a table.
 
 ## Report a problem
 

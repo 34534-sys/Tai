@@ -1,0 +1,3 @@
+line 1: sort cannot compare Int with String [T100]
+  1 | print(sort([1, "a"]))
+    | ^

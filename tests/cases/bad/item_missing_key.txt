@@ -1,0 +1,3 @@
+line 2: missing key b — help: Check first, e.g. if has(d, "name") { print(d["name"]) } [T100]
+  2 | d["b"] += 1
+    | ^

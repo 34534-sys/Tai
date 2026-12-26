@@ -19,6 +19,7 @@ mod hot;
 mod html;
 mod ir;
 mod jit;
+mod lists;
 mod lsp;
 mod math;
 mod measure;
@@ -120,6 +121,8 @@ struct Vm {
     /// Where the innermost block starts.
     scope: usize,
     depth: usize,
+    /// Whether the person at the keyboard has read what happens to fractions.
+    told: bool,
     /// Whether the program ends with its first error, so that nobody looks at the variables
     /// after that.
     ends: bool,
@@ -145,7 +148,7 @@ enum Callee {
 /// A built-in function that needs nothing but its arguments.
 fn direct(n: &str) -> Option<Direct> {
     let data = data::direct(n).or_else(|| text::direct(n));
-    data.or_else(|| basic(n))
+    data.or_else(|| lists::direct(n)).or_else(|| basic(n))
 }
 /// How code that calls a built-in function again and again gets there. Looking for the name
 /// each time would often take longer than the work.
@@ -358,7 +361,7 @@ impl Vm {
             || stats::signature(n).is_some()
         {
             Callee::Other
-        } else if let Some(f) = text::direct(n) {
+        } else if let Some(f) = text::direct(n).or_else(|| lists::direct(n)) {
             Callee::Direct(f)
         } else if files::signature(n).is_some()
             || process::signature(n).is_some()
@@ -593,6 +596,9 @@ impl Vm {
             if text::signature(n).is_some() {
                 return text::call(n, v);
             }
+            if let Some(f) = lists::direct(n) {
+                return f(v);
+            }
             if files::signature(n).is_some() {
                 return files::call(n, v);
             }
@@ -708,7 +714,13 @@ impl Vm {
                 let x = self.eval(e)?;
                 if echo && x != Value::Unit {
                     all_printed()?;
-                    println!("{}", x.show())
+                    println!("{}", x.show());
+                    if let Some(note) = check::lost_fraction(e).filter(|_| !self.told) {
+                        self.told = matches!(x, Value::Int(_));
+                        if self.told {
+                            eprintln!("note: {note}")
+                        }
+                    }
                 }
             }
             If(c, a, b) => {

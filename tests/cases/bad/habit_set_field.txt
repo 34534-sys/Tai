@@ -1,3 +1,3 @@
-line 3: expected newline or ';' — help: Fields do not change. Make a new struct, or for a Dict write d = put(d, "name", 5) [T110]
+line 3: expected newline or ';' — help: Fields do not change. Make a new struct, or for a Dict write d["name"] = 5 [T110]
   3 | p.x = 5
     | ^

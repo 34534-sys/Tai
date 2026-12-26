@@ -1043,6 +1043,114 @@ fn grids_by_hand() {
         by_hand(&src)
     }
 }
+/// The program with `xs[i] = x` wherever it says `xs = set_at(xs, i, x)`, and the same for
+/// `put` and for arrays inside of others.
+fn with_brackets(src: &str) -> String {
+    /// The arguments of a call that starts after its bracket, and what comes after it.
+    fn arguments(s: &str) -> Option<(Vec<&str>, &str)> {
+        let (mut all, mut from, mut depth, mut quoted) = (vec![], 0, 0, false);
+        let mut before = ' ';
+        for (i, c) in s.char_indices() {
+            match c {
+                '"' if before != '\\' => quoted = !quoted,
+                _ if quoted => (),
+                '(' | '[' | '{' => depth += 1,
+                ')' if depth == 0 => {
+                    all.push(s[from..i].trim());
+                    return Some((all, &s[i + 1..]));
+                }
+                ')' | ']' | '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    all.push(s[from..i].trim());
+                    from = i + 1
+                }
+                '\n' => return None,
+                _ => (),
+            }
+            before = c
+        }
+        None
+    }
+    /// What the value of `target` changes in it, as another statement, and what follows.
+    fn change<'s>(target: &str, value: &'s str) -> Option<(String, &'s str)> {
+        let call = ["set_at(", "put("]
+            .iter()
+            .find_map(|f| value.strip_prefix(f));
+        let (args, rest) = arguments(call?)?;
+        let [old, at, x] = args.as_slice() else {
+            return None;
+        };
+        if *old != target {
+            return None;
+        }
+        let place = format!("{target}[{at}]");
+        Some(match change(&place, x) {
+            Some((inside, "")) => (inside, rest),
+            _ => (format!("{place} = {x}"), rest),
+        })
+    }
+    let (mut out, mut from) = (String::new(), 0);
+    while let Some(at) = src[from..].find(" = ").map(|at| from + at) {
+        let start = src[..at].rfind(|c: char| c != '_' && !c.is_alphanumeric());
+        let start = start.map_or(0, |i| i + 1).max(from);
+        out += &src[from..start];
+        (from, _) = match change(&src[start..at], &src[at + 3..]) {
+            Some((new, rest)) => {
+                out += &new;
+                (src.len() - rest.len(), ())
+            }
+            None => {
+                out += &src[start..at + 3];
+                (at + 3, ())
+            }
+        }
+    }
+    out + &src[from..]
+}
+#[test]
+fn brackets_by_hand() {
+    let short = with_brackets(
+        "g = set_at(g, y, set_at(g[y], (x + 1) % 2, f(\"a)\", [1]))) }\nd = put(d, \"k\", put(e, 1, 2))\nv = push(v, 1)",
+    );
+    let want = "g[y][(x + 1) % 2] = f(\"a)\", [1]) }\nd[\"k\"] = put(e, 1, 2)\nv = push(v, 1)";
+    assert_eq!(short, want);
+    let mut changed = 0;
+    for src in grids() {
+        let short = with_brackets(&src);
+        changed += usize::from(short != src);
+        by_hand(&short)
+    }
+    assert!(changed > 30, "{changed}");
+    for src in [
+        // The place is worked out once, whatever it is.
+        "var n = [0, 0, 0]\nfor i in 0..60 {\n n[int(random() * 3.0)] += 1\n n[i * i % 3] *= 2\n n[len(str(i))] -= n[0] % 7\n}",
+        "fn to(i) { return i * 7 % 3 }\nvar g = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]\nfor i in 0..60 {\n g[to(i)][to(i + 1)] += i\n g[to(i)][to(i)] = g[to(i + 1)][0] % 100\n}",
+        "var d = {}\nfor i in 0..60 {\n k = str(i * i % 7)\n if has(d, k) { d[k] += i } else { d[k] = 0 }\n}",
+        "var d = {\"a\": [1, 2], \"b\": [3, 4]}\nfor i in 0..60 {\n d[\"a\"][i % 2] += d[\"b\"][0]\n d[\"b\"][i % 2] = d.a[1] % 50\n}",
+        "var s = [\"\", \"x\"]\nfor i in 0..60 { s[i % 2] += str(i) }",
+        "var g = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]\nfor i in 0..60 {\n g[i % 2][i / 2 % 2][i / 4 % 2] += i\n g[1][i % 2] = [i, i + 1]\n}",
+        // The program says nothing about what it changes.
+        "fn put_in(all, k, x) {\n var v = all\n v[k] = x\n return v\n}\nvar xs = [1, 2]\nvar d = {}\nfor i in 0..40 {\n xs = put_in(xs, i % 2, i)\n d = put_in(d, str(i % 5), i)\n}",
+        "var all = [[1, 2], {\"a\": 1}]\nks = [1, \"a\"]\nfor i in 0..40 { all[i % 2][ks[i % 2]] = i }",
+        "fn first(v) {\n var w = v\n w[0] = 5\n return w\n}\nvar s = 0\nall = [[1], [2], {\"a\": 1}]\nfor i in 0..3 { s = s + first(all[i])[0] }\n// line 3: invalid arguments to set_at",
+        "fn first(v, k) {\n var w = v\n w[k] = 5\n return w\n}\nall = [[1], {\"a\": 1}, \"abc\"]\nks = [0, \"a\", \"b\"]\nvar s = \"\"\nfor i in 0..3 { s = s + str(first(all[i], ks[i])) }\n// line 3: invalid arguments to put",
+        "var xs = [1, 2, 3]\nfor i in 0..9 { xs[i] += 1 }\n// line 2: index out of bounds",
+        "var xs = [1, 2, 3]\nfor i in 0..9 { xs[2 - i] = 1 }\n// line 2: index out of bounds",
+        "var d = {\"a\": 1}\nfor i in 0..9 { d[\"a\" + str(i)] += 1 }\n// line 2: missing key a0",
+        "var xs = [9223372036854775800]\nfor i in 0..9 { xs[0] += i }\n// line 2: integer overflow",
+        // The functions for all values.
+        "var xs = []\nfor i in 0..50 {\n xs = push(xs, i * 7 % 11)\n if i % 5 == 0 { xs = sort(xs) }\n}\nlow = min(xs)\nhigh = max(xs)",
+        "var a = 0\nvar b = 0.0\nvar c = \"\"\nfor i in 0..60 {\n a = max(a, i * 17 % 41) + min(i, 3)\n b = min(max(b, i * 0.5), 9.5)\n c = max(c, str(i), \"3\")\n}",
+        "var s = 0\nfor i in 1..40 {\n xs = [i % 7, i % 5, i % 3]\n s = s + max(xs) * min(xs) + sort(xs)[1]\n ys = sort([0.5, i, i * 0.25])\n s = s + len(str(ys)) + len(str(max(i, 2.5)))\n}",
+        "var d = {}\nvar s = \"\"\nvar t = 0\nfor i in 0..40 {\n d[str(i * 7 % 13)] = i\n for k in keys(d) { s = k + str(d[k]) }\n for x in values(d) { t = t + x }\n}",
+        "xs = [1, \"a\", 2.5]\nvar s = 0\nfor i in 0..3 { s = s + max(xs[i], i) }\n// line 3: max cannot compare Int with String",
+        "all = [[1], []]\nvar s = 0\nfor i in 0..2 { s = s + min(all[i]) }\n// line 3: min of an empty Array",
+        // A program's own function wins.
+        "fn max(a, b) { return a * 10 + b }\nfn keys(n) { return n + 1 }\nvar s = 0\nfor i in 0..40 { s = (max(s, i) + keys(i)) % 1000 }",
+    ] {
+        by_hand(src)
+    }
+}
 /// Short functions, which are written out in place of their calls.
 pub fn calls() -> Vec<String> {
     // What fails has a line that says so.
@@ -1796,6 +1904,17 @@ impl Writer {
                 };
                 format!("{}.{field}", self.expr(&T::Spot, d))
             }
+            T::Int | T::Real | T::Text if self.one_in(12) => {
+                let f = self.pick(&["max", "min"]);
+                if self.one_in(2) {
+                    return format!("{f}({}, {})", self.expr(t, d), self.expr(t, d));
+                }
+                let list = self.expr(&T::List(Box::new(t.clone())), d);
+                match self.one_in(2) {
+                    true => format!("{f}(push({list}, {}))", self.expr(t, d)),
+                    false => format!("sort(push({list}, {}))[0]", self.expr(t, d)),
+                }
+            }
             T::Int => match self.next(9) {
                 0..5 => {
                     let op = self.pick(&["+", "-", "*", "/", "%", "+", "-"]);
@@ -2125,7 +2244,12 @@ impl Writer {
         Some(format!("{}({})", self.calls[i].name, args.join(", ")))
     }
     fn line(&mut self, s: &str) {
-        self.src.push_str(s);
+        let short = s.contains("= set_at(") || s.contains("= put(");
+        if short && self.one_in(3) {
+            self.src.push_str(&with_brackets(s))
+        } else {
+            self.src.push_str(s)
+        }
         self.src.push('\n')
     }
     /// Text and arrays must not grow without end.

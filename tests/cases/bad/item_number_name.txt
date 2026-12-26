@@ -1,0 +1,3 @@
+line 2: a name in a Dict is a String, got Int [T100]
+  2 | d[0] = 5
+    | ^

@@ -1,4 +1,5 @@
 use std::{
+    fs,
     io::Write,
     process::{Command, Stdio},
 };
@@ -41,6 +42,37 @@ fn repl(src: &str) -> (String, String) {
         String::from_utf8(o.stdout).unwrap(),
         String::from_utf8(o.stderr).unwrap(),
     )
+}
+#[test]
+fn lost_fractions_get_a_note() {
+    let (out, err) = repl("5 / 2\n7 / 3\n6 / 2\n5 / 2.0\n");
+    assert!(out.contains("tai> 2\ntai> 2\ntai> 3\ntai> 2.5\n"), "{out}");
+    assert_eq!(err.matches("note: ").count(), 1, "{err}");
+    assert!(err.contains("write 5 / 2.0"), "{err}");
+    let file = std::env::temp_dir().join(format!("tai-fraction-{}.tai", std::process::id()));
+    let src = "a = 7\nb = 9\nprint(a / b * 100.0)\nprint(fixed(a / b, 2), fixed(a / b, 0), a / b)\n\
+               print(6 / 3 * 1.5, f64(a / 2) * 0.5)\nfn half(n: Int) = 0.5 + n / 2\n";
+    fs::write(&file, src).unwrap();
+    let checked = tai().arg("check").arg(&file).output().unwrap();
+    let said = String::from_utf8(checked.stderr).unwrap();
+    let lines: Vec<_> = said
+        .lines()
+        .filter_map(|s| s.split_once(".tai: "))
+        .collect();
+    let note = |line: usize, write: &str| {
+        format!("line {line}: Int / Int drops the fraction, to keep it write {write}")
+    };
+    let want = [
+        note(3, "a / f64(b)"),
+        note(4, "a / f64(b)"),
+        note(6, "n / 2.0"),
+    ];
+    assert_eq!(lines.iter().map(|x| x.1).collect::<Vec<_>>(), want);
+    assert!(checked.status.success());
+    // Whatever reads the output of a program sees only that.
+    let run = tai().arg("run").arg(&file).output().unwrap();
+    assert!(run.status.success() && run.stderr.is_empty());
+    fs::remove_file(file).unwrap()
 }
 #[test]
 fn state_and_scope() {

@@ -1,0 +1,3 @@
+line 3: invalid arguments to set_at — help: For an Array write xs[0] = 5 with a whole number, for a Dict d["name"] = 5 with text [T100]
+  3 |     xs[0] = 5
+    |     ^

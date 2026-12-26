@@ -1,0 +1,3 @@
+line 1: input: there is nothing more to read [T100]
+  1 | name = input("ชื่ออะไร? ")
+    | ^

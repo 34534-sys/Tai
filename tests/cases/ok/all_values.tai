@@ -1,0 +1,13 @@
+# เรียง หาค่ามากสุด น้อยสุด และไล่ชื่อใน Dict
+scores = [72, 95, 58]
+print(sort(scores), max(scores), min(scores), scores)
+print(sort(["ข", "ก", "b", "a"]), sort([2.5, 1, 2]), sort([true, false]))
+print(sort([3, na(), 1]), sort([]))
+print(max(3, 7), min(3, 7), max(1.5, 1), max("a", "b", "c"))
+stock = {"ส้ม": 3, "กล้วย": 5}
+for name in keys(stock) { print(name, stock[name]) }
+print(values(stock), sum(values(stock)), keys({}))
+# ตัวแปรชื่อเดียวกันใช้ได้
+max = 3
+keys = [1, 2]
+print(max(keys), max)

@@ -1,3 +1,0 @@
-line 2: expected newline or ';' — help: Write scores = set_at(scores, 1, 90) [T110]
-  2 | scores[1] = 90
-    | ^

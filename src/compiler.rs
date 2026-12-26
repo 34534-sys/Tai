@@ -13,6 +13,7 @@ pub struct Needs {
     pub frame: Cell<bool>,
     pub stats: Cell<bool>,
     pub text: Cell<bool>,
+    pub lists: Cell<bool>,
     pub files: Cell<bool>,
     pub process: Cell<bool>,
     pub sqlite: Cell<bool>,
@@ -38,6 +39,10 @@ impl Needs {
                 Some(_) => format!("text::{n}({args})"),
                 None => format!("text::call({n:?},{args})"),
             };
+        }
+        if lists::direct(n).is_some() {
+            self.lists.set(true);
+            return format!("lists::{n}({args})");
         }
         if files::signature(n).is_some() {
             self.files.set(true);
@@ -90,7 +95,7 @@ impl Needs {
             };
         }
         match n {
-            "put" | "push" | "set_at" => format!("changed({n:?},{args})"),
+            "put" | "push" | "set_at" | SET_ITEM => format!("changed({n:?},{args})"),
             "len" => format!("length({args})"),
             "has" => format!("has({args})"),
             n => {
@@ -204,6 +209,7 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
         ("columns", tables, include_str!("columns.rs")),
         ("stats", needs.stats.get(), include_str!("stats.rs")),
         ("text", needs.text.get(), include_str!("text.rs")),
+        ("lists", needs.lists.get(), include_str!("lists.rs")),
         ("files", needs.files.get(), include_str!("files.rs")),
         ("process", needs.process.get(), include_str!("process.rs")),
         ("math", full, include_str!("math.rs")),
@@ -248,8 +254,19 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
 }
 /// Reads a program and checks all of it, so a mistake shows before any line has run.
 pub fn load(file: &str) -> R<Block> {
+    load_with_notes(file, false)
+}
+fn load_with_notes(file: &str, checking: bool) -> R<Block> {
+    use std::io::IsTerminal as _;
     let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
-    check::program(&block).map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+    let notes = check::notes(&block);
+    let notes = notes.map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+    // Another program that reads what this one prints should see no more than that.
+    if !notes.is_empty() && (checking || std::io::stderr().is_terminal()) {
+        for note in notes {
+            eprintln!("note: {file}: {note}")
+        }
+    }
     Ok(block)
 }
 pub fn command(args: &[String], project_build: bool) -> R<()> {
@@ -258,7 +275,7 @@ pub fn command(args: &[String], project_build: bool) -> R<()> {
         if args.len() != 2 {
             return Err("usage: tai check FILE.tai".into());
         }
-        load(file)?;
+        load_with_notes(file, true)?;
         println!("checked {file}");
         return Ok(());
     }

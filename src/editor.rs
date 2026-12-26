@@ -7,7 +7,7 @@ pub struct Symbol {
     pub def: Option<(usize, usize)>,
 }
 pub type Symbols = BTreeMap<String, Symbol>;
-const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_write db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file overwrite_text run run_live write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter";
+const FUNCTIONS: &str = "app_data_dir window window_test db_open db_execute db_many db_write db_frame db_query db_begin db_commit db_rollback db_close element component html_page html_response css_response form_decode serve serve_n json_response text_response dense sequential train sigmoid softmax tanh save load accuracy print len has put push set_at csv_rows parallel_map assert assert_eq read_async await_text args read_text trim upper lower int round fixed replace starts_with ends_with slice sort max min keys values input exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file overwrite_text run run_live write_text split join contains parse_int parse_float str json_encode json_decode csv_decode csv_encode attempt fail mean median sd variance summary zscore quantile cor lm predict column inner_join left_join semi_join anti_join is_na na drop_na fill_na read_csv_as write_csv mutate scan_csv scan_csv_as read_csv dataframe nrow ncol names select summarize group_by arrange head filter";
 fn info(name: &str) -> String {
     let usage = match name {
         "step" => "step(loss, learning_rate) -> Float64 (updates all connected parameters)",
@@ -50,6 +50,12 @@ fn info(name: &str) -> String {
         "replace" => "replace(text, old, new) -> String",
         "starts_with" => "starts_with(text, part) -> Bool",
         "ends_with" => "ends_with(text, part) -> Bool",
+        "sort" => "sort(items) -> Array (from low to high)",
+        "max" => "max(items) or max(a, b) -> the largest value",
+        "min" => "min(items) or min(a, b) -> the smallest value",
+        "keys" => "keys(dict) -> Array<String> (from a to z)",
+        "values" => "values(dict) -> Array (in the order of keys)",
+        "input" => "input(question) -> String (one line from the keyboard)",
         "slice" => "slice(items, start, end) -> String or Array (end is not included)",
         "app_data_dir" => "app_data_dir(name: String) -> String",
         "window" => "window(config: Dict, handler) -> Dict",
@@ -300,37 +306,9 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
             help("Write total = 0, or var total = 0 if it changes later")
         }
         ("print", next) if next != "(" => help(r#"Write print("Hello") with ( and )"#),
-        (name, "[") => {
-            let mut depth = 0;
-            let close = (1..spans.len()).find(|&i| {
-                match word(i) {
-                    "[" => depth += 1,
-                    "]" => depth -= 1,
-                    _ => (),
-                }
-                depth == 0
-            })?;
-            if !change(close + 1) {
-                return None;
-            }
-            let (key, item) = (text(2, close)?, text(close + 2, spans.len())?);
-            let item = match word(close + 1).strip_suffix('=')? {
-                "" => item.to_owned(),
-                op => format!("{name}[{key}] {op} {item}"),
-            };
-            let (list, dict) = (
-                format!("{name} = set_at({name}, {key}, {item})"),
-                format!("{name} = put({name}, {key}, {item})"),
-            );
-            Some(match key.as_bytes()[0] {
-                b'"' => format!("Write {dict}"),
-                b'0'..=b'9' => format!("Write {list}"),
-                _ => format!("Write {list} for an Array, or {dict} for a Dict"),
-            })
+        (_, ".") if change(3) => {
+            help("Fields do not change. Make a new struct, or for a Dict write d[\"name\"] = 5")
         }
-        (_, ".") if change(3) => help(
-            "Fields do not change. Make a new struct, or for a Dict write d = put(d, \"name\", 5)",
-        ),
         _ => None,
     }
 }
@@ -471,6 +449,13 @@ pub fn issue(src: &str, error: &str, items: &Symbols) -> Issue {
             "Keep 0 <= start && start <= end && end <= len(items)"
         } else if detail.contains(" expects a number, got String") {
             r#"Convert text first, e.g. parse_int("12") or parse_float("1.5")"#
+        } else if matches!(
+            detail,
+            "invalid arguments to set_at" | "invalid arguments to put"
+        ) {
+            r#"For an Array write xs[0] = 5 with a whole number, for a Dict d["name"] = 5 with text"#
+        } else if detail.starts_with("missing key ") {
+            r#"Check first, e.g. if has(d, "name") { print(d["name"]) }"#
         } else if detail.contains("bounds") {
             "Check 0 <= i && i < len(items) before reading items[i]"
         } else if detail.contains("overflow") || detail.contains("integer out of range") {

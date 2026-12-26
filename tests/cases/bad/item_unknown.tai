@@ -1,0 +1,6 @@
+fn first(all) {
+    var xs = all
+    xs[0] = 5
+    return xs
+}
+print(first({"a": 1}))

@@ -473,6 +473,8 @@ impl Parser {
                     self.need("=")?;
                     Stmt::Bind(name, mutable, ty, self.expr(0)?)
                 }
+            } else if self.sets_item() {
+                self.set_item(line)?
             } else if matches!(self.peek(), "break" | "continue") {
                 if self.loops == 0 {
                     return Err(format!("{} outside a loop", self.peek()));
@@ -500,6 +502,77 @@ impl Parser {
             return Err("unexpected '}'".into());
         }
         Ok(b)
+    }
+    /// Whether a statement like `xs[i] = 5` or `grid[y][x] += 1` comes.
+    fn sets_item(&self) -> bool {
+        let word = |i: usize| self.tokens.get(i).map_or("", |t| t.1.as_str());
+        let mut i = self.i + 1;
+        if word(i) != "[" || !word(self.i).starts_with(name_start) {
+            return false;
+        }
+        while word(i) == "[" {
+            let mut depth = 0;
+            loop {
+                match word(i) {
+                    "[" => depth += 1,
+                    "]" => depth -= 1,
+                    "" => return false,
+                    _ => (),
+                }
+                i += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        matches!(word(i), "=" | "+=" | "-=" | "*=" | "/=")
+    }
+    /// `xs[i] = v` gives the variable a new value in which one place is different, like
+    /// `xs = set_at(xs, i, v)` does for an Array and `d = put(d, k, v)` for a Dict.
+    fn set_item(&mut self, line: usize) -> R<Stmt> {
+        const MOST: usize = 8;
+        let name = Word::from(self.name()?.as_str());
+        let mut places = vec![];
+        while self.take("[") {
+            if places.len() == MOST {
+                return Err(format!("expected at most {MOST} places in one change"));
+            }
+            places.push(self.expr(0)?);
+            self.need("]")?
+        }
+        let op = self.pop();
+        let mut x = self.expr(0)?;
+        // What the program needs twice is worked out once.
+        let twice = places.len() - usize::from(op == "=");
+        let mut first = vec![];
+        for (i, place) in places[..twice].iter_mut().enumerate() {
+            if !place.is_simple() {
+                let known = Word::from(format!("${i}").as_str());
+                let e = std::mem::replace(place, Expr::Name(known.clone()));
+                first.push((line, Stmt::Bind(known, false, String::new(), e)))
+            }
+        }
+        // The value before the change of what has the last place, and of all around it.
+        let mut around = vec![Expr::Name(name.clone())];
+        for place in &places[..twice] {
+            let all = around.last().expect("the variable").clone();
+            around.push(Expr::Index(Box::new(all), Box::new(place.clone())))
+        }
+        if op != "=" {
+            let op = Operator::parse(&op[..1]).ok_or("invalid operator")?;
+            let old = around.pop().expect("the old value");
+            x = Expr::Binary(op, Box::new(old), Box::new(x))
+        }
+        for (all, place) in around.into_iter().zip(places).rev() {
+            x = Expr::Call(SET_ITEM.into(), vec![all, place, x])
+        }
+        let set = Stmt::Set(name, x);
+        Ok(if first.is_empty() {
+            set
+        } else {
+            first.push((line, set));
+            Stmt::If(Expr::Lit(Value::Bool(true)), first, vec![])
+        })
     }
     fn arguments(&mut self, n: &str, offset: usize) -> R<Vec<Expr>> {
         if n != "train" {
@@ -792,10 +865,21 @@ impl Parser {
 }
 
 impl Expr {
+    /// Whether working it out twice does no harm and takes no time.
+    fn is_simple(&self) -> bool {
+        match self {
+            Self::Lit(_) | Self::Name(_) => true,
+            Self::Binary(_, a, b) => {
+                let small = |e: &Self| matches!(e, Self::Lit(_) | Self::Name(_));
+                small(a) && small(b)
+            }
+            _ => false,
+        }
+    }
     /// The index and value when this is `set_at(target, index, value)`.
     pub fn set_at(&self, target: &str) -> Option<(&Expr, &Expr)> {
         match self {
-            Self::Call(f, args) if f == "set_at" => match args.as_slice() {
+            Self::Call(f, args) if f == "set_at" || f == SET_ITEM => match args.as_slice() {
                 [Self::Name(n), i, x] if n == target => Some((i, x)),
                 _ => None,
             },
@@ -805,7 +889,7 @@ impl Expr {
     pub fn update_of(&self, target: &str, ty: &str) -> Option<(&str, &[Expr])> {
         match self {
             Self::Call(op, args)
-                if matches!(&**op, "put" | "push" | "set_at")
+                if matches!(&**op, "put" | "push" | "set_at" | SET_ITEM)
                     && matches!(args.first(),Some(Self::Name(n)) if n==target) =>
             {
                 Some((op, &args[1..]))
