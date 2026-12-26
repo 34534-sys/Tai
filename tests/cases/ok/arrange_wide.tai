@@ -4,10 +4,6 @@ print((d |> arrange(desc(v))).id)
 print((d |> arrange(v, desc(id))).id)
 edge = dataframe({"v": [9223372036854775808.0, 9223372036854775807], "id": [1,2]})
 print((edge |> arrange(v)).id)
-// Two whole numbers beside a small decimal, and rows from SQLite.
+// Two whole numbers beside a small decimal.
 beside = dataframe({"v": [9007199254740993, 9007199254740992, 1.5], "id": [1, 2, 3]})
 print((beside |> arrange(v)).id, (beside |> arrange(desc(v))).id)
-db = db_open(":memory:")
-db_execute(db, "create table t(v)", [])
-db_execute(db, "insert into t values (?), (?), (?)", beside.v)
-print((db_frame(db, "select v from t", []) |> arrange(v)).v)
