@@ -49,9 +49,9 @@ impl Document {
         let items = editor::symbols(src);
         let checked = match path(uri) {
             Some(file) => modules::load_buffer(&file, Some(src)),
-            None => names::one_file(src),
+            None => modules::Program::one_file(src),
         }
-        .and_then(|block| check::program(&block));
+        .and_then(|program| program.notes(false));
         let issue = checked.err().map(|e| editor::issue(src, &e, &items));
         Self {
             src: src.into(),
@@ -97,7 +97,7 @@ impl Document {
             "textDocument/formatting"=>{
                 let width=p["options"]["tabSize"].as_u64().unwrap_or(4).clamp(1,16);
                 let indent=if p["options"]["insertSpaces"]==false{"\t".into()}else{" ".repeat(width as usize)};
-                let Ok(out)=fmt::format(&self.src,&indent) else{return json!([])};
+                let Ok(out)=fmt::chosen()(&self.src,&indent) else{return json!([])};
                 if out==self.src{return json!([])}
                 let last=self.src.rsplit('\n').next().unwrap_or("");
                 let row=self.src.matches('\n').count();

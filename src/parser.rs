@@ -1567,7 +1567,11 @@ impl Function {
     }
 }
 pub fn module_block(name: String, src: &str) -> R<Block> {
-    let mut block = parse(src).map_err(|e| format!("{name}: {}", editor::render(src, e)))?;
+    module_block_of(name, src, parse)
+}
+/// The same with something else that reads it.
+pub fn module_block_of(name: String, src: &str, read: impl FnOnce(&str) -> R<Block>) -> R<Block> {
+    let mut block = read(src).map_err(|e| format!("{name}: {}", editor::render(src, e)))?;
     if !block.iter().any(|(_, stmt)| matches!(stmt, Stmt::Def(..))) {
         return Ok(block);
     }

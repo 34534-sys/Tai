@@ -32,9 +32,9 @@ fn call(name: &str, args: &[Value]) -> R<Value> {
             check::program(&block)?;
             let mut vm = Vm::default();
             // Without optimization Cranelift takes longer than all of the front end. With
-            // `TAI_JIT=always` the tests use it anyway.
-            #[cfg(test)]
-            if cfg!(debug_assertions) && std::env::var_os("TAI_JIT").is_none() {
+            // `TAI_JIT=always` it is used anyway.
+            #[cfg(debug_assertions)]
+            if std::env::var_os("TAI_JIT").is_none() {
                 vm.jit = jit::Jit::for_any_values(jit::Mode::Off, u64::MAX).into()
             }
             vm.program(&block, false)?;
@@ -76,116 +76,112 @@ pub fn read(src: &str) -> R<Block> {
         e => Err(e.to_owned()),
     }
 }
-/// What `link_program` in Tai gives.
-#[cfg(test)]
-fn linked(files: &[(String, String)], imports: &[names::File]) -> R<Value> {
-    let list = |all: Vec<Value>| Value::Array(Rc::new(all.into()));
-    let texts = |all: &mut dyn Iterator<Item = &str>| list(all.map(text).collect());
-    call(
-        "link_program",
-        &[
-            texts(&mut files.iter().map(|x| x.1.as_str())),
-            texts(&mut imports.iter().map(|x| x.name.as_str())),
-            list(
-                imports
-                    .iter()
-                    .map(|x| texts(&mut x.imports.iter().map(|x| x.0.as_str())))
-                    .collect(),
-            ),
-            list(
-                imports
-                    .iter()
-                    .map(|x| list(x.imports.iter().map(|x| Value::Int(x.1 as i64)).collect()))
-                    .collect(),
-            ),
-        ],
-    )
+fn list(all: impl Iterator<Item = Value>) -> Value {
+    Value::Array(Rc::new(all.collect::<Vec<_>>().into()))
 }
-/// The files of a program as one, with every name and argument in its place. The same as
-/// `embed::block`, and for one file as `names::one_file`.
-#[cfg(test)]
-fn link(files: &[(String, String)], imports: &[names::File]) -> R<Block> {
-    let done = linked(files, imports)?;
+/// The statements of a file, as Tai and as Rust hold them, in the same order. `next` counts the
+/// functions without a name in all files of a program.
+pub fn file(src: &str, next: &mut i64) -> R<(Vec<Value>, Block)> {
+    let done = call("read_file", &[text(src), Value::Int(*next)])?;
     let done = Part::of(&done)?;
-    let last = files.len() - 1;
-    let name = &files[last].0;
-    let whole = |e: String| match last {
-        0 => e,
-        _ => format!("{name}: {e}"),
-    };
-    let e = done.text("error")?.to_owned();
-    let file = done.int("file")?;
-    let source = |at: usize| {
-        let (name, text) = files[at].clone();
-        Some(Rc::new(parser::ModuleSource { name, text }))
-    };
-    if e.is_empty() {
-        let mut block = Tree::default().block(done.all("steps")?, true)?;
-        let owners = done.all("owners")?;
-        let sources: Vec<_> = (0..last).map(source).collect();
-        for ((_, s), owner) in block.iter_mut().zip(&owners) {
-            if let (Stmt::Def(_, f), Value::Int(at)) = (s, owner) {
-                f.3 = sources.get(*at as usize).cloned().flatten()
-            }
-        }
-        return Ok(block);
+    done.finished()?;
+    *next = done.int("next")?;
+    let steps = done.all("steps")?;
+    let block = Tree::default().block(steps.clone(), true)?;
+    match block.len() == steps.len() {
+        true => Ok((steps, block)),
+        false => Err(wrong()),
     }
-    if file >= 0 && file as usize != last {
-        let (name, src) = &files[file as usize];
-        return Err(match done.int("line")? {
-            0 => format!("{name}: {}", editor::render(src, e)),
-            line => format!("{name}:{line}: {e}"),
-        });
-    }
-    let owner = done.int("owner")?;
-    if owner < 0 {
-        return Err(whole(e));
-    }
-    let e = match owner as usize == last {
-        true => e,
-        false => {
-            let source = source(owner as usize);
-            Function(vec![], String::new(), vec![], source, vec![]).annotate(e)
-        }
-    };
-    Err(whole(at_line(&(done.int("line")? as usize), e)))
 }
-/// What is wrong with a program and what is likely not what somebody wants. The same as
-/// `check::notes` for what `link` gives, if it gives something.
-#[cfg(test)]
-fn examine(files: &[(String, String)], imports: &[names::File], strict: bool) -> R<Vec<String>> {
-    let linked = linked(files, imports)?;
-    let linked = Part::of(&linked)?;
-    let owners = linked.all("owners")?;
-    let last = files.len() - 1;
-    let owner = |at: i64| match owners.get(at as usize) {
-        Some(Value::Int(x)) if (*x as usize) < last => Some(*x as usize),
+/// A program with every name and argument in its place, for the checker in Tai.
+pub struct Settled {
+    steps: Vec<Value>,
+    /// The module of each function that is from one.
+    sources: Vec<Option<Rc<parser::ModuleSource>>>,
+}
+/// Gives names and arguments their places, as `names::settle` and `arguments::settle` do.
+/// `block` holds the same statements as `steps`, and `owners` the file of each.
+pub fn settle(
+    steps: Vec<Value>,
+    block: &mut Block,
+    files: &[names::File],
+    owners: &[usize],
+) -> R<Settled> {
+    let of = |s: &Stmt| match s {
+        Stmt::Def(_, f) => f.3.clone(),
         _ => None,
     };
-    let modules = (0..owners.len()).map(|at| Value::Bool(owner(at as i64).is_some()));
-    let modules = Value::Array(Rc::new(modules.collect::<Vec<_>>().into()));
-    let steps = Value::Array(Rc::new(linked.all("steps")?.into()));
-    let done = call("check_program", &[steps, modules, Value::Bool(strict)])?;
+    let sources: Vec<_> = block.iter().map(|x| of(&x.1)).collect();
+    let number = |x: usize| Value::Int(x as i64);
+    let imports = files.iter().map(|x| x.imports.iter());
+    let done = call(
+        "link_program",
+        &[
+            list(steps.into_iter()),
+            list(owners.iter().map(|x| number(*x))),
+            list(files.iter().map(|x| text(&x.name))),
+            list(imports.clone().map(|x| list(x.map(|x| text(&x.0))))),
+            list(imports.map(|x| list(x.map(|x| number(x.1))))),
+        ],
+    )?;
     let done = Part::of(&done)?;
-    // The file of the function that it is about, if that is a module.
-    let placed = |x: &Part, e: &str| -> R<String> {
-        let source = owner(x.int("inside")?).map(|at| {
-            let (name, text) = files[at].clone();
-            Rc::new(parser::ModuleSource { name, text })
-        });
-        let f = Function(vec![], String::new(), vec![], source, vec![]);
-        Ok(f.annotate(e.to_owned()))
-    };
-    let e = done.text("error")?;
-    if !e.is_empty() {
-        let line = done.int("line")? as usize;
-        return Err(at_line(&line, placed(&done, e)?));
+    if let Ok(at) = usize::try_from(done.int("inside")?)
+        && let Some(((line, _), source)) = block.get(at).zip(sources.get(at))
+    {
+        return Err(at_line(line, placed(source, done.text("error")?)));
     }
-    let note = |x: &Value| {
-        let x = Part::of(x)?;
-        placed(&x, x.text("text")?)
-    };
-    done.all("notes")?.iter().map(note).collect()
+    done.finished()?;
+    let steps = done.all("steps")?;
+    *block = Tree::default().block(steps.clone(), true)?;
+    if block.len() != sources.len() || steps.len() != sources.len() {
+        return Err(wrong());
+    }
+    for ((_, s), source) in block.iter_mut().zip(&sources) {
+        if let Stmt::Def(_, f) = s {
+            f.3 = source.clone()
+        }
+    }
+    Ok(Settled { steps, sources })
+}
+/// Names the file of a mistake in a function, if it is a module.
+fn placed(source: &Option<Rc<parser::ModuleSource>>, e: &str) -> String {
+    let f = Function(vec![], String::new(), vec![], source.clone(), vec![]);
+    f.annotate(e.to_owned())
+}
+impl Settled {
+    /// What is wrong with the program and what is likely not what somebody wants, as
+    /// `check::notes` says it.
+    pub fn notes(&self, strict: bool) -> R<Vec<String>> {
+        let modules = self.sources.iter().map(|x| Value::Bool(x.is_some()));
+        let steps = list(self.steps.iter().cloned());
+        let done = call(
+            "check_program",
+            &[steps, list(modules), Value::Bool(strict)],
+        )?;
+        let done = Part::of(&done)?;
+        let placed = |x: &Part, key| {
+            let at = usize::try_from(x.int("inside")?).ok();
+            let source = at.and_then(|at| self.sources.get(at)).unwrap_or(&None);
+            Ok::<_, String>(placed(source, x.text(key)?))
+        };
+        if !done.text("error")?.is_empty() {
+            let line = done.int("line")? as usize;
+            return Err(at_line(&line, placed(&done, "error")?));
+        }
+        let all = done.all("notes")?;
+        all.iter().map(|x| placed(&Part::of(x)?, "text")).collect()
+    }
+}
+/// The same as `names::one_file`, and what the checker needs.
+pub fn one_file(src: &str) -> R<(Block, Settled)> {
+    let (steps, mut block) = file(src, &mut 0)?;
+    let owners = vec![0; block.len()];
+    let settled = settle(steps, &mut block, &[names::File::default()], &owners)?;
+    Ok((block, settled))
+}
+/// Gives back the memory of the program in Tai.
+pub fn close() {
+    OPEN.with_borrow_mut(|x| *x = None)
 }
 /// A struct or a case that the program in Tai made.
 struct Part<'a>(&'a str, &'a Struct);
@@ -210,6 +206,13 @@ impl<'a> Part<'a> {
         match self.get(key)? {
             Value::Int(x) => Ok(*x),
             _ => Err(wrong()),
+        }
+    }
+    /// Its mistake, if there is one.
+    fn finished(&self) -> R<()> {
+        match self.text("error")? {
+            "" => Ok(()),
+            e => Err(e.to_owned()),
         }
     }
     fn truth(&self, key: &str) -> R<bool> {
@@ -740,28 +743,67 @@ mod tests {
             assert!(matches!(ours, Value::Bool(x) if x == theirs), "{n}")
         }
     }
-    fn same_link(place: &str, files: &[(String, String)], imports: &[names::File]) {
-        let theirs = match files {
-            [(_, src)] => names::one_file(src),
-            _ => {
-                let all = (files.to_vec(), imports.to_vec());
-                embed::block(&embed::with_rules(embed::Options::default(), None, all))
+    type Files<'a> = (&'a [(String, String)], &'a [names::File]);
+    /// The same as `embed::block`, and for one file as `names::one_file`.
+    fn linked((files, imports): Files) -> R<(Block, Settled)> {
+        let last = files.len() - 1;
+        if last == 0 {
+            return one_file(&files[0].1);
+        }
+        let (mut steps, mut block, mut owners) = (vec![], vec![], vec![]);
+        let mut next = 0;
+        for (i, (name, src)) in files.iter().enumerate() {
+            let parsed = file(src, &mut next).map_err(|e| match i == last {
+                true => format!("{name}: {e}"),
+                false => format!("{name}: {}", editor::render(src, e)),
+            })?;
+            let source = parser::ModuleSource {
+                name: name.clone(),
+                text: src.clone(),
+            };
+            let source = (i < last).then(|| Rc::new(source));
+            for (step, (line, mut s)) in parsed.0.into_iter().zip(parsed.1) {
+                match &mut s {
+                    Stmt::Import(_) => continue,
+                    Stmt::Def(_, f) => f.3 = source.clone(),
+                    Stmt::Struct(..) => {}
+                    _ if i < last => {
+                        return Err(format!(
+                            "{name}:{line}: modules accept definitions and imports only"
+                        ));
+                    }
+                    _ => {}
+                }
+                steps.push(step);
+                block.push((line, s));
+                owners.push(i)
             }
-        };
-        same(place, link(files, imports), theirs)
+        }
+        let settled = settle(steps, &mut block, imports, &owners);
+        let settled = settled.map_err(|e| format!("{}: {e}", files[last].0))?;
+        Ok((block, settled))
+    }
+    fn by_rust((files, imports): Files) -> R<Block> {
+        if let [(_, src)] = files {
+            return names::one_file(src);
+        }
+        let all = (files.to_vec(), imports.to_vec());
+        embed::block(&embed::with_rules(embed::Options::default(), None, all))
+    }
+    fn same_link(place: &str, files: &[(String, String)], imports: &[names::File]) {
+        let all = (files, imports);
+        same(place, linked(all).map(|x| x.0), by_rust(all))
     }
     /// The same mistake or the same notes, if Rust can put the files together.
     fn same_check(place: &str, files: &[(String, String)], imports: &[names::File]) {
-        let block = match files {
-            [(_, src)] => names::one_file(src),
-            _ => {
-                let all = (files.to_vec(), imports.to_vec());
-                embed::block(&embed::with_rules(embed::Options::default(), None, all))
-            }
+        let Ok(block) = by_rust((files, imports)) else {
+            return;
         };
-        let Ok(block) = block else { return };
+        let ours = linked((files, imports))
+            .unwrap_or_else(|e| panic!("{place}\n{e}"))
+            .1;
         for strict in [false, true] {
-            let ours = examine(files, imports, strict);
+            let ours = ours.notes(strict);
             let theirs = check::notes(&block, strict);
             if ours != theirs {
                 panic!("{place}\nstrict: {strict}\nTai:  {ours:?}\nRust: {theirs:?}")

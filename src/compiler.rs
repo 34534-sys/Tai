@@ -324,9 +324,11 @@ pub fn load(file: &str) -> R<Block> {
 }
 fn load_with_notes(file: &str, checking: bool) -> R<Block> {
     use std::io::IsTerminal as _;
-    let block = modules::load(file).map_err(|e| editor::explain(file, e))?;
-    let notes = check::notes(&block, project::limits(file.as_ref())?.is_some());
+    let program = modules::open(file).map_err(|e| editor::explain(file, e))?;
+    let notes = program.notes(project::limits(file.as_ref())?.is_some());
     let notes = notes.map_err(|e| format!("{file}: {}", editor::explain(file, e)))?;
+    let block = program.block;
+    front::close();
     if checking {
         modules::separated(file, &block, true)?;
     }

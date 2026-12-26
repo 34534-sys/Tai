@@ -173,37 +173,21 @@ fn settle_arguments(start: Settled) -> Settled {
 }
 
 // อ่าน รวม และจัดชื่อกับค่าที่ส่งของทุกไฟล์ ไฟล์สุดท้ายคือตัวโปรแกรม
-struct Linked { steps: Array, owners: Array<Int>, error: String, line: Int, owner: Int, file: Int }
-// file: ไฟล์ที่อ่านไม่ได้ หรือ -1  owner: ไฟล์ของฟังก์ชันที่มีข้อผิดพลาด หรือ -1 กับบรรทัดของมัน
-fn link_program(sources: Array<String>, names: Array<String>, modules: Array, targets: Array) -> Linked {
-    var steps: Array = []
-    var owners: Array<Int> = []
+// inside: ลำดับของฟังก์ชันที่มีข้อผิดพลาด หรือ -1
+struct Linked { steps: Array, error: String, inside: Int }
+struct Read { steps: Array, error: String, next: Int }
+// คำสั่งในไฟล์หนึ่ง ฟังก์ชันไม่มีชื่อได้เลขต่อจาก next
+fn read_file(source: String, next: Int) -> Read {
+    program = parse_program(source, [])
+    if program.error != "" { return Read([], program.error, next) }
+    flat = flat_program(program.steps, next)
+    return Read(flat.all, "", flat.next)
+}
+// คำสั่งของทุกไฟล์รวมกัน owners คือไฟล์ของแต่ละคำสั่ง
+fn link_program(steps: Array, owners: Array<Int>, names: Array<String>, modules: Array, targets: Array) -> Linked {
     var files: Array<File> = []
-    var next = 0
-    for i in 0..len(sources) {
-        files = push(files, File(names[i], modules[i], targets[i]))
-        program = parse_program(sources[i], [])
-        if program.error != "" { return Linked([], [], program.error, 0, -1, i) }
-        flat = flat_program(program.steps, next)
-        next = flat.next
-        for one in flat.all {
-            if len(sources) == 1 || !is_import(one.step) {
-                if i + 1 < len(sources) && defines(one.step) == "" {
-                    return Linked([], [], "modules accept definitions and imports only", one.line, -1, i)
-                }
-                steps = push(steps, one)
-                owners = push(owners, i)
-            }
-        }
-    }
+    for i in 0..len(names) { files = push(files, File(names[i], modules[i], targets[i])) }
     var done = settle_names(steps, files, owners)
     if done.error == "" { done = settle_arguments(done) }
-    if done.inside >= 0 { return Linked([], [], done.error, steps[done.inside].line, owners[done.inside], -1) }
-    return Linked(done.steps, owners, done.error, 0, -1, -1)
-}
-fn is_import(s: Step) -> Bool {
-    match s {
-        Import { return true }
-        else { return false }
-    }
+    return Linked(done.steps, done.error, done.inside)
 }

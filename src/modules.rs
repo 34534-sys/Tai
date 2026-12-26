@@ -4,7 +4,37 @@ use std::{
     path::{Path, PathBuf},
 };
 pub fn load(path: &str) -> R<Block> {
+    Ok(open(path)?.block)
+}
+/// The same, ready for the checker.
+pub fn open(path: &str) -> R<Program> {
     load_buffer(Path::new(path), None).map_err(|e| as_given(path, e))
+}
+/// A program from all of its files.
+pub struct Program {
+    pub block: Block,
+    /// Of the front end in Tai, if that one read it.
+    settled: Option<front::Settled>,
+}
+impl Program {
+    /// A program that is only this text.
+    pub fn one_file(src: &str) -> R<Self> {
+        if front::wanted() {
+            let (block, settled) = front::one_file(src)?;
+            let settled = Some(settled);
+            return Ok(Self { block, settled });
+        }
+        let block = names::one_file(src)?;
+        let settled = None;
+        Ok(Self { block, settled })
+    }
+    /// See `check::notes`.
+    pub fn notes(&self, strict: bool) -> R<Vec<String>> {
+        match &self.settled {
+            Some(x) => x.notes(strict),
+            None => check::notes(&self.block, strict),
+        }
+    }
 }
 /// Names the main file in an error the way it was given, not by its full path.
 fn as_given(path: &str, e: String) -> String {
@@ -103,7 +133,7 @@ pub fn separated(path: &str, block: &Block, here: bool) -> R<Vec<separate::Packa
     };
     graph.apart().map(one).collect()
 }
-pub fn load_buffer(path: &Path, buffer: Option<&str>) -> R<Block> {
+pub fn load_buffer(path: &Path, buffer: Option<&str>) -> R<Program> {
     let file = if buffer.is_some() && !path.exists() {
         path.to_path_buf()
     } else {
@@ -113,8 +143,9 @@ pub fn load_buffer(path: &Path, buffer: Option<&str>) -> R<Block> {
     let graph = project::Graph::load(&file)?;
     load_in(&graph, &file, buffer)
 }
-pub fn load_in(graph: &project::Graph, file: &Path, buffer: Option<&str>) -> R<Block> {
-    Ok(whole(graph, file, buffer, None, None)?.block)
+pub fn load_in(graph: &project::Graph, file: &Path, buffer: Option<&str>) -> R<Program> {
+    let Out { block, settled, .. } = whole(graph, file, buffer, None, None)?;
+    Ok(Program { block, settled })
 }
 fn whole(
     graph: &project::Graph,
@@ -125,13 +156,19 @@ fn whole(
 ) -> R<Out> {
     let mut out = Out {
         inside: inside.map(Path::to_path_buf),
+        // Stand-ins for a package in another process are made in Rust.
+        steps: (front::wanted() && graph.apart().next().is_none()).then(Vec::new),
         ..Out::default()
     };
     let (stack, loaded) = (&mut vec![], &mut HashMap::new());
     expand(graph, file, stack, loaded, &mut out, buffer, files)?;
-    names::settle(&mut out.block, &out.files, &out.places)
-        .map_err(|e| format!("{}: {e}", file.display()))?;
-    arguments::settle(&mut out.block, &|_| None).map_err(|e| format!("{}: {e}", file.display()))?;
+    let done = match out.steps.take() {
+        Some(steps) => front::settle(steps, &mut out.block, &out.files, &out.places)
+            .map(|x| out.settled = Some(x)),
+        None => names::settle(&mut out.block, &out.files, &out.places)
+            .and_then(|()| arguments::settle(&mut out.block, &|_| None)),
+    };
+    done.map_err(|e| format!("{}: {e}", file.display()))?;
     graph.check(&out.block, &out.owners)?;
     Ok(out)
 }
@@ -149,9 +186,24 @@ struct Out {
     inside: Option<PathBuf>,
     /// The files that only have stand-ins here, and their packages.
     apart: HashMap<PathBuf, String>,
+    /// The same statements as in `block`, if the front end in Tai reads them.
+    steps: Option<Vec<Value>>,
+    /// How many functions without a name it has met.
+    unnamed: i64,
+    settled: Option<front::Settled>,
 }
 impl Out {
-    fn push(&mut self, line: usize, s: Stmt, at: usize, owner: &Option<PathBuf>) {
+    fn push(
+        &mut self,
+        line: usize,
+        s: Stmt,
+        step: Option<Value>,
+        at: usize,
+        owner: &Option<PathBuf>,
+    ) {
+        if let Some(all) = &mut self.steps {
+            all.extend(step)
+        }
         self.owners.push(owner.clone());
         self.places.push(at);
         self.block.push((line, s))
@@ -191,14 +243,22 @@ fn expand(
     let apart = apart.filter(|x| out.inside.as_ref() != Some(x.0));
     // Statements this file has added so far; see the import check below.
     let mut own = 0;
-    let parsed = if stack.len() > 1 {
-        module_block(
-            relative(&file, stack[0].parent().ok_or("invalid source path")?),
-            &src,
-        )?
-    } else {
-        parse(&src).map_err(|e| format!("{}: {e}", file.display()))?
+    let mut steps = vec![];
+    let mut read = |src: &str| match out.steps {
+        Some(_) => {
+            let (ours, block) = front::file(src, &mut out.unnamed)?;
+            steps = ours;
+            Ok(block)
+        }
+        None => parse(src),
     };
+    let parsed = if stack.len() > 1 {
+        let name = relative(&file, stack[0].parent().ok_or("invalid source path")?);
+        parser::module_block_of(name, &src, read)?
+    } else {
+        read(&src).map_err(|e| format!("{}: {e}", file.display()))?
+    };
+    let mut steps = steps.into_iter();
     let parsed = match apart {
         Some((_, name)) if out.inside.is_some() => {
             return Err(format!(
@@ -212,6 +272,7 @@ fn expand(
         None => parsed,
     };
     for (line, stmt) in parsed {
+        let step = steps.next();
         match stmt {
             Stmt::Import(n) => {
                 let module = graph.module(&file, &n).map_err(|e| {
@@ -254,7 +315,7 @@ fn expand(
             }
             Stmt::Def(..) | Stmt::Struct(..) => {
                 own += 1;
-                out.push(line, stmt, at, &owner)
+                out.push(line, stmt, step, at, &owner)
             }
             _ if stack.len() > 1 => {
                 return Err(format!(
@@ -264,7 +325,7 @@ fn expand(
             }
             _ => {
                 own += 1;
-                out.push(line, stmt, at, &owner)
+                out.push(line, stmt, step, at, &owner)
             }
         }
     }

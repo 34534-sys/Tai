@@ -637,12 +637,13 @@ fn tests() -> R<()> {
     let mut bad = 0;
     for f in &files {
         let mut run = || -> R<()> {
-            let block = if f.is_symlink() {
-                modules::load(f.to_str().ok_or("invalid test path")?)?
+            let program = if f.is_symlink() {
+                modules::open(f.to_str().ok_or("invalid test path")?)?
             } else {
                 modules::load_in(&graph, f, None)?
             };
-            check::notes(&block, allow::limited())?;
+            program.notes(allow::limited())?;
+            let block = program.block;
             // One process for all tests, as there is one snapshot.
             if !started && separate::needed(&block) {
                 let file = f.to_str().ok_or("invalid test path")?;

@@ -142,6 +142,13 @@ pub fn arrange(src: &str, indent: &str) -> R<String> {
     }
     Ok(result)
 }
+/// The one that `TAI_FRONT` asks for.
+pub fn chosen() -> fn(&str, &str) -> R<String> {
+    match front::wanted() {
+        true => front::format,
+        false => format,
+    }
+}
 pub fn command(args: &[String]) -> R<()> {
     let usage = "usage: tai fmt FILE.tai [--check | --write]";
     let (file, mode) = match args {
@@ -152,11 +159,7 @@ pub fn command(args: &[String]) -> R<()> {
     };
     let path = Path::new(file);
     let src = fs::read_to_string(path).map_err(|e| format!("{file}: {}", reason(&e)))?;
-    let format = match front::wanted() {
-        true => front::format,
-        false => format,
-    };
-    let out = format(&src, "    ").map_err(|e| format!("{file}: {e}"))?;
+    let out = chosen()(&src, "    ").map_err(|e| format!("{file}: {e}"))?;
     match mode {
         "--check" if out != src => return Err(format!("{file} needs formatting")),
         "--write" if out != src => {
