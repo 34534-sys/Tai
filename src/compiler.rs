@@ -17,6 +17,7 @@ pub struct Needs {
     pub files: Cell<bool>,
     pub bits: Cell<bool>,
     pub chart: Cell<bool>,
+    pub secret: Cell<bool>,
     pub process: Cell<bool>,
     pub sqlite: Cell<bool>,
     pub html: Cell<bool>,
@@ -53,6 +54,10 @@ impl Needs {
         if chart::direct(n).is_some() {
             self.chart.set(true);
             return format!("chart::{n}({args})");
+        }
+        if secret::direct(n).is_some() {
+            self.secret.set(true);
+            return format!("secret::{n}({args})");
         }
         if files::signature(n).is_some() {
             self.bits.set(true);
@@ -253,6 +258,7 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
             needs.chart.get() || needs.html.get() || needs.ui.get(),
             include_str!("chart.rs"),
         ),
+        ("secret", needs.secret.get(), include_str!("secret.rs")),
         ("html", needs.html.get(), include_str!("html.rs")),
         ("ui", needs.ui.get(), &page),
         ("web", needs.web.get(), include_str!("web.rs")),
@@ -262,6 +268,7 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
             (true, _) => text,
             // Values may hold one.
             (_, "sqlite") => "pub struct Database;",
+            (_, "secret") => "#[derive(PartialEq)] pub struct Hidden;",
             _ => "",
         };
         code += &format!("mod {name}{{\n{text}\n}}\n")
@@ -280,13 +287,14 @@ struct Vm{workers:usize,args:Vec<String>,rng:u64,start:Option<std::time::Instant
                 format!("vec![{}]", all.join(","))
             };
             format!(
-                "allow::limit(allow::Rules{{read:{},write:{},run:{},app_data:{},serve:{}}},\
+                "allow::limit(allow::Rules{{read:{},write:{},run:{},app_data:{},serve:{},secrets:{}}},\
                  std::path::Path::new(\"\"))",
                 list(&rules.read),
                 list(&rules.write),
                 list(&rules.run),
                 list(&rules.app_data),
-                rules.serve
+                rules.serve,
+                list(&rules.secrets)
             )
         }
         _ => "Ok::<(),String>(())".into(),

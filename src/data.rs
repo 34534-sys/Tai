@@ -549,6 +549,9 @@ fn encode(v: &Value, out: &mut String, d: usize) -> R<()> {
             }
             out.push('}')
         }
+        Value::Secret(_) => {
+            return Err("JSON cannot encode a Secret, use reveal(...) to show it".into());
+        }
         Value::Function(f) => return Err(format!("JSON cannot encode {}", called(&f.name))),
         _ => return Err("JSON cannot encode a task, matrix or non-finite number".into()),
     }

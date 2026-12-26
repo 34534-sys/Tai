@@ -13,8 +13,8 @@
 use super::*;
 use std::collections::BTreeSet;
 
-const KINDS: [&str; 5] = ["read", "write", "run", "app_data", "serve"];
-const ALL: u8 = 0b11111;
+const KINDS: [&str; 6] = ["read", "write", "run", "app_data", "serve", "secrets"];
+const ALL: u8 = 0b111111;
 fn bit(kind: &str) -> Option<u8> {
     KINDS.iter().position(|x| *x == kind).map(|i| 1 << i)
 }
@@ -30,6 +30,7 @@ pub(super) fn needs(n: &str) -> &'static [&'static str] {
         "copy_file" | "move_file" | "db_open" => &["read", "write"],
         "run" | "run_live" => &["run"],
         "app_data_dir" => &["app_data"],
+        "secret_env" => &["secrets"],
         "serve" | "serve_n" | "window" => &["serve"],
         _ => &[],
     }
@@ -54,6 +55,7 @@ impl Grants {
                     !rules.run.is_empty(),
                     !rules.app_data.is_empty(),
                     rules.serve,
+                    !rules.secrets.is_empty(),
                 ];
                 has.iter().rev().fold(0, |all, x| all << 1 | *x as u8)
             }
@@ -109,7 +111,8 @@ impl Grants {
     }
 }
 fn kinds(list: &Item) -> R<u8> {
-    let wrong = "permissions of a package must be a list of read, write, run, app_data and serve";
+    let wrong =
+        "permissions of a package must be a list of read, write, run, app_data, serve and secrets";
     let list = list.as_array().ok_or(wrong)?;
     list.iter()
         .try_fold(0, |all, x| Ok(all | x.as_str().and_then(bit).ok_or(wrong)?))
@@ -242,6 +245,7 @@ mod tests {
                 || lists::direct(n).is_some()
                 || bits::direct(n).is_some()
                 || chart::direct(n).is_some()
+                || secret::direct(n).is_some()
                 || higher::gives(n).is_some()
                 || files::signature(n).is_some()
                 || process::signature(n).is_some()

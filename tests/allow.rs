@@ -405,6 +405,41 @@ fn packages_get_no_more_than_they_are_given() {
     );
 }
 #[test]
+fn environment_variables_need_their_names() {
+    let d = Dir::new("secrets");
+    let package = "fn get(n: String) -> String {\n    return reveal(secret_env(n))\n}\n";
+    d.package("keys", "", package);
+    let main = r#"for name in ["PATH", "HOME", "TAI_NONE"] {
+    x = attempt(secret_env(name))
+    print(name, x["ok"], x["error"])
+}
+"#;
+    d.app("[permissions]\nsecrets = [\"PATH\", \"TAI_NONE\"]\n", main);
+    let out = everywhere(&d, true, &|| {});
+    for wanted in [
+        "PATH true",
+        "HOME false HOME: no permission to read this environment variable, `secrets` under",
+        "TAI_NONE false the environment variable TAI_NONE is not set",
+    ] {
+        assert!(out.contains(wanted), "{out}");
+    }
+    // A package needs it from the project.
+    let main = "import keys\nprint(len(keys.get(\"PATH\")) > 0)\n";
+    for (given, wanted) in [("[]", "secrets"), ("[\"secrets\"]", "true")] {
+        let deps = format!(
+            "[permissions]\nsecrets = [\"PATH\"]\n[dependencies]\nkeys = {{ path = \"../keys\", permissions = {given} }}\n"
+        );
+        d.app(&deps, main);
+        // Each of them refuses a package that does what it may not.
+        let locked = text(&d.tai(&["lock"], ""));
+        let out = locked + &text(&d.tai(&["run"], ""));
+        assert!(
+            out.contains(wanted) && out.contains("true") == (given != "[]"),
+            "{out}"
+        );
+    }
+}
+#[test]
 fn mistakes_in_the_section_stop_the_program() {
     let d = Dir::new("mistakes");
     fs::create_dir(d.0.join("app")).unwrap();

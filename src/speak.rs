@@ -106,7 +106,9 @@ fn line(text: &str) -> Option<String> {
             return Some(filled(thai.trim_start(), &parts));
         }
     }
-    None
+    // The mistake is in a function that this line calls.
+    let (name, inside) = text.strip_prefix("in ")?.split_once(": ")?;
+    Some(format!("ใน {name}: {}", line(inside)?))
 }
 /// What it does not know stays English, and so does all of the program that is shown.
 fn thai(e: &str) -> String {

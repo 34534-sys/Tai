@@ -209,6 +209,7 @@ fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
         .or_else(|| lists::signature(n, args.len()))
         .or_else(|| bits::signature(n, args.len()))
         .or_else(|| chart::signature(n))
+        .or_else(|| secret::signature(n))
         .or_else(|| files::signature(n))
         .or_else(|| process::signature(n))
         .or_else(|| frame::signature(n))
@@ -311,6 +312,7 @@ fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
                     | "Unit"
                     | "ReadTask"
                     | "Database"
+                    | "Secret"
                     | "Matrix"
                     | "Tensor"
                     | "Model"
@@ -367,15 +369,15 @@ impl<'a> Checker<'a> {
         if t.contains('<') {
             return self.valid(collection(t).1);
         }
-        if t.is_empty()
-            || built_in_type(t)
-            || self.schemas.contains_key(t)
-            || self.enums.contains_key(t)
-        {
+        if t.is_empty() || built_in_type(t) || t == secret::TYPE || self.has_type(t) {
             Ok(())
         } else {
             Err(format!("unknown type {t}"))
         }
+    }
+    /// Whether the program has a type of its own with this name.
+    fn has_type(&self, t: &str) -> bool {
+        self.schemas.contains_key(t) || self.enums.contains_key(t)
     }
     /// What the program says about the elements must be true of those in an array or Dict.
     fn elements(&self, e: &'a Expr, expected: &str) -> R<()> {
@@ -722,6 +724,11 @@ impl<'a> Checker<'a> {
         let types = types.collect::<R<Vec<_>>>()?;
         let Some((inputs, result)) = self.defs.get(n) else {
             let ty = builtin(n, &types)?;
+            if ty == secret::TYPE && self.has_type(ty) {
+                return Err(format!(
+                    "{n} gives a Secret, but the program has its own type with this name"
+                ));
+            }
             if let Some(count) = higher::gives(n)
                 && let Some((f, least, most)) = args.last().and_then(|f| self.takes(f))
                 && !(least..=most).contains(&count)
@@ -786,7 +793,7 @@ impl<'a> Checker<'a> {
             } else if self.defs.contains_key(&**n) {
                 let kind = if is_struct { "struct" } else { "function" };
                 Some(format!("duplicate {kind} '{n}'"))
-            } else if is_struct && self.valid(n).is_ok() {
+            } else if is_struct && (built_in_type(n) || self.has_type(n)) {
                 Some(format!("'{n}' is a built-in type, choose another name"))
             } else {
                 None
@@ -1082,6 +1089,7 @@ pub fn is_built_in(n: &str) -> bool {
         || lists::direct(n).is_some()
         || bits::direct(n).is_some()
         || chart::direct(n).is_some()
+        || secret::direct(n).is_some()
         || higher::gives(n).is_some()
         || files::signature(n).is_some()
         || process::signature(n).is_some()

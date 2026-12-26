@@ -275,6 +275,7 @@ fn rules(item: &Item) -> R<allow::Rules> {
             "write" => rules.write = names(key, item)?,
             "run" => rules.run = names(key, item)?,
             "app_data" => rules.app_data = names(key, item)?,
+            "secrets" => rules.secrets = names(key, item)?,
             "serve" => {
                 rules.serve = item
                     .as_bool()
@@ -283,7 +284,7 @@ fn rules(item: &Item) -> R<allow::Rules> {
             // Nobody may believe that a limit works which this version does not know.
             _ => {
                 return Err(format!(
-                    "unknown permission {key:?}, Tai {} knows read, write, run, app_data and serve",
+                    "unknown permission {key:?}, Tai {} knows read, write, run, app_data, serve and secrets",
                     env!("CARGO_PKG_VERSION")
                 ));
             }

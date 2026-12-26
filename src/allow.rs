@@ -20,6 +20,7 @@ pub struct Rules {
     pub run: Vec<String>,
     pub app_data: Vec<String>,
     pub serve: bool,
+    pub secrets: Vec<String>,
 }
 struct Limits {
     read: Vec<PathBuf>,
@@ -183,6 +184,15 @@ pub fn app_data(name: &str) -> R<()> {
             name,
             "app_data",
         )),
+        _ => Ok(()),
+    }
+}
+/// Whether the program may read this environment variable.
+pub fn secret(name: &str) -> R<()> {
+    match LIMITS.get() {
+        Some(limits) if !limits.rules.secrets.iter().any(|x| x == name) => {
+            Err(refused("read this environment variable", name, "secrets"))
+        }
         _ => Ok(()),
     }
 }

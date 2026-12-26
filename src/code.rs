@@ -125,6 +125,8 @@ impl Types {
             "Unit" => Unit,
             "Array" => self.named(elem, structs).list(),
             "Dict" => self.named(elem, structs).dict(),
+            // Hidden text has this name too, so only a look at the value tells.
+            crate::secret::TYPE => Any,
             _ => match structs.get(base) {
                 Some(schema) => Struct(self.record(schema, structs)),
                 None => Any,

@@ -42,6 +42,7 @@ mod parallel;
 mod playground;
 mod pool;
 mod rust;
+mod secret;
 mod small;
 mod speak;
 mod sqlite;
@@ -401,6 +402,7 @@ impl Vm {
             .or_else(|| lists::direct(n))
             .or_else(|| bits::direct(n))
             .or_else(|| chart::direct(n))
+            .or_else(|| secret::direct(n))
         {
             Callee::Direct(f)
         } else if files::signature(n).is_some()

@@ -101,8 +101,12 @@ reduce
 relu
 replace
 reshape
+reveal
 round
+same_secret
 sd
+secret
+secure_random
 seed
 select
 semi_join

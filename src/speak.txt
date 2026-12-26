@@ -242,6 +242,8 @@ join expects strings
   join ต้องได้รายการของข้อความ
 JSON cannot encode …, which is an enum. Make a Dict of it with match
   JSON เก็บ … ซึ่งเป็น enum ไม่ได้ ใช้ match ทำเป็น Dict ก่อน
+JSON cannot encode a Secret, use reveal(...) to show it
+  JSON เก็บ Secret ไม่ได้ ใช้ reveal(...) เมื่อต้องการแสดงข้อความจริงๆ
 JSON cannot encode …
   ทำ … เป็น JSON ไม่ได้
 expression too long, split it into variables
@@ -601,3 +603,19 @@ svg expects what chart gives
   svg รับเฉพาะสิ่งที่ chart ให้
 the window has no room for a chart, add "chart": true to its config
   หน้าต่างไม่มีที่สำหรับกราฟ เพิ่ม "chart": true ในค่าตั้งของหน้าต่าง
+secure_random gives 0 to … bytes, not …
+  secure_random ให้ได้ 0 ถึง …1 ไบต์ ไม่ใช่ …2
+secret_env expects the name of an environment variable
+  secret_env รับชื่อตัวแปรของระบบ
+the environment variable … is not set
+  ยังไม่ได้ตั้งตัวแปรของระบบชื่อ …
+the environment variable … is not UTF-8 text
+  ตัวแปรของระบบชื่อ … ไม่ใช่ข้อความ UTF-8
+same_secret expects Secret or String, got …
+  same_secret รับ Secret หรือ String แต่ได้ …
+… gives a Secret, but the program has its own type with this name
+  … ให้ค่าชนิด Secret แต่โปรแกรมมีชนิดชื่อนี้ของตัวเองแล้ว
+a web page has no random bytes for Tai
+  หน้าเว็บยังไม่มีไบต์สุ่มให้ Tai ใช้
+Show the text with reveal(value) where nobody else sees it
+  ใช้ reveal(value) เพื่อเอาข้อความออกมา ในที่ที่คนอื่นไม่เห็น

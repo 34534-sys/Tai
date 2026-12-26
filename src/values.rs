@@ -28,6 +28,8 @@ enum Value {
     Tensor(Rc<tensor::Tensor>),
     Tracked(Rc<autograd::Node>),
     Function(Rc<Closure>),
+    /// Shows what it holds to nobody.
+    Secret(Rc<secret::Hidden>),
 }
 /// A function as a value.
 struct Closure {
@@ -75,6 +77,7 @@ impl PartialEq for Value {
             (String(a), String(b)) => a == b,
             (Array(a), Array(b)) => a == b,
             (Function(a), Function(b)) => a == b,
+            (Secret(a), Secret(b)) => a == b,
             _ => false,
         }
     }
@@ -518,6 +521,7 @@ impl Value {
             Self::Missing => "Missing",
             Self::Unit => "Unit",
             Self::Function(_) => "fn",
+            Self::Secret(_) => "Secret",
         }
     }
     fn check(&self, t: &str) -> R<()> {
@@ -924,6 +928,7 @@ impl std::fmt::Display for Value {
             Self::Frame(x) => x.fmt(f),
             Self::Missing => f.write_str("NA"),
             Self::Unit => f.write_str("()"),
+            Self::Secret(_) => f.write_str("<Secret>"),
             Self::Function(x) => match x.name.split_once('#') {
                 Some((shown, _)) => f.write_str(shown),
                 None => write!(f, "fn {}", called(&x.name)),
