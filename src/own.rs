@@ -301,8 +301,22 @@ fn ask(lists: [Vec<i64>; 4], room: i64) -> R<Done> {
 }
 fn work(all: Receiver<Job>) {
     MAKER.set(true);
-    let mut vm = open();
+    // Making machine code of the maker itself takes as long as making this many instructions
+    // without it, about a quarter of a second. Most programs are far smaller.
+    const WORTH: usize = 8000;
+    #[cfg(not(any(test, debug_assertions)))]
+    let mut slow = true;
+    // Programs that tests start are over too soon to gain from it.
+    #[cfg(any(test, debug_assertions))]
+    let mut slow = cfg!(not(test)) || std::env::var_os("TAI_JIT").is_none();
+    let mut vm = open(slow);
+    let mut made = 0;
     for (lists, room, answer) in all {
+        made += lists[2].len() / 8;
+        if slow && made > WORTH && cfg!(not(debug_assertions)) {
+            slow = false;
+            vm = open(slow)
+        }
         let done = match &mut vm {
             Ok(vm) => run(vm, lists, room),
             Err(e) => Err(e.clone()),
@@ -311,15 +325,13 @@ fn work(all: Receiver<Job>) {
         let _ = answer.send(done);
     }
 }
-fn open() -> R<Vm> {
+fn open(slow: bool) -> R<Vm> {
     let files = FILES.map(|(name, src)| (name.to_owned(), src.to_owned()));
     let block = embed::block(&files)?;
     check::program(&block)?;
     let mut vm = Vm::default();
-    // As for the front end in Tai. Programs that tests start are over too soon to gain from it.
-    #[cfg(debug_assertions)]
-    if cfg!(not(test)) || std::env::var_os("TAI_JIT").is_none() {
-        vm.jit = jit::Jit::for_any_values(jit::Mode::Off, u64::MAX).into()
+    if slow {
+        vm.jit = jit::Jit::new(jit::Mode::Off).into()
     }
     vm.program(&block, false)?;
     Ok(vm)

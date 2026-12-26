@@ -298,7 +298,7 @@ impl Default for Jit {
     }
 }
 impl Jit {
-    fn new(mode: Mode) -> Self {
+    pub fn new(mode: Mode) -> Self {
         Self {
             mode,
             limit: HOT_OPERATIONS,
