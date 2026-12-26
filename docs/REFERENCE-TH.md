@@ -857,3 +857,17 @@ bash scripts/check_targets.sh
 ต้องมี Rust 1.100 ขึ้นไป บน Mac ต้องมี Apple clang และ SDK จาก Command Line Tools ด้วย `check_targets.sh` ตรวจชนิดสำหรับ Linux และ Windows จากเครื่องไหนก็ได้ `cargo test --test examples` เทียบผลของตัวอย่างกับ tests/golden (สร้างใหม่ด้วย `TAI_BLESS=1`) `scripts/build_playground.sh` สร้างหน้าเว็บลองเขียนใน `target/playground` สำหรับเปิดในเครื่อง ต้องมีเป้าหมาย `wasm32-unknown-unknown` ของ Rust และ `node scripts/check_playground.mjs` เทียบผลกับ tests/cases
 
 ผลการวัดความเร็วและ RAM ของแต่ละเรื่องอยู่ในโฟลเดอร์ `benchmarks` ของซอร์สโค้ด
+
+### ส่วนหน้าที่เขียนด้วย Tai
+
+Tai มีส่วนที่อ่านและตรวจโปรแกรมสองชุด ชุดที่ใช้ตามปกติเขียนด้วย Rust อีกชุดเขียนด้วย Tai เองและอยู่ในโฟลเดอร์ `front` ของซอร์สโค้ด ลองใช้ชุดหลังได้ด้วย
+
+```sh
+TAI_FRONT=tai tai run main.tai
+```
+
+- ใช้ได้กับ `tai run`, `check`, `test`, `fmt` และ `lsp` ผลและข้อความต้องเหมือนกับชุดปกติทุกตัวอักษร ถ้าต่างกันถือว่าเป็นบั๊ก
+- คำสั่งอื่น เช่น `tai build` และโปรแกรมที่มีแพ็กเกจแยกโปรเซสยังใช้ชุดปกติ
+- ยังเป็นของทดลอง ไม่มีข้อดีสำหรับผู้เขียนโปรแกรมทั่วไป และเริ่มทำงานช้ากว่าชุดปกติ
+- แก้ฟังก์ชันในตัวใน Rust แล้วให้รัน `TAI_BLESS=1 cargo test built_in_functions_are_the_same` เพื่อสร้าง `front/builtins.tai` ใหม่
+- `cargo test front` เทียบสองชุดด้วยไฟล์จริงและโปรแกรมที่สุ่มสร้าง ตั้ง `TAI_SEED` และ `TAI_COUNT` เพื่อสุ่มชุดอื่นหรือจำนวนมากขึ้น
