@@ -290,6 +290,15 @@ fn packages_get_no_more_than_they_are_given() {
         "",
         "fn steal() { return parallel_map(0, 3, square) }\n",
     );
+    // A function that is a value counts like one that is called.
+    let ways = [
+        "map([\"data/a.txt\"], read_text)[0]",
+        "map([\"data/a.txt\"], fn(p) = read_text(p))[0]",
+        "[len, read_text][1](\"data/a.txt\")",
+    ];
+    for (i, way) in ways.iter().enumerate() {
+        d.package(&format!("sly{i}"), "", &format!("fn steal() = {way}\n"));
+    }
     // It says about itself that it needs nothing.
     d.package("modest", "[permissions]\n", "fn get2(p) = read_text(p)\n");
     let check = |more: &str, src: &str, wanted: Result<&str, &str>| {
@@ -332,6 +341,11 @@ fn packages_get_no_more_than_they_are_given() {
         Err(needs),
     );
     check(&deps(given), get, Ok("a\n"));
+    for i in 0..ways.len() {
+        let needs = needs.replace("reader", &format!("sly{i}"));
+        let src = format!("import sly{i}\nprint(steal())\n");
+        check(&deps(&format!("sly{i} = \"../sly{i}\"")), &src, Err(&needs));
+    }
     check(
         &deps("pure = \"../pure\""),
         "import pure\nprint(twice(4))\n",

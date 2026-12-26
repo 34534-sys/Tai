@@ -1,0 +1,8 @@
+8
+12
+81
+15
+3
+true false
+fn double
+fn(x)

@@ -13,6 +13,8 @@ pub struct Function(
     pub String,
     pub Block,
     pub Option<Rc<ModuleSource>>,
+    /// What the last parameters are when a call says nothing about them.
+    pub Vec<Expr>,
 );
 #[derive(Clone, Debug)]
 pub enum Stmt {
@@ -38,6 +40,13 @@ pub enum Expr {
     Lit(Value),
     Name(Word),
     Call(Word, Vec<Expr>),
+    /// A function as a value, with what it takes from around it.
+    Fn(Word, Vec<Expr>),
+    /// A call of a value. The name is that of a variable, which may have the name of a function
+    /// too, and is empty for all others.
+    Apply(Box<Expr>, Word, Vec<Expr>),
+    /// A value in a call for the parameter with this name. `arguments` puts it in its place.
+    Named(Rc<str>, Box<Expr>),
     Array(Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
     Binary(Operator, Box<Expr>, Box<Expr>),
@@ -144,6 +153,26 @@ struct Parser {
     i: usize,
     /// The variables so far, for each block around this place.
     scopes: Vec<HashSet<Rc<str>>>,
+    /// The functions without a name around this place.
+    inside: Vec<Inside>,
+    /// Those that are done, with names that no program can write.
+    lifted: Vec<(usize, Stmt)>,
+}
+/// Their names and types. Without a type it is empty.
+type Parameters = Vec<(Rc<str>, String)>;
+/// A function without a name.
+struct Inside {
+    /// How many of the scopes are around it.
+    outside: usize,
+    /// The variables around it that it uses.
+    takes: Vec<Rc<str>>,
+}
+/// These look at how their arguments are written, so a variable never stands for them.
+pub fn looks_at_arguments(n: &str) -> bool {
+    matches!(
+        n,
+        "window" | "window_test" | "serve" | "serve_n" | "parallel_map" | "attempt" | "csv_rows"
+    )
 }
 /// How strongly an operator holds what is next to it.
 fn binding(op: &str) -> Option<u8> {
@@ -255,6 +284,8 @@ pub fn parse_after(src: &str, known: HashSet<Rc<str>>) -> R<Block> {
         depth: 0,
         loops: 0,
         scopes: vec![known],
+        inside: vec![],
+        lifted: vec![],
     };
     p.block(false)
         .map_err(|e| format!("line {}: {e}", p.line()))
@@ -346,10 +377,124 @@ impl Parser {
             Err("expected identifier".into())
         }
     }
+    /// Whether a variable has the name. A function without a name then takes its value along.
+    fn uses(&mut self, name: &str) -> bool {
+        let Some(at) = self.scopes.iter().rposition(|all| all.contains(name)) else {
+            return false;
+        };
+        for f in self.inside.iter_mut().filter(|f| at < f.outside) {
+            if !f.takes.iter().any(|x| **x == *name) {
+                f.takes.push(shared(name))
+            }
+        }
+        true
+    }
+    /// A function without a name only has copies of the variables around it.
+    fn changes(&self, name: &str) -> R<()> {
+        let at = self.scopes.iter().rposition(|all| all.contains(name));
+        match (at, self.inside.last()) {
+            (Some(at), Some(f)) if at < f.outside => Err(format!(
+                "'{name}' is outside of this function, which cannot change it"
+            )),
+            _ => Ok(()),
+        }
+    }
+    /// What a name means that nothing is called with.
+    fn named(&mut self, name: &str) -> Expr {
+        if self.uses(name) {
+            Expr::Name(name.into())
+        } else {
+            Expr::Fn(name.into(), vec![])
+        }
+    }
+    /// The parameters with their types, and what the last ones are without a value.
+    fn parameters(&mut self) -> R<(Parameters, Vec<Expr>)> {
+        self.need("(")?;
+        let (mut args, mut given) = (vec![], vec![]);
+        while !self.take(")") {
+            let a = shared(&self.name()?);
+            let ty = if self.take(":") {
+                self.ty()?
+            } else {
+                String::new()
+            };
+            if args.iter().any(|(x, _)| x == &a) {
+                return Err("duplicate parameter".into());
+            }
+            if self.take("=") {
+                let x = self.expr(0)?;
+                if !x.is_constant() {
+                    return Err(format!(
+                        "the value for '{a}' must be a constant, such as 10, \"text\" or []"
+                    ));
+                }
+                given.push(x)
+            } else if !given.is_empty() {
+                return Err(format!(
+                    "'{a}' needs a value too, because the parameter before it has one"
+                ));
+            }
+            args.push((a, ty));
+            if !self.take(",") {
+                self.need(")")?;
+                break;
+            }
+        }
+        Ok((args, given))
+    }
+    /// What comes after the parameters of a function.
+    fn result(&mut self) -> R<(String, Block)> {
+        let ty = if self.take("->") {
+            self.ty()?
+        } else {
+            String::new()
+        };
+        let body = if self.take("=") {
+            vec![(self.line(), Stmt::Return(self.expr(0)?))]
+        } else {
+            self.body()?
+        };
+        Ok((ty, body))
+    }
+    /// `fn(x) = x * 2` becomes a function like all others. The variables around it that it uses
+    /// are its first parameters.
+    fn without_name(&mut self) -> R<Expr> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let line = self.line();
+        self.need("fn")?;
+        let (args, given) = self.parameters()?;
+        self.inside.push(Inside {
+            outside: self.scopes.len(),
+            takes: vec![],
+        });
+        let own = args.iter().map(|(a, _)| a.clone()).collect();
+        self.scopes.push(own);
+        let loops = std::mem::take(&mut self.loops);
+        let (ty, body) = self.result()?;
+        self.loops = loops;
+        self.scopes.pop();
+        let takes = self.inside.pop().expect("this function").takes;
+        let names: Vec<_> = args.iter().map(|(a, _)| &**a).collect();
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("fn({})#{id}", names.join(", "));
+        let taken = takes.iter().map(|n| (n.clone(), String::new()));
+        let all = taken.chain(args).collect();
+        let f = Function(all, ty, body, None, given);
+        self.lifted.push((line, Stmt::Def(name.clone(), f)));
+        let takes = takes.iter().map(|n| Expr::Name((&**n).into())).collect();
+        Ok(Expr::Fn(name.as_str().into(), takes))
+    }
     fn ty(&mut self) -> R<String> {
+        if self.take("fn") {
+            return Ok("fn".into());
+        }
         let mut ty = self.name()?;
         if matches!(ty.as_str(), "Array" | "Dict") && self.take("<") {
-            let elem = self.name()?;
+            let elem = if self.take("fn") {
+                "fn".into()
+            } else {
+                self.name()?
+            };
             if self.peek() == ">=" {
                 self.tokens[self.i].1 = "=".into()
             } else {
@@ -433,44 +578,19 @@ impl Parser {
                     self.take(",");
                 }
                 Stmt::Struct(n, fields)
-            } else if self.take("fn") {
+            } else if self.peek() == "fn" && self.tokens[self.i + 1].1 != "(" {
+                self.take("fn");
                 if nested {
                     return Err("functions must be top level".into());
                 }
                 let name = self.name()?;
-                self.need("(")?;
-                let mut args = vec![];
-                while !self.take(")") {
-                    let a = shared(&self.name()?);
-                    let ty = if self.take(":") {
-                        self.ty()?
-                    } else {
-                        String::new()
-                    };
-                    if args.iter().any(|(x, _)| x == &a) {
-                        return Err("duplicate parameter".into());
-                    }
-                    args.push((a, ty));
-                    if !self.take(",") {
-                        self.need(")")?;
-                        break;
-                    }
-                }
-                let ty = if self.take("->") {
-                    self.ty()?
-                } else {
-                    String::new()
-                };
+                let (args, given) = self.parameters()?;
                 // Only its parameters: a function does not see the variables outside.
                 let own = args.iter().map(|(a, _)| a.clone()).collect();
                 let outer = std::mem::replace(&mut self.scopes, vec![own]);
-                let body = if self.take("=") {
-                    vec![(self.line(), Stmt::Return(self.expr(0)?))]
-                } else {
-                    self.body()?
-                };
+                let (ty, body) = self.result()?;
                 self.scopes = outer;
-                Stmt::Def(name, Function(args, ty, body, None))
+                Stmt::Def(name, Function(args, ty, body, None, given))
             } else if self.take("if") {
                 self.conditional()?
             } else if self.take("while") {
@@ -497,6 +617,7 @@ impl Parser {
                 let mutable = self.take("var");
                 let name = Word::from(self.name()?.as_str());
                 if !mutable && matches!(self.peek(), "+=" | "-=" | "*=" | "/=") {
+                    self.changes(&name)?;
                     let op = Operator::parse(&self.pop()[..1]).ok_or("invalid operator")?;
                     Stmt::Set(
                         name.clone(),
@@ -508,6 +629,9 @@ impl Parser {
                     } else {
                         String::new()
                     };
+                    if !mutable && ty.is_empty() {
+                        self.changes(&name)?
+                    }
                     self.need("=")?;
                     let x = self.expr(0)?;
                     let scope = self.scopes.last_mut().expect("a block");
@@ -534,6 +658,9 @@ impl Parser {
                 && self.tokens[self.i - 1].1 != "}"
             {
                 return Err("expected newline or ';'".into());
+            }
+            if !nested {
+                b.append(&mut self.lifted)
             }
             b.push((line, s))
         }
@@ -573,6 +700,7 @@ impl Parser {
     fn set_item(&mut self, line: usize) -> R<Stmt> {
         const MOST: usize = 8;
         let name = Word::from(self.name()?.as_str());
+        self.changes(&name)?;
         let mut places = vec![];
         while self.take("[") {
             if places.len() == MOST {
@@ -617,7 +745,36 @@ impl Parser {
     }
     fn arguments(&mut self, n: &str, offset: usize) -> R<Vec<Expr>> {
         if n != "train" {
-            return self.list(")");
+            let mut args = vec![];
+            while !self.take(")") {
+                if self.tokens.get(self.i + 1).is_some_and(|t| t.1 == "=") {
+                    let key = shared(&self.name()?);
+                    let twice = |x: &Expr| matches!(x, Expr::Named(k, _) if *k == key);
+                    if args.iter().any(twice) {
+                        return Err(format!("'{key}' has a value already"));
+                    }
+                    self.need("=")?;
+                    args.push(Expr::Named(key, Box::new(self.expr(0)?)))
+                } else if let Some(Expr::Named(k, _)) = args.last() {
+                    return Err(format!("a value without a name comes after '{k} ='"));
+                } else {
+                    args.push(self.expr(0)?)
+                }
+                if !self.take(",") {
+                    self.need(")")?;
+                    break;
+                }
+            }
+            // These know the function by its name.
+            if (looks_at_arguments(n) && !matches!(n, "attempt" | "csv_rows"))
+                && let Some(Expr::Fn(f, taken)) = args.last()
+                && taken.is_empty()
+            {
+                let f = Expr::Name(f.clone());
+                args.pop();
+                args.push(f)
+            }
+            return Ok(args);
         }
         let mut args = vec![];
         let mut options = vec![];
@@ -737,6 +894,10 @@ impl Parser {
                     Expr::Array(cols)
                 })
             }
+            // A function for an array, or a comparison for a table.
+            "filter" if self.peek() == "fn" && self.tokens[self.i + 1].1 == "(" => {
+                args.push(self.expr(0)?)
+            }
             "filter" => args.extend(self.condition()?),
             "mutate" => {
                 args.push(self.column_name()?);
@@ -839,12 +1000,21 @@ impl Parser {
             self.need(close)?;
             unreachable!()
         } else {
-            let n = self.name()?;
-            if self.take("(") {
-                let args = self.arguments(&n, 0)?;
-                Expr::Call(n.as_str().into(), args)
+            if self.peek() == "fn" && self.tokens[self.i + 1].1 == "(" {
+                self.without_name()?
             } else {
-                Expr::Name(n.as_str().into())
+                let n = self.name()?;
+                if self.take("(") {
+                    let args = self.arguments(&n, 0)?;
+                    if !looks_at_arguments(&n) && self.uses(&n) {
+                        let f = Expr::Name(n.as_str().into());
+                        Expr::Apply(Box::new(f), n.as_str().into(), args)
+                    } else {
+                        Expr::Call(n.as_str().into(), args)
+                    }
+                } else {
+                    self.named(&n)
+                }
             }
         };
         let mut links = 0;
@@ -860,6 +1030,16 @@ impl Parser {
             if self.take("[") {
                 a = Expr::Index(Box::new(a), Box::new(self.expr(0)?));
                 self.need("]")?;
+                continue;
+            }
+            // On a line of its own a bracket starts something new.
+            if self.peek() == "("
+                && matches!(self.tokens[self.i - 1].1.as_str(), ")" | "]" | "}")
+                && self.tokens[self.i - 1].0 == self.line()
+            {
+                self.pop();
+                let args = self.list(")")?;
+                a = Expr::Apply(Box::new(a), "".into(), args);
                 continue;
             }
             if min == 0 && self.take("|>") {
@@ -887,6 +1067,18 @@ impl Parser {
 }
 
 impl Expr {
+    /// Whether it needs no variable and calls nothing.
+    pub fn is_constant(&self) -> bool {
+        match self {
+            Self::Lit(_) => true,
+            Self::Fn(_, taken) => taken.is_empty(),
+            Self::Not(x) => x.is_constant(),
+            Self::Binary(_, a, b) => a.is_constant() && b.is_constant(),
+            Self::Array(all) => all.iter().all(Self::is_constant),
+            Self::Dict(all) => all.iter().all(|(_, x)| x.is_constant()),
+            _ => false,
+        }
+    }
     /// Whether working it out twice does no harm and takes no time.
     fn is_simple(&self) -> bool {
         match self {
@@ -988,7 +1180,7 @@ impl Parser {
     /// What stands between { and } in a formatted string.
     fn placeholder(&mut self, text: &str) -> R<Expr> {
         if text.starts_with(name_start) && text.chars().all(name_part) {
-            return Ok(Expr::Name(text.into()));
+            return Ok(self.named(text));
         }
         let wrong = || "invalid placeholder in formatted string".to_string();
         let tokens = lex(text).map_err(|_| wrong())?;

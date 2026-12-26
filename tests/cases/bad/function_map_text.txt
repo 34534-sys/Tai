@@ -1,0 +1,3 @@
+line 1: expected Array, got String — help: Write split(text, "") for a list of the characters [T110]
+  1 | print(map("abc", fn(c) = c))
+    | ^

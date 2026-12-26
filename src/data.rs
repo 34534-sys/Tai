@@ -543,6 +543,7 @@ fn encode(v: &Value, out: &mut String, d: usize) -> R<()> {
             }
             out.push('}')
         }
+        Value::Function(f) => return Err(format!("JSON cannot encode {}", called(&f.name))),
         _ => return Err("JSON cannot encode a task, matrix or non-finite number".into()),
     }
     Ok(())

@@ -1065,6 +1065,25 @@ impl Maker<'_, '_> {
                 }
             }
             Expr::Call(n, args) => return self.call(n, args),
+            Expr::Fn(n, taken) => {
+                if let Some(v) = self.find(&n.name) {
+                    return Some(node(self.vars[v].ty.clone(), Kind::Var(v)));
+                }
+                let mut args = vec![constant(Value::String((&*n.name).into()))];
+                args.append(&mut self.exprs(taken)?);
+                node(Any, Kind::Interpret(shared(higher::MAKE), args))
+            }
+            Expr::Apply(f, n, args) => {
+                let f = self.expr(f)?;
+                if !matches!(f.ty, Any | Never) && !n.is_empty() {
+                    return self.call(n, args);
+                }
+                let mut all = vec![f];
+                all.append(&mut self.exprs(args)?);
+                let name = shared(&format!("{}{n}", higher::CALL));
+                node(Any, Kind::Interpret(name, all))
+            }
+            Expr::Named(..) => return None,
         })
     }
     fn call(&mut self, n: &Word, args: &[Expr]) -> Option<Node> {
@@ -1115,6 +1134,20 @@ impl Maker<'_, '_> {
             }
         }
         let args = self.exprs(args)?;
+        if higher::gives(n).is_some() {
+            // `filter` is for tables too, and what it gets then is an array.
+            let given = match (&**n, args.as_slice()) {
+                ("map", _) => Any.list(),
+                ("filter", [_, f]) if matches!(f.ty, List(_)) => {
+                    return Some(built_in(&n.name, args));
+                }
+                ("filter" | "sort_by", [xs, _]) if matches!(xs.ty, List(_)) => xs.ty.clone(),
+                _ => Any,
+            };
+            if &**n != "filter" || args.len() == 2 {
+                return Some(node(given, Kind::Interpret(n.name.clone(), args)));
+            }
+        }
         Some(built_in(&n.name, args))
     }
     /// A built-in function that calls one of the program again and again. Only a whole program

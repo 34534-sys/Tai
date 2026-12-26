@@ -1,0 +1,1 @@
+print(map("abc", fn(c) = c))

@@ -81,6 +81,8 @@ struct Checker<'a> {
     /// Functions, and structs with their fields.
     defs: HashMap<&'a str, Signature<'a>>,
     schemas: HashMap<&'a str, &'a [(Rc<str>, String)]>,
+    /// How many arguments functions need whose last ones have a value already.
+    least: HashMap<&'a str, usize>,
     /// Functions of one expression without calls.
     formulas: HashMap<&'a str, &'a Function>,
     /// Functions that `parallel_map` takes.
@@ -169,70 +171,71 @@ fn builtin(n: &str, args: &[&str]) -> R<&'static str> {
     if let (SET_ITEM, [all, place, _]) = (n, args) {
         return set_item(all, place);
     }
-    let (signature, result): (&[&str], &str) =
-        if n == "predict" && args.first().is_some_and(|a| *a == "Model" || a.is_empty()) {
-            if args[0].is_empty() {
-                (&["", ""], "")
-            } else {
-                (&["Model", ""], "Tensor")
-            }
-        } else if let Some(sig) = nn::signature(n, args.len())
-            .or_else(|| sqlite::signature(n))
-            .or_else(|| html::signature(n, args.len()))
-            .or_else(|| data::signature(n))
-            .or_else(|| stats::signature(n))
-            .or_else(|| text::signature(n))
-            .or_else(|| lists::signature(n, args.len()))
-            .or_else(|| files::signature(n))
-            .or_else(|| process::signature(n))
-            .or_else(|| frame::signature(n))
-        {
-            sig
+    let (signature, result): (&[&str], &str) = if let Some(known) = higher::signature(n, args) {
+        known
+    } else if n == "predict" && args.first().is_some_and(|a| *a == "Model" || a.is_empty()) {
+        if args[0].is_empty() {
+            (&["", ""], "")
         } else {
-            match n {
-                "print" => return Ok("Unit"),
-                "len" => (&[""], "Int"),
-                "has" => (&["", "String"], "Bool"),
-                "push" => (&["Array", ""], "Array"),
-                "set_at" => (&["Array", "Int", ""], "Array"),
-                "put" => (&["Dict", "String", ""], "Dict"),
-                "matrix" => (&["Array"], "Matrix"),
-                "at" => (&["Matrix", "Int", "Int"], "Float32"),
-                "zeros" => (&["Int", "Int"], "Matrix"),
-                "fill" => (&["Int", "Int", "number"], "Matrix"),
-                "cpu_count" | "workers" => (&[], "Int"),
-                "set_workers" => (&["Int"], "Unit"),
-                "step" => (&["Tensor", "number"], "Float64"),
-                "parameter" => (&[""], "Tensor"),
-                "grad" | "detach" | "tensor_sum" | "tensor_mean" => (&["Tensor"], "Tensor"),
-                "backward" | "zero_grad" => (&["Tensor"], "Unit"),
-                "update" => (&["Tensor", "number"], "Unit"),
-                "mse" => (&["Tensor", "Tensor"], "Tensor"),
-                "set_device" => (&["String"], "Unit"),
-                "metal_available" => (&[], "Bool"),
-                "device" | "last_backend" => (&[], "String"),
-                "to_cpu" | "to_metal" => (&["Tensor"], "Tensor"),
-                "tensor" => (&["Array"], "Tensor"),
-                "shape" => (&["Tensor"], "Array<Int>"),
-                "flatten" => (&["Tensor"], "Array<Float64>"),
-                "reshape" => (&["Tensor", "Array"], "Tensor"),
-                "tensor_at" => (&["Tensor", "Array"], "Float32"),
-                "tensor_fill" => (&["Array", "number"], "Tensor"),
-                "transpose" | "relu" => (&["Tensor"], "Tensor"),
-                "matmul" if args.contains(&"Tensor") => (&["Tensor", "Tensor"], "Tensor"),
-                "matmul" if args.iter().all(|t| t.is_empty()) => (&["", ""], ""),
-                "matmul" => (&["Matrix", "Matrix"], "Matrix"),
-                "dot" => (&["Array", "Array"], "Float64"),
-                "vadd" => (&["Array", "Array"], "Array"),
-                "sum" => (&[""], "Float64"),
-                "seed" => (&["Int"], "Unit"),
-                "clock_ms" | "random" => (&[], "Float64"),
-                "pow" => (&["number", "number"], "Float64"),
-                "f32" => (&["number"], "Float32"),
-                _ if math::BUILTINS.contains(&n) => (&["number"], "Float64"),
-                _ => return Err(format!("unknown function '{n}'")),
-            }
-        };
+            (&["Model", ""], "Tensor")
+        }
+    } else if let Some(sig) = nn::signature(n, args.len())
+        .or_else(|| sqlite::signature(n))
+        .or_else(|| html::signature(n, args.len()))
+        .or_else(|| data::signature(n))
+        .or_else(|| stats::signature(n))
+        .or_else(|| text::signature(n))
+        .or_else(|| lists::signature(n, args.len()))
+        .or_else(|| files::signature(n))
+        .or_else(|| process::signature(n))
+        .or_else(|| frame::signature(n))
+    {
+        sig
+    } else {
+        match n {
+            "print" => return Ok("Unit"),
+            "len" => (&[""], "Int"),
+            "has" => (&["", "String"], "Bool"),
+            "push" => (&["Array", ""], "Array"),
+            "set_at" => (&["Array", "Int", ""], "Array"),
+            "put" => (&["Dict", "String", ""], "Dict"),
+            "matrix" => (&["Array"], "Matrix"),
+            "at" => (&["Matrix", "Int", "Int"], "Float32"),
+            "zeros" => (&["Int", "Int"], "Matrix"),
+            "fill" => (&["Int", "Int", "number"], "Matrix"),
+            "cpu_count" | "workers" => (&[], "Int"),
+            "set_workers" => (&["Int"], "Unit"),
+            "step" => (&["Tensor", "number"], "Float64"),
+            "parameter" => (&[""], "Tensor"),
+            "grad" | "detach" | "tensor_sum" | "tensor_mean" => (&["Tensor"], "Tensor"),
+            "backward" | "zero_grad" => (&["Tensor"], "Unit"),
+            "update" => (&["Tensor", "number"], "Unit"),
+            "mse" => (&["Tensor", "Tensor"], "Tensor"),
+            "set_device" => (&["String"], "Unit"),
+            "metal_available" => (&[], "Bool"),
+            "device" | "last_backend" => (&[], "String"),
+            "to_cpu" | "to_metal" => (&["Tensor"], "Tensor"),
+            "tensor" => (&["Array"], "Tensor"),
+            "shape" => (&["Tensor"], "Array<Int>"),
+            "flatten" => (&["Tensor"], "Array<Float64>"),
+            "reshape" => (&["Tensor", "Array"], "Tensor"),
+            "tensor_at" => (&["Tensor", "Array"], "Float32"),
+            "tensor_fill" => (&["Array", "number"], "Tensor"),
+            "transpose" | "relu" => (&["Tensor"], "Tensor"),
+            "matmul" if args.contains(&"Tensor") => (&["Tensor", "Tensor"], "Tensor"),
+            "matmul" if args.iter().all(|t| t.is_empty()) => (&["", ""], ""),
+            "matmul" => (&["Matrix", "Matrix"], "Matrix"),
+            "dot" => (&["Array", "Array"], "Float64"),
+            "vadd" => (&["Array", "Array"], "Array"),
+            "sum" => (&[""], "Float64"),
+            "seed" => (&["Int"], "Unit"),
+            "clock_ms" | "random" => (&[], "Float64"),
+            "pow" => (&["number", "number"], "Float64"),
+            "f32" => (&["number"], "Float32"),
+            _ if math::BUILTINS.contains(&n) => (&["number"], "Float64"),
+            _ => return Err(format!("unknown function '{n}'")),
+        }
+    };
     // A condition or a calculation with more than one operator is one Array.
     let formula = matches!((n, args), ("filter", [_, f]) | ("mutate", [_, _, f]) if collection(f).0 == "Array");
     if formula {
@@ -433,6 +436,29 @@ impl<'a> Checker<'a> {
                 }
                 if t == "String" { t } else { collection(t).1 }
             }
+            Fn(n, taken) => {
+                for x in taken {
+                    self.expression(x)?;
+                }
+                // The parser only knows the text around this.
+                if let Some(v) = self.var(n) {
+                    return Ok(v.ty);
+                }
+                self.can_be_value(n)?;
+                "fn"
+            }
+            Apply(f, n, args) => {
+                let t = self.expression(f)?;
+                if !matches!(t, "" | "fn") && !n.is_empty() {
+                    return self.call(n, args);
+                }
+                fits(t, "fn")?;
+                for x in args {
+                    self.expression(x)?;
+                }
+                ""
+            }
+            Named(k, _) => return Err(format!("'{k}' has no place here")),
             Binary(op, a, b) => {
                 let (t, u) = (self.expression(a)?, self.expression(b)?);
                 if matches!(op, Operator::Calc(_)) {
@@ -532,6 +558,34 @@ impl<'a> Checker<'a> {
             "Float32"
         })
     }
+    /// Whether a function with this name can go where values go.
+    fn can_be_value(&self, n: &str) -> R<()> {
+        if self.defs.contains_key(n) {
+            return Ok(());
+        }
+        if n == "fail" || !is_built_in(n) {
+            return Err(unknown(n));
+        }
+        only_called(n).map_or(Ok(()), Err)
+    }
+    /// Reports a function without its `(...)` where somebody wants what it gives.
+    fn wants_result(&self, e: &Expr) -> R<()> {
+        match e {
+            Expr::Fn(n, _) if !n.contains('#') && self.var(n).is_none() => Err(unknown(n)),
+            _ => Ok(()),
+        }
+    }
+    /// How many arguments a function that is a value takes, at least and at most. None: only
+    /// running the program tells.
+    fn takes(&self, f: &Expr) -> Option<(&'a str, usize, usize)> {
+        let Expr::Fn(n, taken) = f else { return None };
+        if self.var(n).is_some() {
+            return None;
+        }
+        let (name, (all, _)) = self.defs.get_key_value(&*n.name)?;
+        let least = self.least.get(name).copied().unwrap_or(all.len());
+        Some((name, least - taken.len(), all.len() - taken.len()))
+    }
     /// The function that a window or a server calls, which takes a Dict and gives one.
     fn handler(&self, key: &str, what: &str, inputs: &str) -> R<()> {
         let (args, result) = self
@@ -593,10 +647,27 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         self.sql_call(n, args);
+        if matches!(n, "print" | "str" | "sequential") && !self.defs.contains_key(n) {
+            for x in args {
+                self.wants_result(x)?;
+                if let Expr::Array(all) = x {
+                    all.iter().try_for_each(|x| self.wants_result(x))?
+                }
+            }
+        }
         let types = args.iter().map(|e| self.expression(e));
         let types = types.collect::<R<Vec<_>>>()?;
         let Some((inputs, result)) = self.defs.get(n) else {
             let ty = builtin(n, &types)?;
+            if let Some(count) = higher::gives(n)
+                && let Some((f, least, most)) = args.last().and_then(|f| self.takes(f))
+                && !(least..=most).contains(&count)
+            {
+                return Err(format!(
+                    "{} expects {most} arguments, and {n} gives it {count}",
+                    called(f)
+                ));
+            }
             // Not for f64, which says that a decimal is wanted from here on.
             if matches!((n, args), ("fixed", [_, digits]) if !matches!(digits, Expr::Lit(Value::Int(0))))
                 || n == "sqrt"
@@ -605,12 +676,13 @@ impl<'a> Checker<'a> {
             }
             return Ok(match n {
                 "slice" => collection(types[0]).0,
+                "filter" | "sort_by" if ty == "Array" => ty,
                 "attempt" => "Dict",
                 _ => ty,
             });
         };
         if args.len() != inputs.len() {
-            return Err(format!("{n} expects {} arguments", inputs.len()));
+            return Err(format!("{} expects {} arguments", called(n), inputs.len()));
         }
         for ((e, t), wanted) in args.iter().zip(&types).zip(inputs) {
             self.elements(e, wanted)?;
@@ -658,6 +730,9 @@ impl<'a> Checker<'a> {
             let signature = match s {
                 Stmt::Def(_, f) => {
                     functions.insert(n.as_str(), i);
+                    if !f.4.is_empty() {
+                        self.least.insert(n, f.0.len() - f.4.len());
+                    }
                     if ir::Plan::mapper(f).is_some() {
                         self.mappers.insert(n);
                     }
@@ -768,6 +843,11 @@ impl<'a> Checker<'a> {
         let own = |t: &'a str| if ints { "Int" } else { t };
         let result = own(&f.1);
         self.valid(result)?;
+        for ((k, t), x) in f.0.iter().rev().zip(f.4.iter().rev()) {
+            let own = self.expression(x)?;
+            fits(own, t).map_err(|e| format!("the value for '{k}': {e}"))?;
+            self.elements(x, t)?
+        }
         let inputs = f.0.iter().map(|p| own(&p.1)).collect();
         self.defs.insert(n, (inputs, result));
         let outer = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
@@ -779,7 +859,10 @@ impl<'a> Checker<'a> {
         self.returns = None;
         done?;
         if !matches!(result, "" | "Unit") && !returns(&f.2) {
-            return Err(format!("{n} may finish without returning {result}"));
+            return Err(format!(
+                "{} may finish without returning {result}",
+                called(n)
+            ));
         }
         Ok(())
     }
@@ -840,6 +923,7 @@ impl<'a> Checker<'a> {
             Set(n, e) => self.assign(n, e)?,
             Break | Continue => (),
             Eval(e) => {
+                self.wants_result(e)?;
                 self.expression(e)?;
                 self.unused(e)
             }
@@ -917,7 +1001,31 @@ pub fn built_in_type(t: &str) -> bool {
             | "DataFrame"
             | "CsvScan"
             | "Missing"
+            | "fn"
     )
+}
+/// Whether Tai has a function with this name.
+pub fn is_built_in(n: &str) -> bool {
+    reserved(n)
+        || text::signature(n).is_some()
+        || lists::direct(n).is_some()
+        || higher::gives(n).is_some()
+        || files::signature(n).is_some()
+        || process::signature(n).is_some()
+        || frame::signature(n).is_some()
+        || stats::signature(n).is_some()
+        || nn::signature(n, 0).is_some()
+        || math::TRAINING.contains(&n)
+        || metal::FUNCTIONS.contains(&n)
+}
+/// Why a built-in function cannot be a value.
+pub fn only_called(n: &str) -> Option<String> {
+    let odd = parser::looks_at_arguments(n)
+        // So that no statement for a database gets past `sql`.
+        || n.starts_with("db_")
+        // Its options have names.
+        || n == "train";
+    odd.then(|| format!("{n} is no value, write a function that calls it, e.g. fn(x) = {n}(x)"))
 }
 pub fn built_in(n: &str) -> String {
     format!("'{n}' is a built-in function, choose another name")

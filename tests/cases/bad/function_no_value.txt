@@ -1,0 +1,3 @@
+line 1: window is no value, write a function that calls it, e.g. fn(x) = window(x) [T100]
+  1 | run = window
+    | ^

@@ -1,0 +1,8 @@
+print(map([3, 4], fn(a) = map([1, 2], fn(b) = a * b)))
+curry = fn(a) = fn(b) = fn(c) = a * 100 + b * 10 + c
+print(curry(1)(2)(3))
+fn fact(n) {
+  if n < 2 { return 1 }
+  return n * fact(n - 1)
+}
+print(map([1, 5, 10], fact))

@@ -65,6 +65,7 @@ len
 lm
 log
 lower
+map
 matmul
 matrix
 max
@@ -86,6 +87,7 @@ push
 put
 quantile
 random
+reduce
 relu
 replace
 reshape
@@ -103,6 +105,7 @@ sin
 slice
 softmax
 sort
+sort_by
 split
 sqrt
 starts_with

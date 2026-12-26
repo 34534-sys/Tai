@@ -1,7 +1,8 @@
 // Small programs for beginner syntax. Every ok program must print the same text and
 // exit 0 through run, build and build --native. Every bad program must fail with the
 // exact recorded message, code, line and caret. Every program in fixed/ applies the help
-// text of the bad program with the same name and must run.
+// text of the bad program with the same name and must run. Those in whole/ use what --native
+// cannot do yet: it must say so, and all the other ways must agree.
 // Record new expectations with `TAI_BLESS=1 cargo test --test cases`, then read them.
 use std::{
     fs,
@@ -17,7 +18,7 @@ fn cases(kind: &str) -> Vec<PathBuf> {
         .filter(|p| p.extension().is_some_and(|e| e == "tai"))
         .collect();
     files.sort();
-    assert!(files.len() >= 15, "{kind} has too few cases");
+    assert!(files.len() >= 5, "{kind} has too few cases");
     files
 }
 fn command(program: &Path) -> Command {
@@ -87,6 +88,36 @@ fn correct_programs_agree_in_every_mode() {
             });
         }
     });
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn programs_that_native_cannot_build_agree_in_the_others() {
+    let dir = std::env::temp_dir().join(format!("tai-whole-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    for case in cases("whole") {
+        let run = passed(&case, tai().arg("run").arg(&case).output().unwrap());
+        expect(&case, &run);
+        for mode in ["off", "always"] {
+            let out = tai().arg("run").arg(&case).env("TAI_JIT", mode).output();
+            assert_eq!(passed(&case, out.unwrap()), run, "{case:?} {mode}");
+        }
+        passed(&case, tai().arg("check").arg(&case).output().unwrap());
+        let exe = dir.join(format!("built{}", std::env::consts::EXE_SUFFIX));
+        let build = |more: &[&str]| {
+            let mut build = tai();
+            build.arg("build").arg(&case).arg("-o").arg(&exe).args(more);
+            build.output().unwrap()
+        };
+        passed(&case, build(&[]));
+        let out = passed(&case, command(&exe).output().unwrap());
+        assert_eq!(out, run, "{case:?} built");
+        fs::remove_file(&exe).unwrap();
+        let native = build(&["--native"]);
+        assert!(!native.status.success(), "{case:?} can be in ok/ now");
+        let err = clean(&native.stderr);
+        assert!(err.contains("build it without --native"), "{case:?}: {err}");
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

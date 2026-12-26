@@ -1,0 +1,3 @@
+line 1: division by zero — help: Check the divisor first, e.g. if n != 0 { print(total / n) } [T202]
+  1 | print(map([2, 0], fn(x) = 10 / x))
+    | ^

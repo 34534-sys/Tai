@@ -1754,6 +1754,11 @@ mod tests {
             .unwrap();
         v
     }
+    /// The body of a loop among the variables of `vm`.
+    fn body(src: &str) -> Block {
+        let known = ["x", "y", "loss", "i"].map(shared).into();
+        parser::parse_after(src, known).unwrap()
+    }
     /// Runs a loop by its plan.
     fn planned(v: &mut Vm, range: std::ops::Range<i64>, body: &Block) -> Option<Ran> {
         let plan = v.plan("i", Over::Range, body)?;
@@ -1762,7 +1767,9 @@ mod tests {
     #[test]
     fn differential() {
         for k in 1..=128 {
-            let body=parse(&format!("saved = x\nvar a = y\na += i\nx = (saved * {k} + a) % 1009\ny = (saved + x + i) % 991\nloss = loss * 0.97 + 0.1")).unwrap();
+            let body = body(&format!(
+                "saved = x\nvar a = y\na += i\nx = (saved * {k} + a) % 1009\ny = (saved + x + i) % 991\nloss = loss * 0.97 + 0.1"
+            ));
             let mut fast = vm();
             let mut slow = vm();
             assert_eq!(
@@ -1805,7 +1812,7 @@ mod tests {
     }
     #[test]
     fn folding_and_pruning() {
-        let body = parse("unneeded = loss * loss\nx += i % (2 * 3)").unwrap();
+        let body = body("unneeded = loss * loss\nx += i % (2 * 3)");
         let p = Plan::build("i", &body, true, &|n| match n {
             "x" => Some(("Int", true)),
             "loss" => Some(("Float64", true)),
@@ -1833,7 +1840,7 @@ mod tests {
             "x += i; i += 1",
         ] {
             let mut v = vm();
-            let body = parse(src).unwrap();
+            let body = body(src);
             assert_eq!(planned(&mut v, 0..100, &body), None);
             assert_eq!(v.read("x").unwrap().0.int().unwrap(), 3);
         }

@@ -115,10 +115,22 @@ fn calls<'a>(b: &'a [(usize, Stmt)], out: &mut Vec<(usize, &'a str)>) {
             Expr::Lit(_) | Expr::Name(_) => {}
             Expr::Dict(all) => all.iter().for_each(|(_, x)| expr(line, x, out)),
             Expr::Array(all) => all.iter().for_each(|x| expr(line, x, out)),
-            Expr::Field(x, _) | Expr::Not(x) => expr(line, x, out),
+            Expr::Field(x, _) | Expr::Not(x) | Expr::Named(_, x) => expr(line, x, out),
             Expr::Index(a, b) | Expr::Binary(_, a, b) => {
                 expr(line, a, out);
                 expr(line, b, out)
+            }
+            // A function that is a value may be called anywhere.
+            Expr::Fn(n, taken) => {
+                out.push((line, n));
+                taken.iter().for_each(|x| expr(line, x, out))
+            }
+            Expr::Apply(f, n, args) => {
+                expr(line, f, out);
+                if !n.is_empty() {
+                    out.push((line, n))
+                }
+                args.iter().for_each(|x| expr(line, x, out))
             }
             Expr::Call(n, args) => {
                 out.push((line, n));
@@ -224,6 +236,7 @@ mod tests {
             check::reserved(n)
                 || text::signature(n).is_some()
                 || lists::direct(n).is_some()
+                || higher::gives(n).is_some()
                 || files::signature(n).is_some()
                 || process::signature(n).is_some()
                 || frame::signature(n).is_some()

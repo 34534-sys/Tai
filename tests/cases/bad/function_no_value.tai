@@ -1,0 +1,2 @@
+run = window
+print(1)

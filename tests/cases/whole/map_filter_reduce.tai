@@ -1,0 +1,10 @@
+xs = [5, 1, 4, 2, 3]
+print(map(xs, fn(x) = x * x))
+print(filter(xs, fn(x) = x % 2 == 1))
+print(reduce(xs, 0, fn(sum, x) = sum + x))
+print(reduce(["a", "b"], "", fn(s, x) = x + s))
+print(sort_by(["ccc", "a", "bb"], len))
+print(sort_by([[1, 9], [0, 8], [1, 7]], fn(p) = p[0]))
+none: Array<Int> = []
+print(map(none, fn(x) = x + 1), reduce(none, 7, fn(a, b) = a + b))
+print(xs |> filter(fn(x) = x > 2) |> map(fn(x) = x * 10) |> sort_by(fn(x) = 0 - x))

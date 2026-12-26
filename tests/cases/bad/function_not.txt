@@ -1,0 +1,3 @@
+line 1: expected fn, got Int — help: Give a function, e.g. map(items, fn(x) = x * 2) [T110]
+  1 | print(map([1, 2], 3))
+    | ^

@@ -1,0 +1,12 @@
+add = fn(a, b) = a + b
+var sum = 0
+for i in 0..20000 { sum = add(sum, i) }
+print(sum)
+fn total(xs, f) {
+  var t = 0
+  for x in xs { t += f(x) }
+  return t
+}
+var all = 0
+for i in 0..500 { all += total([i, 1, 2], fn(x) = x * i) }
+print(all)

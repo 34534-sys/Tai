@@ -1,0 +1,3 @@
+line 2: expected DataFrame, got Array — help: For a list write items |> filter(fn(x) = x > 100), or filter(items, keep) [T110]
+  2 | print([1, 2] |> filter(even))
+    | ^

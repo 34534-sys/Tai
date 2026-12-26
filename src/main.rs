@@ -20,6 +20,7 @@ mod frame;
 #[cfg(test)]
 mod fuzz;
 mod groups;
+mod higher;
 mod hot;
 mod html;
 mod ir;
@@ -301,6 +302,23 @@ impl Vm {
                     index(&a, &self.eval(i)?)
                 }
             },
+            Fn(n, taken) => {
+                // The parser only knows the text around this.
+                if let Some(at) = self.find(n) {
+                    return Ok(self.stack[at].1.0.clone());
+                }
+                let taken = self.values(taken)?;
+                self.function_value(&n.name, taken)
+            }
+            Apply(f, n, args) => {
+                let f = self.eval(f)?;
+                if !n.is_empty() && !matches!(f, Value::Function(_)) {
+                    return self.call(n, args);
+                }
+                let args = self.values(args)?;
+                self.call_value(&f, "", args)
+            }
+            Named(k, _) => Err(format!("'{k}' has no place here")),
             Not(a) => Ok(Value::Bool(!self.boolean(a)?)),
             Array(items) => Ok(Value::Array(Rc::new(self.values(items)?.into()))),
             Dict(items) => self.dict(items),
@@ -317,22 +335,22 @@ impl Vm {
         Ok(dict(fields))
     }
     #[inline(always)]
-    fn callee(&mut self, n: &Word) -> Callee {
-        if let Some((name, known)) = self.callees.get(n.at.get())
-            && Rc::ptr_eq(name, &n.name)
+    fn callee(&mut self, n: &Rc<str>, place: &std::cell::Cell<usize>) -> Callee {
+        if let Some((name, known)) = self.callees.get(place.get())
+            && Rc::ptr_eq(name, n)
         {
             return known.clone();
         }
-        self.resolve(n)
+        self.resolve(n, place)
     }
     #[inline(never)]
-    fn resolve(&mut self, n: &Word) -> Callee {
+    fn resolve(&mut self, n: &Rc<str>, place: &std::cell::Cell<usize>) -> Callee {
         let at = self.callees.iter().position(|(name, _)| **name == **n);
         let at = at.unwrap_or_else(|| {
-            self.callees.push((n.name.clone(), self.meaning(n)));
+            self.callees.push((n.clone(), self.meaning(n)));
             self.callees.len() - 1
         });
-        n.at.set(at);
+        place.set(at);
         self.callees[at].1.clone()
     }
     fn meaning(&self, n: &str) -> Callee {
@@ -380,7 +398,7 @@ impl Vm {
         }
     }
     fn call(&mut self, n: &Word, args: &[Expr]) -> R<Value> {
-        let callee = self.callee(n);
+        let callee = self.callee(&n.name, &n.at);
         match &callee {
             Callee::Function(own) if own.f.0.len() == args.len() => match args {
                 [a] => {
@@ -442,15 +460,23 @@ impl Vm {
     }
     /// A function of the program, with arguments that are there already.
     pub fn call_values(&mut self, n: &Word, v: &[Value]) -> R<Value> {
-        match self.callee(n) {
+        match self.callee(&n.name, &n.at) {
             Callee::Function(own) => self.call_own(&own, v.to_vec()),
             Callee::Pure(pure, own) => self.call_pure(&pure, &own, v.to_vec()),
-            _ => Err(format!("unknown function '{n}'")),
+            _ => match (n.strip_prefix(higher::CALL), v) {
+                (Some(n), [f, args @ ..]) => self.call_value(f, n, args.to_vec()),
+                _ if n == higher::MAKE
+                    && let [Value::String(name), taken @ ..] = v =>
+                {
+                    self.function_value(&shared(name), taken.to_vec())
+                }
+                _ => self.apply(n, v),
+            },
         }
     }
     /// The same for a built-in function.
     pub fn apply(&mut self, n: &Word, v: &[Value]) -> R<Value> {
-        match self.callee(n) {
+        match self.callee(&n.name, &n.at) {
             Callee::Other => self.other(n, v),
             callee => self.call_simple(&callee, n, v),
         }
@@ -487,6 +513,11 @@ impl Vm {
             new.values()[place].check(t)?
         }
         Ok(Value::Struct(new))
+    }
+    /// The same with values that are there already.
+    fn create_of(&mut self, schema: &Schema, v: Vec<Value>) -> R<Value> {
+        let all: Vec<_> = v.into_iter().map(Expr::Lit).collect();
+        self.create(schema, &all)
     }
     fn enter(&mut self, f: &Function, args: impl IntoIterator<Item = Value>) -> R<Value> {
         if self.depth >= 128 {
@@ -596,6 +627,9 @@ impl Vm {
             return data::call(n, v, &self.args);
         }
         if !self.functions.contains_key(n) {
+            if let Some(done) = self.higher(n, v) {
+                return done;
+            }
             if frame::signature(n).is_some() {
                 return frame::call(n, v, self.workers);
             }

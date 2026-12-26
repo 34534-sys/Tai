@@ -1,0 +1,6 @@
+struct Point { x: Int, y: Int }
+points = map([3, 1, 2], fn(i) = Point(i, i * i))
+print(map(points, fn(p) = p.y))
+print(map(sort_by(points, fn(p) = p.x), fn(p) = p.x))
+make = Point
+print(make(7, 8).y)

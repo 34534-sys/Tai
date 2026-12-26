@@ -158,8 +158,12 @@ fn source(block: &Block, release: bool, rules: Option<allow::Rules>) -> R<Native
         }
     }
     let needs = Needs::default();
-    let program = rust::write(block, &functions, &structs, &needs)
-        .ok_or("cannot make native code of this program, build it without --native")?;
+    let program = rust::write(block, &functions, &structs, &needs).ok_or_else(|| {
+        match has(block, &mut |e| matches!(e, Expr::Fn(..) | Expr::Apply(..))) {
+            true => "--native cannot use functions as values yet, build it without --native",
+            false => "cannot make native code of this program, build it without --native",
+        }
+    })?;
     native_support(
         needs.sqlite.get(),
         needs.ui.get(),
@@ -393,26 +397,36 @@ fn executable_name(mut dst: PathBuf, windows: bool) -> PathBuf {
 pub fn calls(block: &Block, names: &[&str]) -> bool {
     calls_where(block, &mut |n| names.contains(&n))
 }
-// Visits the name of every call until `hit` accepts one.
+/// Visits the name of every call until `hit` accepts one. A name of a function is as good as a
+/// call, which may come later.
 pub fn calls_where(block: &Block, hit: &mut dyn FnMut(&str) -> bool) -> bool {
-    fn expr(e: &Expr, hit: &mut dyn FnMut(&str) -> bool) -> bool {
+    has(block, &mut |e| match e {
+        Expr::Call(n, _) | Expr::Fn(n, _) => hit(n),
+        Expr::Apply(_, n, _) => !n.is_empty() && hit(n),
+        _ => false,
+    })
+}
+/// Visits everything that gives a value until `hit` accepts one.
+fn has(block: &Block, hit: &mut dyn FnMut(&Expr) -> bool) -> bool {
+    fn expr(e: &Expr, hit: &mut dyn FnMut(&Expr) -> bool) -> bool {
         use Expr::*;
-        match e {
-            Call(n, args) => hit(n) || args.iter().any(|e| expr(e, hit)),
-            Dict(items) => items.iter().any(|(_, e)| expr(e, hit)),
-            Array(items) => items.iter().any(|e| expr(e, hit)),
-            Field(a, _) | Not(a) => expr(a, hit),
-            Index(a, b) | Binary(_, a, b) => expr(a, hit) || expr(b, hit),
-            Lit(_) | Name(_) => false,
-        }
+        hit(e)
+            || match e {
+                Call(_, all) | Fn(_, all) | Array(all) => all.iter().any(|e| expr(e, hit)),
+                Apply(f, _, args) => expr(f, hit) || args.iter().any(|e| expr(e, hit)),
+                Dict(items) => items.iter().any(|(_, e)| expr(e, hit)),
+                Field(a, _) | Not(a) | Named(_, a) => expr(a, hit),
+                Index(a, b) | Binary(_, a, b) => expr(a, hit) || expr(b, hit),
+                Lit(_) | Name(_) => false,
+            }
     }
     block.iter().any(|(_, s)| match s {
         Stmt::Import(_) | Stmt::Struct(..) | Stmt::Break | Stmt::Continue => false,
-        Stmt::Def(_, f) => calls_where(&f.2, hit),
+        Stmt::Def(_, f) => has(&f.2, hit),
         Stmt::Bind(.., e) | Stmt::Set(_, e) | Stmt::Return(e) | Stmt::Eval(e) => expr(e, hit),
-        Stmt::If(e, a, b) => expr(e, hit) || calls_where(a, hit) || calls_where(b, hit),
-        Stmt::While(_, e, b) | Stmt::Each(_, _, e, b) => expr(e, hit) || calls_where(b, hit),
-        Stmt::For(_, _, a, b, body) => expr(a, hit) || expr(b, hit) || calls_where(body, hit),
+        Stmt::If(e, a, b) => expr(e, hit) || has(a, hit) || has(b, hit),
+        Stmt::While(_, e, b) | Stmt::Each(_, _, e, b) => expr(e, hit) || has(b, hit),
+        Stmt::For(_, _, a, b, body) => expr(a, hit) || expr(b, hit) || has(body, hit),
     })
 }
 fn uses_window(block: &Block) -> bool {

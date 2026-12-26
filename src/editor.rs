@@ -263,7 +263,7 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
             "open" => r#"Write read_text("file.txt") or write_text("file.txt", text)"#,
             "format" => "Write fixed(3.14159, 2) for a number with 2 decimals",
             "list" | "set" | "tuple" => "Write a list as [1, 2, 3]",
-            "map" | "lambda" => "Go through the items with for x in items { ... }",
+            "lambda" => "Write a function without a name as fn(x) = x * 2",
             "remove" | "delete" | "del" | "pop" => {
                 "Keep what you want in a new list, e.g. if x != 2 { out = push(out, x) }"
             }
@@ -336,7 +336,7 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
             word(0)
         ));
     }
-    if detail.starts_with("JSON cannot encode") {
+    if detail.starts_with("JSON cannot encode a task") {
         return help(r#"For a table, encode its columns, e.g. json_encode({"price": df.price})"#);
     }
     if detail == "expected comparison after filter column" && has(&["contains", "starts_with"]) {
@@ -391,9 +391,7 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
             _ if pair("=", "if") => help(
                 "Write if with { }, e.g. if x > 0 { y = 1 } else { y = 2 }, and var y = 0 before",
             ),
-            _ if has(&["fn", "lambda"]) => {
-                help("Give each function a name on its own line, e.g. fn double(x) = x * 2")
-            }
+            _ if has(&["lambda"]) => help("Write a function without a name as fn(x) = x * 2"),
             _ => None,
         };
     }
@@ -439,6 +437,21 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
             r#"The column holds text. Read it as numbers with read_csv_as(path, {"price": "Float64"})"#,
         );
     }
+    if detail == "expected DataFrame, got Array" && pair("|>", "filter") {
+        return help("For a list write items |> filter(fn(x) = x > 100), or filter(items, keep)");
+    }
+    if detail.starts_with("expected fn, got") {
+        return help("Give a function, e.g. map(items, fn(x) = x * 2)");
+    }
+    if detail == "reduce expects 3 arguments" {
+        return help("Say what to start with, e.g. reduce(items, 0, fn(sum, x) = sum + x)");
+    }
+    if detail.ends_with(" is outside of this function, which cannot change it") {
+        return help("Give the new value back, e.g. add = fn(n, x) = n + x and n = add(n, 1)");
+    }
+    if detail == "expected Array, got String" && has(&["map", "filter", "reduce", "sort_by"]) {
+        return help(r#"Write split(text, "") for a list of the characters"#);
+    }
     if detail == "expected comparison after filter column" {
         return help("Compare the column, e.g. df |> filter(price > 100)");
     }
@@ -464,7 +477,9 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
         return help("Take the column for others, e.g. median(df.price)");
     }
     if detail.starts_with("expected ']', found 'for'") {
-        return help("Fill a list in a loop, e.g. for x in items { out = push(out, x * 2) }");
+        return help(
+            "Write map(items, fn(x) = x * 2), and filter(items, fn(x) = x > 1) for some of them",
+        );
     }
     if let Some((_, name)) = detail
         .strip_suffix("' is immutable, declare with var")
@@ -489,6 +504,9 @@ fn habit(raw: &str, detail: &str) -> Option<String> {
     }
     if has(&["in"]) && matches!(word(0), "if" | "while" | "}") && detail.ends_with("found 'in'") {
         return help(r#"Write contains(items, x), or has(d, "name") for a key of a Dict"#);
+    }
+    if has(&["lambda"]) {
+        return help("Write a function without a name as fn(x) = x * 2");
     }
     if detail.ends_with("found 'if'") {
         return help("Write if with { }, e.g. if x > 0 { y = 1 } else { y = 2 }");

@@ -1,0 +1,15 @@
+var rate = 2
+f = fn(x) = x * rate
+rate = 100
+print(f(5))
+print(rate)
+fn count(xs) {
+  var n = 0
+  for x in xs {
+    var add = 1
+    g = fn(k) = k + add + x
+    n = g(n)
+  }
+  return n
+}
+print(count([1, 2, 3]))

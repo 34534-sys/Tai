@@ -1,0 +1,7 @@
+sizes = map(["a", "bbb", "cc"], fn(s) {
+  if len(s) > 2 { return "long" }
+  var n = 0
+  for i in 0..len(s) { n += 1 }
+  return str(n)
+})
+print(sizes)

@@ -1,0 +1,1 @@
+print(reduce([1, 2], 0, fn(sum, x) = sum + x))

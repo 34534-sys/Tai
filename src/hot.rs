@@ -106,6 +106,9 @@ impl Own {
             warm: Warm::new(weight(&f.2), limit),
         }
     }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
 }
 impl<F> Warm<F> {
     fn new(weight: u64, limit: Option<u64>) -> Self {
@@ -226,9 +229,10 @@ fn weight(b: &Block) -> u64 {
     fn expr(e: &Expr) -> u64 {
         1 + match e {
             Expr::Lit(_) | Expr::Name(_) => 0,
-            Expr::Not(a) | Expr::Field(a, _) => expr(a),
+            Expr::Not(a) | Expr::Field(a, _) | Expr::Named(_, a) => expr(a),
             Expr::Binary(_, a, b) | Expr::Index(a, b) => expr(a) + expr(b),
-            Expr::Array(v) | Expr::Call(_, v) => v.iter().map(expr).sum(),
+            Expr::Array(v) | Expr::Call(_, v) | Expr::Fn(_, v) => v.iter().map(expr).sum(),
+            Expr::Apply(f, _, v) => expr(f) + v.iter().map(expr).sum::<u64>(),
             Expr::Dict(v) => v.iter().map(|(_, e)| expr(e)).sum(),
         }
     }

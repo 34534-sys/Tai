@@ -83,6 +83,18 @@ fn order(name: &str, a: &Value, b: &Value) -> R<Ordering> {
         },
     })
 }
+/// Where the values are from low to high, without the ones that are missing, which come last.
+pub fn places(name: &str, items: &Buffer) -> R<Vec<usize>> {
+    let all: Vec<_> = items.iter().collect();
+    let (mut there, missing): (Vec<_>, Vec<_>) =
+        (0..all.len()).partition(|i| !matches!(all[*i], Missing));
+    for &i in &there {
+        order(name, &all[there[0]], &all[i])?;
+    }
+    there.sort_by(|a, b| order(name, &all[*a], &all[*b]).unwrap_or(Equal));
+    there.extend(missing);
+    Ok(there)
+}
 /// From low to high. Missing values go to the end, as `arrange` puts them.
 pub fn sort(args: &[Value]) -> R<Value> {
     let [Array(items)] = args else {

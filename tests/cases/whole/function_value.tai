@@ -1,0 +1,13 @@
+fn double(x) = x * 2
+fn twice(f, x) = f(f(x))
+fn make(n) = fn(x) = x + n
+f = double
+print(f(4))
+print(twice(f, 3))
+print(twice(fn(x) = x * x, 3))
+add = make(10)
+print(add(5))
+print(make(1)(2))
+print(f == double, f == add)
+print(f)
+print(add)

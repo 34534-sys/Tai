@@ -1,0 +1,2 @@
+fn even(x) = x % 2 == 0
+print([1, 2] |> filter(even))

@@ -27,6 +27,25 @@ enum Value {
     Matrix(Rc<math::Matrix>),
     Tensor(Rc<tensor::Tensor>),
     Tracked(Rc<autograd::Node>),
+    Function(Rc<Closure>),
+}
+/// A function as a value.
+struct Closure {
+    /// What the program knows it by.
+    name: Rc<str>,
+    /// Where it was found the last time.
+    at: std::cell::Cell<usize>,
+    /// Its first arguments, taken from around it when it was made.
+    taken: Vec<Value>,
+}
+impl PartialEq for Closure {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.taken == other.taken
+    }
+}
+/// The name of a function in messages. One without a name has a number after the `#`.
+fn called(name: &str) -> &str {
+    name.split_once('#').map_or(name, |(shown, _)| shown)
 }
 // Tracking is execution metadata. Equality sees the same numeric value
 // through tensor literals, aliases, frozen snapshots and nested arrays.
@@ -53,6 +72,7 @@ impl PartialEq for Value {
             (Bool(a), Bool(b)) => a == b,
             (String(a), String(b)) => a == b,
             (Array(a), Array(b)) => a == b,
+            (Function(a), Function(b)) => a == b,
             _ => false,
         }
     }
@@ -495,6 +515,7 @@ impl Value {
             Self::Frame(_) => "DataFrame",
             Self::Missing => "Missing",
             Self::Unit => "Unit",
+            Self::Function(_) => "fn",
         }
     }
     fn check(&self, t: &str) -> R<()> {
@@ -809,6 +830,10 @@ impl std::fmt::Display for Value {
             Self::Frame(x) => x.fmt(f),
             Self::Missing => f.write_str("NA"),
             Self::Unit => f.write_str("()"),
+            Self::Function(x) => match x.name.split_once('#') {
+                Some((shown, _)) => f.write_str(shown),
+                None => write!(f, "fn {}", x.name),
+            },
             Self::Model(m) => write!(f, "{m}"),
             Self::Layer(k) => write!(f, "{k:?}"),
             Self::Tensor(t) => write!(f, "{t}"),

@@ -1,0 +1,3 @@
+line 1: reduce expects 3 arguments — help: Say what to start with, e.g. reduce(items, 0, fn(sum, x) = sum + x) [T100]
+  1 | print(reduce([1, 2], fn(a, b) = a + b))
+    | ^

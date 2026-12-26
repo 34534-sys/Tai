@@ -1,0 +1,1 @@
+print(reduce([1, 2], fn(a, b) = a + b))

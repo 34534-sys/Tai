@@ -1,0 +1,5 @@
+fn map(a, b) = a + b
+fn reduce(xs) = len(xs)
+print(map(1, 2), reduce([1, 2, 3]))
+sort_by = 4
+print(sort_by + 1)

@@ -1,0 +1,3 @@
+line 2: 'n' is outside of this function, which cannot change it — help: Give the new value back, e.g. add = fn(n, x) = n + x and n = add(n, 1) [T100]
+  2 | add = fn(x) { n += x }
+    | ^

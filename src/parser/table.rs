@@ -123,7 +123,8 @@ impl Parser {
         if !(is_name || is_text && !right) {
             return Ok(Row::Value(self.expr(7)?));
         }
-        let known = is_name && self.known(self.peek());
+        let name = self.peek().to_owned();
+        let known = is_name && self.uses(&name);
         let column = self.column_name()?;
         let Expr::Lit(Value::String(name)) = &column else {
             unreachable!()
@@ -134,8 +135,5 @@ impl Parser {
             (true, true) => Row::Value(variable),
             (true, false) => Row::Either(column, variable),
         })
-    }
-    fn known(&self, name: &str) -> bool {
-        self.scopes.iter().any(|all| all.contains(name))
     }
 }

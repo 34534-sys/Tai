@@ -1,0 +1,10 @@
+struct Task { name: String, run: fn }
+tasks = [Task("double", fn(x) = x * 2), Task("text", str)]
+for t in tasks { print(t.name, (t.run)(21)) }
+sums = {"plus": fn(a, b) = a + b, "minus": fn(a, b) = a - b}
+print(sums["plus"](9, 4))
+print(sums["minus"](9, 4))
+fs = [len, fn(s) = len(s) * 10]
+print(fs[1]("abc"))
+fn apply(f: fn, x: Int) -> Int = f(x)
+print(apply(fn(x: Int) -> Int = x - 1, 10))
