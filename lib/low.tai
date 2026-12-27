@@ -1,0 +1,9 @@
+// วงในที่อยู่ใน run/table.tai ตัวสร้างใช้ของที่นั่นแทน เนื้อที่นี่ไม่ถูกเรียก บอกแค่ชนิด
+fn low_type(x) -> String = "only in run/"
+fn low_range(count: Int) -> Array = []
+fn low_tight(a: Array) -> Array = a
+fn low_matching(a: Array, rows: Array, wanted: Int, x) -> Array = rows
+fn low_present(a: Array, rows: Array) -> Array = rows
+fn low_filled(a: Array, x) -> Array = a
+fn low_comparable(a: Array, rows: Array) = 0
+fn low_ordered(a: Array, rows: Array, thai: Int, down: Int) -> Array = rows

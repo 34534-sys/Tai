@@ -54,7 +54,8 @@ fn release(tag: Int, x: Int) {
 fn list_free(a: Int) {
     kind = memory_get(3, a + 24)
     if kind == 0 || kind == 4 { for i in 0..size_of(a) { value_drop(list_tag(a, i), list_item(a, i)) } }
-    give_back(a, memory_get(3, a + 16) * list_size(kind) + 32)
+    if kind == 23 { value_drop(5, word_at(a + 32)) }
+    give_back(a, memory_get(3, a + 16) * list_size(kind) + list_head(kind))
 }
 
 // ---- ชื่อของชนิด ----
@@ -179,6 +180,8 @@ fn real_math(op: Int, a: Float64, b: Float64) -> Int {
 
 // ค่าที่ k ใน x ผู้รับเป็นเจ้าของ field คือเขียนว่า x.k
 fn value_get(tag: Int, x: Int, t: Int, k: Int, field: Int) -> Int {
+    if is_table(tag, x) { return table_get(x, t, k) }
+    if is_scan(tag, x) { return 16 - memory_truth(field == 0) }
     if tag == 6 {
         if t != 4 { return 17 }
         i = dict_find(x, k)
@@ -258,17 +261,22 @@ fn dict_at(d: Int, k: Int) -> Int {
     }
     return i
 }
+fn no_real_of(tag: Int, x: Int) -> Int {
+    if tag == 8 { return wrong_with(21, text_start("missing value (NA), use fill_na or drop_na first")) }
+    return misfit(0, tag, x)
+}
 // ตัวเลขใด ๆ เป็นทศนิยม
 fn value_real(tag: Int, x: Int) -> Int {
     if tag == 2 { return give(3, memory_bits(f64(x))) }
     if tag == 3 { return give(3, x) }
-    return misfit(0, tag, x)
+    return no_real_of(tag, x)
 }
 fn is_struct(tag: Int, x: Int) -> Bool = tag == 7 && memory_get(3, shape_of(x) + 32) == 0
 fn value_len(tag: Int, x: Int) -> Int {
     if tag == 4 { return give(2, text_len(x)) }
     if tag == 5 || tag == 6 { return give(2, size_of(x)) }
     if is_struct(tag, x) { return give(2, shape_count(x)) }
+    if is_table(tag, x) { return give(2, size_of(shape_item(x, 2))) }
     return cannot("len cannot accept ", tag, x)
 }
 fn value_contains(tag: Int, x: Int, t: Int, y: Int) -> Int {

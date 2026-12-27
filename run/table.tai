@@ -1,0 +1,636 @@
+// ตาราง คือ DataFrame ของ lib/frame.tai: ช่อง 0 ชื่อคอลัมน์ 1 คอลัมน์ 2 แถว 3 กลุ่ม
+// คอลัมน์เป็น Array ที่ยาวเท่ากัน แถวเป็น Array ของที่ในคอลัมน์ การกรองจึงไม่คัดลอกคอลัมน์
+// ฟังก์ชันที่ชื่อขึ้นต้นด้วย low_ เรียกจาก lib/ เท่านั้น ให้เลขข้อผิดพลาด และวางผลไว้ที่ของผลเหมือนใน value.tai
+
+fn is_table(tag: Int, x: Int) -> Bool = tag == 7 && word_at(shape_of(x) + 32) == 2
+fn is_scan(tag: Int, x: Int) -> Bool = tag == 7 && word_at(shape_of(x) + 32) == 3
+fn low_type(tag: Int, x: Int) -> Int = give(4, type_name(tag, x))
+// แถว 0 ถึง count
+fn low_range(count: Int) -> Int = give(5, list_range(0, count))
+fn list_range(from: Int, count: Int) -> Int {
+    out = list_new(24, count)
+    put_word(out + 32, from)
+    set_size(out, count)
+    return out
+}
+
+// ---- งานหลายแกน ----
+
+// count แถวแบ่งให้กี่แกน งานเล็กทำแกนเดียว
+fn parts_for(count: Int) -> Int {
+    if count < 131072 { return 1 }
+    return least(worker_count(), count / 65536)
+}
+// work คือที่อยู่ของฟังก์ชันที่รับ (at, part) มันใช้ได้เฉพาะก้อนที่เตรียมไว้ที่ at
+fn share_out(parts: Int, at: Int, work: Int) { each_part(parts, at, work) }
+
+// ---- เลือกค่าตามแถว ----
+
+fn table_get(x: Int, tag: Int, name: Int) -> Int {
+    if tag != 4 { return wrong_with(21, text_start("expected column name")) }
+    i = table_column(x, name)
+    if i < 0 { return table_lacks(x, name) }
+    return give(5, list_pick(list_item(shape_item(x, 1), i), shape_item(x, 2)))
+}
+fn table_column(x: Int, name: Int) -> Int {
+    names = shape_item(x, 0)
+    for i in 0..size_of(names) { if text_same(list_item(names, i), name) { return i } }
+    return 0 - 1
+}
+// ชื่อผิดมักเป็นการพิมพ์ผิด จึงบอกชื่อที่มี
+fn table_lacks(x: Int, name: Int) -> Int {
+    names = shape_item(x, 0)
+    var t = text_append(text_append(text_append(text_start("missing column '"), name), "', the table has "), "")
+    for i in 0..least(size_of(names), 12) {
+        if i > 0 { t = text_append(t, ", ") }
+        t = text_append(t, list_item(names, i))
+    }
+    if size_of(names) > 12 { t = text_append(t, ", ...") }
+    return wrong_with(21, t)
+}
+// ค่าของ a ในแถวเหล่านั้น เก็บแบบเดียวกัน ผู้รับเป็นเจ้าของ
+fn list_pick(a: Int, rows: Int) -> Int {
+    count = size_of(rows)
+    if word_at(rows + 24) == 24 {
+        from = word_at(rows + 32)
+        if from == 0 && count == size_of(a) {
+            value_keep(5, a)
+            return a
+        }
+        return list_slice(a, from, from + count)
+    }
+    kind = word_at(a + 24)
+    out = list_new(kind, count)
+    set_size(out, count)
+    if kind == 23 {
+        put_word(out + 32, word_at(a + 32))
+        value_keep(5, word_at(a + 32))
+    }
+    head = list_head(kind)
+    parts = parts_for(count)
+    at = allocate(48)
+    put_word(at, a + head)
+    put_word(at + 8, rows + 32)
+    put_word(at + 16, count)
+    put_word(at + 24, (count + parts - 1) / parts)
+    put_word(at + 32, out + head)
+    put_word(at + 40, list_size(kind))
+    if parts == 1 { pick_part(at, 0) } else { share_out(parts, at, code_here("@pick_part")) }
+    give_back(at, 48)
+    list_keep_items(out)
+    return out
+}
+fn pick_part(at: Int, part: Int) -> Int {
+    a = word_at(at)
+    rows = word_at(at + 8)
+    from = part * word_at(at + 24)
+    end = least(from + word_at(at + 24), word_at(at + 16))
+    out = word_at(at + 32)
+    size = word_at(at + 40)
+    if size == 8 { for i in from..end { put_word(out + i * 8, word_at(a + word_at(rows + i * 8) * 8)) } } else if size == 16 {
+        for i in from..end {
+            row = a + word_at(rows + i * 8) * 16
+            put_word(out + i * 16, word_at(row))
+            put_word(out + i * 16 + 8, word_at(row + 8))
+        }
+    } else if size == 2 { for i in from..end { put_pair(out + i * 2, pair_at(a + word_at(rows + i * 8) * 2)) } } else { for i in from..end { put_byte_at(out + i, byte_at(a + word_at(rows + i * 8))) } }
+    return 0
+}
+
+// ---- แบบที่เล็กที่สุด ----
+
+// Array ที่ทุกตัวเป็นตัวเลขชนิดเดียวกัน หรือไม่มีค่า เก็บเป็นตัวเลขล้วน
+fn low_tight(a: Int) -> Int {
+    count = size_of(a)
+    var to = 0
+    if word_at(a + 24) == 0 {
+        var none = 0
+        for i in 0..count {
+            tag = list_tag(a, i)
+            if tag == 8 { none = 1 } else if tag == 0 || tag > 4 { to = 0 - 1 } else if to == 0 { to = tag } else if to != tag { to = 0 - 1 }
+        }
+        if none == 1 && to > 0 {
+            if to == 2 || to == 3 {
+                for i in 0..count { if list_item(a, i) == no_number_of(to) && list_tag(a, i) != 8 { to = 0 - 1 } }
+                if to > 0 { to = to + 19 }
+            } else { to = 0 - 1 }
+        }
+    }
+    if to <= 0 { return give_kept(5, a) }
+    return give(5, list_copy(a, to, count))
+}
+// ตัวเลขที่ใช้แทนค่าที่หายไป ใน Array แบบ 21 และ 22
+fn no_number_of(tag: Int) -> Int {
+    if tag == 2 { return shift_left(1, 63) }
+    return no_real()
+}
+fn no_real() -> Int = 0x7ff80000000007a2
+
+// ---- เทียบกับค่าเดียว ----
+
+// 0 น้อยกว่า 1 เท่ากัน 2 มากกว่า หรือลบของเลขข้อผิดพลาด
+fn cells_order(t: Int, x: Int, u: Int, y: Int) -> Int {
+    if t == u && (t == 1 || t == 2) { return whole_order(x, y) }
+    if t == 4 && u == 4 { return text_order(x, y) }
+    if t != 2 && t != 3 { return 0 - no_real_of(t, x) }
+    if u != 2 && u != 3 { return 0 - no_real_of(u, y) }
+    var a = memory_as_real(x)
+    if t == 2 { a = f64(x) }
+    var b = memory_as_real(y)
+    if u == 2 { b = f64(y) }
+    if a < b { return 0 }
+    if a > b { return 2 }
+    if a == b { return 1 }
+    return 0 - wrong_with(21, text_start("unordered value"))
+}
+fn row_at(rows: Int, i: Int) -> Int {
+    if word_at(rows + 24) == 24 { return word_at(rows + 32) + i }
+    return word_at(rows + 32 + i * 8)
+}
+// แถวที่ค่าใน a น้อยกว่า (บิต 1) เท่ากับ (2) หรือมากกว่า (4) ค่านั้น แถวที่ไม่มีค่าไม่อยู่ในผล
+fn low_matching(a: Int, rows: Int, wanted: Int, tag: Int, x: Int) -> Int {
+    count = size_of(rows)
+    kind = word_at(a + 24)
+    // 1 จำนวนเต็มในช่วง 2 จำนวนเต็มไม่เท่ากับ 3 ทศนิยมในช่วง 4 ทศนิยมไม่เท่ากับ 5 เลขของข้อความ
+    var how = 0
+    var low = 0
+    var high = 0
+    var none = 0
+    var known = 0
+    if (kind == 2 || kind == 21) && tag == 2 {
+        how = 1
+        none = x
+        if kind == 21 { none = no_number_of(2) }
+        low = none + 1
+        if kind == 2 { low = no_number_of(2) }
+        high = 0x7fffffffffffffff
+        if wanted == 1 || wanted == 3 { high = x }
+        if wanted == 4 || wanted == 6 || wanted == 2 { if x > low { low = x } }
+        if wanted == 2 { high = x }
+        if wanted == 1 { if x == no_number_of(2) { how = 6 } else { high = x - 1 } }
+        if wanted == 4 { if x == 0x7fffffffffffffff { how = 6 } else { low = x + 1 } }
+        if wanted == 5 { how = 2 }
+    }
+    if (kind == 3 || kind == 22) && (tag == 2 || tag == 3) {
+        var k = memory_as_real(x)
+        if tag == 2 { k = f64(x) }
+        if k == k {
+            how = 3
+            if wanted == 5 { how = 4 }
+            low = 0 - 0x10000000000000
+            high = 0x7ff0000000000000
+            if wanted == 1 { high = memory_bits(real_before(k)) }
+            if wanted == 3 { high = memory_bits(k) }
+            if wanted == 4 { low = memory_bits(0.0 - real_before(0.0 - k)) }
+            if wanted == 6 { low = memory_bits(k) }
+            if wanted == 2 || wanted == 5 {
+                low = memory_bits(k)
+                high = low
+            }
+            if kind == 22 { none = no_real() }
+        }
+    }
+    if kind == 23 && tag == 4 {
+        how = 5
+        words = word_at(a + 32)
+        known = allocate(65536)
+        for i in 0..size_of(words) { put_byte_at(known + i, bit_and(shift_right(wanted, text_order(list_item(words, i), x)), 1)) }
+        put_byte_at(known + 65535, 0)
+    }
+    if how == 6 { return low_range(0) }
+    if how == 0 || count == 0 { return matching_each(a, rows, wanted, tag, x) }
+    out = rows_chosen(how, a + list_head(kind), rows, low, high, none, known)
+    if known != 0 { give_back(known, 65536) }
+    if out == 0 { return matching_each(a, rows, wanted, tag, x) }
+    return give(5, out)
+}
+// ทศนิยมที่อยู่ก่อน k ไม่มีตัวใดอยู่ระหว่างกัน
+fn real_before(k: Float64) -> Float64 {
+    if k == 0.0 { return memory_as_real(0 - 0x7fffffffffffffff) }
+    if k > 0.0 { return memory_as_real(memory_bits(k) - 1) }
+    if k - k != 0.0 { return 0.0 - memory_as_real(0x7ff8000000000000) }
+    return memory_as_real(memory_bits(k) + 1)
+}
+fn matching_each(a: Int, rows: Int, wanted: Int, tag: Int, x: Int) -> Int {
+    var out = list_new(2, 8)
+    for i in 0..size_of(rows) {
+        row = row_at(rows, i)
+        if list_tag(a, row) != 8 {
+            order = cells_order(list_tag(a, row), list_item(a, row), tag, x)
+            if order < 0 {
+                value_drop(5, out)
+                return 0 - order
+            }
+            if bit_and(shift_right(wanted, order), 1) == 1 { out = list_push(out, 2, row) }
+        }
+    }
+    return give(5, rows_short(out))
+}
+// แถวที่ติดกันหมดเก็บเป็นช่วง รับ rows ไป
+fn rows_short(rows: Int) -> Int {
+    count = size_of(rows)
+    if count > 0 { for i in 0..count { if word_at(rows + 32 + i * 8) != word_at(rows + 32) + i { return rows } } }
+    var from = 0
+    if count > 0 { from = word_at(rows + 32) }
+    value_drop(5, rows)
+    return list_range(from, count)
+}
+// แถวที่มีค่า
+fn low_present(a: Int, rows: Int) -> Int {
+    kind = word_at(a + 24)
+    var out = 0
+    if kind == 21 { out = rows_chosen(2, a + 32, rows, 0, 0, no_number_of(2), 0) }
+    if kind == 22 { out = rows_chosen(7, a + 32, rows, 0, 0, no_real(), 0) }
+    if kind == 23 {
+        known = allocate(65536)
+        for i in 0..65535 { put_byte_at(known + i, 1) }
+        put_byte_at(known + 65535, 0)
+        out = rows_chosen(5, a + 40, rows, 0, 0, 0, known)
+        give_back(known, 65536)
+    }
+    if kind == 0 {
+        out = list_new(2, 8)
+        for i in 0..size_of(rows) { if list_tag(a, row_at(rows, i)) != 8 { out = list_push(out, 2, row_at(rows, i)) } }
+        out = rows_short(out)
+    }
+    if out == 0 { return give_kept(5, rows) }
+    return give(5, out)
+}
+// แต่ละแกนเขียนแถวที่เลือกลงส่วนของตัวเอง แล้วต่อกัน ให้ 0 เมื่อพบค่าที่เทียบไม่ได้
+fn rows_chosen(how: Int, values: Int, rows: Int, low: Int, high: Int, none: Int, known: Int) -> Int {
+    count = size_of(rows)
+    parts = parts_for(count)
+    at = allocate(80 + parts * 8)
+    put_word(at, values)
+    // ช่วงบอกแถวแรก ที่เหลือบอกที่ของแถว
+    if word_at(rows + 24) == 24 {
+        put_word(at + 8, 0)
+        put_word(at + 16, word_at(rows + 32))
+    } else { put_word(at + 8, rows + 32) }
+    put_word(at + 24, count)
+    put_word(at + 32, (count + parts - 1) / parts)
+    out = list_new(2, count)
+    put_word(at + 40, out + 32)
+    put_word(at + 48, low)
+    put_word(at + 56, high)
+    put_word(at + 64, none)
+    put_word(at + 72, known)
+    if parts == 1 { choose_rows(at, 0, how) } else if how == 1 { share_out(parts, at, code_here("@choose_1")) } else if how == 2 { share_out(parts, at, code_here("@choose_2")) } else if how == 3 { share_out(parts, at, code_here("@choose_3")) } else if how == 4 { share_out(parts, at, code_here("@choose_4")) } else if how == 5 { share_out(parts, at, code_here("@choose_5")) } else { share_out(parts, at, code_here("@choose_7")) }
+    var all = 0
+    var odd = false
+    size = word_at(at + 32)
+    for i in 0..parts {
+        part = word_at(at + 80 + i * 8)
+        if part < 0 { odd = true } else {
+            if part > 0 && i > 0 { move_bytes(out + 32 + all * 8, out + 32 + i * size * 8, part * 8) }
+            all = all + part
+        }
+    }
+    give_back(at, 80 + parts * 8)
+    set_size(out, all)
+    if odd {
+        value_drop(5, out)
+        return 0
+    }
+    if all == count {
+        value_drop(5, out)
+        value_keep(5, rows)
+        return rows
+    }
+    if all == 0 || word_at(rows + 24) == 24 && word_at(out + 24 + all * 8) - word_at(out + 32) == all - 1 { return rows_short(out) }
+    if count > 512 && all < count {
+        // ที่ที่ไม่ได้ใช้คืนให้ระบบ
+        less = grown(out, count * 8 + 32, all * 8 + 32, all * 8 + 32)
+        put_word(less + 16, all)
+        return less
+    }
+    return out
+}
+fn choose_1(at: Int, part: Int) -> Int = choose_rows(at, part, 1)
+fn choose_2(at: Int, part: Int) -> Int = choose_rows(at, part, 2)
+fn choose_3(at: Int, part: Int) -> Int = choose_rows(at, part, 3)
+fn choose_4(at: Int, part: Int) -> Int = choose_rows(at, part, 4)
+fn choose_5(at: Int, part: Int) -> Int = choose_rows(at, part, 5)
+fn choose_7(at: Int, part: Int) -> Int = choose_rows(at, part, 7)
+// เขียนทุกแถวแล้วเลื่อนไปเมื่อเลือก จึงไม่ต้องเดาทาง
+fn choose_rows(at: Int, part: Int, how: Int) -> Int {
+    values = word_at(at)
+    rows = word_at(at + 8)
+    first = word_at(at + 16)
+    from = part * word_at(at + 32)
+    end = least(from + word_at(at + 32), word_at(at + 24))
+    low = word_at(at + 48)
+    high = word_at(at + 56)
+    none = word_at(at + 64)
+    known = word_at(at + 72)
+    start = word_at(at + 40) + from * 8
+    var to = start
+    var odd = 0
+    if how == 1 {
+        for i in from..end {
+            var row = first + i
+            if rows != 0 { row = word_at(rows + i * 8) }
+            x = word_at(values + row * 8)
+            put_word(to, row)
+            to = to + shift_left(bit_and(memory_truth(x >= low), memory_truth(x <= high)), 3)
+        }
+    } else if how == 2 {
+        for i in from..end {
+            var row = first + i
+            if rows != 0 { row = word_at(rows + i * 8) }
+            x = word_at(values + row * 8)
+            put_word(to, row)
+            to = to + shift_left(bit_and(memory_truth(x != low), memory_truth(x != none)), 3)
+        }
+    } else if how == 3 || how == 4 {
+        a = memory_as_real(low)
+        b = memory_as_real(high)
+        flip = memory_truth(how == 4)
+        for i in from..end {
+            var row = first + i
+            if rows != 0 { row = word_at(rows + i * 8) }
+            x = memory_as_real(word_at(values + row * 8))
+            put_word(to, row)
+            if x == x { to = to + shift_left(bit_xor(bit_and(memory_truth(x >= a), memory_truth(x <= b)), flip), 3) } else if memory_bits(x) != none { odd = 1 }
+        }
+    } else if how == 5 {
+        for i in from..end {
+            var row = first + i
+            if rows != 0 { row = word_at(rows + i * 8) }
+            put_word(to, row)
+            to = to + shift_left(byte_at(known + pair_at(values + row * 2)), 3)
+        }
+    } else {
+        for i in from..end {
+            var row = first + i
+            if rows != 0 { row = word_at(rows + i * 8) }
+            put_word(to, row)
+            to = to + shift_left(memory_truth(word_at(values + row * 8) != none), 3)
+        }
+    }
+    count = shift_right(to - start, 3)
+    if odd != 0 { put_word(at + 80 + part * 8, 0 - 1) } else { put_word(at + 80 + part * 8, count) }
+    return 0
+}
+
+// ---- ค่าแทนที่หายไป ----
+
+// ทศนิยมตัวเดียวทำให้ทั้งคอลัมน์เป็นทศนิยม
+fn low_filled(a: Int, tag: Int, x: Int) -> Int {
+    kind = word_at(a + 24)
+    if kind != 0 && kind < 20 { return give_kept(5, a) }
+    count = size_of(a)
+    var real = tag == 3
+    if kind == 0 || kind == 22 { for i in 0..count { if !real { real = list_tag(a, i) == 3 } } }
+    if kind == 23 && tag == 4 {
+        words = word_at(a + 32)
+        if size_of(words) < 65535 {
+            out = list_copy(a, 23, count)
+            value_keep(4, x)
+            more = list_push(list_copy(words, word_at(words + 24), size_of(words) + 1), 4, x)
+            value_drop(5, words)
+            put_word(out + 32, more)
+            for i in 0..count { if pair_at(out + 40 + i * 2) == 65535 { put_pair(out + 40 + i * 2, size_of(words)) } }
+            return give(5, out)
+        }
+    }
+    var new = x
+    var new_tag = tag
+    if real && tag == 2 {
+        new = memory_bits(f64(x))
+        new_tag = 3
+    }
+    if kind == 21 && (tag == 2 || tag == 3) || kind == 22 && real && new_tag == 3 {
+        out = list_new(new_tag, count)
+        none = no_number_of(kind - 19)
+        for i in 0..count {
+            y = word_at(a + 32 + i * 8)
+            if y == none { put_word(out + 32 + i * 8, new) } else if kind == 21 && new_tag == 3 { put_word(out + 32 + i * 8, memory_bits(f64(y))) } else { put_word(out + 32 + i * 8, y) }
+        }
+        set_size(out, count)
+        return give(5, out)
+    }
+    out = list_new(0, count)
+    for i in 0..count {
+        t = list_tag(a, i)
+        y = list_item(a, i)
+        if t == 8 { list_write(out, i, new_tag, new) } else if t == 2 && real { list_write(out, i, 3, memory_bits(f64(y))) } else { list_write(out, i, t, y) }
+    }
+    set_size(out, count)
+    list_keep_items(out)
+    code = low_tight(out)
+    value_drop(5, out)
+    return code
+}
+
+// ---- เรียง ----
+
+// คอลัมน์ที่ปนชนิดเรียงได้เมื่อทุกตัวเทียบกับตัวแรกได้
+fn low_comparable(a: Int, rows: Int) -> Int {
+    if word_at(a + 24) != 0 { return give(0, 0) }
+    var first = 0 - 1
+    for i in 0..size_of(rows) {
+        row = row_at(rows, i)
+        tag = list_tag(a, row)
+        if tag != 8 && !is_nan(tag, list_item(a, row)) {
+            if first < 0 { first = row }
+            order = cells_order(list_tag(a, first), list_item(a, first), tag, list_item(a, row))
+            if order < 0 { return 0 - order }
+        }
+    }
+    return give(0, 0)
+}
+// แถวเดิมในลำดับของค่าใน a แถวที่ค่าเท่ากันอยู่ตามเดิม ที่ไม่มีค่าและ NaN อยู่ท้าย down เรียงจากมาก
+fn low_ordered(a: Int, rows: Int, thai: Int, down: Int) -> Int {
+    count = size_of(rows)
+    kind = word_at(a + 24)
+    // คู่ของเลขที่เรียงแล้วได้ลำดับเดียวกัน กับแถว
+    pairs = allocate(count * 16 + 16)
+    ends = list_new(2, 8)
+    var last = ends
+    var used = 0
+    var ranks = 0
+    if kind == 23 { ranks = value_ranks(word_at(a + 32), thai) } else if kind == 0 || kind == 1 || kind == 4 {
+        part = list_pick(a, rows)
+        ranks = value_ranks(part, thai)
+        value_drop(5, part)
+    }
+    top = shift_left(1, 63)
+    for i in 0..count {
+        row = row_at(rows, i)
+        var key = 0
+        var there = true
+        if kind == 2 || kind == 21 {
+            key = bit_xor(word_at(a + 32 + row * 8), top)
+            there = kind == 2 || key != 0
+        } else if kind == 3 || kind == 22 {
+            x = memory_as_real(word_at(a + 32 + row * 8))
+            there = x == x
+            key = real_key(x)
+        } else if kind == 23 {
+            id = pair_at(a + 40 + row * 2)
+            there = id != 65535
+            if there { key = word_at(ranks + 32 + id * 8) }
+        } else {
+            key = word_at(ranks + 32 + i * 8)
+            there = key >= 0
+        }
+        if there {
+            if down != 0 { key = bit_xor(key, 0 - 1) }
+            put_word(pairs + used * 16, key)
+            put_word(pairs + used * 16 + 8, row)
+            used = used + 1
+        } else { last = list_push(last, 2, row) }
+    }
+    if ranks != 0 { value_drop(5, ranks) }
+    sorted = pairs_sorted(pairs, used, count * 16 + 16)
+    out = list_new(2, count)
+    for i in 0..used { put_word(out + 32 + i * 8, word_at(sorted + i * 16 + 8)) }
+    for i in 0..size_of(last) { put_word(out + 32 + (used + i) * 8, word_at(last + 32 + i * 8)) }
+    set_size(out, count)
+    give_back(sorted, count * 16 + 16)
+    value_drop(5, last)
+    return give(5, out)
+}
+// ศูนย์มีที่เดียว ลำดับแบบไม่มีเครื่องหมาย
+fn real_key(x: Float64) -> Int {
+    bits = memory_bits(x + 0.0)
+    if bits >= 0 { return bit_xor(bits, shift_left(1, 63)) }
+    return bit_xor(bits, 0 - 1)
+}
+// เรียงคู่ตามเลขตัวแรกแบบไม่มีเครื่องหมาย ทีละ 11 บิต ข้ามส่วนที่ทุกตัวเหมือนกัน รับก้อนไป ให้ก้อนที่เรียงแล้ว
+fn pairs_sorted(pairs: Int, count: Int, room: Int) -> Int {
+    if count < 2 { return pairs }
+    top = shift_left(1, 63)
+    var low = bit_xor(word_at(pairs), top)
+    var high = low
+    for i in 1..count {
+        x = bit_xor(word_at(pairs + i * 16), top)
+        if x < low { low = x }
+        if x > high { high = x }
+    }
+    // นับจากตัวน้อยสุด ช่วงแคบจึงเรียงน้อยรอบ
+    base = bit_xor(low, top)
+    var left = high - low
+    seen = allocate(16384)
+    var a = pairs
+    var b = allocate(room)
+    var shift = 0
+    while left != 0 {
+        for i in 0..2048 { put_word(seen + i * 8, 0) }
+        for i in 0..count { count_digit(seen, bit_and(shift_right(word_at(a + i * 16) - base, shift), 2047)) }
+        var sum = 0
+        var biggest = 0
+        for i in 0..2048 {
+            n = word_at(seen + i * 8)
+            if n > biggest { biggest = n }
+            put_word(seen + i * 8, sum)
+            sum = sum + n
+        }
+        if biggest < count {
+            for i in 0..count {
+                from = a + i * 16
+                digit = seen + bit_and(shift_right(word_at(from) - base, shift), 2047) * 8
+                to = b + word_at(digit) * 16
+                put_word(digit, word_at(digit) + 1)
+                put_word(to, word_at(from))
+                put_word(to + 8, word_at(from + 8))
+            }
+            old = a
+            a = b
+            b = old
+        }
+        shift = shift + 11
+        // ส่วนต่างอาจถึง 64 บิต จึงเลื่อนแบบไม่มีเครื่องหมาย
+        left = bit_and(shift_right(left, 11), 0x1fffffffffffff)
+        if shift > 63 { left = 0 }
+    }
+    give_back(seen, 16384)
+    give_back(b, room)
+    return a
+}
+// ลำดับที่ของแต่ละค่า ค่าเท่ากันได้ที่เดียวกัน -1 คือไม่มีค่าหรือ NaN
+fn value_ranks(a: Int, thai: Int) -> Int {
+    count = size_of(a)
+    keys = list_new(0, count)
+    for i in 0..count {
+        tag = list_tag(a, i)
+        x = list_item(a, i)
+        if tag == 4 && thai != 0 { list_write(keys, i, 4, thai_key(x)) } else if is_nan(tag, x) { list_write(keys, i, 8, 0) } else {
+            value_keep(tag, x)
+            list_write(keys, i, tag, x)
+        }
+    }
+    set_size(keys, count)
+    places = places_of(keys)
+    out = list_new(2, count)
+    set_size(out, count)
+    var rank = 0
+    for k in 0..count {
+        i = word_at(places + 32 + k * 8)
+        if list_tag(keys, i) == 8 { put_word(out + 32 + i * 8, 0 - 1) } else {
+            if k > 0 {
+                before = word_at(places + 24 + k * 8)
+                if value_order(list_tag(keys, before), list_item(keys, before), list_tag(keys, i), list_item(keys, i)) != 1 { rank = rank + 1 }
+            }
+            put_word(out + 32 + i * 8, rank)
+        }
+    }
+    value_drop(5, places)
+    value_drop(5, keys)
+    return out
+}
+
+// ---- พิมพ์และเทียบทั้งตาราง ----
+
+fn table_text(start: Int, x: Int) -> Int {
+    names = shape_item(x, 0)
+    all = shape_item(x, 1)
+    rows = shape_item(x, 2)
+    count = size_of(rows)
+    var t = text_add_whole(text_append(start, "DataFrame ("), count)
+    t = text_append(text_add_whole(text_append(t, " x "), size_of(names)), ")")
+    for i in 0..size_of(names) { t = text_append(table_gap(t, i), list_item(names, i)) }
+    for k in 0..least(count, 10) {
+        row = row_at(rows, k)
+        for i in 0..size_of(names) {
+            c = list_item(all, i)
+            t = text_add(table_gap(t, i), list_tag(c, row), list_item(c, row))
+        }
+    }
+    if count > 10 { t = text_append(text_add_whole(text_append(t, "\n... "), count - 10), " more rows") }
+    return t
+}
+fn table_gap(t: Int, i: Int) -> Int {
+    if i == 0 { return text_append(t, "\n") }
+    return text_append(t, "\t")
+}
+fn table_same(x: Int, y: Int) -> Bool {
+    rows = shape_item(x, 2)
+    others = shape_item(y, 2)
+    if size_of(rows) != size_of(others) { return false }
+    if !list_same(shape_item(x, 0), shape_item(y, 0)) || !list_same(shape_item(x, 3), shape_item(y, 3)) { return false }
+    for i in 0..size_of(shape_item(x, 0)) {
+        a = list_item(shape_item(x, 1), i)
+        b = list_item(shape_item(y, 1), i)
+        for k in 0..size_of(rows) {
+            r = row_at(rows, k)
+            s = row_at(others, k)
+            if !value_same(list_tag(a, r), list_item(a, r), list_tag(b, s), list_item(b, s)) { return false }
+        }
+    }
+    return true
+}
+fn scan_text(start: Int, x: Int) -> Int {
+    t = text_add_quoted(text_append(start, "CsvScan("), shape_item(x, 0))
+    return text_append(text_add_whole(text_append(t, ", "), size_of(shape_item(x, 2))), " steps)")
+}
+// ในเครื่องหมายคำพูด อักขระที่มองไม่เห็นเขียนด้วย \
+fn text_add_quoted(start: Int, s: Int) -> Int {
+    var t = text_append(start, "\"")
+    for i in 0..size_of(s) {
+        c = byte_of(s, i)
+        if c == 34 { t = text_append(t, "\\\"") } else if c == 92 { t = text_append(t, "\\\\") } else if c == 10 { t = text_append(t, "\\n") } else if c == 9 { t = text_append(t, "\\t") } else if c == 13 { t = text_append(t, "\\r") } else { t = text_add_bytes(t, s + 32 + i, 1) }
+    }
+    return text_append(t, "\"")
+}

@@ -291,6 +291,31 @@ fn files_and_programs() {
         }
     })
 }
+/// Tables and CSV files. Each program makes the files that it reads.
+#[test]
+fn tables() {
+    let all: Vec<_> = include_str!("lower_tables.txt")
+        .split("\n----\n")
+        .map(|x| format!("{}\n", x.trim_end()))
+        .collect();
+    let all: Vec<_> = all.iter().map(|x| &**x).collect();
+    let mut cpus = vec!["arm64", "arm64-guard"];
+    let mut c = Command::new("arch");
+    if c.args(["-x86_64", "/usr/bin/true"])
+        .status()
+        .unwrap()
+        .success()
+    {
+        cpus.push("x86_64")
+    }
+    std::thread::scope(|s| {
+        for cpu in cpus {
+            for (part, all) in all.chunks(all.len().div_ceil(3)).enumerate() {
+                s.spawn(move || same_with_files(&format!("tables-{cpu}-{part}"), cpu, all));
+            }
+        }
+    })
+}
 fn same_with_files(name: &str, cpu: &str, all: &[&str]) {
     let d = dir(name);
     let mut c = Command::new(maker());
@@ -307,7 +332,7 @@ fn same_with_files(name: &str, cpu: &str, all: &[&str]) {
     }
     let o = c.output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
-    loader(&d, "arm64");
+    loader(&d, cpu.trim_end_matches("-guard"));
     for (i, src) in all.iter().enumerate() {
         let file = format!("{i}.tai");
         let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));

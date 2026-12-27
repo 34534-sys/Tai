@@ -2,7 +2,7 @@
 
 // ทุกฟังก์ชัน write เขียนที่ at แล้วให้ที่หลังไบต์สุดท้าย ข้อความยาวที่สุดคือ 5e-324 กับ 17 หลัก ไม่ถึง 400 ไบต์
 fn put_byte(at: Int, x: Int) -> Int {
-    memory_set(0, at, x)
+    put_byte_at(at, x)
     return at + 1
 }
 // ที่ทด: ข้อความ 512 ไบต์ จำนวนใหญ่ แล้วกำลังสิบ 617 ตัวที่ 4096
@@ -28,7 +28,7 @@ fn write_truth(at: Int, x: Int) -> Int {
 }
 fn write_whole(at: Int, x: Int) -> Int {
     if x >= 0 { return write_digits(at, x) }
-    memory_set(0, at, 45)
+    put_byte_at(at, 45)
     // จำนวนที่น้อยที่สุดไม่มีคู่บวก จึงแยกหลักสุดท้ายก่อน
     rest = x / 10
     var end = at + 1

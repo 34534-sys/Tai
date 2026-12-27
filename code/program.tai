@@ -338,6 +338,15 @@ fn machine_code(cpu: Int, body: Body, done: Ordered) -> Machine {
 fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, library: Array, runner: Array, files: Files) -> Built {
     var all = routines(routines(routines({}, runner, "@"), steps, ""), library, "")
     if len(library) > 0 { all["?takes"] = signatures() }
+    if !has(all, "%DataFrame") {
+        // โปรแกรมที่ไม่มีตารางไม่มีโค้ดของตาราง
+        for n in ["@table_get", "@table_same", "@table_text", "@scan_text"] {
+            f: Routine = all[n]
+            var none = Whole(0)
+            if f.result == "Bool" { none = Truth(false) }
+            all[n] = Routine(f.params, f.types, f.result, [Line(0, Give(none))], true)
+        }
+    }
     for n in keys(all) { if !starts_with(n, "%") && !starts_with(n, "?") {
         f: Routine = all[n]
         if !f.low {

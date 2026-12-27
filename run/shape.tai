@@ -1,5 +1,5 @@
 // struct และ enum: 0 จำนวนเจ้าของ, 8 ระยะไปคำอธิบายในข้อมูลของโปรแกรม, 16 เป็นต้นไปคือช่อง ช่องละสิบหกไบต์
-// คำอธิบาย: 0 เลขของชนิด, 8 ชื่อของชนิด, 16 ชื่อที่พิมพ์, 24 จำนวนช่อง, 32 เป็นแบบของ enum หรือไม่,
+// คำอธิบาย: 0 เลขของชนิด, 8 ชื่อของชนิด, 16 ชื่อที่พิมพ์, 24 จำนวนช่อง, 32 0 struct 1 แบบของ enum 2 ตาราง 3 CsvScan,
 // 40 เป็นต้นไปคือชื่อของช่องตามที่ประกาศ แล้วตามด้วยเลขของช่องตามลำดับชื่อ ชื่อเป็นระยะในข้อมูล
 
 fn shape_of(x: Int) -> Int = memory_here(0) + memory_get(3, x + 8)
@@ -28,12 +28,15 @@ fn shape_find(x: Int, key: Int) -> Int {
 }
 fn shape_same(x: Int, y: Int) -> Bool {
     if memory_get(3, x + 8) != memory_get(3, y + 8) { return false }
+    if is_table(7, x) { return table_same(x, y) }
     for i in 0..shape_count(x) {
         if !value_same(shape_tag(x, i), shape_item(x, i), shape_tag(y, i), shape_item(y, i)) { return false }
     }
     return true
 }
 fn text_add_shape(start: Int, x: Int) -> Int {
+    if is_table(7, x) { return table_text(start, x) }
+    if is_scan(7, x) { return scan_text(start, x) }
     shape = shape_of(x)
     count = shape_count(x)
     var t = text_append(start, shape_shown(x))

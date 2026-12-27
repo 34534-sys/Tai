@@ -1,0 +1,137 @@
+// ตาราง คอลัมน์เป็น Array ที่ยาวเท่ากัน rows คือที่ของแต่ละแถวในคอลัมน์ การเลือกแถวจึงไม่คัดลอกคอลัมน์
+import low
+
+struct OwnDataFrame { names: Array<String>, columns: Array<Array>, rows: Array, group: Array<String> }
+struct OwnCsvScan { path: String, schema: Dict, steps: Array }
+
+fn new_table(names: Array<String>, columns: Array<Array>) -> OwnDataFrame {
+    if len(names) == 0 { fail("expected at least one column") }
+    var seen: Dict<Bool> = {}
+    for i, n in names {
+        if n == "" || has(seen, n) { fail(f"empty or duplicate column '{n}'") }
+        seen[n] = true
+        if len(columns[i]) != len(columns[0]) {
+            fail(f"length mismatch in '{n}': it has {len(columns[i])} values, '{names[0]}' has {len(columns[0])}")
+        }
+    }
+    return OwnDataFrame(names, columns, low_range(len(columns[0])), [])
+}
+fn table_of(t, n: String) -> OwnDataFrame {
+    if low_type(t) != "DataFrame" { fail("invalid arguments to " + n) }
+    return t
+}
+fn is_scan(t) -> Bool = low_type(t) == "CsvScan"
+fn later(t: OwnCsvScan, step: Array) -> OwnCsvScan = OwnCsvScan(t.path, t.schema, push(t.steps, step))
+fn place_of(t: OwnDataFrame, name: String) -> Int {
+    for i, n in t.names { if n == name { return i } }
+    var shown = join(slice(t.names, 0, min(len(t.names), 12)), ", ")
+    if len(t.names) > 12 { shown += ", ..." }
+    fail(f"missing column '{name}', the table has {shown}")
+    return 0
+}
+fn column_name(x) -> String {
+    if low_type(x) != "String" { fail("expected column name") }
+    return x
+}
+fn with_rows(t: OwnDataFrame, rows: Array) -> OwnDataFrame = OwnDataFrame(t.names, t.columns, rows, t.group)
+
+fn own_dataframe(all: Dict) -> OwnDataFrame {
+    var names: Array<String> = []
+    var columns: Array<Array> = []
+    for n in keys(all) {
+        if low_type(all[n]) != "Array" { fail(f"expected array for '{n}'") }
+        names = push(names, n)
+        columns = push(columns, low_tight(all[n]))
+    }
+    return new_table(names, columns)
+}
+fn own_nrow(t) -> Int {
+    d = table_of(t, "nrow")
+    return len(d.rows)
+}
+fn own_ncol(t) -> Int {
+    d = table_of(t, "ncol")
+    return len(d.names)
+}
+fn own_names(t) -> Array<String> {
+    d = table_of(t, "names")
+    return d.names
+}
+fn own_select(t, wanted: Array) {
+    if is_scan(t) { return later(t, ["select", wanted]) }
+    d = table_of(t, "select")
+    var names: Array<String> = []
+    var columns: Array<Array> = []
+    for x in wanted {
+        n = column_name(x)
+        if contains(names, n) { fail(f"duplicate column '{n}'") }
+        columns = push(columns, d.columns[place_of(d, n)])
+        names = push(names, n)
+    }
+    if len(names) == 0 { fail("select needs columns") }
+    for n in d.group { if !contains(names, n) { fail("select must keep the group key") } }
+    return OwnDataFrame(names, columns, d.rows, d.group)
+}
+fn own_head(t, count: Int) -> OwnDataFrame {
+    d = table_of(t, "head")
+    if count < 0 { fail("invalid arguments to head") }
+    if count >= len(d.rows) { return d }
+    return with_rows(d, slice(d.rows, 0, count))
+}
+fn own_filter(t, name: String, op: String, x) {
+    if is_scan(t) { return later(t, ["filter", name, op, x]) }
+    d = table_of(t, "filter")
+    return with_rows(d, matching(d.columns[place_of(d, name)], d.rows, name, op, x))
+}
+fn matching(column: Array, rows: Array, name: String, op: String, x) -> Array {
+    if is_na(x) { fail(f"nothing equals a missing value, use drop_na({name}) or is_na") }
+    // 1 น้อยกว่า 2 เท่ากัน 4 มากกว่า
+    ways: Dict<Int> = { "<": 1, "<=": 3, "==": 2, ">=": 6, ">": 4, "!=": 5 }
+    if !has(ways, op) { fail("invalid comparison") }
+    return low_matching(column, rows, ways[op], x)
+}
+fn own_drop_na(t, name: String) {
+    if is_scan(t) { return later(t, ["drop_na", name]) }
+    d = table_of(t, "drop_na")
+    return with_rows(d, low_present(d.columns[place_of(d, name)], d.rows))
+}
+fn own_fill_na(t, name: String, x) {
+    if is_scan(t) { return later(t, ["fill_na", name, x]) }
+    d = table_of(t, "fill_na")
+    at = place_of(d, name)
+    return OwnDataFrame(d.names, set_at(d.columns, at, low_filled(d.columns[at], x)), d.rows, d.group)
+}
+// คอลัมน์เดียว หรือหลายคอลัมน์ใน Array ซึ่ง [ชื่อ] คือเรียงจากมาก และ ["", ลำดับ] คือลำดับของข้อความ
+fn own_arrange(t, wanted) -> OwnDataFrame {
+    d = table_of(t, "arrange")
+    var all: Array = [wanted]
+    if low_type(wanted) == "Array" { all = wanted }
+    var thai = 0
+    var columns: Array<Array> = []
+    var downs: Array<Int> = []
+    for x in all {
+        var name = x
+        var down = 0
+        if low_type(x) == "Array" {
+            if len(x) == 1 {
+                name = x[0]
+                down = 1
+            }
+        }
+        if low_type(name) == "Array" && len(x) == 2 {
+            if column_name(x[1]) != "thai" { fail(f"unknown order '{x[1]}', use \"thai\"") }
+            thai = 1
+        } else {
+            columns = push(columns, d.columns[place_of(d, column_name(name))])
+            downs = push(downs, down)
+        }
+    }
+    if len(columns) == 0 { fail("arrange needs columns") }
+    for c in columns { low_comparable(c, d.rows) }
+    var rows = d.rows
+    for i in 0..len(columns) {
+        at = len(columns) - 1 - i
+        rows = low_ordered(columns[at], rows, thai, downs[at])
+    }
+    return with_rows(d, rows)
+}

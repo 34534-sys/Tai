@@ -93,18 +93,20 @@ fn x_constant(d: Int, x: Int) -> Array<Int> {
 // kind: 0 หนึ่งไบต์ 2 สี่ไบต์ 3 แปดไบต์ 4 ทศนิยม
 
 fn x_load(kind: Int, d: Int, base: Int, index: Int, times: Int, at: Int) -> Array<Int> {
-    if kind == 0 { return x_memory(-1, 0, [0x0f, 0xb6], d, base, index, times, at, false) }
+    if kind < 2 { return x_memory(-1, 0, [0x0f, 0xb6 + kind], d, base, index, times, at, false) }
     if kind == 4 { return x_memory(0xf2, 0, [0x0f, 0x10], d, base, index, times, at, false) }
     return x_memory(-1, kind - 2, [0x8b], d, base, index, times, at, false)
 }
 fn x_store(kind: Int, r: Int, base: Int, index: Int, times: Int, at: Int) -> Array<Int> {
     if kind == 0 { return x_memory(-1, 0, [0x88], r, base, index, times, at, r >= 4) }
+    if kind == 1 { return x_memory(0x66, 0, [0x89], r, base, index, times, at, false) }
     if kind == 4 { return x_memory(0xf2, 0, [0x0f, 0x11], r, base, index, times, at, false) }
     return x_memory(-1, kind - 2, [0x89], r, base, index, times, at, false)
 }
-// เขียนตัวเลขที่ลงใน 32 บิตแบบมีเครื่องหมาย kind เป็น 0, 2 หรือ 3
+// เขียนตัวเลขที่ลงใน 32 บิตแบบมีเครื่องหมาย
 fn x_store_by(kind: Int, base: Int, index: Int, times: Int, at: Int, c: Int) -> Array<Int> {
     if kind == 0 { return push(x_memory(-1, 0, [0xc6], 0, base, index, times, at, false), bit_and(c, 255)) }
+    if kind == 1 { return after(x_memory(0x66, 0, [0xc7], 0, base, index, times, at, false), some_bytes(c, 2)) }
     return after(x_memory(-1, kind - 2, [0xc7], 0, base, index, times, at, false), some_bytes(c, 4))
 }
 // บวกตัวเลขเข้ากับแปดไบต์ในหน่วยความจำ

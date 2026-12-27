@@ -253,7 +253,9 @@ fn list_sorted(items: Int, keys: Int, name: Int) -> Int {
         }
     } }
     places = places_of(keys)
-    out = list_new(memory_get(3, items + 24), count)
+    var kind = memory_get(3, items + 24)
+    if kind > 20 { kind = 0 }
+    out = list_new(kind, count)
     for i in 0..count {
         at = list_item(places, i)
         list_write(out, i, list_tag(items, at), list_item(items, at))

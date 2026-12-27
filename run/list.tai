@@ -1,15 +1,23 @@
 // Array: 0 จำนวนเจ้าของ, 8 จำนวนสมาชิก, 16 ที่ว่างทั้งหมด (สมาชิก), 24 แบบ, 32 เป็นต้นไปคือสมาชิก
 // แบบ: 1 Bool หนึ่งไบต์, 2 Int, 3 Float64, 4 ข้อความ แปดไบต์, 0 ปนกัน สิบหกไบต์คือชนิดแล้วค่า
+// แบบของคอลัมน์ ซึ่งกลายเป็น 0 เมื่อเปลี่ยน: 21 Int 22 Float64 ที่ตัวเลขหนึ่งแทนค่าที่หายไป (no_number_of)
+// 23 ข้อความที่ซ้ำกันบ่อย ที่ 32 คือ Array ของข้อความ แล้วเลขสองไบต์ 65535 คือหายไป 24 จำนวนที่ต่อกันจากตัวที่ 32
 // ฟังก์ชันที่รับ Array ไปเป็นของตัวเองให้ Array ที่ผู้เรียกเป็นเจ้าของคืนมา
 
 fn list_size(kind: Int) -> Int {
     if kind == 0 { return 16 }
     if kind == 1 { return 1 }
+    if kind == 23 { return 2 }
+    if kind == 24 { return 0 }
     return 8
+}
+fn list_head(kind: Int) -> Int {
+    if kind >= 23 { return 40 }
+    return 32
 }
 fn list_new(kind: Int, room: Int) -> Int {
     // การคูณล้นไม่ได้ เพราะผู้เรียกมีสมาชิกเท่านั้นอยู่แล้วหรือตรวจก่อน
-    at = allocate(room * list_size(kind) + 32)
+    at = allocate(room * list_size(kind) + list_head(kind))
     memory_set(3, at, 1)
     memory_set(3, at + 8, 0)
     memory_set(3, at + 16, room)
@@ -18,13 +26,26 @@ fn list_new(kind: Int, room: Int) -> Int {
 }
 fn list_tag(a: Int, i: Int) -> Int {
     kind = memory_get(3, a + 24)
-    if kind != 0 { return kind }
-    return memory_get(3, a + 32 + i * 16)
+    if kind == 0 { return memory_get(3, a + 32 + i * 16) }
+    if kind < 20 { return kind }
+    if kind == 23 {
+        if pair_at(a + 40 + i * 2) == 65535 { return 8 }
+        return 4
+    }
+    if kind == 24 { return 2 }
+    if word_at(a + 32 + i * 8) == no_number_of(kind - 19) { return 8 }
+    return kind - 19
 }
 fn list_item(a: Int, i: Int) -> Int {
     kind = memory_get(3, a + 24)
     if kind == 0 { return memory_get(3, a + 40 + i * 16) }
     if kind == 1 { return byte_of(a, i) }
+    if kind == 23 {
+        id = pair_at(a + 40 + i * 2)
+        if id == 65535 { return 0 }
+        return word_at(word_at(a + 32) + 32 + id * 8)
+    }
+    if kind == 24 { return word_at(a + 32) + i }
     return memory_get(3, a + 32 + i * 8)
 }
 fn list_write(a: Int, i: Int, tag: Int, x: Int) {
@@ -32,7 +53,7 @@ fn list_write(a: Int, i: Int, tag: Int, x: Int) {
     if kind == 0 {
         memory_set(3, a + 32 + i * 16, tag)
         memory_set(3, a + 40 + i * 16, x)
-    } else if kind == 1 { memory_set(0, a + 32 + i, x) } else { memory_set(3, a + 32 + i * 8, x) }
+    } else if kind == 1 { put_byte_at(a + 32 + i, x) } else if tag == 8 { put_word(a + 32 + i * 8, no_number_of(kind - 19)) } else { memory_set(3, a + 32 + i * 8, x) }
 }
 fn list_keep_items(a: Int) {
     kind = memory_get(3, a + 24)
@@ -42,7 +63,10 @@ fn list_keep_items(a: Int) {
 fn list_copy(a: Int, kind: Int, room: Int) -> Int {
     count = size_of(a)
     out = list_new(kind, room)
-    if kind == memory_get(3, a + 24) { copy_bytes(out + 32, a + 32, count * list_size(kind)) } else {
+    if kind == memory_get(3, a + 24) {
+        copy_bytes(out + 32, a + 32, count * list_size(kind) + list_head(kind) - 32)
+        if kind == 23 { value_keep(5, word_at(a + 32)) }
+    } else {
         for i in 0..count { list_write(out, i, list_tag(a, i), list_item(a, i)) }
     }
     memory_set(3, out + 8, count)
@@ -101,8 +125,10 @@ fn list_put(a: Int, i: Int, tag: Int, x: Int) -> Int {
 }
 // รับ a ไป ให้ตัวที่เขียนทับได้
 fn list_own(a: Int) -> Int {
-    if memory_get(3, a) == 1 { return a }
-    out = list_copy(a, memory_get(3, a + 24), size_of(a))
+    var kind = memory_get(3, a + 24)
+    if memory_get(3, a) == 1 && kind < 20 { return a }
+    if kind > 20 { kind = 0 }
+    out = list_copy(a, kind, size_of(a))
     value_drop(5, a)
     return out
 }
@@ -127,7 +153,11 @@ fn list_slice(a: Int, from: Int, to: Int) -> Int {
     kind = memory_get(3, a + 24)
     size = list_size(kind)
     out = list_new(kind, to - from)
-    copy_bytes(out + 32, a + 32 + from * size, (to - from) * size)
+    head = list_head(kind)
+    copy_bytes(out + head, a + head + from * size, (to - from) * size)
+    if head == 40 { put_word(out + 32, word_at(a + 32)) }
+    if kind == 23 { value_keep(5, word_at(a + 32)) }
+    if kind == 24 { put_word(out + 32, word_at(a + 32) + from) }
     memory_set(3, out + 8, to - from)
     list_keep_items(out)
     return out

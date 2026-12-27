@@ -87,7 +87,7 @@ fn code_of(t: String) -> Int {
     if t == "Bool" || starts_with(t, "=0") || t == "#0" { return 0 }
     return 3
 }
-fn has_value(t: String) -> Bool = !in_words(base_of(t), " Unit Float32 Matrix Tensor DataFrame Model Layer CsvScan Database ")
+fn has_value(t: String) -> Bool = !in_words(base_of(t), " Unit Float32 Matrix Tensor Model Layer Database ")
 // ชนิด fn f คือรู้แล้วว่าเป็นฟังก์ชัน f จึงเรียกได้ตรง ๆ ส่วน fn รู้เมื่อรัน
 fn is_fn(t: String) -> Bool = t == "fn" || starts_with(t, "fn ")
 fn is_plain(t: String) -> Bool = t == "Int" || t == "Float64" || t == "Bool"
@@ -130,6 +130,7 @@ fn tag_of(t: String) -> Int {
     if is_fn(t) { return 9 }
     base = base_of(t)
     for i, n in ["ReadTask", "$rows", "$secret"] { if base == n { return i + 10 } }
+    if base == "Missing" { return 8 }
     for i, n in ["Unit", "Bool", "Int", "Float64", "String", "Array", "Dict"] { if base == n { return i } }
     return 7
 }
@@ -424,6 +425,8 @@ fn with_shape(w: Around, b: Body, n: String) -> Body {
     var c = constant_text(constant_text(b, kind).b, shown_name(n)).b
     var is_case = 0
     if enum_of(n) != "" { is_case = 1 }
+    if n == "DataFrame" { is_case = 2 }
+    if n == "CsvScan" { is_case = 3 }
     var all = [c.shared.known[kind], c.shared.known[kind], c.shared.known[shown_name(n)], len(f.keys), is_case]
     var order: Array<Int> = []
     for i, k in f.keys {
@@ -1342,9 +1345,21 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         text = evaluate(w, b, args[0])
         return of_words(w, text.b, n, "@rules_from ?Unit String", [Kept(text.v, text.type, text.own, text.tag, text.parts)])
     }
+    if starts_with(n, "&low_") { return low_of_library(w, b, n, args) }
     if has(w.all, n) { return own_call_of(w, b, n, args) }
     if has(w.all, "%" + n) { return shape_made(w, b, n, args) }
-    if has(w.all, "&own_" + n) { return of_library(w, b, n, args) }
+    if in_library(w, n, len(args)) { return of_library(w, b, n, args) }
+    if n == "na" && len(args) == 0 {
+        none = whole(b, 0)
+        tag = whole(none.b, 8)
+        return Got(tag.b, none.v, "", false, tag.v, [])
+    }
+    if n == "is_na" && len(args) == 1 {
+        got = boxed(w, evaluate(w, b, args[0]))
+        eight = whole(got.b, 8)
+        test = compare(eight.b, got.tag, eight.v, 0)
+        return plain(dropped(w, test.b, got), test.v, "Bool")
+    }
     if starts_with(n, "$") { return question(w, b, n, args) }
     if n == "push" || n == "put" || n == "set_at" || n == "[]=" { return replaced(w, b, n, args, -1) }
     if n == "print" { return printed(w, b, args) }
@@ -1570,6 +1585,35 @@ fn must_be(w: Around, start_with: Got, wanted: String, n: String) -> Got {
     c = start(jump(fault_code(code.b, code.v), To(fine, [])), To(fine, []))
     return Got(c, got.v, "", got.own, got.tag, [])
 }
+// filter ของ Array ไม่ใช่ของตาราง
+fn in_library(w: Around, n: String, count: Int) -> Bool = has(w.all, "&own_" + n) && (n != "filter" || count == 4)
+// วงในของ lib/ ที่อยู่ใน run/ ชนิดตามที่ lib/low.tai บอก
+fn low_of_library(w: Around, b: Body, n: String, args: Array) -> Got {
+    f: Routine = w.all[n]
+    var c = b
+    var all: Array = []
+    for x in args {
+        got = evaluate(w, c, x)
+        c = wait(got.b, got)
+        all = push(all, Kept(got.v, got.type, got.own, got.tag, got.parts))
+    }
+    var values: Array<Int> = []
+    var parts: Array = []
+    for i, y in all {
+        got = as_type(w, Got(c, y.v, y.type, y.own, y.tag, y.parts), f.types[i])
+        c = wait(no_wait(got.b, y.v), got)
+        if got.type == "" { values = push(values, got.tag) }
+        values = push(values, got.v)
+        parts = push(parts, Kept(got.v, got.type, got.own, got.tag, got.parts))
+    }
+    done = low_call(w, c, "@" + slice(n, 1, len(n)), values)
+    cells = from_cells(fault_code(done.b, done.v), f.result == "" || is_owned(f.result))
+    out = opened(cells.b, cells, f.result)
+    c = out.b
+    for y in parts { c = dropped(w, c, Got(c, y.v, y.type, y.own, y.tag, y.parts)) }
+    if f.result == "" { return Got(c, out.v, "", true, out.tag, []) }
+    return Got(c, out.v, f.result, is_owned(f.result), -1, [])
+}
 // ฟังก์ชันของภาษาที่อยู่ใน lib/
 fn of_library(w: Around, b: Body, n: String, args: Array) -> Got {
     table = w.all["?takes"]
@@ -1589,7 +1633,10 @@ fn of_library(w: Around, b: Body, n: String, args: Array) -> Got {
     var ready: Array = []
     for i, x in all {
         var got = Got(c, x.v, x.type, x.own, x.tag, x.parts)
-        if takes.types[i] != "" && takes.types[i] != "number" { got = must_be(w, got, takes.types[i], n) }
+        // ชนิดของ lib/ ตรวจในนั้น เพราะบางฟังก์ชันรับได้สองชนิด
+        // arrange กับ group_by รับชื่อเดียวหรือหลายชื่อ
+        several = i == 1 && (n == "arrange" || n == "group_by")
+        if !several && !in_words(takes.types[i], " number DataFrame CsvScan ") && takes.types[i] != "" { got = must_be(w, got, takes.types[i], n) }
         c = wait(no_wait(got.b, x.v), got)
         ready = push(ready, Kept(got.v, got.type, got.own, got.tag, got.parts))
     }
@@ -2507,7 +2554,7 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
             Whole(k) { kind = k }
             else {}
         }
-        if kind != 0 && kind != 2 && kind != 3 { return no_value(b, "this kind of memory") }
+        if kind < 0 || kind > 3 { return no_value(b, "this kind of memory") }
         at = evaluate(w, b, args[1])
         if n == "memory_get" {
             if kind != 2 { return plain(act(new_values(at.b, [3]), 18, kind, long_count(at.b.types), at.v, -1, -1, 0, -1), long_count(at.b.types), "Int") }
@@ -2531,6 +2578,7 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
             else { return no_value(b, "memory_here of a value") }
         }
     }
+    if n == "memory_truth" { return made(x.b, 35, 3, x.v, -1, -1, 0) }
     if n == "memory_real" { return made(x.b, 18, 4, x.v, -1, -1, 0) }
     if n == "f64" { return made(x.b, 29, 4, x.v, -1, -1, 0) }
     if n == "int" { return made(x.b, 30, 3, x.v, -1, -1, 0) }

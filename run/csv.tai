@@ -171,7 +171,7 @@ fn rows_more(r: Int) -> Int {
         put_word(r + 16, to)
         put_word(r + 24, room * 2)
     }
-    if from > 0 || to != at { system_call("memmove", to, at + from, count) }
+    if from > 0 || to != at { move_bytes(to, at + from, count) }
     if to != at { give_back(at, room) }
     put_word(r + 32, 0)
     put_word(r + 40, count)

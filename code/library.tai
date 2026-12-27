@@ -11,7 +11,7 @@ import program
 import tree
 
 // ฟังก์ชัน:ไฟล์
-fn library_table() -> String = " dot:vectors vadd:vectors "
+fn library_table() -> String = " dot:vectors vadd:vectors dataframe:frame nrow:frame ncol:frame names:frame select:frame head:frame drop_na:frame fill_na:frame arrange:frame "
 fn library_file(n: String) -> String {
     after = split(library_table(), f" {n}:")
     if len(after) == 1 { return "" }
@@ -47,6 +47,11 @@ fn library_for(folder: String, steps: Array) -> Array {
         file = library_file(c.name)
         if file != "" { all = with_library(all, folder, file) }
     } }
+    // ฟังก์ชันที่รับตารางต้องรู้จักชนิดของมัน แม้โปรแกรมไม่ได้สร้างตารางเอง
+    if len(all.files) == 0 || !contains(all.files, "frame") {
+        shown = str(steps)
+        if contains(shown, "DataFrame") || contains(shown, "CsvScan") { all = with_library(all, folder, "frame") }
+    }
     if len(all.files) == 0 { return [] }
     done = link_program(all.steps, all.owners, all.files, all.imports, all.targets)
     if done.error != "" { fail(f"lib/: {done.error}") }

@@ -96,10 +96,15 @@ fn copy_bytes(to: Int, from: Int, count: Int) {
         memory_set(2, to + count - 4, memory_get(2, from + count - 4))
     } else { for i in 0..count { memory_set(0, to + i, memory_get(0, from + i)) } }
 }
+// สองที่อาจทับกัน
+fn move_bytes(to: Int, from: Int, count: Int) { system_call("memmove", to, from, count) }
 // จำนวนไบต์ของข้อความ หรือจำนวนสมาชิกของ Array และ Dict
 fn size_of(x: Int) -> Int = memory_get(3, x + 8)
 fn word_at(at: Int) -> Int = memory_get(3, at)
 fn half_at(at: Int) -> Int = memory_get(2, at)
+fn pair_at(at: Int) -> Int = memory_get(1, at)
+fn put_pair(at: Int, x: Int) { memory_set(1, at, x) }
+fn put_byte_at(at: Int, x: Int) { memory_set(0, at, x) }
 fn put_word(at: Int, x: Int) { memory_set(3, at, x) }
 fn put_half(at: Int, x: Int) { memory_set(2, at, x) }
 // ค่าที่ n ในต้นข้อมูล ซึ่ง system.tai บอกความหมาย
