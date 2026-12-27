@@ -95,7 +95,7 @@ fn thai_of(lines: Array<String>, e: String) -> String {
         }
         at += len(part) + 5
     }
-    if placed && contains(message, ".tai: line ") { return before + thai_of(lines, message) + code + program }
+    if placed && (contains(message, ".tai: line ") || starts_with(message, "piece ") && contains(message, ": line ")) { return before + thai_of(lines, message) + code + program }
     pieces = split(message, " — help: ")
     var help = ""
     if len(pieces) > 1 { help = " — วิธีแก้: " + known_line(lines, slice(message, len(pieces[0]) + len(" — help: "), len(message))) }

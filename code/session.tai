@@ -1,0 +1,493 @@
+// โปรแกรมที่มาทีละชิ้น: tai repl และสมุดงาน (tai repl --json)
+//
+// ทุกชิ้นใช้ที่เดียวกันในหน่วยความจำ: โค้ด, ตารางฟังก์ชันของระบบ แล้วเป็นข้อมูล ชิ้นใหม่ต่อท้ายทั้งสามส่วน
+// ฟังก์ชันใกล้เครื่องที่ทำแล้วใช้ต่อได้ ส่วนฟังก์ชันของผู้ใช้ทำใหม่ทุกชิ้นที่เรียกมัน ผู้เรียกจึงได้ตัวล่าสุดเสมอ
+// ตัวแปรชั้นนอกสุดอยู่ในช่องของตัวเองในข้อมูล ดู of_piece ใน code/lower.tai
+import arguments
+import file
+import check
+import flat
+import known
+import lex
+import library
+import lower
+import names
+import package
+import parse
+import program
+import tree
+import types
+import whole
+
+// key คือชื่อช่อง kind คือชนิดที่ตัวแปลงรู้ และ fixed คือชนิดของสมาชิกถูกบอกไว้
+struct Holding { key: String, kind: String, fixed: Bool, changes: Bool }
+// คำสั่งที่สร้างฟังก์ชันหรือแบบ และเลขชิ้นที่มา
+struct Defined { one: Line, piece: Int }
+struct Session {
+    cpu: Int, json: Bool, texts: Dict<String>, runner: Array, shelf: Shelf, library: Array, made: Made, size: Int, data: Int,
+    defined: Array, sources: Array<String>, vars: Dict, forgotten: Array<String>, next: Int, used: Used, near: Int
+}
+// ส่วนที่เพิ่มในหน่วยความจำ แล้วเป็นตัวแปรที่ชิ้นนี้อาจสร้าง error คือสิ่งที่ผิดหลังชิ้นนี้ (หรือแทนมัน เมื่อไม่มีโค้ด)
+struct Piece { s: Session, code: Array<Int>, code_at: Int, data: Array<Int>, data_at: Int, first: Int, start: Int, table: Int, room: Int, holds: Dict, error: String }
+
+// ที่ของตารางฟังก์ชันของระบบและข้อมูล นับจากต้นที่ คำสั่งของ x86-64 ไปได้ไม่เกิน 2 GB
+fn links_at() -> Int = 0x20000000
+fn data_at() -> Int = 0x20100000
+fn session_room() -> Int = 0x60000000
+
+fn new_session(cpu: Int, json: Bool, texts: Dict<String>, runner: Array) -> Session {
+    var known: Dict<Int> = {}
+    known[stop_key()] = 640
+    shared = Shared({}, [], { "mmap": 0 }, ["mmap"], long_of([]), long_of([0, 0, 0, 0, 0, 0, 0, 0]), known)
+    return Session(cpu, json, texts, runner, Shelf([], [], [], [], [], 0), [], not_made(shared, ""), 0, 648, [], [], {}, [], 0, Used({}, { "1": 1, "2": 1 }), 0)
+}
+fn session_data() -> Array<Int> = padded(first_data(0), 648)
+
+// ---- ชื่อในชิ้น ----
+
+fn names_in(start: Dict<Int>, body: Array) -> Dict<Int> {
+    var out = start
+    for one in body {
+        for x in step_values(one.step) { for v in outside(x, 9223372036854775807, []) { out[name_of(v)] = 1 } }
+        match one.step {
+            Put(n, _, _, _, _) { out[n] = 1 }
+            Change(n, _) { out[n] = 1 }
+            else {}
+        }
+        if defines(one.step) == "" { for b in step_blocks(one.step) { out = names_in(out, b) } }
+    }
+    return out
+}
+// ตัวแปรเดิมที่ชิ้นนี้สร้างใหม่ x = x + 1 เปลี่ยนตัวเดิม และ x = 1 ก็เช่นกันเมื่อเคยเขียน var x
+fn made_again(s: Session, steps: Array) -> Dict<Int> {
+    var used: Dict<Int> = {}
+    var out: Dict<Int> = {}
+    for one in steps {
+        var before = used
+        for x in step_values(one.step) { for v in outside(x, 9223372036854775807, []) { before[name_of(v)] = 1 } }
+        match one.step {
+            Put(n, _, changes, type, _) { if has(s.vars, n) && !has(before, n) { if changes || type != "" || !s.vars[n].changes { out[n] = 1 } } }
+            else {}
+        }
+        used = names_in(used, [one])
+    }
+    return out
+}
+fn family(n: String) -> String {
+    if enum_of(n) != "" { return enum_of(n) }
+    return n
+}
+// แบบที่มีอยู่แล้วและเหมือนเดิมเขียนซ้ำได้ ว่างเมื่อไม่ผิด
+struct New_shapes { steps: Array, error: String }
+fn new_shapes(s: Session, steps: Array) -> New_shapes {
+    var old: Dict = {}
+    var count: Dict<Int> = {}
+    for x in s.defined { match x.one.step {
+        Shape(n, keys, types) {
+            old[n] = str([keys, types])
+            if !has(count, family(n)) { count[family(n)] = 0 }
+            count[family(n)] += 1
+        }
+        else {}
+    } }
+    var now: Dict<Int> = {}
+    for one in steps { match one.step {
+        Shape(n, _, _) {
+            if !has(now, family(n)) { now[family(n)] = 0 }
+            now[family(n)] += 1
+        }
+        else {}
+    } }
+    var out: Array = []
+    for one in steps { match one.step {
+        Shape(n, keys, types) {
+            of = family(n)
+            if !has(count, of) { out = push(out, one) } else {
+                var same = has(old, n) && now[of] == count[of]
+                if same { same = old[n] == str([keys, types]) }
+                if !same { return New_shapes([], f"line {one.line}: '{of}' is there already and looks different, start again to change it") }
+            }
+        }
+        else { out = push(out, one) }
+    } }
+    return New_shapes(out, "")
+}
+
+// ---- ชิ้นทั้งตัว ----
+
+// ฟังก์ชันเดิมที่ steps ไปถึง และแบบทุกแบบ
+fn reached(s: Session, defined: Array, steps: Array) -> Array {
+    var want: Dict<Int> = {}
+    for n in keys(s.used.taken) { want[n] = 1 }
+    for c in calls_in(steps, []) { want[c.name] = 1 }
+    var found: Dict<Int> = {}
+    var more = true
+    while more {
+        more = false
+        for x in defined {
+            n = defines(x.one.step)
+            if has(want, n) && !has(found, n) {
+                found[n] = 1
+                more = true
+                for c in calls_in([x.one], []) { want[c.name] = 1 }
+            }
+        }
+    }
+    late = late_shapes(defined)
+    var out: Array = []
+    for x in defined { match x.one.step {
+        Shape(n, _, _) { if !has(late, family(n)) || has(want, n) { out = push(out, x) } }
+        else { if has(found, defines(x.one.step)) { out = push(out, x) } }
+    } }
+    return out
+}
+// แบบที่พูดถึงแบบซึ่งยังไม่มีใครเขียน จึงยังใช้ไม่ได้
+fn late_shapes(defined: Array) -> Dict<Int> {
+    var late: Dict<Int> = {}
+    var more = true
+    while more {
+        more = false
+        var there: Dict<Int> = {}
+        for x in defined {
+            n = defines(x.one.step)
+            if !has(late, family(n)) {
+                there[n] = 1
+                there[family(n)] = 1
+            }
+        }
+        for x in defined { match x.one.step {
+            Shape(n, _, types) { for t in types {
+                of = innermost(t)
+                if of != "" && of != "Secret" && !is_built_in_type(of) && !has(there, of) && !has(late, family(n)) {
+                    late[family(n)] = 1
+                    more = true
+                }
+            } }
+            else {}
+        } }
+    }
+    return late
+}
+fn innermost(t: String) -> String {
+    if contains(t, "<") { return innermost(inner_of(t)) }
+    return t
+}
+struct Joined { files: Files, steps: Array, error: String }
+// old คือฟังก์ชันจากชิ้นก่อน แต่ละชิ้นเป็นเหมือนไฟล์หนึ่ง ข้อผิดพลาดในนั้นจึงบอกชิ้นและบรรทัดของมัน
+fn joined_piece(s: Session, source: String, old: Array, binds: Array, steps: Array) -> Joined {
+    var names = [""]
+    var firsts = [1]
+    var lines = split(source, "\n")
+    var owners: Array<Int> = []
+    var all: Array = []
+    var from: Dict<Int> = {}
+    for x in old {
+        key = str(x.piece)
+        if !has(from, key) {
+            from[key] = len(names)
+            names = push(names, f"piece {x.piece + 1}")
+            firsts = push(firsts, len(lines) + 1)
+            for y in split(s.sources[x.piece], "\n") { lines = push(lines, y) }
+        }
+        owners = push(owners, from[key])
+        all = push(all, moved_lines([x.one], firsts[from[key]] - 1)[0])
+    }
+    for x in binds {
+        all = push(all, x)
+        owners = push(owners, 0)
+    }
+    for x in steps {
+        all = push(all, x)
+        owners = push(owners, 0)
+    }
+    files = Files(names, firsts, lines, owners)
+    var alone: Array<Int> = []
+    var modules: Array<Bool> = []
+    for x in owners {
+        alone = push(alone, 0)
+        modules = push(modules, x > 0)
+    }
+    done = link_program(all, alone, [""], [[]], [[]])
+    if done.error != "" { return Joined(files, [], whole.in_file(files, done.error)) }
+    checked = check_program(done.steps, modules, false)
+    if checked.error != "" { return Joined(files, [], whole.in_file(files, checked.error)) }
+    return Joined(files, done.steps, "")
+}
+fn line_of(e: String) -> Int {
+    if !starts_with(e, "line ") { return 0 }
+    got = attempt(parse_int(split(slice(e, 5, len(e)), ":")[0]))
+    if got.ok { return got.value }
+    return 0
+}
+// ค่าของ a / b ที่เศษหายไป ตรงกับ lost_fraction ใน src/check.rs
+fn fraction_note(x: Expr) -> String {
+    match x {
+        Both(op, a, b) {
+            if op != "/" { return "" }
+            var right = f"f64({fraction_side(b)})"
+            match b {
+                Whole(n) {
+                    right = f"{n}.0"
+                    match a {
+                        Whole(m) { if n == 0 || m % max(n, 1) == 0 && n > 0 { return "" } }
+                        else {}
+                    }
+                }
+                else {}
+            }
+            return f"Int / Int drops the fraction, to keep it write {fraction_side(a)} / {right}"
+        }
+        else { return "" }
+    }
+}
+fn fraction_side(x: Expr) -> String {
+    match x {
+        Whole(n) { return str(n) }
+        Variable(n, _, _) { return n }
+        else { return "..." }
+    }
+}
+fn is_fail(x: Expr) -> Bool {
+    match x {
+        Invoke(n, _) { return n == "fail" }
+        else { return false }
+    }
+}
+fn no_piece(s: Session, error: String) -> Piece = Piece(s, [], 0, [], 0, 0, 0, 0, 0, {}, error)
+
+fn piece_of(s: Session, source: String) -> Piece {
+    first = parse_program(source, [])
+    if first.error != "" { return no_piece(s, first.error) }
+    var known: Array<String> = []
+    var again: Dict<Int> = {}
+    if s.json { again = made_again(s, first.steps) }
+    for n in keys(s.vars) { if !has(again, n) { known = push(known, n) } }
+    parsed = parse_program(source, known)
+    if parsed.error != "" { return no_piece(s, parsed.error) }
+    flat = flat_program(parsed.steps, s.next)
+    for one in flat.all { match one.step {
+        Import { return no_piece(s, f"line {one.line}: import requires a file") }
+        else {}
+    } }
+    var steps = flat.all
+    if s.json {
+        checked = new_shapes(s, steps)
+        if checked.error != "" { return no_piece(s, checked.error) }
+        steps = checked.steps
+    }
+    var defs: Array = []
+    var rest: Array = []
+    var defined: Dict<Int> = {}
+    for one in steps { if defines(one.step) == "" { rest = push(rest, one) } else {
+        defs = push(defs, one)
+        defined[defines(one.step)] = 1
+    } }
+    var before = s.defined
+    if s.json {
+        before = []
+        for x in s.defined { if !has(defined, defines(x.one.step)) { before = push(before, x) } }
+    } else {
+        // ชื่อซ้ำเป็นข้อผิดพลาด แม้ชิ้นนี้ไม่ได้เรียกตัวเดิม
+        for x in s.defined { if has(defined, defines(x.one.step)) {
+            for one in defs { if defines(one.step) == defines(x.one.step) {
+                var kind = "function"
+                match one.step {
+                    Shape { kind = "struct" }
+                    else {}
+                }
+                return no_piece(s, f"line {one.line}: duplicate {kind} '{defines(one.step)}'")
+            } }
+        } }
+    }
+    // เมื่อคำสั่งหนึ่งผิดแน่ ๆ คำสั่งก่อนมันยังรัน แล้วจึงบอกข้อผิดพลาด
+    var joined = Joined(Files([], [], [], []), [], "")
+    var error = ""
+    var count = len(rest)
+    var binds: Array = []
+    number = len(s.sources)
+    while true {
+        now = slice(rest, 0, count)
+        used = names_in({}, now)
+        binds = []
+        for n in known { if has(used, n) { binds = push(binds, Line(0, Put(n, true, s.vars[n].changes, "", Invoke("json_decode", [Words("")])))) } }
+        var body = defs
+        for x in now { body = push(body, x) }
+        joined = joined_piece(s, source, reached(s, before, body), binds, body)
+        // ": unknown " คือชื่อที่อาจมาทีหลัง ข้อผิดพลาดอื่นไม่มีวันหาย
+        if contains(joined.error, ": unknown ") && len(defs) > 0 {
+            // ฟังก์ชันที่ยังไม่มีใครเรียกพูดถึงฟังก์ชันและแบบที่จะมาในชิ้นหลังได้ ข้อผิดพลาดในนั้นบอกเมื่อเรียก
+            var all = before
+            for x in defs { all = push(all, Defined(x, number)) }
+            var some: Array = []
+            for x in reached(s, all, now) { if x.piece == number { some = push(some, x.one) } }
+            for x in now { some = push(some, x) }
+            joined = joined_piece(s, source, reached(s, before, some), binds, some)
+        }
+        if joined.error == "" { break }
+        if error == "" {
+            error = joined.error
+            at = line_of(error)
+            for i, x in now { if at > 0 && x.line <= at { count = i + 1 } }
+        }
+        if count == 0 { return no_piece(s, error) }
+        count -= 1
+    }
+    return compiled_piece(s, source, flat.next, before, defs, len(joined.steps) - count, joined, error)
+}
+// from คือที่ของคำสั่งแรกที่ไม่ใช่ฟังก์ชันหรือแบบของชิ้นนี้ใน joined.steps
+fn compiled_piece(s: Session, source: String, next: Int, before: Array, defs: Array, from: Int, joined: Joined, error: String) -> Piece {
+    number = len(s.sources)
+    var steps: Array = []
+    for key in s.forgotten { steps = push(steps, Line(0, Do(Invoke("@piece_forget", [Words(key)])))) }
+    var holds: Dict = {}
+    var pictures = contains(s.shelf.files, "chart")
+    for c in calls_in(joined.steps, []) { if c.name == "chart" { pictures = true } }
+    var owners: Array<Int> = []
+    for _x in steps { owners = push(owners, 0) }
+    for i, one in joined.steps {
+        var out = [one]
+        match one.step {
+            Put(n, _, changes, _, x) {
+                if i < from {
+                    // ตัวแปรจากชิ้นก่อน
+                    old: Holding = s.vars[n]
+                    var type = ""
+                    if old.fixed { type = old.kind }
+                    out = [Line(0, Put(n, true, changes, type, Invoke("@piece_old", [Words(old.key), Words(old.kind)]))), Line(0, Do(Invoke("@piece_hold", [Variable(n, 0, 0), Words(old.key), Truth(true)])))]
+                } else if !has(holds, n) && !is_old(s, joined.steps, from, n) {
+                    key = from_codes([6]) + f"{n} {number}"
+                    holds[n] = Holding(key, "", false, changes)
+                    out = push(out, Line(one.line, Do(Invoke("@piece_hold", [Variable(n, 0, 0), Words(key)]))))
+                }
+            }
+            Do(x) { if i >= from && !is_fail(x) {
+                note = Words(fraction_note(x))
+                if s.json && pictures {
+                    shown = from_codes([6]) + f"shown {i}"
+                    v = Variable(shown, 0, 0)
+                    out = [Line(one.line, Put(shown, true, false, "", x)), Line(one.line, Do(Invoke("@piece_echo", [v, note, Invoke(from_codes([6]) + "picture", [v])])))]
+                } else { out = [Line(one.line, Do(Invoke("@piece_echo", [x, note])))] }
+            } }
+            else {}
+        }
+        for x in out {
+            steps = push(steps, x)
+            owners = push(owners, joined.files.owners[i])
+        }
+    }
+    if s.json && pictures {
+        for x in picture_steps(s.next + 100000) {
+            steps = push(steps, x)
+            owners = push(owners, 0)
+        }
+    }
+    steps = with_handlers(steps)
+    files = Files(joined.files.names, joined.files.firsts, joined.files.lines, owners)
+    shelf = shelf_for(s.texts, steps, s.shelf)
+    var library = s.library
+    if len(shelf.files) != len(s.shelf.files) { library = library_of(shelf) }
+    ready = prepared(steps, library, s.runner, files, s.used, true)
+    var all = ready.all
+    if s.json { all["?stop"] = 1 }
+    var body: Array = []
+    for one in steps { if defines(one.step) == "" { body = push(body, one) } }
+    all[""] = Routine([], [], "Unit", body, false)
+    all["@finish"] = all["@piece_finish"]
+    // ที่อยู่ของฟังก์ชันไปได้ไม่เกิน 16 MB จากที่ใช้ เกินนั้นทำฟังก์ชันใกล้เครื่องใหม่
+    base = round_up(s.size, 16384)
+    fresh = base - s.near > 0xc00000
+    var near = s.near
+    if fresh { near = base }
+    old = s.made.shared
+    var index: Dict<Int> = {}
+    if !fresh { for n, at in old.index { if stays(all, n) { index[n] = at } } }
+    var known: Dict<Int> = {}
+    for n, at in old.known { if !starts_with(n, from_codes([2])) { known[n] = at } }
+    index[""] = len(old.queue)
+    index["@finish"] = len(old.queue) + 1
+    shared = Shared(index, push(push(old.queue, ""), "@finish"), old.imports, old.system, long_of([]), old.texts, known)
+    made = made_code(s.cpu, all, Made(shared, [], s.made.starts, s.made.ways, [], s.made.frame, 0, ""), base, 30206, true)
+    if made.error != "" { return no_piece(s, whole.in_file(files, made.error)) }
+    if base + len(made.code) > links_at() || len(made.shared.system) > 0x10000 { return no_piece(s, "there is no more room for code, start again") }
+    table = 640 + long_count(made.shared.texts)
+    var ended = long_more(made.shared.texts, tables_of(made.shared, files, table))
+    while long_count(ended) % 8 != 0 { ended = long_more(ended, [0]) }
+    end = 640 + long_count(ended)
+    if data_at() + end > session_room() { return no_piece(s, "there is no more room for data, start again") }
+    var kept_kinds: Dict = {}
+    for n, one in holds { kept_kinds[n] = with_kind(made.shared.known, one) }
+    var defined = before
+    for one in defs { defined = push(defined, Defined(one, number)) }
+    names = made.shared
+    now = Made(Shared(names.index, names.queue, names.imports, names.system, long_of([]), ended, names.known), [], made.starts, made.ways, [], made.frame, 0, "")
+    after = Session(s.cpu, s.json, s.texts, s.runner, shelf, library, now, base + len(made.code), end, defined, push(s.sources, source), s.vars, [], next, ready.used, near)
+    program = Program(s.cpu, made.code, 0, [], 0, [], [], made.links)
+    return Piece(after, linked_code(program, base, data_at(), links_at()), base, long_from(ended, s.data - 640), s.data, len(old.system), base + made.entry, table, round_up(made.frame * 30206 + 0x10000000, 16384), kept_kinds, error)
+}
+// ชื่อที่เป็นตัวแปรจากชิ้นก่อนในชิ้นนี้
+fn is_old(s: Session, steps: Array, from: Int, n: String) -> Bool {
+    if !has(s.vars, n) { return false }
+    for i in 0..from { match steps[i].step {
+        Put(m, _, _, _, _) { if m == n { return true } }
+        else {}
+    } }
+    return false
+}
+// ฟังก์ชันใกล้เครื่องไม่ขึ้นกับโปรแกรม เว้นแต่ที่ทำขึ้นสำหรับ parallel_map
+fn stays(all: Dict, n: String) -> Bool {
+    if !starts_with(n, "@") || n == "@finish" || starts_with(n, "@map_part ") || starts_with(n, "@map_one ") { return false }
+    if !has(all, n) { return starts_with(n, "@lanes_") || starts_with(n, "@doubles_") || starts_with(n, "@octets_") }
+    f: Routine = all[n]
+    return f.low
+}
+fn long_from(a: Long, from: Int) -> Array<Int> {
+    var out: Array<Int> = []
+    for i in from..long_count(a) { out = push(out, long_at(a, i)) }
+    return out
+}
+fn with_kind(known: Dict<Int>, one: Holding) -> Holding {
+    start = from_codes([2]) + f"kind {one.key}="
+    for n in keys(known) { if starts_with(n, start) {
+        fixed = slice(n, len(start), len(start) + 1) == "1"
+        var kind = slice(n, len(start) + 1, len(n))
+        if one.changes && !fixed { kind = base_of(kind) }
+        if is_fn(kind) { kind = "fn" }
+        return Holding(one.key, kind, fixed, one.changes)
+    } }
+    return one
+}
+// ภาพของค่า ว่างเมื่อไม่ใช่กราฟ
+fn picture_steps(next: Int) -> Array {
+    read = read_file("fn picture(x) -> String {\n    r = attempt(svg(x))\n    if r.ok { return r.value }\n    return \"\"\n}\n", next)
+    match read.steps[0].step {
+        Define(_, params, types, given, result, body) { return [Line(1, Define(from_codes([6]) + "picture", params, types, given, result, no_lines(body)))] }
+        else { return [] }
+    }
+}
+
+// ---- หลังชิ้นรันแล้ว ----
+
+// ที่ของชนิดของตัวแปรที่ชิ้นนี้อาจสร้าง
+fn cell_of(p: Piece, n: String) -> Int = p.s.made.shared.known[p.holds[n].key]
+// made คือตัวแปรที่ชิ้นนี้สร้างจริง ตัวเดิมที่ชื่อเดียวกันคืนในชิ้นถัดไป
+fn after_piece(p: Piece, made: Array<String>) -> Session {
+    s = p.s
+    var vars = s.vars
+    var forgotten: Array<String> = []
+    for n in made {
+        if has(vars, n) { forgotten = push(forgotten, vars[n].key) }
+        vars[n] = p.holds[n]
+    }
+    return Session(s.cpu, s.json, s.texts, s.runner, s.shelf, s.library, s.made, s.size, s.data, s.defined, s.sources, vars, forgotten, s.next, s.used, s.near)
+}
+// วงเล็บที่ยังไม่ปิด
+fn is_open(source: String) -> Bool {
+    words = lex(codes(source))
+    if words.error != "" { return false }
+    var open = 0
+    for x in words.texts {
+        if contains(["(", "[", "{"], x) { open += 1 }
+        if contains([")", "]", "}"], x) { open -= 1 }
+    }
+    return open > 0
+}

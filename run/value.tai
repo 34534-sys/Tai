@@ -72,6 +72,7 @@ fn list_free(a: Int) {
 
 // ---- ชื่อของชนิด ----
 
+fn name_of_shape(shape: Int) -> Int = memory_here(0) + memory_get(3, shape + 8)
 fn type_name(tag: Int, x: Int) -> Int {
     if tag == 0 { return "Unit" }
     if tag == 1 { return "Bool" }
@@ -81,7 +82,7 @@ fn type_name(tag: Int, x: Int) -> Int {
     if tag == 4 { return "String" }
     if tag == 5 { return "Array" }
     if tag == 6 { return "Dict" }
-    if tag == 7 { return memory_here(0) + memory_get(3, shape_of(x) + 8) }
+    if tag == 7 { return name_of_shape(shape_of(x)) }
     if tag == 8 { return "Missing" }
     if tag == 10 { return "ReadTask" }
     if tag == 12 { return "Secret" }
@@ -371,7 +372,7 @@ fn value_print(tag: Int, x: Int) {
 fn value_follows(tag: Int, x: Int, u: Int, y: Int) -> Int {
     if tag != 7 { return value_fits(u, y, tag, 0, 0) }
     shape = shape_of(x)
-    return value_fits(u, y, 7, memory_get(3, shape), memory_here(0) + memory_get(3, shape + 8))
+    return value_fits(u, y, 7, word_at(shape), name_of_shape(shape))
 }
 fn no_number(name: Int, tag: Int, x: Int) -> Int {
     out = text_append(text_append(text_start(name), " expects a number, got "), type_name(tag, x))

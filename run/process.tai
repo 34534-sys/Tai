@@ -35,6 +35,12 @@ fn sleep_for(thousandths: Int) { system_call("usleep", thousandths * 1000) }
 fn random_bytes(at: Int, count: Int) { system_call("arc4random_buf", at, count) }
 // ช่อง file ของโปรแกรมที่จะเริ่มไม่ต่อกับอะไร 2 คืออ่านและเขียน
 fn nothing_at(actions: Int, file: Int) { system_call("posix_spawn_file_actions_addopen", actions, file, bytes_of("/dev/null"), 2, 0) }
+fn actions_start(at: Int) { system_call("posix_spawn_file_actions_init", at) }
+fn actions_end(at: Int) { system_call("posix_spawn_file_actions_destroy", at) }
+fn file_becomes(actions: Int, from: Int, to: Int) { system_call("posix_spawn_file_actions_adddup2", actions, from, to) }
+fn file_closes(actions: Int, file: Int) { system_call("posix_spawn_file_actions_addclose", actions, file) }
+// เลขข้อผิดพลาดหรือ 0
+fn new_pipe(at: Int) -> Int = system_done(system_call("pipe", at))
 fn high_bits(x: Int, places: Int) -> Int = bit_and(shift_right(x, places), shift_right(0x7fffffffffffffff, places - 1))
 fn random_from(x: Int) { put_cell(408, x) }
 
@@ -125,24 +131,29 @@ fn words_for(name: Int, program: Int, list: Int) -> Int {
     return give(5, keep)
 }
 // เริ่มโปรแกรม ให้เลขของมัน หรือลบเลขข้อผิดพลาด actions คือสิ่งที่ทำกับไฟล์ก่อนเริ่ม หรือ 0
-fn started(keep: Int, actions: Int) -> Int {
-    count = size_of(keep)
-    size = count * 8 + 16
-    at = allocate(size)
-    for i in 0..count { put_word(at + 8 + i * 8, list_item(keep, i) + 32) }
-    put_word(at + 8 + count * 8, 0)
+fn started(keep: Int, actions: Int) -> Int = started_in(keep, actions, word_at(system_call("_NSGetEnviron")))
+// ที่อยู่ของข้อความทุกตัวแบบที่ระบบอ่าน หลังที่ว่าง room ไบต์
+fn words_at(all: Int, room: Int) -> Int {
+    count = size_of(all)
+    at = allocate(room + count * 8 + 8)
+    for i in 0..count { put_word(at + room + i * 8, list_item(all, i) + 32) }
+    put_word(at + room + count * 8, 0)
+    return at
+}
+fn started_in(keep: Int, actions: Int, variables: Int) -> Int {
+    at = words_at(keep, 8)
     // โปรแกรมนั้นเริ่มโดยท่อที่ปิดแล้วหยุดมันตามปกติ
     attributes = allocate(16)
     system_call("posix_spawnattr_init", attributes)
     put_word(attributes + 8, 4096)
     system_call("posix_spawnattr_setsigdefault", attributes, attributes + 8)
     system_call("posix_spawnattr_setflags", attributes, 4)
-    why = system_call("posix_spawnp", at, list_item(keep, 0) + 32, actions, attributes, at + 8, word_at(system_call("_NSGetEnviron")))
+    why = system_call("posix_spawnp", at, list_item(keep, 0) + 32, actions, attributes, at + 8, variables)
     system_call("posix_spawnattr_destroy", attributes)
     give_back(attributes, 16)
     var id = half_at(at)
     if bit_and(why, 0xffffffff) != 0 { id = 0 - bit_and(why, 0xffffffff) }
-    give_back(at, size)
+    give_back(at, size_of(keep) * 8 + 16)
     return id
 }
 // รอจนจบ แล้วให้ exit code ซึ่งเป็น 128 บวกเลขสัญญาณเมื่อถูกหยุด
@@ -171,22 +182,22 @@ fn run_shown(program: Int, list: Int) -> Int {
 }
 // เริ่มโปรแกรมที่ไม่มีอะไรให้อ่าน สิ่งที่มันเขียนลงไฟล์ 1 และ 2 อ่านได้จากท่อที่ at และ at + 8 ซึ่งปิดแล้วเมื่อเริ่มไม่ได้
 fn started_with_pipes(keep: Int, at: Int) -> Int {
-    var why = system_done(system_call("pipe", at))
+    var why = new_pipe(at)
     if why != 0 { return 0 - why }
-    why = system_done(system_call("pipe", at + 8))
+    why = new_pipe(at + 8)
     if why != 0 {
         close_pipe(at)
         return 0 - why
     }
     actions = at + 16
-    system_call("posix_spawn_file_actions_init", actions)
+    actions_start(actions)
     // ท่อที่ได้เลข 0 ถึง 2 เกิดเมื่อโปรแกรมนี้เริ่มโดยไม่มีไฟล์เหล่านั้น
     nothing_at(actions, 0)
-    system_call("posix_spawn_file_actions_adddup2", actions, half_at(at + 4), 1)
-    system_call("posix_spawn_file_actions_adddup2", actions, half_at(at + 12), 2)
-    for i in 0..4 { if half_at(at + i * 4) > 2 { system_call("posix_spawn_file_actions_addclose", actions, half_at(at + i * 4)) } }
+    file_becomes(actions, half_at(at + 4), 1)
+    file_becomes(actions, half_at(at + 12), 2)
+    for i in 0..4 { if half_at(at + i * 4) > 2 { file_closes(actions, half_at(at + i * 4)) } }
     id = started(keep, actions)
-    system_call("posix_spawn_file_actions_destroy", actions)
+    actions_end(actions)
     close(half_at(at + 4))
     close(half_at(at + 12))
     if id < 0 {

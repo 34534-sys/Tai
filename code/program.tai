@@ -325,7 +325,9 @@ fn tables(files: Files, marks: Array<Int>, words: Array<String>, start: Int) -> 
     after = fourth + 8 + (len(files.names) - 1) * 24
     var numbers: Array<Int> = []
     var texts: Array<Int> = []
-    before = to_bytes(f"error: {files.names[0]}: line ")
+    var before = to_bytes(f"error: {files.names[0]}: line ")
+    // ชิ้นของโปรแกรมไม่มีชื่อไฟล์
+    if files.names[0] == "" { before = to_bytes("error: line ") }
     numbers = [after, len(before), first, second, third, fourth]
     for x in before { texts = push(texts, x) }
     for what, detail in all { for part in [detail, code_text(what), ""] {
@@ -378,6 +380,17 @@ fn entry_of(cpu: Int, room: Int) -> Entry {
     out = all_bytes([out, x_mov(1, 7, 0), x_call(0)])
     return Entry(all_bytes([out, x_trap()]), [ask, 1000000, run, 0, len(out) - 4, 1])
 }
+// ชิ้นหนึ่งได้ stack จากผู้เรียก ในค่าที่สอง main คือเลขฟังก์ชันของมัน และเลขถัดไปคือการจบ
+fn entry_of_piece(cpu: Int, main: Int) -> Entry {
+    if cpu == 0 {
+        words = [a_add_by(1, 31, 1, 0), a_movz(0, 10000, 0), a_bl(0), a_bl(0), a_brk()]
+        return Entry(fours(words), [8, main, 12, main + 1])
+    }
+    var out = all_bytes([x_mov(1, 4, 6), x_constant(7, 10000), x_call(0)])
+    run = len(out) - 4
+    out = all_bytes([out, x_mov(1, 7, 0), x_call(0)])
+    return Entry(all_bytes([out, x_trap()]), [run, main, len(out) - 4, main + 1])
+}
 // ทางไปฟังก์ชันของระบบ
 fn way_out(cpu: Int) -> Array<Int> {
     if cpu == 0 { return fours([a_adrp(16), a_ldr(3, 16, 16, 0), a_br(16)]) }
@@ -394,21 +407,22 @@ fn machine_code(cpu: Int, body: Body, done: Ordered) -> Machine {
     code = make_code64(cpu, long_all(body.types), done.blocks, done.insts, done.pool, 0)
     return Machine(code.bytes, code.calls, code.frame, code.error)
 }
-// steps คือโปรแกรมที่ตรวจแล้ว runner คือคำสั่งของทุกไฟล์ในโฟลเดอร์ run guard เป็น 1 คือโหมดเฝ้า
-// library คือคำสั่งของ lib/ ที่โปรแกรมใช้ limited คือโปรแกรมมี [permissions] ซึ่ง rules บอกทุกข้อตามที่ run/allow.tai อธิบาย
-fn coded(cpu: Int, guard: Int, limited: Bool, rules: String, written: Array, library: Array, runner: Array, files: Files) -> Coded {
-    steps = with_handlers(written)
+// ทุกฟังก์ชันและแบบที่ตัวแปลงต้องรู้จัก frames คือจำนวนกรอบที่ลึกที่สุด
+struct Prepared { all: Dict, frames: Int, used: Used }
+// steps คือโปรแกรมที่ตรวจแล้ว runner คือคำสั่งของทุกไฟล์ในโฟลเดอร์ run library คือคำสั่งของ lib/ ที่โปรแกรมใช้
+// start คือฟังก์ชันที่ชิ้นก่อน ๆ ใช้เป็นค่า piece คือชิ้นหนึ่งของโปรแกรมที่ยังมีต่อ ดู code/session.tai
+fn prepared(steps: Array, library: Array, runner: Array, files: Files, start: Used, piece: Bool) -> Prepared {
     var all = routines(routines(routines({}, runner, "@"), steps, ""), library, "")
     if len(library) > 0 { all["?takes"] = signatures() }
-    // โปรแกรมที่ไม่มีตารางหรือ Tensor ไม่มีโค้ดของมัน
-    for owner, all_of_it in {"%DataFrame": ["@table_get", "@table_same", "@table_text", "@scan_text"], "%Tensor": ["@tensor_same", "@tensor_text"], "%Database": ["@database_free", "@databases_close"]} { if !has(all, owner) {
+    // โปรแกรมที่ไม่มีตารางหรือ Tensor ไม่มีโค้ดของมัน ชิ้นถัดไปอาจมี
+    if !piece { for owner, all_of_it in {"%DataFrame": ["@table_get", "@table_same", "@table_text", "@scan_text"], "%Tensor": ["@tensor_same", "@tensor_text"], "%Database": ["@database_free", "@databases_close"]} { if !has(all, owner) {
         for n in all_of_it {
             f: Routine = all[n]
             var none = Whole(0)
             if f.result == "Bool" { none = Truth(false) }
             all[n] = Routine(f.params, f.types, f.result, [Line(0, Give(none))], true)
         }
-    } }
+    } } }
     for n in keys(all) { if !starts_with(n, "%") && !starts_with(n, "?") {
         f: Routine = all[n]
         if !f.low {
@@ -423,8 +437,8 @@ fn coded(cpu: Int, guard: Int, limited: Bool, rules: String, written: Array, lib
         for t in f.types { types = push(types, hidden_type(all, t)) }
         all[n] = Fields(f.keys, types)
     } }
-    if has_attempt(steps) || has_attempt(library) { all["?attempt"] = 1 }
-    used = used_in(used_in(Used({}, { "1": 1, "2": 1 }), steps), library)
+    if piece || has_attempt(steps) || has_attempt(library) { all["?attempt"] = 1 }
+    used = used_in(used_in(start, steps), library)
     lines = files.lines
     if len(files.names) > 1 {
         all["?last"] = files.firsts[1] - 1
@@ -433,6 +447,7 @@ fn coded(cpu: Int, guard: Int, limited: Bool, rules: String, written: Array, lib
             else {}
         } } }
     }
+    if piece { all["?piece"] = 1 }
     all["?values"] = used.taken
     if len(used.taken) > 0 {
         for one in steps { match one.step {
@@ -453,41 +468,43 @@ fn coded(cpu: Int, guard: Int, limited: Bool, rules: String, written: Array, lib
     if len(used.taken) > 0 { frames = 30006 }
     // lib/ ไม่นับชั้น และเรียกซ้อนกันได้ไม่เกินเท่านี้
     if len(library) > 0 { frames += 200 }
-    var begun = steps
-    if limited {
-        // ก่อนขั้นแรกของโปรแกรม
-        begun = [Line(1, Do(Invoke("@rules_from", [Words(rules)])))]
-        for x in steps { begun = push(begun, x) }
-    }
-    all[""] = Routine([], [], "Unit", begun, false)
-    var shared = Shared({ "": 0, "@finish": 1 }, ["", "@finish"], { "mmap": 0 }, ["mmap"], long_of([]), long_of([]), {})
+    return Prepared(all, frames, used)
+}
+// โค้ดที่ต่อจาก base ไบต์ก่อนหน้า ซึ่ง starts และ ways ของมันนับรวมด้วยแล้ว ที่ใน links และ entry นับจากโค้ดใหม่
+struct Made { shared: Shared, code: Array<Int>, starts: Array<Int>, ways: Array<Int>, links: Array<Int>, frame: Int, entry: Int, error: String }
+fn not_made(shared: Shared, error: String) -> Made = Made(shared, [], [], [], [], 0, 0, error)
+// before คือชิ้นก่อน ซึ่งไม่มีโค้ดเมื่อเป็นชิ้นแรกหรือโปรแกรมทั้งตัว
+fn made_code(cpu: Int, all: Dict, before: Made, base: Int, frames: Int, piece: Bool) -> Made {
+    var shared = before.shared
     var code: Array<Int> = []
-    var starts: Array<Int> = []
+    var starts = before.starts
     var calls: Array<Int> = []
-    var frame = 0
-    var i = 0
+    var frame = before.frame
+    // สองชื่อแรกของชิ้นคือโปรแกรมและการจบ
+    main = shared.index[""]
+    var i = len(starts)
     while i < len(shared.queue) {
         n = shared.queue[i]
         if starts_with(n, "@lanes_") || starts_with(n, "@doubles_") || starts_with(n, "@octets_") {
             part = lanes_code(cpu, all, n)
-            if part.error != "" { return not_coded(f"{n}: {part.error}") }
+            if part.error != "" { return not_made(shared, f"{n}: {part.error}") }
             while len(code) % 16 != 0 { code = push(code, 0) }
-            starts = push(starts, len(code))
+            starts = push(starts, base + len(code))
             for x in part.bytes { code = push(code, x) }
             i += 1
             continue
         }
         body = lowered(around_of(all, n), routine_of(all, n), shared)
         if body.error != "" {
-            if starts_with(n, "@") { return not_coded(f"{n}: {body.error}") }
-            return not_coded(body.error)
+            if starts_with(n, "@") { return not_made(shared, f"{n}: {body.error}") }
+            return not_made(shared, body.error)
         }
         shared = body.shared
         part = machine_code(cpu, body, in_written_order(body))
-        if part.error != "" { return not_coded(f"{n}: {part.error}") }
+        if part.error != "" { return not_made(shared, f"{n}: {part.error}") }
         while len(code) % 16 != 0 { code = push(code, 0) }
         by = len(code)
-        starts = push(starts, by)
+        starts = push(starts, base + by)
         for k in 0..len(part.calls) / 2 {
             calls = push(calls, part.calls[k * 2] + by)
             calls = push(calls, part.calls[k * 2 + 1])
@@ -497,14 +514,15 @@ fn coded(cpu: Int, guard: Int, limited: Bool, rules: String, written: Array, lib
         i += 1
     }
     // แต่ละการเรียกใช้ไม่เกิน frame และลึกได้ 10,000 ชั้น stack ของตัวเองจึงพอเสมอ
-    first = entry_of(cpu, round_up(frame * frames + 0x10000000, 16384))
+    var first = entry_of(cpu, round_up(frame * frames + 0x10000000, 16384))
+    if piece { first = entry_of_piece(cpu, main) }
     entry = len(code)
     calls = moved_calls(calls, first.calls, entry)
     for x in first.bytes { code = push(code, x) }
     var links: Array<Int> = []
-    var ways: Array<Int> = []
-    for k in 0..len(shared.system) {
-        ways = push(ways, len(code))
+    var ways = before.ways
+    for k in len(ways)..len(shared.system) {
+        ways = push(ways, base + len(code))
         links = push(push(push(links, len(code) + 3 * cpu), 2 + 2 * cpu), k)
         for x in way_out(cpu) { code = push(code, x) }
     }
@@ -514,29 +532,56 @@ fn coded(cpu: Int, guard: Int, limited: Bool, rules: String, written: Array, lib
         to = calls[i + 1]
         if to <= -1000000001 {
             // ที่อยู่ของฟังก์ชัน
-            bytes = near_code(cpu, code, at, starts[-1000000001 - to])
+            bytes = near_code(cpu, code, at, starts[-1000000001 - to] - base)
             for k, x in bytes { code[at + k] = x }
         } else if to < 0 { links = push(push(push(links, at), 1 + 2 * cpu), -1 - to) } else {
             var place = 0
             if to >= 1000000 { place = ways[to - 1000000] } else { place = starts[to] }
+            place -= base
             var bytes = low_bytes(place - at - 4, 4)
             if cpu == 0 { bytes = low_bytes(a_bl((place - at) / 4), 4) }
             for k, x in bytes { code[at + k] = x }
         }
         i += 2
     }
+    return Made(shared, code, starts, ways, links, frame, entry, "")
+}
+// ต้นของข้อมูลก่อนข้อความคงที่
+fn first_data(guard: Int) -> Array<Int> {
     var data = padded([], 80)
     for x in eights([guard]) { data = push(data, x) }
     data = padded(all_bytes([padded(data, 448), to_bytes("error: out of memory\n")]), 472)
-    data = padded(all_bytes([data, to_bytes("error: memory damage\n"), to_bytes("error: memory leak\n")]), 640)
-    data = all_bytes([data, long_all(shared.texts)])
-    // ที่ของตารางข้อความผิด อยู่ที่ 40 ในต้นข้อมูล
-    table = len(data)
+    return padded(all_bytes([data, to_bytes("error: memory damage\n"), to_bytes("error: memory leak\n")]), 640)
+}
+// ตารางข้อความผิดของโค้ดที่เพิ่งทำ วางที่ระยะ table
+fn tables_of(shared: Shared, files: Files, table: Int) -> Array<Int> {
     var words: Array<String> = []
     for x in keys(shared.known) { if starts_with(x, from_codes([2]) + "word ") { words = push(words, x) } }
+    return tables(files, long_all(shared.marks), words, table)
+}
+// guard เป็น 1 คือโหมดเฝ้า limited คือโปรแกรมมี [permissions] ซึ่ง rules บอกทุกข้อตามที่ run/allow.tai อธิบาย
+fn coded(cpu: Int, guard: Int, limited: Bool, rules: String, written: Array, library: Array, runner: Array, files: Files) -> Coded {
+    steps = with_handlers(written)
+    ready = prepared(steps, library, runner, files, Used({}, { "1": 1, "2": 1 }), false)
+    var all = ready.all
+    var begun = steps
+    if limited {
+        // ก่อนขั้นแรกของโปรแกรม
+        begun = [Line(1, Do(Invoke("@rules_from", [Words(rules)])))]
+        for x in steps { begun = push(begun, x) }
+    }
+    all[""] = Routine([], [], "Unit", begun, false)
+    var shared = Shared({ "": 0, "@finish": 1 }, ["", "@finish"], { "mmap": 0 }, ["mmap"], long_of([]), long_of([]), {})
+    // ช่อง 640 ของ run/apart.tai
+    if has(all, "&far_do") { shared = Shared(shared.index, shared.queue, shared.imports, shared.system, shared.marks, long_of([0, 0, 0, 0, 0, 0, 0, 0]), shared.known) }
+    made = made_code(cpu, all, not_made(shared, ""), 0, ready.frames, false)
+    if made.error != "" { return not_coded(made.error) }
+    var data = all_bytes([first_data(guard), long_all(made.shared.texts)])
+    // ที่ของตารางข้อความผิด อยู่ที่ 40 ในต้นข้อมูล
+    table = len(data)
     for k, x in low_bytes(table, 8) { data[40 + k] = x }
-    for x in tables(files, long_all(shared.marks), words, table) { data = push(data, x) }
-    return Coded(Program(cpu, code, entry, data, 0, [], system_names(cpu, shared.system), links), "")
+    for x in tables_of(made.shared, files, table) { data = push(data, x) }
+    return Coded(Program(cpu, made.code, made.entry, data, 0, [], system_names(cpu, made.shared.system), made.links), "")
 }
 // บน x86-64 ฟังก์ชันเหล่านี้ที่ชื่อสั้นเป็นรุ่นเก่า ซึ่งวางข้อมูลต่างกัน
 fn system_names(cpu: Int, all: Array<String>) -> Array<String> {
@@ -548,6 +593,7 @@ fn system_names(cpu: Int, all: Array<String>) -> Array<String> {
 }
 // ชื่อที่ขึ้นต้นด้วย "@map_part " คือส่วนของ parallel_map ที่ทำขึ้นสำหรับฟังก์ชันที่ตามหลัง และ "@map_one " คือฟังก์ชันนั้นที่บอกชนิดครบ
 fn around_of(all: Dict, n: String) -> Dict {
+    if n == "" && has(all, "?piece") { return put(all, "?outer", 1) }
     if !starts_with(n, "@map_part ") { return all }
     return put(all, "?mapper", slice(n, 10, len(n)))
 }

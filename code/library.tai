@@ -39,10 +39,12 @@ fn with_library(start: Shelf, texts: Dict<String>, name: String) -> Shelf {
     return out
 }
 // คำสั่งของทุกไฟล์ใน lib/ ที่ steps ต้องใช้ ด้วยชื่อใหม่
-fn library_for(texts: Dict<String>, steps: Array) -> Array {
+fn library_for(texts: Dict<String>, steps: Array) -> Array = library_of(shelf_for(texts, steps, Shelf([], [], [], [], [], 0)))
+// start คือไฟล์ที่มีอยู่แล้ว
+fn shelf_for(texts: Dict<String>, steps: Array, start: Shelf) -> Shelf {
     var own: Dict<Bool> = {}
     for one in steps { if defines(one.step) != "" { own[defines(one.step)] = true } }
-    var all = Shelf([], [], [], [], [], 0)
+    var all = start
     for c in calls_in(steps, []) { if !has(own, c.name) {
         file = library_file(c.name)
         if file != "" { all = with_library(all, texts, file) }
@@ -53,9 +55,13 @@ fn library_for(texts: Dict<String>, steps: Array) -> Array {
         if contains(shown, "DataFrame") || contains(shown, "CsvScan") { all = with_library(all, texts, "frame") }
         if contains(shown, "Tensor") || contains(shown, "Matrix") { all = with_library(all, texts, "tensor") }
     }
-    if len(all.files) == 0 { return [] }
+    if len(all.files) == 0 { return all }
     // filter เป็นของ Array ด้วย เงื่อนไขของตารางจึงมาเมื่อมีตารางแล้ว
     if contains(all.files, "frame") { for c in calls_in(steps, []) { if c.name == "filter" { all = with_library(all, texts, "formula") } } }
+    return all
+}
+fn library_of(all: Shelf) -> Array {
+    if len(all.files) == 0 { return [] }
     done = link_program(all.steps, all.owners, all.files, all.imports, all.targets)
     if done.error != "" { fail(f"lib/: {done.error}") }
     var names: Dict<Bool> = {}
@@ -69,9 +75,10 @@ fn library_for(texts: Dict<String>, steps: Array) -> Array {
         } }
     }
     for k in ["ok", "value", "error"] { if has(fields, k) { fail(f"lib/: a field cannot be called {k}, attempt has it") } }
-    return shelved(Marks(names, fields), done.steps)
+    return shelved(Marks(names, fields, "&"), done.steps)
 }
-struct Marks { names: Dict<Bool>, fields: Dict<Bool> }
+// before นำหน้าชื่อใหม่
+struct Marks { names: Dict<Bool>, fields: Dict<Bool>, before: String }
 fn shelved(m: Marks, body: Array) -> Array {
     var out: Array = []
     for one in body { out = push(out, Line(0, shelved_step(m, one.step))) }
@@ -79,8 +86,8 @@ fn shelved(m: Marks, body: Array) -> Array {
 }
 fn shelved_name(m: Marks, n: String) -> String {
     if !has(m.names, n) { return n }
-    if starts_with(n, "Own") { return slice(n, 3, len(n)) }
-    return "&" + n
+    if starts_with(n, "Own") && m.before == "&" { return slice(n, 3, len(n)) }
+    return m.before + n
 }
 fn shelved_type(m: Marks, t: String) -> String {
     if !contains(t, "<") { return shelved_name(m, t) }
@@ -145,6 +152,6 @@ fn host_calls(steps: Array, files: Files) -> Array {
     var names: Dict<Bool> = {}
     for i, one in steps { if starts_with(defines(one.step), "low_") && files.names[files.owners[i]] == "low.tai" { names[defines(one.step)] = true } }
     var out: Array = []
-    for one in steps { out = push(out, Line(one.line, shelved_step(Marks(names, {}), one.step))) }
+    for one in steps { out = push(out, Line(one.line, shelved_step(Marks(names, {}, "&"), one.step))) }
     return out
 }

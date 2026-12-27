@@ -1,0 +1,59 @@
+// ชิ้นของโปรแกรมที่ยังมีต่อ (tai repl และสมุดงาน) ดู code/session.tai
+
+// ค่าใหม่ในช่องของตัวแปร ชนิดน้อยกว่า 4 ไม่มีก้อนให้คืน
+fn piece_put(at: Int, tag: Int, x: Int) {
+    old = word_at(at)
+    before = word_at(at + 8)
+    put_word(at, tag)
+    put_word(at + 8, x)
+    if old >= 4 { value_drop(old, before) }
+}
+// ค่าที่ไม่มีใครรับ
+fn piece_line(tag: Int, x: Int) -> Int {
+    if tag == 0 { return 0 }
+    value_print(tag, x)
+    return print_line()
+}
+// ไฟล์ 100 ถึง 102 ไม่มีจริง tool/host.tai รับแทนระบบ: ค่า, ภาพของค่าถัดไป และคำแนะนำ
+fn piece_value(tag: Int, x: Int) -> Int {
+    if tag == 0 { return 0 }
+    t = value_text(tag, x)
+    piece_say(100, t)
+    text_drop(t)
+    return 0
+}
+fn piece_picture(t: Int) { piece_say(101, t) }
+fn piece_note(tag: Int, t: Int) { if tag == 2 { piece_say(102, t) } }
+fn piece_say(file: Int, t: Int) {
+    send()
+    // ข้อความว่างก็เป็นค่า จึงมีไบต์นำหน้าเสมอ
+    all = text_append(text_start("="), t)
+    write_all(file, all + 32, size_of(all))
+    text_drop(all)
+}
+// แทน finish: ฐานข้อมูลและตัวแปรอยู่ต่อ
+fn piece_finish(failed: Int) {
+    send()
+    why = cell_at(544)
+    var code = failed
+    if failed != 0 {
+        t = explained(text_start(""), cell_at(0) - 1, cell_at(56))
+        say(memory_here(0) + cell_at(40))
+        say_text(t)
+        text_drop(t)
+    } else if why != 0 {
+        t = text_append(text_add_own(text_start("error: "), system_reason(why)), "\n")
+        say_text(t)
+        text_drop(t)
+        code = 1
+    }
+    put_cell(544, 0)
+    system_call("exit", code)
+}
+// ช่อง 640 ของชิ้นบอกว่าผู้ใช้สั่งหยุด ข้อ 10 คือ stopped
+fn piece_ask_nothing() -> Int = piece_ask("")
+fn piece_ask(question: Int) -> Int {
+    code = ask_for(question)
+    if cell_at(640) != 0 { return 10 }
+    return code
+}

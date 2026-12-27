@@ -27,7 +27,7 @@ fn share_out(parts: Int, at: Int, work: Int) { each_part(parts, at, work) }
 // ---- เลือกค่าตามแถว ----
 
 fn table_get(x: Int, tag: Int, name: Int) -> Int {
-    if tag != 4 { return wrong_with(21, text_start("expected column name")) }
+    if tag != 4 { return wrong_with(20, text_start("expected column name")) }
     i = table_column(x, name)
     if i < 0 { return table_lacks(x, name) }
     return give(5, list_pick(list_item(shape_item(x, 1), i), shape_item(x, 2)))

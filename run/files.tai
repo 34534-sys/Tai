@@ -10,6 +10,10 @@ fn file_seek(file: Int, to: Int, from: Int) -> Int = system_call("lseek", file, 
 fn open_file(path: Int) -> Int = system_call("open", path, 0x1000000)
 fn read_some(file: Int, to: Int, count: Int) -> Int = system_call("read", file, to, count)
 fn new_folder(path: Int) -> Int = system_done(system_call("mkdir", path, 511))
+fn drop_file(path: Int) { system_call("unlink", path) }
+fn drop_folder(path: Int) { system_call("rmdir", path) }
+fn renamed(from: Int, to: Int) -> Int = system_done(system_call("rename", from, to))
+fn next_entry(all: Int) -> Int = system_call("readdir", all)
 fn close(file: Int) { system_call("close", file) }
 fn is_minus(x: Int) -> Bool = bit_and(x, 0x80000000) != 0
 fn system_done(x: Int) -> Int {
@@ -305,8 +309,8 @@ fn new_scratch(target: Int) -> Int {
 fn scratch_file(folder: Int) -> Int = with_zero(text_append(text_start(folder), "/data"))
 // คืนทั้งโฟลเดอร์และชื่อ ไฟล์ข้างในอาจได้ชื่ออื่นไปแล้ว
 fn no_scratch(folder: Int, file: Int) {
-    system_call("unlink", file + 32)
-    system_call("rmdir", folder + 32)
+    drop_file(file + 32)
+    drop_folder(folder + 32)
     text_drop(file)
     text_drop(folder)
 }
@@ -341,7 +345,7 @@ fn put_in_place(target: Int, body: Int, old: Int) -> Int {
     var mode = 0 - 1
     if old >= 0 { mode = old }
     var why = new_file(file, body, mode, true)
-    if why == 0 { why = system_done(system_call("rename", file + 32, target + 32)) }
+    if why == 0 { why = renamed(file + 32, target + 32) }
     no_scratch(folder, file)
     return why
 }
@@ -408,7 +412,7 @@ fn names_below(name: Int, path: Int, deep: Bool) -> Int {
         all = system_call("opendir", p + 32)
         text_drop(p)
         if all == 0 { code = file_wrong(name, folder, system_wrong()) } else {
-            var entry = system_call("readdir", all)
+            var entry = next_entry(all)
             while entry != 0 {
                 // ชนิดอยู่ที่ 20 และชื่อเริ่มที่ 21
                 x = text_until_zero(entry + 21)
@@ -422,7 +426,7 @@ fn names_below(name: Int, path: Int, deep: Bool) -> Int {
                     group = kind_of(full, kind)
                     if group == 4 { folders = list_push(folders, 4, full) } else if group == 8 { out = list_push(out, 4, full) } else { text_drop(full) }
                 }
-                if code == 0 { entry = system_call("readdir", all) } else { entry = 0 }
+                if code == 0 { entry = next_entry(all) } else { entry = 0 }
             }
             system_call("closedir", all)
         }
@@ -469,8 +473,8 @@ fn rename_new(from: Int, to: Int, folder: Bool) -> Int {
     var why = 0
     if folder { why = new_folder(to + 32) } else { why = new_file(to, "", 0 - 1, false) }
     if why != 0 { return why }
-    why = system_done(system_call("rename", from + 32, to + 32))
-    if why != 0 { if folder { system_call("rmdir", to + 32) } else { system_call("unlink", to + 32) } }
+    why = renamed(from + 32, to + 32)
+    if why != 0 { if folder { drop_folder(to + 32) } else { drop_file(to + 32) } }
     return why
 }
 fn file_copy_file(from: Int, to: Int) -> Int {

@@ -1,0 +1,373 @@
+// แพ็กเกจที่มี separate = true รันในโปรเซสของตัวเอง หลังกำแพงที่มีเฉพาะสิทธิ์ของแพ็กเกจ ดู code/apart.tai และ src/separate.rs
+//
+// โปรเซสนั้นคือโปรแกรมนี้ที่เริ่มอีกครั้งโดย TAI_SEPARATE บอกเลขแพ็กเกจ ทั้งสองคุยกันทางช่องไฟล์ 0 ของมัน
+// ทีละก้อน: จำนวนไบต์ แล้วไบต์ คำถามคือเลขฟังก์ชันกับ Array ของค่าที่ส่ง คำตอบขึ้นต้นด้วย 0 กับค่า
+// หรือ 1 กับทุกอย่างที่ low_raise ต้องใช้ สิ่งที่ได้มาอ่านเหมือนไฟล์จากคนแปลกหน้า
+// ช่อง 640 ของโปรแกรมแบบนี้คือ Array ของ [ช่องไฟล์, ชื่อ] ของแต่ละแพ็กเกจ
+
+fn far_most() -> Int = 0x40000000
+// เลขของแพ็กเกจที่โปรเซสนี้เป็น หรือ -1 เมื่อเป็นตัวโปรแกรมเอง
+fn low_far_role() -> Int {
+    from = environment("TAI_SEPARATE")
+    if from == 0 { return give(2, 0 - 1) }
+    var n = 0
+    var at = from
+    while byte_at(at) >= 48 && byte_at(at) <= 57 && at < from + 6 {
+        n = n * 10 + byte_at(at) - 48
+        at = at + 1
+    }
+    // จบเมื่อโปรแกรมจบ แม้กำลังคำนวณ ต้องเริ่มก่อนกำแพง
+    place = allocate(16)
+    if bit_and(system_call("pthread_create", place, 0, code_here("@far_watch"), system_call("getppid")), 0xffffffff) != 0 { far_end("cannot start a thread") }
+    give_back(place, 16)
+    return give(2, n)
+}
+fn far_watch(parent: Int) -> Int {
+    // EVFILT_PROC, EV_ADD และ NOTE_EXIT
+    at = system_memory(64)
+    put_word(at, parent)
+    put_half(at + 8, 0x1fffb)
+    put_half(at + 12, 0x80000000)
+    put_word(at + 16, 0)
+    put_word(at + 24, 0)
+    while is_minus(system_call("kevent", system_call("kqueue"), at, 1, at + 32, 1, 0)) && system_wrong() == 4 { }
+    leave_now()
+    return 0
+}
+fn leave_now() { system_call("_exit", 0) }
+fn far_end(why: Int) { no_wall(text_append(text_start("separate package: "), why)) }
+fn low_far_rules(rules: Int) -> Int = rules_from(rules)
+// เริ่มทุกตัวก่อน แล้วจึงรอให้พร้อม
+fn low_far_start(names: Int) -> Int {
+    var all = list_new(0, size_of(names))
+    for k in 0..size_of(names) {
+        file = far_started(k)
+        if file < 0 { far_wrong(list_item(names, k), system_reason(0 - file)) }
+        name = list_item(names, k)
+        value_keep(4, name)
+        all = list_push(all, 5, list_push(list_push(list_new(0, 2), 2, file), 4, name))
+    }
+    system_call("unsetenv", bytes_of("TAI_IMAGE"))
+    put_cell(640, all)
+    for k in 0..size_of(names) {
+        got = far_heard(k)
+        if got != 0 { far_wrong(list_item(names, k), far_ended(k)) }
+        text_drop(given_item())
+    }
+    return 0
+}
+fn far_wrong(name: Int, why: Int) { no_wall(text_add_own(text_append(text_append(text_start("separate package "), name), ": "), why)) }
+// ช่องไฟล์ที่คุยกับโปรเซสใหม่ หรือลบเลขข้อผิดพลาด
+fn far_started(k: Int) -> Int {
+    at = allocate(16)
+    if is_minus(system_call("socketpair", 1, 1, 0, at)) { return 0 - system_wrong() }
+    own = half_at(at)
+    other = half_at(at + 4)
+    keep_here(own)
+    // SO_NOSIGPIPE: โปรเซสที่จบไปแล้วเป็นข้อผิดพลาดที่บอกได้
+    put_word(at, 1)
+    system_call("setsockopt", own, 0xffff, 0x1022, at, 4)
+    actions_start(at)
+    file_becomes(at, other, 0)
+    if other > 0 { file_closes(at, other) }
+    put_word(at + 8, 4096)
+    path = allocate(4096)
+    system_call("_NSGetExecutablePath", path, at + 8)
+    program = with_zero(text_until_zero(path))
+    give_back(path, 4096)
+    // คำสั่ง tai โหลดโปรแกรมจากไฟล์นี้
+    var words = list_push(list_new(0, 3), 4, program)
+    image = environment("TAI_IMAGE")
+    if image != 0 { words = list_push(list_push(words, 4, for_system("--apart-one")), 4, with_zero(text_until_zero(image))) }
+    // ที่เหลือของ environment อาจเป็นความลับ
+    var kept = list_push(list_new(0, 8), 4, with_zero(text_add_whole(text_start("TAI_SEPARATE="), k)))
+    kept = far_kept(far_kept(far_kept(far_kept(kept, "HOME"), "TMPDIR"), "LANG"), "TAI_LANG")
+    id = started_in(words, at, words_at(kept, 0))
+    value_drop(5, words)
+    value_drop(5, kept)
+    actions_end(at)
+    close(other)
+    give_back(at, 16)
+    if id < 0 { return id }
+    return own
+}
+fn far_kept(kept: Int, name: Int) -> Int {
+    from = environment(name)
+    if from == 0 { return kept }
+    return list_push(kept, 4, with_zero(text_add_own(text_append(text_append(text_start(""), name), "="), text_until_zero(from))))
+}
+// ข้อความที่ถืออยู่: at คือที่ของมัน
+fn far_number(at: Int, x: Int) {
+    t = text_room(word_at(at), 8)
+    put_word(t + 32 + size_of(t), x)
+    put_word(at, text_until(t, t + 40 + size_of(t)))
+}
+fn far_text(at: Int, t: Int) {
+    far_number(at, size_of(t))
+    put_word(at, text_append(word_at(at), t))
+}
+// ต่อท้ายจำนวนของ a ตั้งแต่ from จนพบอย่างอื่น ให้ที่ที่หยุด
+fn far_plain(at: Int, a: Int, from: Int, count: Int) -> Int {
+    if list_tag(a, from) != 2 && list_tag(a, from) != 3 { return from }
+    t = text_room(word_at(at), (count - from) * 16)
+    var to = t + 32 + size_of(t)
+    var i = from
+    var tag = list_tag(a, i)
+    while tag == 2 || tag == 3 {
+        put_word(to, tag)
+        put_word(to + 8, list_item(a, i))
+        to = to + 16
+        i = i + 1
+        tag = 0
+        if i < count { tag = list_tag(a, i) }
+    }
+    put_word(at, text_until(t, to))
+    return i
+}
+// ให้ 0 หรือข้อผิดพลาด ชนิดหนึ่งคำแล้วจึงค่า
+fn far_write(at: Int, tag: Int, x: Int, deep: Int) -> Int {
+    if deep > 100 { return wrong_with(21, text_start("too many lists in lists for a separate package")) }
+    if tag > 8 || tag == 7 { return wrong_with(21, text_append(text_start("a separate package takes and gives only numbers, text, Bool, na(), Array and Dict, not "), type_name(tag, x))) }
+    far_number(at, tag)
+    var code = 0
+    if tag == 4 { far_text(at, x) } else if tag == 5 {
+        count = size_of(x)
+        far_number(at, count)
+        var i = 0
+        while i < count && code == 0 {
+            // จำนวนที่อยู่ติดกันไม่ต้องเรียกทีละตัว
+            i = far_plain(at, x, i, count)
+            if i < count { code = far_write(at, list_tag(x, i), list_item(x, i), deep + 1) }
+            i = i + 1
+        }
+    } else if tag == 6 {
+        far_number(at, size_of(x))
+        for i in 0..size_of(x) { if code == 0 {
+            far_text(at, dict_key(x, i))
+            code = far_write(at, dict_tag(x, i), dict_item(x, i), deep + 1)
+        } }
+    } else if tag != 0 && tag != 8 { far_number(at, x) }
+    return code
+}
+// ส่งและทิ้งข้อความที่ at เลขข้อผิดพลาดหรือ 0
+fn far_send(file: Int, at: Int) -> Int {
+    t = word_at(at)
+    // แปดไบต์แรกเว้นไว้ให้จำนวน
+    put_word(t + 32, size_of(t) - 8)
+    var why = 27
+    if size_of(t) <= far_most() { why = write_all(file, t + 32, size_of(t)) }
+    text_drop(t)
+    return why
+}
+fn far_begin_text() -> Int {
+    at = allocate(16)
+    put_word(at, text_new(256))
+    far_number(at, 0)
+    return at
+}
+// ก้อนถัดไปเป็นข้อความ หรือ 0 เมื่ออีกฝั่งจบหรือโกหก มันโตตามที่มาจริง
+fn far_take(file: Int) -> Int {
+    at = allocate(16)
+    var size = 0 - 1
+    if far_filled(file, at, 8) { size = word_at(at) }
+    give_back(at, 16)
+    if size < 0 || size > far_most() { return 0 }
+    var t = text_new(256)
+    while size_of(t) < size {
+        var part = size - size_of(t)
+        if part > 1048576 { part = 1048576 }
+        t = text_room(t, part)
+        if !far_filled(file, t + 32 + size_of(t), part) {
+            text_drop(t)
+            return 0
+        }
+        set_size(t, size_of(t) + part)
+    }
+    return t
+}
+fn far_filled(file: Int, to: Int, count: Int) -> Bool {
+    var at = to
+    while at < to + count {
+        got = read_some(file, at, to + count - at)
+        if got == 0 || got < 0 && system_wrong() != 4 { return false }
+        if got > 0 { at = at + got }
+    }
+    return true
+}
+// s: ที่อ่านถึง แล้วที่จบ
+fn far_left(s: Int) -> Int = word_at(s + 8) - word_at(s)
+fn far_word(s: Int) -> Int {
+    if far_left(s) < 8 {
+        put_word(s, word_at(s + 8) + 1)
+        return 0
+    }
+    at = word_at(s)
+    put_word(s, at + 8)
+    return word_at(at)
+}
+fn far_lost(s: Int) -> Int {
+    put_word(s, word_at(s + 8) + 1)
+    return far_nonsense()
+}
+fn far_nonsense() -> Int = wrong_with(21, text_start("a separate package gave an answer that makes no sense"))
+// ข้อความใหม่ หรือ 0
+fn far_words(s: Int) -> Int {
+    n = far_word(s)
+    if n < 0 || n > far_left(s) { return 0 }
+    at = word_at(s)
+    if text_valid(at, n) >= 0 { return 0 }
+    put_word(s, at + n)
+    return text_from(at, at + n)
+}
+// ค่าถัดไปผ่าน give
+fn far_read(s: Int, deep: Int) -> Int {
+    tag = far_word(s)
+    if far_left(s) < 0 || deep > 101 { return far_lost(s) }
+    if tag == 0 || tag == 8 { return give(tag, 0) }
+    if tag == 1 || tag == 2 || tag == 3 || tag == 0 - 3 {
+        x = far_word(s)
+        if far_left(s) < 0 || tag == 1 && (x < 0 || x > 1) { return far_lost(s) }
+        return give(tag, x)
+    }
+    if tag == 4 {
+        t = far_words(s)
+        if t == 0 { return far_lost(s) }
+        return give(4, t)
+    }
+    if tag != 5 && tag != 6 { return far_lost(s) }
+    n = far_word(s)
+    // แต่ละค่ามีอย่างน้อยแปดไบต์
+    if n < 0 || n > far_left(s) / 8 { return far_lost(s) }
+    var out = 0
+    if tag == 5 { out = list_new(0, n) } else { out = dict_new(n) }
+    var i = 0
+    while tag == 5 && i < n && far_left(s) >= 16 && (word_at(word_at(s)) == 2 || word_at(word_at(s)) == 3) {
+        at = word_at(s)
+        out = list_push(out, word_at(at), word_at(at + 8))
+        put_word(s, at + 16)
+        i = i + 1
+    }
+    while i < n {
+        var key = 0
+        if tag == 6 { key = far_words(s) }
+        var code = 1
+        if tag == 5 || key != 0 { code = far_read(s, deep + 1) }
+        if code != 0 {
+            if key != 0 { text_drop(key) }
+            value_drop(tag, out)
+            return far_lost(s)
+        }
+        if tag == 5 { out = list_push(out, given_tag(), given_item()) } else {
+            out = dict_put(out, key, given_tag(), given_item())
+            text_drop(key)
+        }
+        i = i + 1
+    }
+    return give(tag, out)
+}
+// ทั้งข้อความต้องเป็นค่าเดียว ซึ่งเริ่มที่ from
+fn far_whole(t: Int, from: Int) -> Int {
+    s = allocate(16)
+    put_word(s, t + 32 + from)
+    put_word(s + 8, t + 32 + size_of(t))
+    var code = far_read(s, 0)
+    left = far_left(s)
+    give_back(s, 16)
+    if code == 0 && left != 0 {
+        value_drop(given_tag(), given_item())
+        code = far_nonsense()
+    }
+    return code
+}
+fn far_part(k: Int, i: Int) -> Int = list_item(list_item(cell_at(640), k), i)
+fn far_ended(k: Int) -> Int = text_append(text_append(text_start("the process of package "), far_part(k, 1)), " ended")
+// คำตอบของแพ็กเกจ k ผ่าน give เป็นข้อความ หรือข้อผิดพลาด
+fn far_heard(k: Int) -> Int {
+    t = far_take(far_part(k, 0))
+    if t == 0 { return wrong_with(21, far_ended(k)) }
+    return give(4, t)
+}
+// เรียกฟังก์ชันเลข n ของแพ็กเกจ k
+fn low_far(k: Int, n: Int, args: Int) -> Int {
+    // สิ่งที่แพ็กเกจพิมพ์มาหลังสิ่งที่พิมพ์แล้ว
+    send()
+    unsent = print_wrong()
+    if unsent != 0 { return unsent }
+    at = far_begin_text()
+    far_number(at, n)
+    no = far_write(at, 5, args, 0)
+    if no != 0 {
+        text_drop(word_at(at))
+        give_back(at, 16)
+        return no
+    }
+    why = far_send(far_part(k, 0), at)
+    give_back(at, 16)
+    if why != 0 { return wrong_with(21, far_ended(k)) }
+    gone = far_heard(k)
+    if gone != 0 { return gone }
+    t = given_item()
+    if size_of(t) < 8 {
+        text_drop(t)
+        return far_nonsense()
+    }
+    code = far_whole(t, 8)
+    failed = word_at(t + 32)
+    text_drop(t)
+    if code != 0 || failed == 0 { return code }
+    return far_raised(given_tag(), given_item())
+}
+// kept คือ value ของ low_attempt จากโปรเซสที่อาจโกหก
+fn far_raised(tag: Int, kept: Int) -> Int {
+    var fine = failed_fits(tag, kept)
+    if !fine {
+        value_drop(tag, kept)
+        return far_nonsense()
+    }
+    code = low_raise(kept)
+    value_drop(5, kept)
+    return code
+}
+fn failed_fits(tag: Int, kept: Int) -> Bool {
+    if tag != 5 { return false }
+    count = size_of(kept)
+    if count != 3 && count != 4 { return false }
+    for i in 0..3 { if list_tag(kept, i) != 2 || list_item(kept, i) < 0 || list_item(kept, i) > 0x7fffffff { return false } }
+    if list_item(kept, 0) < 1 || list_item(kept, 0) > 160 { return false }
+    if count == 4 { return list_tag(kept, 3) == 4 }
+    return true
+}
+
+// ---- โปรเซสของแพ็กเกจ ----
+
+fn low_far_next() -> Int {
+    t = far_take(0)
+    if t == 0 { leave_now() }
+    code = far_whole(t, 8)
+    var out = 0
+    if code == 0 { out = list_push(list_push(list_new(0, 2), 2, word_at(t + 32)), given_tag(), given_item()) }
+    text_drop(t)
+    if code != 0 { return code }
+    return give(5, out)
+}
+fn low_far_answer(ok: Int, tag: Int, x: Int) -> Int {
+    send()
+    unsent = print_wrong()
+    at = far_begin_text()
+    far_number(at, 1 - ok)
+    var code = unsent
+    if code == 0 { code = far_write(at, tag, x, 0) }
+    if code != 0 {
+        // ข้อความเดียวกันจะบอกที่บรรทัดของโปรแกรม
+        text_drop(word_at(at))
+        put_word(at, text_new(256))
+        far_number(at, 0)
+        far_number(at, 1)
+        kept = list_push(list_push(list_push(list_push(list_new(0, 4), 2, code), 2, 0), 2, 0), 4, text_append(text_start(""), cell_at(48)))
+        far_write(at, 5, kept, 0)
+        value_drop(5, kept)
+    }
+    if far_send(0, at) != 0 { leave_now() }
+    give_back(at, 16)
+    return 0
+}

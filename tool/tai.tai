@@ -2,6 +2,7 @@
 //
 // `tai run` สร้างโปรแกรมครั้งเดียวแล้วเก็บไว้ใน $TMPDIR/tai-<เลขผู้ใช้> ชื่อไฟล์คือลายนิ้วมือของทุกอย่างที่ผลขึ้นกับมัน
 // ครั้งต่อไปจึงแค่โหลดเข้าหน่วยความจำ
+import apart
 import compare
 import explain
 import file
@@ -11,6 +12,7 @@ import library
 import low
 import lsp
 import package
+import pieces
 import program
 import project
 import sha256
@@ -42,7 +44,7 @@ fn notes_text(path: String, notes: Array<String>) -> String {
     return out
 }
 fn with_files(p: Whole_program, names: Array<String>, rules: String) -> Whole_program {
-    return Whole_program(p.steps, Files(names, p.files.firsts, p.files.lines, p.files.owners), p.paths, p.graph, p.limited, rules, p.notes)
+    return Whole_program(p.steps, Files(names, p.files.firsts, p.files.lines, p.files.owners), p.paths, p.graph, p.limited, rules, p.notes, p.apart)
 }
 fn made_program(path: String, p: Whole_program) -> Program {
     texts = sources()
@@ -91,10 +93,15 @@ fn rules_at(rules: String, root: String) -> String {
     } }
     return out
 }
+fn with_places(p: Whole_program) -> Whole_program {
+    var apart: Array = []
+    for x in p.apart { apart = push(apart, Apart(x.dir, x.name, rules_at(x.rules, p.graph.root))) }
+    return Whole_program(p.steps, p.files, p.paths, p.graph, p.limited, p.rules, p.notes, apart)
+}
 // ข้อ ! บอกให้โปรแกรมกั้นตัวเองก่อนเริ่ม ดู run/wall.tai โปรแกรมที่ไม่มี [permissions] ทำอะไรไม่ได้เลย
 fn with_wall(p: Whole_program, walled: Bool) -> Whole_program {
     if !walled { return p }
-    return Whole_program(p.steps, p.files, p.paths, p.graph, true, "!" + from_codes([0]) + p.rules, p.notes)
+    return Whole_program(p.steps, p.files, p.paths, p.graph, true, "!" + from_codes([0]) + p.rules, p.notes, p.apart)
 }
 fn wall_possible(p: Whole_program) {
     if starts_with(p.rules, "x") || contains(p.rules, from_codes([0]) + "x") { fail("--sandbox cannot start other programs, remove run from [permissions]") }
@@ -120,7 +127,7 @@ fn ready_from(path: String, p: Read_program, walled: Bool) -> Ready {
     if fresh {
         checked = checked_at(path, p)
         if walled { wall_possible(checked) }
-        ready = with_files(checked, checked.files.names, rules_at(checked.rules, checked.graph.root))
+        ready = with_places(with_files(checked, checked.files.names, rules_at(checked.rules, checked.graph.root)))
         made = made_program(path, with_wall(ready, walled))
         old = list_dir(folder)
         if len(old) > 400 { for x in old { low_forget(f"{folder}/{x}") } }
@@ -260,6 +267,7 @@ fn bench_file(path: String) {
 // งานที่คำสั่งนี้ส่งให้ตัวเอง
 fn own_work(all: Array<String>) {
     if all[0] == "--test-one" { test_one(all[1], all) }
+    if all[0] == "--apart-one" { low_load(all[1], ["tai"], [], 0) }
     if all[0] == "--bench-one" { low_load(ready_program(all[1]).file, [all[1]], ["tai", "--benched", all[1], all[2]], 1) }
     if all[0] == "--tested" { say_failed(all[1], bare_error(all[1], all[2])) }
     if all[0] == "--benched" {
@@ -331,12 +339,40 @@ fn put_program(bytes: Array<Int>, out: String, again: Bool) {
         fail(done.error)
     }
 }
+// โปรแกรมหน้าต่างแบบที่ Finder เปิด เซ็นด้วย codesign ซึ่งมีใน macOS ทุกเครื่อง
+fn put_app(bytes: Array<Int>, out: String) {
+    name = slice(last_name(out), 0, len(last_name(out)) - 4)
+    if trim(name) == "" { fail("invalid app name") }
+    for c in codes(name) { if c < 32 || c >= 127 && c < 160 { fail("invalid app name") } }
+    id = "local.tai.app-" + digest(to_bytes(name))
+    shown = replace(replace(replace(name, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
+    var info = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n"
+    texts = [["Executable", "TaiApp"], ["Identifier", id], ["Name", shown], ["DisplayName", shown], ["PackageType", "APPL"], ["ShortVersionString", tai_version()], ["Version", "1"]]
+    for x in texts { info = info + "<key>CFBundle" + x[0] + "</key><string>" + x[1] + "</string>\n" }
+    info = info + "<key>NSHighResolutionCapable</key><true/>\n</dict></plist>"
+    parent = folder_of(absolute_path(out))
+    if !is_dir(parent) { fail(parent + ": no such file or folder") }
+    stage = f"{parent}/.tai-build-{low_own_number()}"
+    low_make_dir(stage)
+    done = attempt(app_into(stage + "/TaiApp.app", info, bytes, out))
+    forget_all(stage)
+    if !done.ok { fail(done.error) }
+}
+fn app_into(app: String, info: String, bytes: Array<Int>, out: String) {
+    for x in ["", "/Contents", "/Contents/MacOS"] { low_make_dir(app + x) }
+    write_text(app + "/Contents/Info.plist", info)
+    put_program(bytes, app + "/Contents/MacOS/TaiApp", false)
+    signed = run("/usr/bin/codesign", ["--force", "--sign", "-", app])
+    if signed["code"] != 0 { fail("codesign: " + signed["output"]) }
+    move_file(app, out)
+}
 fn build_file(all: Array<String>, project: Bool) {
     path = all[1]
     var out = path
     if file_ext(path) != "" { out = slice(path, 0, len(path) - len(file_ext(path))) }
     var walled = false
     var native = false
+    var app = false
     var i = 2
     while i < len(all) {
         x = all[i]
@@ -344,15 +380,19 @@ fn build_file(all: Array<String>, project: Bool) {
             i += 1
             if i == len(all) { fail("missing output path") }
             out = all[i]
-        } else if x == "--sandbox" { walled = true } else if x == "--native" { native = true } else if x == "--app" { fail(x + " does not work in the runner written in Tai yet") } else if !contains(["--release", "--no-jit"], x) { fail("unknown option " + x) }
+        } else if x == "--sandbox" { walled = true } else if x == "--native" { native = true } else if x == "--app" { app = true } else if !contains(["--release", "--no-jit"], x) { fail("unknown option " + x) }
         i += 1
     }
     if native && walled { fail("--sandbox and --native do not work together, build it without --native") }
     read = read_at(path)
     p = checked_at(path, read)
     if walled { wall_possible(p) }
+    if app {
+        if !uses_any(p, ["window", "window_test"]) { fail("--app requires a Tai window") }
+        if file_ext(out) != ".app" { out = out + ".app" }
+    }
     var stamp = Stamp("", "", "", false)
-    if project {
+    if project && !app {
         var key = fingerprint(read)
         if walled { key = key + "-walled" }
         stamp = stamp_of(out, key)
@@ -363,8 +403,8 @@ fn build_file(all: Array<String>, project: Bool) {
     } else if is_there(out) { fail(out + " already exists, delete it first or choose a new -o path") }
     made = made_program(path, with_wall(with_files(p, set_at(p.files.names, 0, file_name(path)), p.rules), walled))
     bytes = mac_program(made, file_name(path))
-    put_program(bytes, out, stamp.before != "")
-    if project { overwrite_safely(stamp.file, f"tai-build-v1 {stamp.key} {digest(bytes)}\n") }
+    if app { put_app(bytes, out) } else { put_program(bytes, out, stamp.before != "") }
+    if project && !app { overwrite_safely(stamp.file, f"tai-build-v1 {stamp.key} {digest(bytes)}\n") }
     print("built " + out)
 }
 fn format_file(all: Array<String>) {
@@ -456,7 +496,7 @@ fn command(given: Array<String>) {
     if name == "--version" || name == "-V" { print("Tai Core " + tai_version()) } else if name == "--help" || name == "-h" { print(help_text()) } else if name == "run" { run_program(given, Limits(all, l.sandbox, l.time, l.memory)) } else if name == "build" { build_file(all, project) } else if name == "check" {
         if len(all) != 2 { fail("usage: tai check FILE.tai") }
         check_file(all[1])
-    } else if name == "bench" && len(all) == 2 { bench_file(all[1]) } else if name == "compare" { compare_files(all) } else if name == "lsp" { serve_editor() } else if name == "repl" { fail(f"tai {name} does not work in the runner written in Tai yet") } else if name == "bench" { fail(all_usage()) } else { fail(f"unknown command '{name}', see all of them with tai --help") }
+    } else if name == "bench" && len(all) == 2 { bench_file(all[1]) } else if name == "compare" { compare_files(all) } else if name == "lsp" { serve_editor() } else if name == "repl" && len(all) == 2 && all[1] == "--json" { run_notebook() } else if name == "repl" { run_repl(tai_version()) } else if name == "bench" { fail(all_usage()) } else { fail(f"unknown command '{name}', see all of them with tai --help") }
 }
 // ฟังก์ชันที่ไม่ให้ค่ากลับก่อนถึงบรรทัดสุดท้ายไม่ได้
 fn return_now() { low_exit(0) }
@@ -476,7 +516,7 @@ if !contains(["", "th", "en"], low_variable("TAI_LANG")) {
     low_exit(1)
 }
 fn work(all: Array<String>) {
-    if len(all) > 1 { if contains(["--test-one", "--bench-one", "--tested", "--benched"], all[0]) { own_work(all) } }
+    if len(all) > 1 { if contains(["--test-one", "--bench-one", "--tested", "--benched", "--apart-one"], all[0]) { own_work(all) } }
     command(all)
 }
 the_end = attempt(work(the_words))

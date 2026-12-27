@@ -1,0 +1,154 @@
+// แพ็กเกจที่มี separate = true ใน tai.toml: ฟังก์ชันของมันรันในโปรเซสของตัวเอง ตรงกับ src/separate.rs
+//
+// โปรแกรมเดียวมีโค้ดของทุกฝั่ง นอกแพ็กเกจ ทุกการเรียกฟังก์ชัน f ของมันเป็น "&far f" ซึ่งส่งค่าไปทาง run/apart.tai
+// far_do เลือกฟังก์ชันจริงในโปรเซสของแพ็กเกจ ตารางบรรทัดเป็นชุดเดียวกัน ข้อผิดพลาดจึงบอกที่เดิมทุกอย่าง
+import check
+import library
+import package
+import program
+import tree
+
+struct Apart { dir: String, name: String, rules: String }
+// แพ็กเกจของแต่ละไฟล์
+fn owners_of(g: Graph, paths: Array<String>) -> Array<String> {
+    var out: Array<String> = []
+    for p in paths { out = push(out, package_of(g, p)) }
+    return out
+}
+// แพ็กเกจแบบนี้ที่โปรแกรมใช้ หลังตรวจว่าทำได้
+fn aparts_of(g: Graph, steps: Array, files: Files, paths: Array<String>) -> Array {
+    if len(keys(g.apart)) == 0 { return [] }
+    owners = owners_of(g, paths)
+    var used: Dict<Bool> = {}
+    for i, one in steps { match one.step {
+        Define { used[owners[files.owners[i]]] = true }
+        else {}
+    } }
+    var out: Array = []
+    for dir in sort(keys(g.apart)) { if has(used, dir) {
+        name: String = g.packages[dir].name
+        near = all_imported(g, dir, {})
+        for other in sort(keys(near)) { if other != dir && has(g.apart, other) && has(used, other) { fail(f"package {g.packages[other].name} is separate, so no other separate package can use it") } }
+        var own: Array = []
+        var modules: Array<Bool> = []
+        for i, one in steps { if has(near, owners[files.owners[i]]) {
+            own = push(own, one)
+            modules = push(modules, true)
+        } }
+        for c in calls_in(own, []) { if c.name == "input" { fail(f"separate package {name} cannot use input, it has no keyboard") } }
+        out = push(out, Apart(dir, name, rules_of(g, dir, name)))
+        // แพ็กเกจมีสิทธิ์จำกัดเสมอ คำสั่ง SQL จึงต้องคงที่
+        checked = check_program(own, modules, true)
+        if checked.error != "" { fail(checked.error) }
+    } }
+    return out
+}
+// [permissions] ของโครงการเฉพาะชนิดที่แพ็กเกจมีสิทธิ์
+fn rules_of(g: Graph, dir: String, name: String) -> String {
+    may: Int = final_permissions(g)[dir]
+    root = g.packages[g.root]
+    if !root.limited && may != 0 {
+        var words: Array<String> = []
+        for kind in ["read", "write", "run", "app_data", "serve", "secrets"] { if bit_and(may, kind_bit(kind)) != 0 { words = push(words, kind) } }
+        fail(f"separate package {name} may use {join(words, \", \")}, so tai.toml needs [permissions] that say which")
+    }
+    zero = from_codes([0])
+    var out = "!" + zero
+    if !root.limited { return out }
+    kinds = {"r": "read", "w": "write", "x": "run", "a": "app_data", "s": "serve", "e": "secrets"}
+    for x in split(root.rules, zero) { if x != "" { if bit_and(may, kind_bit(kinds[slice(x, 0, 1)])) != 0 {
+        if starts_with(x, "x") { fail(f"separate package {name} cannot start other programs") }
+        out = out + x + zero
+    } } }
+    return out
+}
+
+// อ่านฟังก์ชันของตัวรันที่ทำขึ้นสำหรับโปรแกรมนี้ เป็น lib/apart ที่มีตัวแทนของทุกฟังก์ชันที่ถูกเรียก
+// real คือฟังก์ชันจริงตามเลขของมัน
+struct Parted { steps: Array, text: String, real: Array }
+fn parted(g: Graph, texts: Dict<String>, steps: Array, files: Files, paths: Array<String>, all: Array) -> Parted {
+    owners = owners_of(g, paths)
+    var side: Dict<Int> = {}
+    for k, x in all { side[x.dir] = k }
+    var far: Dict<Bool> = {}
+    for i, one in steps { match one.step {
+        Define(n, _, _, _, _, _) { if has(side, owners[files.owners[i]]) { far[n] = true } }
+        else {}
+    } }
+    marks = Marks(far, {}, "&far ")
+    var moved: Array = []
+    var called: Dict<Bool> = {}
+    for i, one in steps { if has(side, owners[files.owners[i]]) { moved = push(moved, one) } else {
+        for c in calls_in([one], []) { called[c.name] = true }
+        moved = push(moved, Line(one.line, shelved_step(marks, one.step)))
+    } }
+    var text = texts["lib/apart"] + "\n"
+    var choices = ""
+    var real: Array = []
+    for i, one in steps { match one.step {
+        Define(n, params, _, _, result, _) { if has(far, n) && has(called, n) {
+            k = len(real)
+            real = push(real, one.step)
+            var got: Array<String> = []
+            for j in 0..len(params) { got = push(got, f"a[{j}]") }
+            takes = join(params, ", ")
+            text = text + f"fn far_f{k}({takes}) = 0\nfn far_s{k}({takes})"
+            asked = f"low_far({side[owners[files.owners[i]]]}, {k}, [{takes}])"
+            call = f"far_f{k}({join(got, \", \")})"
+            if result == "Unit" {
+                text = text + " { " + asked + " }\n"
+                choices = choices + f"    if n == {k} " + "{\n        " + call + "\n        return 0\n    }\n"
+            } else {
+                text = text + " = " + asked + "\n"
+                choices = choices + f"    if n == {k} " + "{ return " + call + " }\n"
+            }
+        } }
+        else {}
+    } }
+    text = text + "fn far_do(n: Int, a: Array) {\n" + choices + "    return 0\n}\n"
+    var names: Array = []
+    var rules: Array = []
+    for x in all {
+        names = push(names, Words(x.name))
+        rules = push(rules, Words(x.rules))
+    }
+    var out = [Line(1, Do(Invoke("&far_begin", [Items(names), Items(rules)])))]
+    for x in moved { out = push(out, x) }
+    return Parted(out, text, real)
+}
+// ใส่ชื่อและชนิดจริงใน lib/apart ที่อ่านแล้ว
+fn with_real(library: Array, real: Array) -> Array {
+    var named: Dict<String> = {}
+    for k, x in real { named[f"&far_f{k}"] = defines(x) }
+    var out: Array = []
+    for one in library { match one.step {
+        Define(n, params, _, given, _, body) {
+            if n == "&far_do" { out = push(out, Line(0, really(one.step, named))) } else if starts_with(n, "&far_s") {
+                match real[parse_int(slice(n, 6, len(n)))] {
+                    Define(m, own, types, _, result, _) { out = push(out, Line(0, Define("&far " + m, own, types, given, result, body))) }
+                    else {}
+                }
+            } else if !has(named, n) { out = push(out, one) }
+        }
+        else { out = push(out, one) }
+    } }
+    return out
+}
+fn really(s: Step, named: Dict<String>) -> Step {
+    var values: Array = []
+    for x in step_values(s) { values = push(values, really_called(x, named)) }
+    var blocks: Array = []
+    for b in step_blocks(s) {
+        var block: Array = []
+        for one in b { block = push(block, Line(0, really(one.step, named))) }
+        blocks = push(blocks, block)
+    }
+    return with_step(s, values, blocks)
+}
+fn really_called(x: Expr, named: Dict<String>) -> Expr {
+    match x {
+        Invoke(n, args) { if has(named, n) { return Invoke(named[n], args) } }
+        else {}
+    }
+    return x
+}

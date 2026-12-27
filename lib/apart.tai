@@ -1,0 +1,15 @@
+// โปรเซสของแพ็กเกจ code/apart.tai ต่อท้ายไฟล์นี้ด้วยตัวแทนของฟังก์ชันในแพ็กเกจ และ far_do ซึ่งเลือกฟังก์ชันจริง
+import low
+
+fn far_begin(names: Array<String>, rules: Array<String>) {
+    k = low_far_role()
+    if k < 0 { low_far_start(names) } else {
+        low_far_rules(rules[k])
+        low_far_answer(true, 0)
+        while true {
+            asked = low_far_next()
+            got = low_attempt(far_do(asked[0], asked[1]))
+            low_far_answer(got["ok"], got["value"])
+        }
+    }
+}

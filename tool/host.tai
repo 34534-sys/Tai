@@ -22,6 +22,8 @@ fn low_load(path: Int, words: Int, told: Int, always: Int) -> Int {
         if byte_at(owner) != 0 { library = system_call("dlopen", owner, 5) }
         put_word(at + code + i * 8, system_call("dlsym", library, name))
         if word_at(at + code + i * 8) == 0 { return wrong_with(21, text_add_own(text_start("this system has no "), text_until_zero(name))) }
+        // แพ็กเกจที่รันในโปรเซสของตัวเองเริ่มจากไฟล์นี้เช่นกัน ดู run/apart.tai
+        if same_name(name, "socketpair") { system_call("setenv", bytes_of("TAI_IMAGE"), for_system(path) + 32, 1) }
         if size_of(told) > 0 {
             if same_name(name, "write") { put_word(at + code + i * 8, code_here("@write_told")) }
             if same_name(name, "exit") || same_name(name, "_exit") { put_word(at + code + i * 8, code_here("@exit_told")) }
@@ -257,6 +259,265 @@ fn stopped_with(t: Int) {
     system_call("usleep", 50000)
     system_call("write", 2, t + 32, size_of(t))
     system_call("_exit", 1)
+}
+
+// ---- ชิ้นของโปรแกรม ----
+//
+// tai repl และสมุดงานรันทุกชิ้นในโปรเซสนี้ ดู code/session.tai ชิ้นเรียกระบบผ่านตารางของมัน
+// ฟังก์ชันชื่อ piece_* ในนี้แทน write, read, isatty และ exit ช่อง 408 ชี้ที่เก็บของมัน:
+//   0 ข้อผิดพลาดที่เขียนลงไฟล์ 2, 8 ส่วนท้ายที่ยังไม่จบบรรทัด, 16 ภาพของค่าถัดไป, 24 เป็น JSON หรือไม่, 32 ช่องที่บอกให้หยุด
+//   40 ท่อของชิ้น, 48 ท่อของคำตอบ, 56 บอกคำแนะนำแล้ว, 64 stack, 72 ขนาดของมัน, 80 คำตอบที่ส่งไม่หมด, 88 ส่งไปแล้วกี่ไบต์
+//   96 เป็นต้นไปคือที่กลับของ _setjmp ซึ่งไม่เกิน 200 ไบต์
+fn piece_cells(n: Int) -> Int = cell_at(408) + n
+fn low_region(size: Int) -> Int {
+    // 0x1042 คือของโปรแกรมนี้ ไม่มีไฟล์ และไม่จองหน้าที่ยังไม่ใช้
+    at = system_call("mmap", 0, size, 3, 0x1042, 0 - 1, 0)
+    if at == 0 - 1 { return wrong_with(21, reason(system_wrong())) }
+    return give(2, at)
+}
+fn low_put(at: Int, bytes: Int) -> Int {
+    for i in 0..size_of(bytes) { put_byte(at + i, list_item(bytes, i)) }
+    return 0
+}
+fn low_word(at: Int) -> Int = give(2, word_at(at))
+fn low_link(at: Int, owner: Int, name: Int) -> Int {
+    var library = 0 - 2
+    file = for_system(owner)
+    if size_of(owner) > 0 { library = system_call("dlopen", file + 32, 5) }
+    text_drop(file)
+    n = for_system(name)
+    var to = system_call("dlsym", library, n + 32)
+    if to == 0 { return wrong_with(21, text_append(text_start("this system has no "), name)) }
+    if same_name(n + 32, "write") { to = code_here("@piece_write") }
+    if same_name(n + 32, "read") { to = code_here("@piece_read") }
+    if same_name(n + 32, "exit") || same_name(n + 32, "_exit") { to = code_here("@piece_exit") }
+    if same_name(n + 32, "isatty") && word_at(piece_cells(24)) != 0 { to = code_here("@piece_isatty") }
+    text_drop(n)
+    put_word(at, to)
+    return 0
+}
+// stop คือที่ที่ชิ้นดูว่าต้องหยุดหรือไม่
+fn low_pieces(json: Int, stop: Int) -> Int {
+    at = allocate(320)
+    for i in 0..40 { put_word(at + i * 8, 0) }
+    put_word(at, text_new(64))
+    put_word(at + 8, text_new(64))
+    put_word(at + 16, text_new(64))
+    put_word(at + 24, json)
+    put_word(at + 32, stop)
+    put_cell(408, at)
+    system_call("signal", 13, 1)
+    if json == 0 { return 0 }
+    pipes = allocate(16)
+    var why = system_done(system_call("pipe", pipes))
+    if why == 0 { why = system_done(system_call("pipe", pipes + 8)) }
+    put_word(at + 40, half_at(pipes))
+    put_word(at + 48, half_at(pipes + 8))
+    if why == 0 { why = bit_and(system_call("pthread_create", at + 300, 0, code_here("@listening"), pipes), 0xffffffff) }
+    if why != 0 { return wrong_with(21, reason(why)) }
+    return 0
+}
+// อ่านทุกบรรทัดที่เข้ามาแม้ชิ้นกำลังรัน ใช้หน่วยความจำของระบบเท่านั้น เพราะเธรดหลักใช้ allocate อยู่
+// ที่ของแต่ละบรรทัด (จำนวนไบต์ แล้วไบต์) ไปทางท่อ: ชิ้นไปท่อแรก คำตอบและการหยุดไปท่อที่สอง
+fn listening(pipes: Int) -> Int {
+    var room = 65536
+    var line = system_memory(room)
+    var count = 0
+    bytes = system_memory(65536)
+    while true {
+        got = read_some(0, bytes, 65536)
+        if got == 0 || got < 0 && system_wrong() != 4 { system_call("_exit", 0) }
+        for i in 0..max_of(got, 0) {
+            c = byte_at(bytes + i)
+            if c == 10 {
+                piece_heard(pipes, line, count)
+                line = system_memory(room)
+                count = 0
+            } else {
+                if count + 16 >= room {
+                    room = room * 2
+                    line = system_call("realloc", line, room)
+                    if line == 0 { no_memory() }
+                }
+                put_byte(line + 8 + count, c)
+                count = count + 1
+            }
+        }
+    }
+    return 0
+}
+fn max_of(a: Int, b: Int) -> Int {
+    if a > b { return a }
+    return b
+}
+fn piece_heard(pipes: Int, line: Int, count: Int) {
+    put_word(line, count)
+    place = system_memory(16)
+    put_word(place, line)
+    // คำแรกของ JSON บอกว่าเป็นอะไร
+    var i = 0
+    while i < count && (byte_at(line + 8 + i) <= 32 || byte_at(line + 8 + i) == 123) { i = i + 1 }
+    var to = half_at(pipes + 4)
+    if i + 6 <= count && system_call("memcmp", line + 8 + i, bytes_of("\"stop\""), 6) == 0 {
+        put_word(word_at(piece_cells(32)), 1)
+        put_word(line, 0)
+        to = half_at(pipes + 12)
+    } else if i + 8 <= count && system_call("memcmp", line + 8 + i, bytes_of("\"answer\""), 8) == 0 { to = half_at(pipes + 12) }
+    write_all(to, place, 8)
+    system_free(place)
+}
+// บรรทัดถัดไปจากท่อ
+fn piece_line_from(pipe: Int) -> Int {
+    place = allocate(16)
+    while read_some(pipe, place, 8) != 8 { }
+    line = word_at(place)
+    give_back(place, 16)
+    t = text_from(line + 8, line + 8 + word_at(line))
+    system_free(line)
+    return t
+}
+fn low_message() -> Int = give(4, text_lossy(piece_line_from(word_at(piece_cells(40)))))
+// บรรทัดจากแป้นพิมพ์พร้อมที่จบของมัน ว่างเมื่อหมด
+fn low_line() -> Int {
+    t = typed_line()
+    if text_valid(t + 32, size_of(t)) >= 0 {
+        text_drop(t)
+        return wrong_with(21, text_start("stream did not contain valid UTF-8"))
+    }
+    return give(4, t)
+}
+fn typed_line() -> Int {
+    var t = text_new(64)
+    var c = 0
+    while c != 10 {
+        c = next_byte()
+        if c < 0 { c = 10 } else {
+            t = text_room(t, 1)
+            text_until(t, put_byte(t + 32 + size_of(t), c))
+        }
+    }
+    return t
+}
+fn low_begin(at: Int, size: Int, start: Int, room: Int) -> Int {
+    system_call("mprotect", at, size, 5)
+    system_call("sys_icache_invalidate", at, size)
+    cells = piece_cells(0)
+    if word_at(cells + 72) < room {
+        if word_at(cells + 72) > 0 { system_call("munmap", word_at(cells + 64), word_at(cells + 72)) }
+        stack = system_call("mmap", 0, room, 3, 0x1042, 0 - 1, 0)
+        if stack == 0 - 1 { no_memory() }
+        put_word(cells + 64, stack)
+        put_word(cells + 72, room)
+    }
+    set_size(word_at(cells), 0)
+    send()
+    // กลับมาที่นี่ครั้งที่สองเมื่อชิ้นจบ bsearch เรียก start ด้วยสองค่าแรก
+    if four(system_call("_setjmp", cells + 96)) == 0 { system_call("bsearch", 0, word_at(cells + 64) + room, 1, 1, start) }
+    piece_print_rest()
+    return give(4, text_lossy(text_start(word_at(piece_cells(0)))))
+}
+fn piece_exit(code: Int) -> Int {
+    if four(system_call("pthread_main_np")) == 1 { system_call("_longjmp", piece_cells(96), 1) }
+    system_call("exit", code)
+    return 0
+}
+fn piece_isatty(file: Int) -> Int = 1
+// {"name":"..."}
+fn piece_told(name: Int, t: Int) {
+    var all = text_append(json_quote(text_start("{"), name), ":")
+    all = text_append(json_quote(all, t), "}\n")
+    write_all(1, all + 32, size_of(all))
+    text_drop(all)
+}
+fn piece_keep(n: Int, from: Int, count: Int) { put_word(piece_cells(n), text_add_bytes(word_at(piece_cells(n)), from, count)) }
+// สิ่งที่พิมพ์โดยไม่จบบรรทัด
+fn piece_print_rest() {
+    rest = word_at(piece_cells(8))
+    if size_of(rest) > 0 { piece_told("print", rest) }
+    set_size(rest, 0)
+}
+fn piece_write(file: Int, from: Int, count: Int) -> Int {
+    to = four(file)
+    if to == 2 {
+        piece_keep(0, from, count)
+        return count
+    }
+    if to < 100 || to > 102 {
+        if to != 1 || word_at(piece_cells(24)) == 0 { return system_call("write", to, from, count) }
+        piece_keep(8, from, count)
+        if byte_at(from + count - 1) == 10 { piece_print_rest() }
+        return count
+    }
+    // ไบต์แรกคือ =
+    t = text_from(from + 1, from + count)
+    if to == 101 { put_word(piece_cells(16), t) }
+    if to == 102 { if word_at(piece_cells(56)) == 0 {
+        put_word(piece_cells(56), 1)
+        if word_at(piece_cells(24)) != 0 { piece_told("note", t) } else { say_text(text_append(text_append(text_start("note: "), t), "\n")) }
+    } }
+    if to == 100 {
+        picture = word_at(piece_cells(16))
+        if size_of(picture) == 0 { piece_told("value", t) } else {
+            var all = text_append(json_quote(text_start("{\"value\":"), t), ",\"svg\":")
+            all = text_append(json_quote(all, picture), "}\n")
+            write_all(1, all + 32, size_of(all))
+            text_drop(all)
+            put_word(piece_cells(16), text_new(64))
+        }
+        text_drop(t)
+    }
+    return count
+}
+// แป้นพิมพ์ของชิ้น: บรรทัดถัดไปของ tai repl หรือคำตอบของสมุดงาน ซึ่งคำถามคือสิ่งที่พิมพ์ไว้โดยไม่จบบรรทัด
+fn piece_read(file: Int, to: Int, count: Int) -> Int {
+    if four(file) != 0 { return system_call("read", four(file), to, count) }
+    cells = piece_cells(0)
+    if word_at(cells + 80) == 0 {
+        if word_at(cells + 24) == 0 { put_word(cells + 80, typed_line()) } else {
+            t = piece_answer()
+            // ชิ้นที่ถูกสั่งหยุดได้บรรทัดว่าง แล้ว piece_ask ใน run/piece.tai บอกว่าหยุด
+            put_word(cells + 80, t)
+        }
+        put_word(cells + 88, 0)
+    }
+    line = word_at(cells + 80)
+    from = word_at(cells + 88)
+    var size = size_of(line) - from
+    if size > count { size = count }
+    copy_bytes(to, line + 32 + from, size)
+    put_word(cells + 88, from + size)
+    if from + size == size_of(line) {
+        text_drop(line)
+        put_word(cells + 80, 0)
+    }
+    return size
+}
+// คำตอบพร้อมที่จบบรรทัด หรือบรรทัดว่างเมื่อผู้ใช้สั่งหยุด
+fn piece_answer() -> Int {
+    cells = piece_cells(0)
+    pipe = word_at(cells + 48)
+    ready = allocate(16)
+    put_half(ready, pipe)
+    put_half(ready + 4, 1)
+    // คำตอบของคำถามก่อนที่ถูกหยุด
+    while four(system_call("poll", ready, 1, 0)) == 1 { text_drop(piece_line_from(pipe)) }
+    give_back(ready, 16)
+    if word_at(word_at(cells + 32)) != 0 { return text_start("\n") }
+    question = word_at(cells + 8)
+    piece_told("ask", question)
+    set_size(question, 0)
+    while true {
+        line = text_lossy(piece_line_from(pipe))
+        if size_of(line) == 0 { return text_start("\n") }
+        if json_decode_text(4, line) == 0 {
+            got = given_item()
+            if given_tag() == 6 {
+                at = dict_find(got, "answer")
+                if at >= 0 { if dict_tag(got, at) == 4 { return text_append(text_start(dict_item(got, at)), "\n") } }
+            }
+        }
+    }
+    return text_start("\n")
 }
 
 // ---- โปรแกรมอื่น ----

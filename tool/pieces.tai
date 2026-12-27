@@ -1,0 +1,105 @@
+// `tai repl` และ `tai repl --json` ซึ่งสมุดงานใช้ ตรงกับ src/notebook.rs ที่อธิบายข้อความทุกแบบ
+import explain
+import file
+import low
+import program
+import project
+import session
+import sources
+import speak
+import whole
+
+struct Place { base: Int, s: Session }
+fn started_pieces(json: Bool) -> Place {
+    texts = sources()
+    var names: Array<String> = []
+    for n in run_files() { names = push(names, "run/" + n) }
+    s = new_session(own_cpu(), json, texts, runner_of(texts, names))
+    base = low_region(session_room())
+    low_put(base + data_at(), session_data())
+    low_pieces(json, base + data_at() + 640)
+    return Place(base, s)
+}
+// บรรทัดของชิ้นที่ผิด พร้อมคำแนะนำ ในภาษาของผู้อ่าน
+fn piece_error(s: Session, source: String, e: String) -> String {
+    language = sources()["names"]
+    var out = e
+    if starts_with(e, "line ") { out = rendered(language, source, e) } else if starts_with(e, "piece ") {
+        parts = split(e, ": line ")
+        got = attempt(parse_int(slice(parts[0], 6, len(parts[0]))))
+        if got.ok && len(parts) > 1 { out = parts[0] + ": " + rendered(language, s.sources[got.value - 1], slice(e, len(parts[0]) + 2, len(e))) }
+    }
+    if is_thai_reader() { return "ข้อผิดพลาด: " + in_thai(sources()["speak"], out) }
+    return "error: " + out
+}
+struct Ran { place: Place, error: String }
+fn ran_piece(place: Place, source: String) -> Ran {
+    p = piece_of(place.s, source)
+    if len(p.code) == 0 { return Ran(Place(place.base, p.s), piece_error(p.s, source, p.error)) }
+    base = place.base
+    low_put(base + p.code_at, p.code)
+    low_put(base + data_at() + p.data_at, p.data)
+    // ตารางข้อความผิดของชิ้นนี้ และไม่มีข้อผิดพลาดของชิ้นก่อน ดู run/system.tai
+    for x in [[40, p.table], [0, 0], [56, 0], [600, 0]] { low_put(base + data_at() + x[0], low_bytes(x[1], 8)) }
+    names = system_names(p.s.cpu, p.s.made.shared.system)
+    for i in p.first..len(names) {
+        both = owner_and_name(names[i], "")
+        low_link(base + links_at() + 8 * i, both[0], both[1])
+    }
+    said = low_begin(base + p.code_at, len(p.code), base + p.start, p.room)
+    var made: Array<String> = []
+    for n in keys(p.holds) { if low_word(base + data_at() + cell_of(p, n)) != -1 { made = push(made, n) } }
+    after = Place(base, after_piece(p, made))
+    if said != "" {
+        text = slice(said, 7, len(said) - 1)
+        if is_thai_reader() { return Ran(after, "ข้อผิดพลาด: " + in_thai(sources()["speak"], text)) }
+        return Ran(after, "error: " + text)
+    }
+    if p.error != "" { return Ran(after, piece_error(p.s, source, p.error)) }
+    return Ran(after, "")
+}
+// ความผิดของตัวแปลงเองไม่ควรจบทั้งสมุด
+fn tried_piece(place: Place, source: String) -> Ran {
+    got = attempt(ran_piece(place, source))
+    if got.ok { return got.value }
+    return Ran(place, piece_error(place.s, source, got.error))
+}
+fn run_notebook() {
+    var place = started_pieces(true)
+    while true {
+        got = attempt(piece_text(low_message()))
+        if !got.ok { low_show("{\"error\":\"expected {\\\"run\\\": ...}, {\\\"stop\\\": true} or {\\\"answer\\\": ...}\"}\n") } else {
+            // การหยุดที่มาก่อนชิ้นนี้ไม่มีอะไรให้หยุด
+            low_put(place.base + data_at() + 640, low_bytes(0, 8))
+            done = tried_piece(place, got.value)
+            place = done.place
+            if done.error != "" { low_show(json_encode({"error": done.error}) + "\n") }
+            low_show("{\"done\":true}\n")
+        }
+    }
+}
+fn piece_text(message: String) -> String {
+    x = json_decode(message)
+    text: String = x["run"]
+    return text
+}
+fn run_repl(version: String) {
+    low_show(f"Tai Core {version}  (:quit to exit)\n")
+    var place = started_pieces(false)
+    while true {
+        low_show("tai> ")
+        var source = low_line()
+        if source == "" || trim(source) == ":quit" { break }
+        // บล็อกหรือรายการไปต่อจนปิด หรือจนบรรทัดว่าง
+        var more = is_open(source)
+        while more {
+            low_show("...> ")
+            line = low_line()
+            source = source + line
+            more = trim(line) != "" && is_open(source)
+        }
+        done = tried_piece(place, source)
+        place = done.place
+        if done.error != "" { low_say(done.error + "\n") }
+    }
+}

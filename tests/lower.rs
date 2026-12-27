@@ -1078,9 +1078,21 @@ fn the_library_keeps_its_names() {
 /// Every file of lib/ is ordinary Tai that the checker accepts by itself.
 #[test]
 fn the_library_is_ordinary_tai() {
+    let d = dir("library");
     for file in fs::read_dir(home().join("lib")).unwrap() {
+        let mut path = file.unwrap().path();
+        if path.ends_with("apart.tai") {
+            // The maker writes this function for each program: it calls those of the packages.
+            let src =
+                fs::read_to_string(&path).unwrap() + "\nfn far_do(n: Int, a: Array) = [n, a]\n";
+            let own = d.0.join("own");
+            fs::create_dir(&own).unwrap();
+            fs::copy(home().join("lib/low.tai"), own.join("low.tai")).unwrap();
+            path = own.join("apart.tai");
+            fs::write(&path, src).unwrap();
+        }
         let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
-        let o = c.arg("check").arg(file.unwrap().path()).output().unwrap();
+        let o = c.arg("check").arg(path).output().unwrap();
         assert!(o.status.success(), "{}", text(&o))
     }
 }

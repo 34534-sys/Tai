@@ -203,3 +203,12 @@ fn low_ui_rows(ui: Int, rows: Array) { }
 fn low_ui_chart(ui: Int, svg: String) -> Bool = true
 fn low_ui_next(ui: Int, live: Bool, button: Int, row: Int, text: String, typed: Bool) -> Array = []
 fn low_ui_close(ui: Int) { }
+
+// ---- run/apart.tai ----
+
+fn low_far_role() -> Int = 0
+fn low_far_start(names: Array<String>) { }
+fn low_far_rules(rules: String) { }
+fn low_far_next() -> Array = []
+fn low_far_answer(ok: Bool, x) { }
+fn low_far(k: Int, n: Int, args: Array) = 0

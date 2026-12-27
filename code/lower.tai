@@ -1394,6 +1394,7 @@ fn own_call_of(w: Around, b: Body, start: String, args: Array) -> Got {
     if f.result != "Unit" && !has_value(f.result) { return no_value(c, f"{name}, which gives a {f.result},") }
     // จำนวนชั้นที่ยังเรียกได้
     inside = is_inside(name)
+    if !inside { c = may_stop(w, c) }
     var deeper = plain(c, c.now[0], "Int")
     if !inside {
         none = whole(c, 0)
@@ -1444,6 +1445,7 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         if has(w.all, "@" + n) { return own_call_of(w, b, "@" + n, args) }
         return memory_call(w, b, n, args)
     }
+    if starts_with(n, "@piece_") { return of_piece(w, b, n, args) }
     if n == "@rules_from" {
         text = evaluate(w, b, args[0])
         return of_words(w, text.b, n, "@rules_from ?Unit String", [Kept(text.v, text.type, text.own, text.tag, text.parts)])
@@ -1516,6 +1518,10 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     checked_there = any_call(n, len(all))
     if checked_there != "" { return of_any(w, c, checked_there, n, all) }
     if n == "input" && len(all) < 2 {
+        if has(w.all, "?stop") {
+            if len(all) == 0 { return of_words(w, c, n, "@piece_ask_nothing ?String", all) }
+            return of_words(w, c, n, "@piece_ask ?String !String", all)
+        }
         if len(all) == 0 { return of_words(w, c, n, "@ask_nothing ?String", all) }
         return of_words(w, c, n, "@ask_for ?String !String", all)
     }
@@ -2921,6 +2927,10 @@ fn watched(w: Around, b: Body, slot: Int, x: Expr) -> String {
     }
 }
 fn change(w: Around, b: Body, slot: Int, x: Expr) -> Body {
+    if !has(w.all, "?outer") || !is_held(b, slot) { return changed_slot(w, b, slot, x) }
+    return stored(w, changed_slot(w, b, slot, safe_growth(w, b, slot, x)), slot)
+}
+fn changed_slot(w: Around, b: Body, slot: Int, x: Expr) -> Body {
     kind = b.kinds[slot]
     if !is_owned(kind) {
         got = as_type(w, evaluate(w, b, x), kind)
@@ -2945,6 +2955,113 @@ fn change(w: Around, b: Body, slot: Int, x: Expr) -> Body {
     var got = kept(w, as_type(w, value, kind))
     if kind == "" && b.line > 0 { got = followed(w, in_slot(got.b, slot, false), got) }
     return into_slot(dropped(w, got.b, in_slot(got.b, slot, true)), slot, got)
+}
+// ---- ชิ้นของโปรแกรมที่ยังมีต่อ ดู code/session.tai ----
+//
+// ตัวแปรชั้นนอกสุดของชิ้นมีช่องของตัวเองในข้อมูล (ชนิด แล้วค่า) ซึ่งได้ค่าใหม่ทุกครั้งที่ตัวแปรเปลี่ยน
+// ช่องนั้นเป็นเจ้าของค่า ชิ้นที่ผิดกลางทางจึงเหลือค่าล่าสุดไว้ให้ชิ้นถัดไป
+fn held_mark(slot: Int) -> String = from_codes([2]) + f"held {slot}"
+// ?outer มีเฉพาะระหว่างแปลงคำสั่งชั้นนอกสุดของชิ้น ฟังก์ชันอื่นมีตัวแปรในที่เลขเดียวกัน
+fn is_held(b: Body, slot: Int) -> Bool = !b.low && has(b.shared.known, held_mark(slot))
+// s = s + a + b ต่อก้อนเดิมทีละส่วน ถ้า b ผิดหลังต่อ a แล้ว ช่องจะชี้ก้อนที่ย้ายไป จึงหาค่าอื่นให้ครบก่อน
+fn safe_growth(w: Around, b: Body, slot: Int, x: Expr) -> Expr {
+    if b.kinds[slot] != "String" || !grows(w, x, slot) { return x }
+    var rest: Array = []
+    var left = x
+    while true { match left {
+        Both(op, p, q) {
+            if op != "+" || !is_text(w, b, q) { return Both("+", Words(""), x) }
+            rest = push(rest, q)
+            left = p
+        }
+        else {
+            if !is_slot(w, left, slot) || len(rest) == 0 { return x }
+            if len(rest) == 1 { return x }
+            var all = rest[len(rest) - 1]
+            for i in 1..len(rest) { all = Both("+", all, rest[len(rest) - 1 - i]) }
+            return Both("+", left, Invoke("str", [all]))
+        }
+    } }
+    return x
+}
+fn piece_cell(b: Body, key: String) -> Body {
+    if has(b.shared.known, key) { return b }
+    // ชนิด -1 คือยังไม่มีค่า
+    return with_data(b, key, all_words([-1, 0]), [])
+}
+fn stored(w: Around, b: Body, slot: Int) -> Body {
+    if b.at < 0 || b.error != "" { return b }
+    place = made(b, 42, 3, -1, -1, -1, -1 - b.shared.known[held_mark(slot)])
+    one = boxed(w, in_slot(place.b, slot, false))
+    if is_split(b.kinds[slot]) { return low_call(w, one.b, "@piece_put", [place.v, one.tag, one.v]).b }
+    return act(act(one.b, 19, 3, -1, one.tag, place.v, -1, 0, -1), 19, 3, -1, one.v, place.v, -1, 8, -1)
+}
+// ชิ้นที่ผู้ใช้สั่งหยุดได้ดูช่องนี้ทุกรอบของลูปและทุกการเรียก
+fn stop_key() -> String = from_codes([6]) + "stop"
+fn may_stop(w: Around, b: Body) -> Body {
+    if b.low || b.at < 0 || !has(w.all, "?stop") { return b }
+    place = made(b, 42, 3, -1, -1, -1, b.shared.known[stop_key()])
+    flag = made(place.b, 18, 3, place.v, -1, -1, 0)
+    none = whole(flag.b, 0)
+    test = compare(none.b, flag.v, none.v, 1)
+    return fail_if(test.b, test.v, 9)
+}
+fn words_of(x: Expr) -> String {
+    match x {
+        Words(s) { return s }
+        else { return "" }
+    }
+}
+fn of_piece(w: Around, b: Body, n: String, args: Array) -> Got {
+    if n == "@piece_echo" {
+        got = evaluate(w, b, args[0])
+        if got.b.at < 0 || got.type == "Unit" { return Got(got.b, -1, "Unit", false, -1, []) }
+        // ค่า, คำแนะนำหรือว่าง แล้วอาจมีภาพของค่านั้น
+        var c = wait(got.b, got)
+        if len(args) == 3 {
+            more = evaluate(w, c, args[2])
+            c = dropped(w, low_call(w, more.b, "@piece_picture", [more.v]).b, more)
+        }
+        all = boxed(w, Got(c, got.v, got.type, got.own, got.tag, got.parts))
+        var name = "@piece_line"
+        if has(w.all, "?stop") { name = "@piece_value" }
+        code = low_call(w, all.b, name, [all.tag, all.v])
+        c = fault_code(code.b, code.v)
+        if words_of(args[1]) != "" {
+            note = constant_text(c, words_of(args[1]))
+            c = low_call(w, note.b, "@piece_note", [all.tag, note.v]).b
+        }
+        return plain(dropped(w, c, all), -1, "Unit")
+    }
+    if n == "@piece_forget" {
+        place = made(b, 42, 3, -1, -1, -1, b.shared.known[words_of(args[0])])
+        none = whole(place.b, 0)
+        return plain(low_call(w, none.b, "@piece_put", [place.v, none.v, none.v]).b, -1, "Unit")
+    }
+    if n == "@piece_old" {
+        // ค่าย้ายเข้าตัวแปร ซึ่ง @piece_hold ให้ช่องเดิมเป็นเจ้าของต่อ
+        place = made(b, 42, 3, -1, -1, -1, b.shared.known[words_of(args[0])])
+        tag = made(place.b, 18, 3, place.v, -1, -1, 0)
+        v = made(tag.b, 18, 3, place.v, -1, -1, 8)
+        kind = words_of(args[1])
+        got = Got(v.b, v.v, "", kind == "" || is_owned(kind), tag.v, [])
+        if kind == "" { return got }
+        if is_split(kind) { return as_type(w, Got(v.b, v.v, whole_name(kind), false, -1, []), kind) }
+        out = opened(v.b, got, kind)
+        return Got(out.b, out.v, kind, is_owned(kind), -1, [])
+    }
+    // @piece_hold: ตัวแปร, ชื่อช่อง และมีค่าอยู่แล้วหรือไม่
+    slot = w.names[name_of(args[0])]
+    key = words_of(args[1])
+    c = piece_cell(b, key)
+    var owned: Array<Int> = []
+    for x in c.owned { if x != slot { owned = push(owned, x) } }
+    mark = from_codes([2]) + f"fixed {slot}"
+    var fixed = "0"
+    if has(c.shared.known, mark) { if c.shared.known[mark] == -2 { fixed = "1" } }
+    named = noted(noted(with_owned(c, owned), f"kind {key}={fixed}{c.kinds[slot]}", 0), f"held {slot}", c.shared.known[key])
+    if len(args) == 3 { return plain(named, -1, "Unit") }
+    return plain(stored(w, named, slot), -1, "Unit")
 }
 fn name_at(w: Around, slot: Int) -> String {
     for n, at in w.names { if at == slot { return n } }
@@ -3028,7 +3145,7 @@ fn step_of(w: Around, b: Body, step: Step) -> Body {
             // ตรวจก่อนรอบแรกและท้ายทุกรอบ ลูปจึงกระโดดครั้งเดียวต่อรอบ
             var c = decide(w, label(label(label(b, slots, 0), slots, 0), slots, 0), test, again, end)
             line = c.line
-            c = block_of(Around(w.all, w.names, w.result, end, next, len(c.owned), -1), start(c, again), body)
+            c = block_of(Around(w.all, w.names, w.result, end, next, len(c.owned), -1), may_stop(w, start(c, again)), body)
             c = decide(w, start(with_held(at_line_of(jump(c, next), line), []), next), test, again, end)
             return start(c, end)
         }
@@ -3057,7 +3174,7 @@ fn count_of(w: Around, b: Body, n: String, from: Expr, to: Expr, body: Array) ->
     end = To(first + 2, slots)
     c = label(label(label(c, slots, 0), slots, 0), slots, 0)
     test = compare(c, least.v, most.v, 11)
-    c = start(branch(test.b, test.v, again, end), again)
+    c = may_stop(w, start(branch(test.b, test.v, again, end), again))
     c = start(jump(block_of(Around(w.all, names, w.result, end, next, len(c.owned), -1), c, body), next), next)
     // ไม่ล้น เพราะตัวนับน้อยกว่าปลาย
     one = whole(c, 1)
@@ -3082,7 +3199,7 @@ fn each_row(w: Around, owned: Array<Int>, n: String, rows: Got, body: Array) -> 
     row = from_cells(fault_code(code.b, code.v), true)
     none = whole(row.b, 0)
     test = compare(none.b, row.tag, none.v, 0)
-    c = start(branch(test.b, test.v, end, inside), inside)
+    c = may_stop(w, start(branch(test.b, test.v, end, inside), inside))
     place = len(c.now)
     names = put(w.names, n, place)
     base = len(c.owned)
@@ -3112,7 +3229,7 @@ fn each_of(w: Around, b: Body, n: String, x: Expr, body: Array) -> Body {
     end = To(first + 2, slots)
     c = label(label(label(c, slots, 0), slots, 0), slots, 0)
     test = compare(c, zero.v, count.v, 11)
-    c = start(branch(test.b, test.v, again, end), again)
+    c = may_stop(w, start(branch(test.b, test.v, again, end), again))
     // สมาชิกยังเป็นของ Array ตัวแปรของลูปเปลี่ยนไม่ได้จึงยืมใช้
     item = item_at(w, c, got, c.now[slot])
     names = put(w.names, n, len(item.b.now))
