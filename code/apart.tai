@@ -7,6 +7,7 @@ import library
 import package
 import program
 import tree
+import routines
 
 struct Apart { dir: String, name: String, rules: String }
 // แพ็กเกจของแต่ละไฟล์
@@ -55,7 +56,7 @@ fn rules_of(g: Graph, dir: String, name: String) -> String {
     zero = from_codes([0])
     var out = "!" + zero
     if !root.limited { return out }
-    kinds = {"r": "read", "w": "write", "x": "run", "a": "app_data", "s": "serve", "e": "secrets"}
+    kinds = { "r": "read", "w": "write", "x": "run", "a": "app_data", "s": "serve", "e": "secrets" }
     for x in split(root.rules, zero) { if x != "" { if bit_and(may, kind_bit(kinds[slice(x, 0, 1)])) != 0 {
         if starts_with(x, "x") { fail(f"separate package {name} cannot start other programs") }
         out = out + x + zero

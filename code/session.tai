@@ -18,13 +18,14 @@ import program
 import tree
 import types
 import whole
+import routines
 
 // key คือชื่อช่อง kind คือชนิดที่ตัวแปลงรู้ และ fixed คือชนิดของสมาชิกถูกบอกไว้
 struct Holding { key: String, kind: String, fixed: Bool, changes: Bool }
 // คำสั่งที่สร้างฟังก์ชันหรือแบบ และเลขชิ้นที่มา
 struct Defined { one: Line, piece: Int }
 struct Session {
-    cpu: Int, json: Bool, texts: Dict<String>, runner: Array, shelf: Shelf, library: Array, made: Made, size: Int, data: Int,
+    cpu: Int, json: Bool, texts: Dict<String>, runner: Dict<String>, shelf: Shelf, library: Array, made: Made, size: Int, data: Int,
     defined: Array, sources: Array<String>, vars: Dict, forgotten: Array<String>, next: Int, used: Used, near: Int
 }
 // ส่วนที่เพิ่มในหน่วยความจำ แล้วเป็นตัวแปรที่ชิ้นนี้อาจสร้าง error คือสิ่งที่ผิดหลังชิ้นนี้ (หรือแทนมัน เมื่อไม่มีโค้ด)
@@ -35,7 +36,7 @@ fn links_at() -> Int = 0x20000000
 fn data_at() -> Int = 0x20100000
 fn session_room() -> Int = 0x60000000
 
-fn new_session(cpu: Int, json: Bool, texts: Dict<String>, runner: Array) -> Session {
+fn new_session(cpu: Int, json: Bool, texts: Dict<String>, runner: Dict<String>) -> Session {
     var known: Dict<Int> = {}
     known[stop_key()] = 640
     shared = Shared({}, [], { "mmap": 0 }, ["mmap"], long_of([]), long_of([0, 0, 0, 0, 0, 0, 0, 0]), known)
@@ -392,7 +393,7 @@ fn compiled_piece(s: Session, source: String, next: Int, before: Array, defs: Ar
     var body: Array = []
     for one in steps { if defines(one.step) == "" { body = push(body, one) } }
     all[""] = Routine([], [], "Unit", body, false)
-    all["@finish"] = all["@piece_finish"]
+    all["@finish"] = routine_in(all, "@piece_finish")
     // ที่อยู่ของฟังก์ชันไปได้ไม่เกิน 16 MB จากที่ใช้ เกินนั้นทำฟังก์ชันใกล้เครื่องใหม่
     base = round_up(s.size, 16384)
     fresh = base - s.near > 0xc00000
@@ -436,8 +437,8 @@ fn is_old(s: Session, steps: Array, from: Int, n: String) -> Bool {
 // ฟังก์ชันใกล้เครื่องไม่ขึ้นกับโปรแกรม เว้นแต่ที่ทำขึ้นสำหรับ parallel_map
 fn stays(all: Dict, n: String) -> Bool {
     if !starts_with(n, "@") || n == "@finish" || starts_with(n, "@map_part ") || starts_with(n, "@map_one ") { return false }
-    if !has(all, n) { return starts_with(n, "@lanes_") || starts_with(n, "@doubles_") || starts_with(n, "@octets_") }
-    f: Routine = all[n]
+    if !has_routine(all, n) { return starts_with(n, "@lanes_") || starts_with(n, "@doubles_") || starts_with(n, "@octets_") }
+    f = routine_in(all, n)
     return f.low
 }
 fn long_from(a: Long, from: Int) -> Array<Int> {

@@ -10,21 +10,19 @@ import x64
 import lex
 import types
 import names
+import routines
 
 struct Coded { program: Program, error: String }
 fn not_coded(error: String) -> Coded = Coded(Program(0, [], 0, [], 0, [], [], [], 0), error)
 
-fn routines(start: Dict, steps: Array, mark: String) -> Dict {
+fn routines(start: Dict, steps: Array) -> Dict {
     var out = start
-    low = mark != ""
     for one in steps {
         match one.step {
             Define(n, params, types, _, result, body) {
                 var gives = result
                 if result == "" && !gives_back(body) { gives = "Unit" }
-                // ฟังก์ชันของตัวรันที่รับฟังก์ชันเป็นฟังก์ชันธรรมดาที่ไม่มีบรรทัด
-                plain = !low || contains(types, "fn")
-                if low && plain { out[mark + n] = Routine(params, types, gives, no_lines(body), false) } else { out[mark + n] = Routine(params, types, gives, body, low) }
+                out[n] = Routine(params, types, gives, body, false)
             }
             Shape(n, keys, types) { out["%" + n] = Fields(keys, types) }
             else {}
@@ -49,15 +47,6 @@ fn moved_lines(body: Array, by: Int) -> Array {
         var blocks: Array = []
         for x in step_blocks(one.step) { blocks = push(blocks, moved_lines(x, by)) }
         out = push(out, Line(one.line + by, with_step(one.step, step_values(one.step), blocks)))
-    }
-    return out
-}
-fn no_lines(body: Array) -> Array {
-    var out: Array = []
-    for one in body {
-        var blocks: Array = []
-        for x in step_blocks(one.step) { blocks = push(blocks, no_lines(x)) }
-        out = push(out, Line(0, with_step(one.step, step_values(one.step), blocks)))
     }
     return out
 }
@@ -136,19 +125,6 @@ fn heading(text: String, name: String) -> String {
 fn trim_end(x: String) -> String {
     all = trim("|" + x)
     return slice(all, 1, len(all))
-}
-fn gives_back(body: Array) -> Bool {
-    for one in body {
-        match one.step {
-            Give { return true }
-            Choose(_, yes, no) { if gives_back(yes) || gives_back(no) { return true } }
-            Repeat(_, inner) { if gives_back(inner) { return true } }
-            Each(_, _, inner) { if gives_back(inner) { return true } }
-            Count(_, _, _, inner) { if gives_back(inner) { return true } }
-            else {}
-        }
-    }
-    return false
 }
 // ข้อความผิดที่รู้ตอนรันว่าเป็นข้อไหน เรียงตามเลข ข้อที่ลงท้ายด้วยช่องว่างมีข้อความต่อท้ายตอนรัน
 fn details() -> Array<String> = [
@@ -422,13 +398,13 @@ fn machine_code(cpu: Int, body: Body, done: Ordered) -> Machine {
 struct Prepared { all: Dict, frames: Int, used: Used }
 // steps คือโปรแกรมที่ตรวจแล้ว runner คือคำสั่งของทุกไฟล์ในโฟลเดอร์ run library คือคำสั่งของ lib/ ที่โปรแกรมใช้
 // start คือฟังก์ชันที่ชิ้นก่อน ๆ ใช้เป็นค่า piece คือชิ้นหนึ่งของโปรแกรมที่ยังมีต่อ ดู code/session.tai
-fn prepared(steps: Array, library: Array, runner: Array, files: Files, start: Used, piece: Bool) -> Prepared {
-    var all = routines(routines(routines({}, runner, "@"), steps, ""), library, "")
+fn prepared(steps: Array, library: Array, runner: Dict<String>, files: Files, start: Used, piece: Bool) -> Prepared {
+    var all = routines(routines({ "?later": runner }, steps), library)
     if len(library) > 0 { all["?takes"] = signatures() }
     // โปรแกรมที่ไม่มีตารางหรือ Tensor ไม่มีโค้ดของมัน ชิ้นถัดไปอาจมี
     if !piece { for owner, all_of_it in { "%DataFrame": ["@table_get", "@table_same", "@table_text", "@scan_text"], "%Tensor": ["@tensor_same", "@tensor_text"], "%Database": ["@database_free", "@databases_close"] } { if !has(all, owner) {
         for n in all_of_it {
-            f: Routine = all[n]
+            f = routine_in(all, n)
             var none = Whole(0)
             if f.result == "Bool" { none = Truth(false) }
             all[n] = Routine(f.params, f.types, f.result, [Line(0, Give(none))], true)
@@ -485,7 +461,8 @@ fn prepared(steps: Array, library: Array, runner: Array, files: Files, start: Us
 struct Made { shared: Shared, code: Array<Int>, starts: Array<Int>, ways: Array<Int>, links: Array<Int>, frame: Int, entry: Int, error: String }
 fn not_made(shared: Shared, error: String) -> Made = Made(shared, [], [], [], [], 0, 0, error)
 // before คือชิ้นก่อน ซึ่งไม่มีโค้ดเมื่อเป็นชิ้นแรกหรือโปรแกรมทั้งตัว
-fn made_code(cpu: Int, system: Int, all: Dict, before: Made, base: Int, frames: Int, piece: Bool) -> Made {
+fn made_code(cpu: Int, system: Int, given: Dict, before: Made, base: Int, frames: Int, piece: Bool) -> Made {
+    var all = given
     var shared = before.shared
     var code: Array<Int> = []
     var starts = before.starts
@@ -506,13 +483,14 @@ fn made_code(cpu: Int, system: Int, all: Dict, before: Made, base: Int, frames: 
             starts = push(starts, base + len(code))
             var bytes = part.bytes
             if system == 2 {
-                f: Routine = all[n]
+                f = routine_in(all, n)
                 bytes = windows_lanes(f.types, bytes)
             }
             for x in bytes { code = push(code, x) }
             i += 1
             continue
         }
+        all = with_routines(all, n)
         body = lowered(around_of(all, n), routine_of(all, n), shared)
         if body.error != "" {
             if starts_with(n, "@") { return not_made(shared, f"{n}: {body.error}") }
@@ -578,7 +556,7 @@ fn tables_of(shared: Shared, files: Files, table: Int) -> Array<Int> {
     return tables(files, long_all(shared.marks), words, table)
 }
 // guard เป็น 1 คือโหมดเฝ้า limited คือโปรแกรมมี [permissions] ซึ่ง rules บอกทุกข้อตามที่ run/allow.tai อธิบาย
-fn coded(cpu: Int, system: Int, guard: Int, limited: Bool, rules: String, written: Array, library: Array, runner: Array, files: Files) -> Coded {
+fn coded(cpu: Int, system: Int, guard: Int, limited: Bool, rules: String, written: Array, library: Array, runner: Dict<String>, files: Files) -> Coded {
     steps = with_handlers(written)
     ready = prepared(steps, library, runner, files, Used({}, { "1": 1, "2": 1 }), false)
     var all = ready.all
@@ -637,7 +615,7 @@ fn around_of(all: Dict, n: String) -> Dict {
     return put(all, "?mapper", slice(n, 10, len(n)))
 }
 fn routine_of(all: Dict, n: String) -> Routine {
-    if starts_with(n, "@map_part ") { return all["@map_part"] }
+    if starts_with(n, "@map_part ") { return routine_in(all, "@map_part") }
     if !starts_with(n, "@map_one ") { return version_of(all, n) }
     f: Routine = all[slice(n, 9, len(n))]
     return Routine(f.params, ["Int"], "Int", f.body, false)

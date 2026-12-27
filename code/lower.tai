@@ -7,8 +7,8 @@ import tree
 import types
 import names
 import rows
+import routines
 
-struct Routine { params: Array<String>, types: Array<String>, result: String, body: Array, low: Bool }
 // รายการยาวที่เปลี่ยนทีละน้อยขณะที่ค่าเก่ายังมีคนถือ แบ่งเป็นส่วนละ 64 จำนวน การเพิ่มจึงคัดลอกแค่ส่วนท้าย
 struct Long { full: Array, last: Array<Int> }
 fn long_of(all: Array<Int>) -> Long = long_more(Long([], []), all)
@@ -747,8 +747,8 @@ fn is_text(w: Around, b: Body, x: Expr) -> Bool {
         Variable(n, _, _) { return has(w.names, n) && b.kinds[w.names[n]] == "String" }
         Both(op, p, _) { return op == "+" && is_text(w, b, p) }
         Invoke(n, _) {
-            if !has(w.all, n) { return n == "str" }
-            f: Routine = w.all[n]
+            if !has_routine(w.all, n) { return n == "str" }
+            f = routine_in(w.all, n)
             return f.result == "String"
         }
         else { return false }
@@ -1454,7 +1454,7 @@ fn code_address(b: Body, name: String) -> Got {
     return made(to.b, 42, 3, -1, -1, -1, 1000000000 + to.v)
 }
 fn low_call(w: Around, b: Body, name: String, args: Array<Int>) -> Got {
-    r: Routine = w.all[name]
+    r = routine_in(w.all, name)
     // ฟังก์ชันของตัวรันที่เป็นสูตรเดียวเขียนลงตรงที่เรียก ซ้อนได้ไม่เกินสามชั้น
     if len(r.body) == 1 && w.base > -3 { match r.body[0].step {
         Give(x) {
@@ -1549,12 +1549,12 @@ fn is_loose(wanted: String, type: String) -> Bool {
 fn version_mark() -> String = from_codes([3])
 fn version_of(all: Dict, name: String) -> Routine {
     both = split(name, version_mark())
-    f: Routine = all[both[0]]
+    f = routine_in(all, both[0])
     if len(both) == 1 { return f }
     return Routine(f.params, split(both[1], ";"), f.result, f.body, f.low)
 }
 fn own_call_of(w: Around, b: Body, start: String, args: Array) -> Got {
-    f: Routine = w.all[start]
+    f = routine_in(w.all, start)
     var name = start
     var wanted = f.types
     var c = b
@@ -1631,7 +1631,7 @@ fn own_call_of(w: Around, b: Body, start: String, args: Array) -> Got {
 }
 fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     if b.low {
-        if has(w.all, "@" + n) { return own_call_of(w, b, "@" + n, args) }
+        if has_routine(w.all, "@" + n) { return own_call_of(w, b, "@" + n, args) }
         return memory_call(w, b, n, args)
     }
     if starts_with(n, "@piece_") { return of_piece(w, b, n, args) }
@@ -1641,7 +1641,7 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     }
     if n == "&low_attempt" { return attempted(w, b, args[0], "@attempt_told") }
     if starts_with(n, "&low_") { return low_of_library(w, b, n, args) }
-    if has(w.all, n) { return own_call_of(w, b, n, args) }
+    if has_routine(w.all, n) { return own_call_of(w, b, n, args) }
     if has(w.all, "%" + n) { return shape_made(w, b, n, args) }
     // สามฟังก์ชันของหน้าเว็บเว้นตัวกลางได้
     if len(args) == 2 && has(w.all, "&own_" + n + "_in") { return of_library(w, b, n, n + "_in", args) }
@@ -1910,7 +1910,7 @@ fn is_formula(w: Around, n: String, args: Array) -> Bool {
 }
 // วงในของ lib/ ที่อยู่ใน run/ ชนิดตามที่ lib/low.tai บอก
 fn low_of_library(w: Around, b: Body, n: String, args: Array) -> Got {
-    f: Routine = w.all[n]
+    f = routine_in(w.all, n)
     var c = b
     var all: Array = []
     for x in args {

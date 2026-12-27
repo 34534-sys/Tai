@@ -19,6 +19,7 @@ import sha256
 import sources
 import speak
 import whole
+import routines
 
 fn say_error(e: String) {
     if is_thai_reader() { low_say("ข้อผิดพลาด: " + in_thai(sources()["speak"], e) + "\n") } else { low_say("error: " + e + "\n") }

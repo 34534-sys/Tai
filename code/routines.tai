@@ -1,0 +1,101 @@
+// ฟังก์ชันที่ตัวแปลงเรียกได้: ของโปรแกรม ของ lib/ (ชื่อขึ้นต้นด้วย &) และของตัวรันใน run/ (ชื่อขึ้นต้นด้วย @)
+import arguments
+import parse
+import tree
+
+struct Routine { params: Array<String>, types: Array<String>, result: String, body: Array, low: Bool }
+// ฟังก์ชันของตัวรันมาเป็นข้อความ และอ่านเมื่อมีผู้ใช้ เพราะทั้งหมดมีมากกว่าพันตัวและโปรแกรมหนึ่งใช้ไม่กี่ร้อย
+// all["?later"] คือข้อความของทุกตัว ส่วนตัวที่อ่านแล้วอยู่ใน all ตามปกติ
+fn has_routine(all: Dict, n: String) -> Bool = has(all, n) || starts_with(n, "@") && has(all["?later"], n)
+fn routine_in(all: Dict, n: String) -> Routine {
+    if has(all, n) { return all[n] }
+    read = read_file(all["?later"][n], 0)
+    if read.error != "" { fail(f"{n}: {read.error}") }
+    if len(read.steps) != 1 { fail(f"{n}: only one function was expected") }
+    match read.steps[0].step {
+        Define(_, params, types, _, result, body) {
+            var gives = result
+            if result == "" && !gives_back(body) { gives = "Unit" }
+            if !contains(types, "fn") { return Routine(params, types, gives, body, true) }
+            // ตัวที่รับฟังก์ชันเป็นฟังก์ชันธรรมดาที่ไม่มีบรรทัด
+            return Routine(params, types, gives, no_lines(body), false)
+        }
+        else { fail(f"{n}: only functions") }
+    }
+    return Routine([], [], "", [], true)
+}
+// อ่าน n และทุกตัวที่มันเรียกไว้ก่อน แต่ละตัวจึงอ่านครั้งเดียว
+fn with_routines(start: Dict, n: String) -> Dict {
+    var all = start
+    // ไม่บอกชนิดของ texts เพราะการบอกตรวจทุกชื่อ
+    texts = all["?later"]
+    var open = [n]
+    while len(open) > 0 {
+        name = open[len(open) - 1]
+        open = slice(open, 0, len(open) - 1)
+        if has(texts, name) && !has(all, name) {
+            f = routine_in(all, name)
+            all[name] = f
+            for c in calls_in(f.body, []) { open = push(open, "@" + c.name) }
+        }
+    }
+    return all
+}
+// ฟังก์ชันที่คำสั่งเหล่านี้เรียกหรือใช้เป็นค่า ตามลำดับ
+struct Called { line: Int, name: String }
+fn calls_in(body: Array, start: Array) -> Array {
+    var out = start
+    for one in body {
+        for x in step_values(one.step) { out = calls_of(one.line, x, out) }
+        for b in step_blocks(one.step) { out = calls_in(b, out) }
+    }
+    return out
+}
+fn calls_of(line: Int, x: Expr, start: Array) -> Array {
+    var out = start
+    match x {
+        Global(n) { out = push(out, Called(line, n)) }
+        Closure(n, _) { out = push(out, Called(line, n)) }
+        Apply(f, n, args) {
+            out = calls_of(line, f, out)
+            if n != "" { out = push(out, Called(line, n)) }
+            for y in args { out = calls_of(line, y, out) }
+            return out
+        }
+        Invoke(n, args) {
+            out = push(out, Called(line, n))
+            if knows_by_name(n) && len(args) > 0 {
+                last: Expr = args[len(args) - 1]
+                match last {
+                    Variable(f, _, _) { out = push(out, Called(line, f)) }
+                    else {}
+                }
+            }
+        }
+        else {}
+    }
+    for y in parts(x) { out = calls_of(line, y, out) }
+    return out
+}
+fn gives_back(body: Array) -> Bool {
+    for one in body {
+        match one.step {
+            Give { return true }
+            Choose(_, yes, no) { if gives_back(yes) || gives_back(no) { return true } }
+            Repeat(_, inner) { if gives_back(inner) { return true } }
+            Each(_, _, inner) { if gives_back(inner) { return true } }
+            Count(_, _, _, inner) { if gives_back(inner) { return true } }
+            else {}
+        }
+    }
+    return false
+}
+fn no_lines(body: Array) -> Array {
+    var out: Array = []
+    for one in body {
+        var blocks: Array = []
+        for x in step_blocks(one.step) { blocks = push(blocks, no_lines(x)) }
+        out = push(out, Line(0, with_step(one.step, step_values(one.step), blocks)))
+    }
+    return out
+}

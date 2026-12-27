@@ -28,6 +28,7 @@ import arm64
 import x64
 import file
 import lower
+import routines
 
 // คำสั่งหนึ่งตัว ผลคือเลขลำดับของมันเอง by คือตัวเลขหรือเลขพารามิเตอร์
 struct Lane { op: Int, a: Int, b: Int, c: Int, by: Int }
@@ -173,9 +174,9 @@ fn called_lane(s: Lanes, n: String, args: Array) -> Lanes {
     if n == "bits_right" { return one_lane(s, 26, [args[0]], whole_of(args[1])) }
     if n == "bits_and" { return one_lane(s, 27, args, 0) }
     if n == "bits_or" { return one_lane(s, 28, args, 0) }
-    if starts_with(n, "lane_") && has(s.routines, "@" + n) {
+    if starts_with(n, "lane_") && has_routine(s.routines, "@" + n) {
         var now = s
-        f: Routine = s.routines["@" + n]
+        f = routine_in(s.routines, "@" + n)
         var names: Dict<Int> = {}
         for i, x in args {
             now = lane_of(now, x)
@@ -605,12 +606,12 @@ fn x_lanes(all: Array, seats: Seats, size: Int, count: Int, fused: Bool) -> Arra
             out = after(out, x_memory(0xf3, 0, [0x0f, 0x11], r[v], [7, 6, 2, 1, 8, 9][x.a], -1, 0, x.by * 4, false))
         }
         if x.op == 3 || x.op == 4 {
-        d = r[v]
-        for by in [8, 4] {
-            out = all_of([out, x_move(15, d), x_slide(3, 8, 15, by)])
-            if x.op == 3 { out = after(out, x_all(0x66, [0x0f, 0x38, 0x3d], d, 15)) } else { out = after(out, x_all(-1, [0x0f, 0x5f], d, 15)) }
-        }
-        out = after(out, x_memory(0xf3, 0, [0x0f, 0x11], d, [7, 6, 2, 1, 8, 9][x.a], -1, 0, x.by * 4, false))
+            d = r[v]
+            for by in [8, 4] {
+                out = all_of([out, x_move(15, d), x_slide(3, 8, 15, by)])
+                if x.op == 3 { out = after(out, x_all(0x66, [0x0f, 0x38, 0x3d], d, 15)) } else { out = after(out, x_all(-1, [0x0f, 0x5f], d, 15)) }
+            }
+            out = after(out, x_memory(0xf3, 0, [0x0f, 0x11], d, [7, 6, 2, 1, 8, 9][x.a], -1, 0, x.by * 4, false))
     } }
     if deep { out = after(out, x_by(0, 1, 4, 392)) }
     return push(out, 0xc3)
@@ -622,7 +623,7 @@ fn lanes_code(cpu: Int, routines: Dict, n: String) -> LaneCode {
     if n == "@lanes_gemm" { return LaneCode(gemm_code(cpu), "") }
     if n == "@lanes_narrow" || n == "@lanes_widen" { return LaneCode(resize_code(cpu, n == "@lanes_widen"), "") }
     if n == "@lanes_known" { return LaneCode(known_code(cpu), "") }
-    f: Routine = routines[n]
+    f = routine_in(routines, n)
     var size = 4
     if starts_with(n, "@doubles_") { size = 8 }
     if starts_with(n, "@octets_") { size = 1 }

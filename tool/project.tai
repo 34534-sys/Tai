@@ -5,6 +5,7 @@ import package
 import sources
 import speak
 import toml_edit
+import routines
 
 fn is_thai_reader() -> Bool {
     var set = ""

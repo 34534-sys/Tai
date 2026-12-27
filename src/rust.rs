@@ -1098,7 +1098,7 @@ impl Writer<'_> {
     /// The same as a `&Value`.
     fn key_value(&self, key: &str, ty: &Ty) -> String {
         match ty {
-            Ty::Text => format!("&Value::String({key}.into())"),
+            Ty::Text => format!("&Value::String(<Str as From<&str>>::from({key}))"),
             Ty::Int | Ty::Real | Ty::Bool => format!("&t::lend_{}({key})", word(ty)),
             _ => key.to_owned(),
         }

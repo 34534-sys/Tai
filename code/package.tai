@@ -8,6 +8,7 @@ import places
 import program
 import sha256
 import tree
+import routines
 
 // ส่วนของ TOML ที่ tai.toml ใช้ ตารางใน [[ ]] และข้อความหลายบรรทัดไม่รับ
 enum Toml { Absent, Text(text: String), Flag(on: Bool), Many(all: Array), Table(all: Dict, open: Bool), Other }
@@ -628,42 +629,6 @@ fn all_imported(g: Graph, dir: String, found: Dict<Bool>) -> Dict<Bool> {
     if has(out, dir) { return out }
     out[dir] = true
     for alias in keys(g.edges[dir]) { out = all_imported(g, g.edges[dir][alias], out) }
-    return out
-}
-// ฟังก์ชันที่คำสั่งเหล่านี้เรียกหรือใช้เป็นค่า ตามลำดับ
-struct Called { line: Int, name: String }
-fn calls_in(body: Array, start: Array) -> Array {
-    var out = start
-    for one in body {
-        for x in step_values(one.step) { out = calls_of(one.line, x, out) }
-        for b in step_blocks(one.step) { out = calls_in(b, out) }
-    }
-    return out
-}
-fn calls_of(line: Int, x: Expr, start: Array) -> Array {
-    var out = start
-    match x {
-        Global(n) { out = push(out, Called(line, n)) }
-        Closure(n, _) { out = push(out, Called(line, n)) }
-        Apply(f, n, args) {
-            out = calls_of(line, f, out)
-            if n != "" { out = push(out, Called(line, n)) }
-            for y in args { out = calls_of(line, y, out) }
-            return out
-        }
-        Invoke(n, args) {
-            out = push(out, Called(line, n))
-            if knows_by_name(n) && len(args) > 0 {
-                last: Expr = args[len(args) - 1]
-                match last {
-                    Variable(f, _, _) { out = push(out, Called(line, f)) }
-                    else {}
-                }
-            }
-        }
-        else {}
-    }
-    for y in parts(x) { out = calls_of(line, y, out) }
     return out
 }
 // แพ็กเกจใช้ได้เฉพาะฟังก์ชันที่ตัวเองมีสิทธิ์และฟังก์ชันของตัวเองหรือที่มัน import paths คือที่อยู่ของแต่ละไฟล์

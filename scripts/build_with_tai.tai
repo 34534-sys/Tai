@@ -12,7 +12,7 @@ import program
 import sha256
 import whole
 
-fn build_with_tai(cpu: Int, system: Int, guard: Int, tool: Bool, image: Bool, texts: Dict<String>, runner: Array, path: String, out: String) {
+fn build_with_tai(cpu: Int, system: Int, guard: Int, tool: Bool, image: Bool, texts: Dict<String>, runner: Dict<String>, path: String, out: String) {
     p = checked_program(read_program(path, file_name(path)))
     var steps = p.steps
     if tool { steps = host_calls(steps, p.files) }

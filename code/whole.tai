@@ -17,32 +17,21 @@ import tree
 fn run_files() -> Array<String> = ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json", "files", "process", "csv", "allow", "wall", "apart", "piece", "parallel", "secret", "table", "columns", "groups", "cells", "cells_out", "nodes", "lanes", "tensor", "product", "grad", "layers", "models", "png", "jpeg", "pictures", "page", "sqlite", "net", "appkit", "gpu"]
 // ฟังก์ชันของระบบอื่นแทนฟังก์ชันชื่อเดียวกันของ Mac
 fn system_files(system: Int) -> Array<String> = [[], ["sys/others", "sys/linux"], ["sys/others", "sys/windows"]][system]
-fn runner_on(texts: Dict<String>, files: Array<String>, system: Int) -> Array {
-    own = runner_of(texts, system_files(system))
-    var replaced: Dict<Int> = {}
-    for x in own { replaced[defines(x.step)] = 1 }
-    var out = own
-    for x in runner_of(texts, files) { if !has(replaced, defines(x.step)) { out = push(out, x) } }
+fn runner_on(texts: Dict<String>, files: Array<String>, system: Int) -> Dict<String> {
+    var out = runner_of(texts, files)
+    for n, x in runner_of(texts, system_files(system)) { out[n] = x }
     return out
 }
-// files คือชื่อในตาราง texts
-fn runner_of(texts: Dict<String>, files: Array<String>) -> Array {
-    var runner: Array = []
-    var known: Dict<String> = {}
-    for name in files {
-        part = read_file(texts[name], 0)
-        if part.error != "" { fail(f"{name}: {part.error}") }
-        for x in part.steps {
-            // สองไฟล์ที่มีชื่อเดียวกัน ตัวหลังจะแทนตัวแรกเงียบ ๆ
-            n = defines(x.step)
-            if n != "" {
-                if has(known, n) { fail(f"{name}: {n} is already in {known[n]}") }
-                known[n] = name
-            }
-            runner = push(runner, x)
-        }
-    }
-    return runner
+// ข้อความของแต่ละฟังก์ชันใน files ซึ่งคือชื่อในตาราง texts ฟังก์ชันอ่านเมื่อมีผู้ใช้ ดู routine_in
+fn runner_of(texts: Dict<String>, files: Array<String>) -> Dict<String> {
+    var out: Dict<String> = {}
+    for name in files { for i, x in split(texts[name], "\nfn ") { if i > 0 {
+        n = "@" + split(slice(x, 0, min(len(x), 80)), "(")[0]
+        // สองไฟล์ที่มีชื่อเดียวกัน ตัวหลังจะแทนตัวแรกเงียบ ๆ
+        if has(out, n) { fail(f"{name}: {n} is already in another file") }
+        out[n] = "fn " + x
+    } } }
+    return out
 }
 // ทุกไฟล์ของโปรแกรม steps เรียงโดยโมดูลมาก่อนผู้ที่ import มัน names คือชื่อใน import แรกของแต่ละไฟล์
 // paths คือที่อยู่เต็มของแต่ละไฟล์ done บอกว่าไฟล์นั้นอ่านจบแล้ว
@@ -144,7 +133,7 @@ fn checked_program(p: Read_program) -> Whole_program {
     return Whole_program(settled.steps, got.files, got.paths, graph, limited, rules, notes, aparts_of(graph, settled.steps, got.files, got.paths))
 }
 // system คือ 0 Mac 1 Linux 2 Windows
-fn code_of_whole(cpu: Int, system: Int, guard: Int, texts: Dict<String>, runner: Array, p: Whole_program, steps: Array) -> Program {
+fn code_of_whole(cpu: Int, system: Int, guard: Int, texts: Dict<String>, runner: Dict<String>, p: Whole_program, steps: Array) -> Program {
     var limited = p.limited
     var all = steps
     var library: Array = []
