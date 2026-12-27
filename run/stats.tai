@@ -16,7 +16,7 @@ fn at_index(before: Int, i: Int, after: Int) -> Int {
 fn number_fault(a: Int, i: Int) -> Int {
     tag = list_tag(a, i)
     if tag == 2 { return 0 }
-    if tag == 3 {
+    if is_real(tag) {
         if is_finite(memory_as_real(list_item(a, i))) { return 0 }
         return at_index("non-finite number at index ", i, "")
     }
@@ -418,7 +418,7 @@ fn column_cell(rows: Int, i: Int, wide: Int, index: Int, key: Int) -> Int {
     tag = list_tag(row, index)
     x = list_item(row, index)
     var good = false
-    if tag == 4 { good = text_parse_float(x) == 0 } else if tag == 2 || tag == 3 {
+    if tag == 4 { good = text_parse_float(x) == 0 } else if tag == 2 || is_real(tag) {
         value_real(tag, x)
         good = is_finite(given_real())
     }

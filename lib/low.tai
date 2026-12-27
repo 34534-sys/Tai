@@ -57,3 +57,36 @@ fn low_names(x) = x
 fn low_part(x, name: String) = x
 fn low_bytes(s: String) -> Int = 0
 fn low_log10(x: Float64) -> Float64 = x
+
+// ---- run/tensor.tai และ run/product.tai ----
+
+fn low_unset(count: Int) -> Array = []
+fn low_singles(count: Int, x: Float64) -> Array = []
+fn low_put_row(data: Array, at: Int, row: Array, depth: Int) { }
+fn low_flat(data: Array) -> Array<Float64> = []
+fn low_added(data: Array) -> Float64 = 0.0
+fn low_single(data: Array, i: Int) -> Float32 = f32(0)
+fn low_has_zero(data: Array) -> Bool = true
+fn low_math(op: Int, x, y) = 0
+fn low_sum(x) -> Float64 = 0.0
+fn low_paired(op: Int, a: Array, b: Array) -> Array = a
+fn low_place(i: Int, shape: Array<Int>, out: Array<Int>) -> Int = 0
+fn low_broadcast(op: Int, a: Array, first: Array<Int>, b: Array, second: Array<Int>, shape: Array<Int>, count: Int) -> Array = a
+fn low_positive(data: Array) -> Array = data
+fn low_turned(data: Array, m: Int, n: Int) -> Array = data
+fn low_product(out: Array, to: Int, a: Array, left: Int, b: Array, right: Int, size: Array<Int>, alone: Int) { }
+fn low_reals(a: Array) -> Array<Float64> = []
+fn low_dot(a: Array<Float64>, b: Array<Float64>) -> Float64 = 0.0
+fn low_vadd(a: Array<Float64>, b: Array<Float64>) -> Array<Float64> = a
+
+// ---- run/page.tai ----
+
+fn low_page() -> Array = []
+fn low_page_add(page: Array, s: String) { }
+fn low_page_escaped(page: Array, s: String) { }
+fn low_page_node(page: Array, depth: Int) { }
+fn low_page_text(page: Array) -> String = ""
+fn low_page_knows(page: Array, which: Int, name: String) -> Bool = true
+fn low_page_learns(page: Array, which: Int, name: String) { }
+fn low_page_three(page: Array, before: String, name: String, after: String) { }
+fn low_node(x) -> Array = []

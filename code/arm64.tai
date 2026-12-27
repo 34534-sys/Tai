@@ -191,6 +191,11 @@ fn a_fcsel(d: Int, n: Int, m: Int, condition: Int) -> Int = three(0x1e600c00, d,
 // บิตเดิม ไม่แปลงค่า
 fn a_fmov_from(d: Int, n: Int) -> Int = 0x9e670000 + n * 32 + d
 fn a_fmov_to(d: Int, n: Int) -> Int = 0x9e660000 + n * 32 + d
+// Float32 ในสี่ไบต์ล่าง เป็น Float64 และกลับ
+fn a_fmov_half(d: Int, n: Int) -> Int = 0x1e270000 + n * 32 + d
+fn a_fmov_half_to(d: Int, n: Int) -> Int = 0x1e260000 + n * 32 + d
+fn a_fcvt_up(d: Int, n: Int) -> Int = 0x1e22c000 + n * 32 + d
+fn a_fcvt_down(d: Int, n: Int) -> Int = 0x1e624000 + n * 32 + d
 fn a_scvtf(d: Int, n: Int) -> Int = 0x9e620000 + n * 32 + d
 fn a_ucvtf(d: Int, n: Int) -> Int = 0x9e630000 + n * 32 + d
 // ค่าที่ใหญ่ไปได้ค่าสุดขอบ และ NaN ได้ศูนย์

@@ -154,11 +154,24 @@ fn write_easy(at: Int, size: Float64) -> Int {
     if size >= 0.0001 && size < 1000000000000000.0 { return write_usual(at, size) }
     return 0
 }
+// Float32 ที่เก็บเป็น Float64 ตัวเลขน้อยที่สุดที่อ่านกลับเป็น Float32 แล้วได้ค่าเดิม
+fn write_single(start: Int, x: Float64) -> Int {
+    if x == 0.0 || x - x != 0.0 { return write_real(start, x) }
+    bits = memory_single_bits(x)
+    power = bit_and(shift_right(bits, 23), 255)
+    part = bit_and(bits, 8388607)
+    var at = start
+    if x < 0.0 { at = put_byte(at, 45) }
+    if power == 0 { return write_parts(at, part, 0 - 149, false) }
+    return write_parts(at, part + 8388608, power - 150, part == 0 && power > 1)
+}
 // แบบที่อ่านกลับเป็นทศนิยมเสมอ: 2.0 และ 1.5e300 ของ JSON และ CSV x ไม่เป็นอนันต์หรือ NaN
-fn code_real(from: Int, x: Float64) -> Int {
-    end = write_real(from, x)
+fn code_real(from: Int, x: Float64) -> Int = coded(from, write_real(from, x), x, 0.0001)
+fn code_single(from: Int, x: Float64) -> Int = coded(from, write_single(from, x), x, 0.00009999999747378752)
+// ค่าที่เล็กกว่า least เขียนแบบมีเลขยกกำลัง
+fn coded(from: Int, end: Int, x: Float64, least: Float64) -> Int {
     size = abs(x)
-    if size < 10000000000000000.0 && (size >= 0.0001 || size == 0.0) {
+    if size < 10000000000000000.0 && (size >= least || size == 0.0) {
         for p in from..end { if byte_at(p) == 46 { return end } }
         return put_byte(put_byte(end, 46), 48)
     }

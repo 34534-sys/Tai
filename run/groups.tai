@@ -361,6 +361,7 @@ fn key_fault(c: Int, row: Int) -> Int {
     if tag == 1 || tag == 2 || tag == 4 { return 0 }
     if tag != 3 { return wrong_with(20, text_start("expected a homogeneous grouping column")) }
     if is_finite(memory_as_real(list_item(c, row))) { return 0 }
+    if word_at(c + 24) == 0 { return wrong_with(20, text_start("expected a homogeneous grouping column")) }
     return wrong_with(21, text_start("non-finite group key"))
 }
 
@@ -398,7 +399,7 @@ fn input_fault(c: Int, row: Int) -> Int {
     tag = list_tag(c, row)
     if tag == 8 { return wrong_with(21, text_start("a value is missing, use fill_na or drop_na first")) }
     if tag == 2 { return 0 }
-    if tag != 3 { return no_real_of(tag, list_item(c, row)) }
+    if !is_real(tag) { return no_real_of(tag, list_item(c, row)) }
     if is_finite(memory_as_real(list_item(c, row))) { return 0 }
     return wrong_with(21, text_start("non-finite aggregate input"))
 }
@@ -742,7 +743,7 @@ fn both_added(op: Int, data: Int, flags: Int, c: Int, some: Int, first: Int, cou
         tag = list_tag(c, row)
         x = list_item(c, row)
         flag = word_at(flags + g * 8)
-        if tag != 2 && tag != 3 { return 1 }
+        if tag != 2 && !is_real(tag) { return 1 }
         if tag == 2 && flag < 2 {
             if op == 1 {
                 put_word(to, word_at(to) + shift_right(x, 32))

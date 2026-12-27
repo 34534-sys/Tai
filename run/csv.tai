@@ -93,7 +93,7 @@ fn csv_text(rows: Int) -> Int {
             for k in 0..size_of(row) {
                 tag = list_tag(row, k)
                 if k > 0 { t = text_append(t, ",") }
-                if tag == 4 { t = csv_field(t, list_item(row, k)) } else if tag >= 1 && tag <= 3 { t = text_add(t, tag, list_item(row, k)) } else { why = "CSV expects scalar fields" }
+                if tag == 4 { t = csv_field(t, list_item(row, k)) } else if tag >= 1 && tag <= 3 || tag == 0 - 3 { t = text_add(t, tag, list_item(row, k)) } else { why = "CSV expects scalar fields" }
             }
         }
         if why != 0 {

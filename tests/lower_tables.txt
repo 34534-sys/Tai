@@ -351,3 +351,32 @@ for row in ["4,x", "4,\"x\"", "4,\"x\"y", "4,x\"y", "4,\"x\ny\"", "\"4\",x", "4,
   if again.ok { print(map(names(again.value), fn(n) = codes(n))) } else { print(again.error) }
 }
 overwrite_text("t.csv", "")
+----
+// เรียงข้อความที่ซ้ำกันมาก ซ้ำบ้าง ไม่ซ้ำ ปนกับค่าที่หายไป และข้อความที่มีเครื่องหมายคำพูดซ้อน
+fn some(n: Int, kinds: Int) -> DataFrame {
+    var texts: Array<String> = []
+    var gaps: Array = []
+    var places: Array<Int> = []
+    for i in 0..n {
+        places = push(places, i)
+        k = i * 7919 % kinds
+        texts = push(texts, f"ก{k}")
+        if k % 5 == 0 { gaps = push(gaps, na()) } else { gaps = push(gaps, f"q{k}") }
+    }
+    return dataframe({"t": texts, "g": gaps, "i": places})
+}
+for n in [0, 1, 1023, 1024, 1025, 5000] { for kinds in [1, 3, 200, 256, 257, 100000] {
+    x = some(n, kinds)
+    for y in [x |> arrange(t), x |> arrange(desc(t)), x |> arrange(g, desc(i)), x |> arrange(desc(g), t)] {
+        var seen = 0
+        for v in y.i { seen = (seen * 31 + v) % 1000003 }
+        print(n, kinds, seen, y |> head(2))
+    }
+} }
+var rows = "f,n\n"
+for i in 0..3000 { rows += ["\"a,b\"", "x", "\"he said \"\"no\"\"\"", "\"he said \"\"\"\"no\"", "\"\"\"\"", "NA", ""][i * 13 % 7] + f",{i}\n" }
+overwrite_text("t.csv", rows)
+u = read_csv("t.csv")
+print(u |> group_by(f) |> summarize(n = count(), s = sum(n)))
+print(u |> arrange(f) |> head(9), u |> arrange(desc(f), desc(n)) |> head(9))
+print(nrow(u |> inner_join(u |> head(40), f)))

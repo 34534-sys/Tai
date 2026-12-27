@@ -13,7 +13,7 @@ import library
 fn runner_of(folder: String) -> Array {
     var runner: Array = []
     var known: Dict<String> = {}
-    for name in ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json", "files", "process", "csv", "allow", "parallel", "secret", "table", "columns", "groups", "cells", "cells_out", "nodes"] {
+    for name in ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json", "files", "process", "csv", "allow", "parallel", "secret", "table", "columns", "groups", "cells", "cells_out", "nodes", "lanes", "tensor", "product", "page"] {
         part = read_file(read_text(f"{folder}/{name}.tai"), 0)
         if part.error != "" { fail(f"{name}: {part.error}") }
         for x in part.steps {

@@ -369,6 +369,11 @@ fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, 
         for part in [x_cvttsd2si(0, n), x_by(7, 1, 0, 1), x_jump_if(7, len(rare)), rare, moved(d, 0)] { out = joined(out, part) }
         return out
     }
+    if op == 43 {
+        r = seat(w, v, 14)
+        return joined(joined(fetch(w, a, 0), x_movd_from(r, seat(w, a, 0))), x_cvtss2sd(r, r))
+    }
+    if op == 44 { return joined(joined(fetch(w, a, 14), x_cvtsd2ss(15, seat(w, a, 14))), x_movd_to(d, 15)) }
     if op == 34 {
         if w.types[v] == 0 { return joined(fetch(w, a, 0), x_movzx(d, seat(w, a, 0))) }
         return joined(fetch(w, a, 0), x_mov(0, d, seat(w, a, 0)))

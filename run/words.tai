@@ -474,7 +474,7 @@ fn text_parse_hex(tag: Int, t: Int) -> Int {
     return give(2, x)
 }
 fn number_fixed(tag: Int, v: Int, u: Int, digits: Int) -> Int {
-    if tag != 2 && tag != 3 { return no_number("fixed", tag, v) }
+    if tag != 2 && !is_real(tag) { return no_number("fixed", tag, v) }
     if u != 2 { return misfit(2, u, digits) }
     if digits < 0 || digits > 15 { return wrong_with(21, text_start("fixed expects 0 to 15 digits")) }
     from = scratch()

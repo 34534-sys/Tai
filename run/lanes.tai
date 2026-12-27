@@ -1,0 +1,26 @@
+// วงที่คิดหลายค่าพร้อมกัน code/lanes.tai อธิบายสิ่งที่เขียนได้ที่นี่ lanes_ คือ Float32 และ doubles_ คือ Float64
+
+fn lanes_add(to: Int, x: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(x, i) + lane(y, i)) } }
+fn lanes_sub(to: Int, x: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(x, i) - lane(y, i)) } }
+fn lanes_mul(to: Int, x: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(x, i) * lane(y, i)) } }
+fn lanes_div(to: Int, x: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(x, i) / lane(y, i)) } }
+fn lanes_add_by(to: Int, x: Int, count: Int, by: Float64) { for i in 0..count { put_lane(to, i, lane(x, i) + by) } }
+fn lanes_sub_by(to: Int, x: Int, count: Int, by: Float64) { for i in 0..count { put_lane(to, i, lane(x, i) - by) } }
+fn lanes_mul_by(to: Int, x: Int, count: Int, by: Float64) { for i in 0..count { put_lane(to, i, lane(x, i) * by) } }
+fn lanes_div_by(to: Int, x: Int, count: Int, by: Float64) { for i in 0..count { put_lane(to, i, lane(x, i) / by) } }
+fn lanes_by_sub(to: Int, x: Int, count: Int, by: Float64) { for i in 0..count { put_lane(to, i, by - lane(x, i)) } }
+fn lanes_by_div(to: Int, x: Int, count: Int, by: Float64) { for i in 0..count { put_lane(to, i, by / lane(x, i)) } }
+fn lanes_set(to: Int, count: Int, by: Float64) { for i in 0..count { put_lane(to, i, by) } }
+fn lanes_positive(to: Int, x: Int, count: Int) { for i in 0..count { put_lane(to, i, pick(lane(x, i) < 0.0, 0.0, lane(x, i))) } }
+// ผลคูณเริ่มบวกที่ศูนย์เหมือนผลบวกอื่น จึงไม่มีศูนย์ที่ติดลบ
+fn lanes_outer(to: Int, x: Int, count: Int, by: Float64) { for i in 0..count { put_lane(to, i, by * lane(x, i) + 0.0) } }
+fn lanes_more(to: Int, x: Int, count: Int, fast: Int, by: Float64) { for i in 0..count { put_lane(to, i, fused(lane(to, i), lane(x, i), by)) } }
+fn doubles_add(to: Int, x: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(x, i) + lane(y, i)) } }
+fn doubles_sub(to: Int, x: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(x, i) - lane(y, i)) } }
+fn doubles_mul(to: Int, x: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(x, i) * lane(y, i)) } }
+fn doubles_div(to: Int, x: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(x, i) / lane(y, i)) } }
+// ตัวต่อจากนี้เขียนเป็นคำสั่งเครื่องใน code/lanes.tai
+fn lanes_tile(w: Int, fast: Int) {}
+fn lanes_gemm(w: Int) {}
+fn lanes_narrow(to: Int, x: Int, count: Int) {}
+fn lanes_widen(to: Int, x: Int, count: Int) {}

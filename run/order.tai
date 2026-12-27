@@ -42,9 +42,9 @@ fn mixed_order(x: Int, b: Float64) -> Int {
 fn value_order(t: Int, x: Int, u: Int, y: Int) -> Int {
     if t == 2 && u == 2 || t == 1 && u == 1 { return whole_order(x, y) }
     if t == 4 && u == 4 { return text_order(x, y) }
-    if t == 3 && u == 3 { return real_order(memory_as_real(x), memory_as_real(y)) }
-    if t == 2 && u == 3 { return mixed_order(x, memory_as_real(y)) }
-    if t == 3 && u == 2 { return 2 - mixed_order(y, memory_as_real(x)) }
+    if is_real(t) && is_real(u) { return real_order(memory_as_real(x), memory_as_real(y)) }
+    if t == 2 && is_real(u) { return mixed_order(x, memory_as_real(y)) }
+    if is_real(t) && u == 2 { return 2 - mixed_order(y, memory_as_real(x)) }
     return 3
 }
 fn no_order(name: Int, t: Int, x: Int, u: Int, y: Int) -> Int {
@@ -277,7 +277,7 @@ fn value_most(tag: Int, a: Int, side: Int, name: Int) -> Int {
     }
     return give_kept(list_tag(a, best), list_item(a, best))
 }
-fn is_nan(tag: Int, x: Int) -> Bool = tag == 3 && memory_as_real(x) != memory_as_real(x)
+fn is_nan(tag: Int, x: Int) -> Bool = is_real(tag) && memory_as_real(x) != memory_as_real(x)
 fn value_sum(tag: Int, a: Int) -> Int {
     if tag != 5 { return wrong_with(21, text_start("invalid arguments to sum")) }
     var all = 0.0

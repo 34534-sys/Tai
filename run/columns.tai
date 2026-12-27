@@ -244,16 +244,15 @@ fn whole_lane(op: Int, a: Int, b: Int, marks: Int, to: Int, count: Int) -> Int {
     return odd
 }
 fn real_lane(op: Int, a: Int, b: Int, marks: Int, to: Int, count: Int) -> Int {
-    if op == 1 { for i in 0..count { put_real(to + i * 8, lane_real(a, i) + lane_real(b, i)) } }
-    if op == 2 { for i in 0..count { put_real(to + i * 8, lane_real(a, i) - lane_real(b, i)) } }
-    if op == 3 { for i in 0..count { put_real(to + i * 8, lane_real(a, i) * lane_real(b, i)) } }
+    if op == 1 { doubles_add(to, a, b, count) } else if op == 2 { doubles_sub(to, a, b, count) } else if op == 3 { doubles_mul(to, a, b, count) }
     if op < 4 { return 0 }
     var odd = 0
     for i in 0..count {
         y = lane_real(b, i)
         if y == 0.0 { if word_at(marks + i * 8) == 0 { odd = 1 } }
-        if op == 4 { put_real(to + i * 8, lane_real(a, i) / y) } else { put_real(to + i * 8, memory_rest(lane_real(a, i), y)) }
+        if op != 4 { put_real(to + i * 8, memory_rest(lane_real(a, i), y)) }
     }
+    if op == 4 { doubles_div(to, a, b, count) }
     return odd
 }
 fn lane_real(a: Int, i: Int) -> Float64 = real_in(a + i * 8)
@@ -363,9 +362,9 @@ fn low_compared(a: Int, b: Int, ways: Int, rows: Int) -> Int {
     var out = list_new(2, 8)
     first = word_at(a + 24)
     second = word_at(b + 24)
-    if first == 2 && second == 2 || first == 3 && second == 3 {
+    if (first == 2 || first == 3) && (second == 2 || second == 3) {
         value_drop(5, out)
-        return compared_quick(a, b, ways, rows, first)
+        return compared_quick(a, b, ways, rows, first, second)
     }
     for i in 0..size_of(rows) {
         row = row_at(rows, i)
@@ -382,7 +381,7 @@ fn low_compared(a: Int, b: Int, ways: Int, rows: Int) -> Int {
     }
     return give(5, rows_short(out))
 }
-fn compared_quick(a: Int, b: Int, ways: Int, rows: Int, kind: Int) -> Int {
+fn compared_quick(a: Int, b: Int, ways: Int, rows: Int, first: Int, second: Int) -> Int {
     out = list_new(2, size_of(rows) + 1)
     var size = 0
     for i in 0..size_of(rows) {
@@ -391,12 +390,14 @@ fn compared_quick(a: Int, b: Int, ways: Int, rows: Int, kind: Int) -> Int {
         y = word_at(b + 32 + row * 8)
         var less = 0
         var more = 0
-        if kind == 2 {
+        if first + second == 4 {
             less = memory_truth(x < y)
             more = memory_truth(x > y)
         } else {
-            p = memory_as_real(x)
-            q = memory_as_real(y)
+            var p = memory_as_real(x)
+            var q = memory_as_real(y)
+            if first == 2 { p = f64(x) }
+            if second == 2 { q = f64(y) }
             less = memory_truth(p < q)
             more = memory_truth(p > q)
             if p != p || q != q {

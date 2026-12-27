@@ -301,6 +301,15 @@ fn tables() {
 fn pages() {
     on_both_cpus("pages", include_str!("lower_pages.txt"))
 }
+/// Tensor, Matrix and Float32. The products are exact in these programs, as Rosetta cannot add and
+/// multiply with one rounding.
+#[test]
+fn tensors() {
+    on_both_cpus("tensors", include_str!("lower_tensors.txt"));
+    if cfg!(target_arch = "aarch64") {
+        same_on("products", "arm64", &[include_str!("lower_products.tai")])
+    }
+}
 fn on_both_cpus(name: &str, all: &str) {
     let all: Vec<_> = all
         .split("\n----\n")
@@ -864,10 +873,10 @@ fn a_function_with_thousands_of_values() {
 #[test]
 fn what_does_not_work_yet_is_said() {
     let d = dir("refused");
-    let o = build(&d, "arm64", &["x = 1\nprint(tensor([1.0, 2.0]))\n"]);
+    let o = build(&d, "arm64", &["x = 1\nd = db_open(\"a.db\")\n"]);
     assert_eq!(o.status.code(), Some(1));
     let wanted =
-        "0.tai: line 2: tensor of Array<Float64> does not work in the runner written in Tai yet";
+        "0.tai: line 2: db_open of text does not work in the runner written in Tai yet";
     assert!(text(&o).contains(wanted), "{}", text(&o));
     assert!(!d.0.join("0").exists());
     // A function given by name to something of the language that is not there yet.

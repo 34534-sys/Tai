@@ -79,6 +79,10 @@ fn text_add_real(a: Int, x: Float64) -> Int {
     copy_bytes(end, from, count)
     return text_until(t, end + count)
 }
+fn text_add_single(a: Int, x: Float64) -> Int {
+    from = scratch()
+    return text_add_bytes(a, from, write_single(from, x) - from)
+}
 // -1, 0 หรือ 1 ตามลำดับของไบต์
 fn text_compare(a: Int, b: Int) -> Int {
     first = size_of(a)

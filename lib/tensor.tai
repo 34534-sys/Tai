@@ -1,0 +1,234 @@
+// Tensor และ Matrix ของ Float32 วงในอยู่ใน run/tensor.tai และ run/product.tai
+import low
+
+// data เก็บทีละแถว Tensor ที่เปลี่ยนแค่ขนาดใช้ก้อนเดียวกัน
+struct OwnTensor { shape: Array<Int>, data: Array }
+struct OwnMatrix { rows: Int, cols: Int, data: Array }
+
+fn is_tensor(x) -> Bool = low_type(x) == "Tensor"
+fn tensor_in(x, n: String) -> OwnTensor {
+    if !is_tensor(x) { fail("invalid arguments for " + n) }
+    return x
+}
+fn values_of(shape: Array<Int>) -> Int {
+    if len(shape) > 16 { fail("tensor rank exceeds 16") }
+    var n = 1
+    for x in shape {
+        if x <= 0 || x > 67108864 || n * x > 67108864 { fail("tensor needs positive dimensions and at most 67108864 elements") }
+        n = n * x
+    }
+    return n
+}
+fn whole_dims(all, n: String) -> Array<Int> {
+    if low_type(all) != "Array" { fail("invalid arguments for " + n) }
+    if len(all) > 16 { fail("tensor rank exceeds 16") }
+    var out: Array<Int> = []
+    for x in all {
+        d: Int = x
+        if d < 0 { fail("negative tensor dimension or index") }
+        out = push(out, d)
+    }
+    return out
+}
+
+// ---- สร้าง ----
+
+fn check_level(x, depth: Int) {
+    if depth >= 16 || len(x) == 0 { fail("tensor expects nonempty arrays of rank <= 16") }
+}
+// ขนาดของทุกแกนตามสมาชิกตัวแรก
+fn first_sizes(x, outer: Array<Int>) -> Array<Int> {
+    if low_type(x) != "Array" { return outer }
+    check_level(x, len(outer))
+    shape = push(outer, len(x))
+    values_of(shape)
+    return first_sizes(x[0], shape)
+}
+fn own_tensor(x) -> OwnTensor {
+    if low_type(x) != "Array" { fail("invalid arguments for tensor") }
+    shape = first_sizes(x, [])
+    data = low_unset(values_of(shape))
+    put_level(data, shape, x, 0, 0)
+    return OwnTensor(shape, data)
+}
+// ที่ของค่าถัดไป
+fn put_level(data: Array, shape: Array<Int>, x, depth: Int, at: Int) -> Int {
+    if low_type(x) != "Array" { fail("ragged tensor") }
+    if depth > 0 { check_level(x, depth) }
+    if len(x) != shape[depth] { fail("ragged tensor") }
+    if depth + 1 == len(shape) {
+        low_put_row(data, at, x, depth + 1)
+        return at + len(x)
+    }
+    var next = at
+    for y in x { next = put_level(data, shape, y, depth + 1, next) }
+    return next
+}
+fn own_tensor_fill(dims, x) -> OwnTensor {
+    shape = whole_dims(dims, "tensor_fill")
+    value = f64(x)
+    return OwnTensor(shape, low_singles(values_of(shape), value))
+}
+fn matrix_size(rows: Int, cols: Int) -> Int {
+    if rows <= 0 || cols <= 0 || rows > 67108864 || cols > 67108864 || rows * cols > 67108864 { fail("matrix needs 1..67108864 elements and positive dimensions") }
+    return rows * cols
+}
+fn own_zeros(rows: Int, cols: Int) -> OwnMatrix = OwnMatrix(rows, cols, low_singles(matrix_size(rows, cols), 0.0))
+fn own_fill(rows: Int, cols: Int, x) -> OwnMatrix {
+    value = f64(x)
+    return OwnMatrix(rows, cols, low_singles(matrix_size(rows, cols), value))
+}
+fn own_matrix(rows: Array) -> OwnMatrix {
+    if len(rows) == 0 || low_type(rows[0]) != "Array" { fail("expected nested array") }
+    cols = len(rows[0])
+    data = low_singles(matrix_size(len(rows), cols), 0.0)
+    for i, row in rows {
+        if low_type(row) != "Array" { fail("expected row") }
+        if len(row) != cols { fail("ragged matrix") }
+        low_put_row(data, i * cols, row, 0)
+    }
+    return OwnMatrix(len(rows), cols, data)
+}
+
+// ---- อ่าน ----
+
+fn own_at(m, i: Int, j: Int) -> Float32 {
+    if low_type(m) != "Matrix" { fail("invalid arguments to at") }
+    a: OwnMatrix = m
+    if i < 0 || j < 0 || i >= a.rows || j >= a.cols { fail("index out of bounds") }
+    return low_single(a.data, i * a.cols + j)
+}
+fn own_shape(x) -> Array<Int> {
+    t = tensor_in(x, "shape")
+    return t.shape
+}
+fn own_flatten(x) -> Array<Float64> {
+    t = tensor_in(x, "flatten")
+    return low_flat(t.data)
+}
+fn own_tensor_at(x, dims) -> Float32 {
+    t = tensor_in(x, "tensor_at")
+    coords = whole_dims(dims, "tensor_at")
+    if len(coords) != len(t.shape) { fail("tensor index rank mismatch") }
+    var p = 0
+    for k, i in coords {
+        if i >= t.shape[k] { fail("tensor index out of bounds") }
+        p = p * t.shape[k] + i
+    }
+    return low_single(t.data, p)
+}
+// sum ของค่าใดก็ได้
+fn any_sum(x) -> Float64 {
+    if is_tensor(x) {
+        t: OwnTensor = x
+        return low_added(t.data)
+    }
+    if low_type(x) == "Matrix" {
+        m: OwnMatrix = x
+        return low_added(m.data)
+    }
+    return low_sum(x)
+}
+
+// ---- เปลี่ยนรูป ----
+
+fn own_reshape(x, dims) -> OwnTensor {
+    t = tensor_in(x, "reshape")
+    shape = whole_dims(dims, "reshape")
+    if values_of(shape) != len(t.data) { fail("reshape changes element count") }
+    return OwnTensor(shape, t.data)
+}
+fn own_transpose(x) -> OwnTensor {
+    t = tensor_in(x, "transpose")
+    rank = len(t.shape)
+    if rank < 2 { fail("transpose needs at least two axes") }
+    m = t.shape[rank - 2]
+    n = t.shape[rank - 1]
+    return OwnTensor(set_at(set_at(t.shape, rank - 2, n), rank - 1, m), low_turned(t.data, m, n))
+}
+fn own_relu(x) -> OwnTensor {
+    t = tensor_in(x, "relu")
+    return OwnTensor(t.shape, low_positive(t.data))
+}
+
+// ---- + - * / ----
+
+fn as_tensor(x) -> OwnTensor {
+    if is_tensor(x) { return x }
+    return OwnTensor([], low_singles(1, f64(x)))
+}
+// แกนนับจากขวา แกนที่ยาว 1 ใช้ซ้ำ
+fn spread(a: Array<Int>, b: Array<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    rank = max(len(a), len(b))
+    for k in 0..rank {
+        var x = 1
+        var y = 1
+        if k >= rank - len(a) { x = a[k - rank + len(a)] }
+        if k >= rank - len(b) { y = b[k - rank + len(b)] }
+        if x != 1 && y != 1 && x != y { fail(f"cannot broadcast {a} and {b}") }
+        out = push(out, max(x, y))
+    }
+    values_of(out)
+    return out
+}
+fn ends_as(a: Array<Int>, b: Array<Int>) -> Bool = len(a) >= len(b) && slice(a, len(a) - len(b), len(a)) == b
+fn tensor_math(op: Int, x, y) -> OwnTensor {
+    a = as_tensor(x)
+    b = as_tensor(y)
+    // ขนาดเท่ากันพบบ่อยที่สุด
+    if op < 4 && a.shape == b.shape { return OwnTensor(a.shape, low_paired(op, a.data, b.data)) }
+    shape = spread(a.shape, b.shape)
+    if op == 4 && low_has_zero(b.data) { fail("division by zero") }
+    if op > 4 { fail("invalid tensor operator") }
+    if len(a.data) == 1 || len(b.data) == 1 || ends_as(a.shape, b.shape) || ends_as(b.shape, a.shape) { return OwnTensor(shape, low_paired(op, a.data, b.data)) }
+    return OwnTensor(shape, low_broadcast(op, a.data, a.shape, b.data, b.shape, shape, values_of(shape)))
+}
+// op ของค่าที่ไม่รู้ชนิด ตามที่ run/value.tai บอก
+fn any_math(op: Int, x, y) {
+    if is_tensor(x) || is_tensor(y) { return tensor_math(op, x, y) }
+    return low_math(op, x, y)
+}
+
+// ---- ผลคูณเมทริกซ์ ----
+
+fn own_matmul(x, y) {
+    if is_tensor(x) {
+        if !is_tensor(y) { fail("invalid arguments for matmul") }
+        return tensor_product(x, y)
+    }
+    if low_type(x) != "Matrix" || low_type(y) != "Matrix" { fail("invalid arguments to matmul") }
+    a: OwnMatrix = x
+    b: OwnMatrix = y
+    if a.cols != b.rows { fail("matmul shape mismatch") }
+    out = low_unset(matrix_size(a.rows, b.cols))
+    low_product(out, 0, a.data, 0, b.data, 0, [a.rows, a.cols, b.cols, 0], 0)
+    return OwnMatrix(a.rows, b.cols, out)
+}
+fn tensor_product(a: OwnTensor, b: OwnTensor) -> OwnTensor {
+    first = len(a.shape)
+    second = len(b.shape)
+    if first == 0 || second == 0 { fail("matmul requires vectors or higher rank") }
+    var m = 1
+    if first > 1 { m = a.shape[first - 2] }
+    k = a.shape[first - 1]
+    var n = 1
+    if second > 1 { n = b.shape[second - 1] }
+    if k != b.shape[max(second - 2, 0)] { fail(f"matmul shape mismatch {a.shape} @ {b.shape}") }
+    if first == 2 && second == 2 {
+        flat = [m, n]
+        whole = low_unset(values_of(flat))
+        low_product(whole, 0, a.data, 0, b.data, 0, [m, k, n, 0], 0)
+        return OwnTensor(flat, whole)
+    }
+    left = slice(a.shape, 0, max(first - 2, 0))
+    right = slice(b.shape, 0, max(second - 2, 0))
+    batch = spread(left, right)
+    var shape = batch
+    if first > 1 { shape = push(shape, m) }
+    if second > 1 { shape = push(shape, n) }
+    count = values_of(shape)
+    out = low_unset(count)
+    for i in 0..count / (m * n) { low_product(out, i * m * n, a.data, low_place(i, left, batch) * m * k, b.data, low_place(i, right, batch) * k * n, [m, k, n, 0], 0) }
+    return OwnTensor(shape, out)
+}

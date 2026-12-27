@@ -2,18 +2,22 @@
 // แบบ: 1 Bool หนึ่งไบต์, 2 Int, 3 Float64, 4 ข้อความ แปดไบต์, 0 ปนกัน สิบหกไบต์คือชนิดแล้วค่า
 // แบบของคอลัมน์ ซึ่งกลายเป็น 0 เมื่อเปลี่ยน: 21 Int 22 Float64 ที่ตัวเลขหนึ่งแทนค่าที่หายไป (no_number_of)
 // 23 ข้อความที่ซ้ำกันบ่อย ที่ 32 คือ Array ของข้อความ แล้วเลขสองไบต์ 65535 คือหายไป 24 จำนวนที่ต่อกันจากตัวที่ 32
+// 25 คือ Float32 ของ Tensor ตัวละสี่ไบต์ ใช้เฉพาะใน tensor.tai และ product.tai
 // ฟังก์ชันที่รับ Array ไปเป็นของตัวเองให้ Array ที่ผู้เรียกเป็นเจ้าของคืนมา
 
 fn list_size(kind: Int) -> Int {
+    if kind == 2 || kind == 3 { return 8 }
     if kind == 0 { return 16 }
     if kind == 1 { return 1 }
     if kind == 23 { return 2 }
     if kind == 24 { return 0 }
+    if kind == 25 { return 4 }
     return 8
 }
 fn list_head(kind: Int) -> Int {
-    if kind >= 23 { return 40 }
-    return 32
+    if kind < 23 { return 32 }
+    if kind == 25 { return 128 }
+    return 40
 }
 fn list_new(kind: Int, room: Int) -> Int {
     // การคูณล้นไม่ได้ เพราะผู้เรียกมีสมาชิกเท่านั้นอยู่แล้วหรือตรวจก่อน

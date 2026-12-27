@@ -130,6 +130,9 @@ fn rows_part(work: Int, part: Int) -> Int {
                 if tag == 2 { to = write_whole(to, x) } else if tag == 1 { to = write_truth(to, x) } else if tag == 3 {
                     real = memory_as_real(x)
                     if real - real != 0.0 { what = 1 } else if word_at(work + 48) == 0 && write_easy(to, abs(real)) == 0 { what = 3 } else { to = code_real(to, real) }
+                } else if tag == 0 - 3 {
+                    real = memory_as_real(x)
+                    if real - real != 0.0 { what = 1 } else if word_at(work + 48) == 0 { what = 3 } else { to = code_single(to, real) }
                 } else if tag == 4 {
                     if to + size_of(x) * 2 + 2 > limit { what = 2 } else { to = write_field(to, x) }
                 } else if tag != 8 { what = 1 }

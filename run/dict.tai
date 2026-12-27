@@ -177,7 +177,7 @@ fn dict_keys(d: Int) -> Int {
         memory_set(3, out + 32 + i * 8, dict_key(d, i))
     }
     memory_set(3, out + 8, count)
-    if memory_get(3, d + 32) == 0 { sort_items(out + 32, count, 4) }
+    if count > 1 && memory_get(3, d + 32) == 0 { sort_items(out + 32, count, 4) }
     return out
 }
 fn dict_values(d: Int) -> Int {

@@ -1,0 +1,110 @@
+t = tensor([[1, 2, 3], [4, 5, 6]])
+print(t, shape(t), flatten(t), sum(t))
+print(t + 1, 1 - t, t * t, t / 2, 10 / t, t - tensor([1, 2, 3]), tensor([[1], [2]]) * t, tensor([1, 2, 3]) - t)
+print(reshape(t, [3, 2]), transpose(t), relu(t - 3), tensor_at(t, [1, 2]), -t)
+print(matmul(t, transpose(t)), t @ transpose(t), t == t, t == t + 0, t != t * 2)
+print(tensor_fill([2, 2], 0.5), tensor([[[1.5, -2]], [[0, 7]]]))
+m = matrix([[1, 2], [3, 4]])
+print(m, at(m, 1, 0), at(matmul(m, m), 1, 1), sum(m), zeros(2, 3), fill(2, 2, 0.1) == fill(2, 2, 0.1), m == m)
+fn f(x, y) { return x * y + 1 }
+print(f(2, 3), f(t, 2), f(t, t), f(0.5, t))
+big = tensor_fill([100], 0.25)
+print(big, big + 1)
+print(attempt(tensor([])), attempt(tensor([[1], [2, 3]])), attempt(tensor([[1], 2])), attempt(tensor([1, [2]])), attempt(tensor([1, "a"])))
+print(attempt(t + tensor([1, 2])), attempt(t / 0), attempt(reshape(t, [4])), attempt(reshape(t, [-1])), attempt(tensor_at(t, [0])), attempt(tensor_at(t, [0, 9])), attempt(transpose(tensor([1]))), attempt(matmul(t, t)), attempt(at(m, 5, 0)), attempt(matrix([1])), attempt(matrix([[1], [1, 2]])), attempt(zeros(0, 1)))
+----
+fn rough(rows: Int, cols: Int, from: Int) -> Tensor {
+    var all: Array<Float64> = []
+    var x = from
+    for i in 0..rows * cols {
+        x = (x * 1103515245 + 12345) % 2147483648
+        all = push(all, f64(x / 65536 % 15 - 7))
+    }
+    return reshape(tensor(all), [rows, cols])
+}
+fn mark(t: Tensor) -> Float64 {
+    var s = 0.0
+    for i, x in flatten(t) { s = s * 0.75 + x * f64(i % 7 + 1) }
+    return s
+}
+fn try_all(w: Int) {
+    set_workers(w)
+    for size in [[1, 1, 1], [1, 5, 1], [5, 1, 7], [3, 2, 40], [2, 9, 33], [4, 4, 4], [5, 3, 17], [3, 3, 16], [7, 13, 31], [16, 20, 65], [33, 8, 100], [1, 50, 64], [50, 64, 1], [40, 40, 40], [64, 65, 130], [129, 70, 129], [200, 200, 90], [1, 3000, 1], [3000, 1, 5]] {
+        a = rough(size[0], size[1], size[0] + 7)
+        b = rough(size[1], size[2], size[2] + 11)
+        c = a @ b
+        print(w, size, shape(c), mark(c), sum(c), mark(transpose(c)))
+    }
+}
+try_all(0)
+try_all(1)
+try_all(3)
+t = reshape(rough(12, 10, 3), [2, 3, 4, 5])
+print(mark(matmul(t, reshape(rough(6, 10, 5), [3, 5, 4]))), shape(matmul(t, rough(5, 2, 1))), mark(matmul(t, rough(5, 2, 1))), matmul(t, tensor([1, 2, 3, 4, 5])), matmul(tensor([1, 2, 3, 4]), t))
+print(mark(reshape(rough(6, 1, 3), [2, 1, 3]) * reshape(rough(8, 1, 3), [1, 8, 1])), attempt(matmul(t, t)), attempt(matmul(tensor([1]), tensor_fill([], 1))))
+----
+fn any(v) = [v, 1][0]
+a = [1.5, 2.0, -3.25]
+print(dot(a, a), vadd(a, a), dot([1, 2], [3, 4]), dot([1, 2], [0.5, 4]), dot([], []), vadd([], []), vadd([1, 2.5], [3, 4]), dot([-0.0], [1.0]))
+print(attempt(dot([1], [1, 2])), attempt(dot(any([1, "a"]), any(["b", 2]))), dot([f32(0.1)], [1]))
+for n in 0..12 {
+    var xs: Array<Float64> = []
+    for i in 0..n { xs = push(xs, f64(i) * 0.1) }
+    if n > 0 { print(tensor(xs), flatten(tensor(xs))) }
+    print(vadd(xs, xs), dot(xs, xs))
+}
+print(tensor([1e300, -1e300, 1e-46, 0.0]), flatten(tensor([1e300, 2, 3])))
+----
+fn half(x: Float32) -> Float32 = x / 2
+fn wide(x: Float64) -> Float64 = x * 2
+struct Point { x: Float32, y: Float32 }
+fn any(x) = x + x
+a: Float32 = f32(1.5)
+b = f32(0.1)
+print(a, b, f64(b), a + b, a * 2, 2 - b, b / 3, a % 1, -b, b * 0.5, 7 % b)
+print(half(b), half(f32(3)), any(b), any(a))
+print(a < b, a == 1.5, b == 0.1, b == f32(0.1), a > 1, b != b)
+for x in [1e-45, 1.17549435e-38, 3.4028235e38, 1e39, -1e39, 16777216.0, 16777217.0, 123456789.0, 0.0001, 0.00001, 1e16, 9.9e15, 1e-7, 0.0, -0.0, 5e-324, 33554432.0, 8.5e9] {
+    y = f32(x)
+    print(y, f64(y), f"{y}", str(y), abs(y), attempt(json_encode(y)), attempt(int(y)), attempt(round(y)))
+}
+p = Point(a, b)
+print(p, p.x + p.y, p == Point(a, b))
+xs = [a, b, a]
+print(xs, xs[1], len(xs), [a, 1, 2.0])
+var ys: Array<Float32> = [b]
+ys = push(ys, a)
+ys[0] = f32(9)
+print(ys, ys[0] + ys[1])
+print(attempt(sum(ys)), attempt(mean(ys)), attempt(max(ys)), attempt(min(ys)), attempt(sort([b, a, f32(0.01)])), attempt(max(b, 1)), max(a, 2.5), attempt(sd([a, b])))
+d = {"x": b, "y": [b]}
+print(d, d.x, json_encode(d), d.x == b, sqrt(b), pow(b, 2), sin(b))
+var n = f32(0)
+for i in 0..10 { n += f32(0.1) }
+print(n)
+var m = f32(0)
+for i in 0..10 { m += b }
+print(m)
+print(attempt(wide(f64(b))), attempt(b / 0), attempt(assert_eq(b, 0.1)), attempt(fixed(b, 3)), attempt(int(f32(1e30))))
+for x in xs { print(x) }
+print(map(xs, fn(x) { return x * 2 }), reduce(xs, f32(0), fn(s, x) { return s + x }))
+print(attempt(csv_encode([[b, 1]])), xs == [a, b, a], [b] == [0.1], contains(xs, b), contains(xs, 1.5))
+----
+fn must(x, n: Int) = [x, 1][n * 0]
+print(attempt(dot(must([5, 6], 2), [0.5])), attempt(vadd(must([1], 0), must([1, 2], 0))))
+print(attempt(nrow(must([1, 2], 0))), attempt(names(must({"a": 1}, 0))), attempt(chart("pie", must([1, 2], 0), must([3, 4], 0))))
+print(attempt(reshape(must(tensor([1, 2]), 0), must([5], 0))), attempt(matmul(must(tensor([1, 2]), 0), must("a", 0))))
+----
+fn page(n: Int) {
+    var rows: Array = []
+    for i in 0..n { rows = push(rows, element("tr", [element("td", {"class": "a", "colspan": f32(1.5), "title": "<&'\">"}, i), element("td", f32(0.1))])) }
+    return attempt(html_page("t", element("table", rows)))
+}
+x = page(3000)
+print(x.ok, len(x.value), page(2).value, page(20000).error)
+print(attempt(html_page("t", element("p", join(map(tensor_text(300000), fn(x) = x), "")))).error)
+fn tensor_text(n: Int) -> Array<String> {
+    var out: Array<String> = []
+    for i in 0..n { out = push(out, "abcdefghijklmnopqrstuvwxyz&&") }
+    return out
+}

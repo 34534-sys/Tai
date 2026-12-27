@@ -174,7 +174,7 @@ fn low_matching(a: Int, rows: Int, wanted: Int, tag: Int, x: Int) -> Int {
             low = x
         }
     }
-    if (kind == 3 || kind == 22) && (tag == 2 || tag == 3) {
+    if (kind == 3 || kind == 22) && (tag == 2 || is_real(tag)) {
         var k = memory_as_real(x)
         if tag == 2 { k = f64(x) }
         if k == k {
@@ -405,8 +405,8 @@ fn low_filled(a: Int, tag: Int, x: Int) -> Int {
     kind = word_at(a + 24)
     if kind != 0 && kind < 20 { return give_kept(5, a) }
     count = size_of(a)
-    var real = tag == 3
-    if kind == 0 || kind == 22 { for i in 0..count { if !real { real = list_tag(a, i) == 3 } } }
+    var real = is_real(tag)
+    if kind == 0 || kind == 22 { for i in 0..count { if !real { real = is_real(list_tag(a, i)) } } }
     if kind == 23 && tag == 4 {
         words = word_at(a + 32)
         if size_of(words) < 65535 {
@@ -425,7 +425,8 @@ fn low_filled(a: Int, tag: Int, x: Int) -> Int {
         new = memory_bits(f64(x))
         new_tag = 3
     }
-    if kind == 21 && (tag == 2 || tag == 3) || kind == 22 && real && new_tag == 3 {
+    if is_real(tag) { new_tag = 3 }
+    if kind == 21 && (tag == 2 || is_real(tag)) || kind == 22 && real && new_tag == 3 {
         out = list_new(new_tag, count)
         none = no_number_of(kind - 19)
         for i in 0..count {
@@ -439,7 +440,7 @@ fn low_filled(a: Int, tag: Int, x: Int) -> Int {
     for i in 0..count {
         t = list_tag(a, i)
         y = list_item(a, i)
-        if t == 8 { list_write(out, i, new_tag, new) } else if t == 2 && real { list_write(out, i, 3, memory_bits(f64(y))) } else { list_write(out, i, t, y) }
+        if t == 8 { list_write(out, i, new_tag, new) } else if t == 2 && real { list_write(out, i, 3, memory_bits(f64(y))) } else if t == 0 - 3 && real { list_write(out, i, 3, y) } else { list_write(out, i, t, y) }
     }
     set_size(out, count)
     list_keep_items(out)
@@ -476,9 +477,12 @@ fn low_ordered(a: Int, rows: Int, thai: Int, down: Int) -> Int {
     var used = 0
     var ranks = 0
     if kind == 23 { ranks = value_ranks(word_at(a + 32), thai) } else if kind == 0 || kind == 1 || kind == 4 {
-        part = list_pick(a, rows)
-        ranks = value_ranks(part, thai)
-        value_drop(5, part)
+        if kind != 1 { ranks = few_ranks(a, rows, thai) }
+        if ranks == 0 {
+            part = list_pick(a, rows)
+            ranks = value_ranks(part, thai)
+            value_drop(5, part)
+        }
     }
     top = shift_left(1, 63)
     for i in 0..count {
@@ -573,6 +577,44 @@ fn pairs_sorted(pairs: Int, count: Int, room: Int) -> Int {
     give_back(seen, 16384)
     give_back(b, room)
     return a
+}
+// อย่าง value_ranks ของแถวเหล่านั้น แต่เรียงเฉพาะข้อความที่ต่างกัน 0 เมื่อมีค่าอื่น หรือข้อความส่วนใหญ่ไม่ซ้ำ
+fn few_ranks(a: Int, rows: Int, thai: Int) -> Int {
+    count = size_of(rows)
+    out = words_list(count)
+    k = keys_new()
+    seen = allocate(16384)
+    clear_lane(seen, 2048)
+    var i = 0
+    while i < count {
+        row = row_at(rows, i)
+        tag = list_tag(a, row)
+        if tag == 4 {
+            x = list_item(a, row)
+            at = seen + bit_and(shift_right(x, 4), 1023) * 16
+            if word_at(at) != x {
+                put_word(at, x)
+                put_word(at + 8, key_added(k, 4, x) - 1)
+            }
+            put_word(out + 32 + i * 8, word_at(at + 8))
+        } else { put_word(out + 32 + i * 8, 0 - 1) }
+        i = i + 1
+        if tag != 4 && tag != 8 || bit_and(i, 1023) == 0 && size_of(held_at(k, 0)) * 4 > i { i = count + 1 }
+    }
+    give_back(seen, 16384)
+    var ranks = 0
+    if i == count { ranks = value_ranks(held_at(k, 0), thai) }
+    value_drop(5, k)
+    if ranks == 0 {
+        value_drop(5, out)
+        return 0
+    }
+    for j in 0..count {
+        n = word_at(out + 32 + j * 8)
+        if n >= 0 { put_word(out + 32 + j * 8, word_at(ranks + 32 + n * 8)) }
+    }
+    value_drop(5, ranks)
+    return out
 }
 // ลำดับที่ของแต่ละค่า ค่าเท่ากันได้ที่เดียวกัน -1 คือไม่มีค่าหรือ NaN
 fn value_ranks(a: Int, thai: Int) -> Int {

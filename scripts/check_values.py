@@ -41,11 +41,11 @@ fn must(v, n: Int) {
 }
 """
 # What a variable holds. "any" may be everything.
-KINDS = ["Int", "Float64", "Bool", "String", "P", "Q", "E", "Array<Int>", "Array<Float64>", "Array<Bool>",
+KINDS = ["Int", "Float64", "Float32", "Array<Float32>", "Bool", "String", "P", "Q", "E", "Array<Int>", "Array<Float64>", "Array<Bool>",
          "Array<String>", "Array<P>", "Array", "Dict<Int>", "Dict", "any"]
 # Functions of one value and of two.
-ONE = ["same", "upper", "len", "str", "tell", "total", "B", "trim", "keys", "sort", "max", "int", "abs", "hex", "parse_hex", "mean", "median", "sd", "summary", "zscore"]
-TWO = ["add", "contains", "has", "push", "split", "max", "move", "grow", "hex", "fixed", "quantile", "lm", "cor", "predict", "column", "dot", "vadd"]
+ONE = ["same", "f32", "upper", "len", "str", "tell", "total", "B", "trim", "keys", "sort", "max", "int", "abs", "hex", "parse_hex", "mean", "median", "sd", "summary", "zscore"]
+TWO = ["add", "add", "contains", "has", "push", "split", "max", "move", "grow", "hex", "fixed", "quantile", "lm", "cor", "predict", "column", "dot", "vadd"]
 
 
 class Program:
@@ -90,10 +90,10 @@ class Program:
         if r.random() < 0.45 and self.known(kind):
             return r.choice(self.known(kind))
         if deep > 2:
-            simple = {"Int": "4", "Float64": "2.5", "Bool": "true", "String": '"s"', "P": "P(1, 1.0, true)", "E": "B(3)",
+            simple = {"Int": "4", "Float64": "2.5", "Float32": "f32(0.1)", "Bool": "true", "String": '"s"', "P": "P(1, 1.0, true)", "E": "B(3)",
                       "Q": 'Q("q", P(2, 2.0, false), [])', "Dict": '{"a": 1}', "Dict<Int>": '{"a": 1}', "any": "same(7)"}
             return simple.get(kind) or {"Array": '[1, "m"]'}.get(kind) or \
-                {"Int": "[5, 6]", "Float64": "[0.5]", "Bool": "[true]", "String": '["t"]', "P": "[P(3, 3.0, true)]"}[kind[6:-1]]
+                {"Int": "[5, 6]", "Float64": "[0.5]", "Float32": "[f32(0.7)]", "Bool": "[true]", "String": '["t"]', "P": "[P(3, 3.0, true)]"}[kind[6:-1]]
         v = lambda k: self.value(k, deep + 1)
         if r.random() < 0.12:
             made = self.called(kind, v)
@@ -106,6 +106,8 @@ class Program:
                              f"parse_int(str({v('Int')}))", f"len(split({v('String')}, {v('String')}))")
         if kind == "Float64":
             return self.pick(f"{r.randrange(99)}.5", f"{v('P')}.y", f"{v('Array<Float64>')}[0]", f"{v('Float64')} * 0.5", f"f64({v('Int')})", f"parse_float(str({v('Float64')}))")
+        if kind == "Float32":
+            return self.pick(f"f32({v('Float64')})", f"f32({v('Int')})", f"f32({v('any')})", f"{v('Array<Float32>')}[0]", f"({v(kind)} {self.pick(*'+-*/%')} {v(self.pick(kind, 'Int'))})", f"f32(1e{r.randrange(-50, 45)})")
         if kind == "Bool":
             k = r.choice(KINDS)
             return self.pick("true", "false", f"{v('P')}.ok", f"{v(k)} == {v(k)}", f"{v('Int')} < {v('Int')}", f"!{v('Bool')}",

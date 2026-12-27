@@ -336,6 +336,11 @@ fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, 
     }
     if op == 29 { return push(fetch(w, a, 16), a_scvtf(seat(w, v, 30), seat(w, a, 16))) }
     if op == 30 { return push(fetch(w, a, 30), a_fcvtzs(d, seat(w, a, 30))) }
+    if op == 43 {
+        r = seat(w, v, 30)
+        return push(push(fetch(w, a, 16), a_fmov_half(r, seat(w, a, 16))), a_fcvt_up(r, r))
+    }
+    if op == 44 { return push(push(fetch(w, a, 30), a_fcvt_down(31, seat(w, a, 30))), a_fmov_half_to(d, 31)) }
     if op == 34 {
         if w.types[v] == 0 { return push(fetch(w, a, 16), a_uxtb(d, seat(w, a, 16))) }
         return push(fetch(w, a, 16), a_mov(0, d, seat(w, a, 16)))

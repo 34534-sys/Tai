@@ -179,7 +179,8 @@ fn mac_program(p: Program, name: String) -> Array<Int> {
         padded(fours([11, 80]), 80),
         all_bytes([fours([14, 32, 12]), padded(to_bytes("/usr/lib/dyld"), 20)]),
         all_bytes([fours([27, 24]), slice(sha256(all_bytes([code, filled])), 0, 16)]),
-        fours([50, 24, 1, 0x000b0000, 0x000b0000, 0]),
+        // รันบน macOS 11 ขึ้นไป และทำตาม SDK 15 ถ้าบอกรุ่นต่ำกว่า 13 ระบบให้ malloc รุ่นเก่าซึ่งขอหน้าใหม่ทุกครั้งที่ก้อนใหญ่
+        fours([50, 24, 1, 0x000b0000, 0x000f0000, 0]),
         all_bytes([fours([0x80000028, 24]), eights([m_code() + p.start, 0])]),
         all_bytes([fours([12, 56, 24, 2, 0x00010000, 0x00010000]), padded(to_bytes("/usr/lib/libSystem.B.dylib"), 32)]),
         fours([29, 16, signature_at, signature])

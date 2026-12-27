@@ -1,0 +1,188 @@
+// ผลคูณเมทริกซ์ แถวละ k ค่าของด้านซ้าย m แถว คูณ k แถวของด้านขวา แถวละ n ค่า
+// ผลทุกตัวบวกตามลำดับเดียวกันไม่ว่ามีกี่แกน งานใหญ่บนแมคให้ไลบรารีของระบบทำ
+
+// size คือ [m, k, n, turned] turned: 0 ไม่มี 1 ด้านซ้ายเรียงทีละคอลัมน์ 2 ด้านขวาเรียงทีละคอลัมน์ ผลเขียนลง out จากค่าที่ to
+fn low_product(out: Int, to: Int, a: Int, left: Int, b: Int, right: Int, size: Int, alone: Int) -> Int {
+    product(singles_at(out) + to * 4, singles_at(a) + left * 4, singles_at(b) + right * 4, word_at(size + 32), word_at(size + 40), word_at(size + 48), word_at(size + 56), alone)
+    return give(0, 0)
+}
+fn product(out: Int, a: Int, b: Int, m: Int, k: Int, n: Int, turned: Int, alone: Int) {
+    if k == 1 {
+        for i in 0..m { lanes_outer(out + i * n * 4, b, n, single_in(a, i)) }
+        return 0
+    }
+    work = m * k * n
+    if cell_at(560) == 0 && (work >= 16384 || n == 1 && work >= 2048) && alone == 0 { if product_by_system(out, a, b, m, k, n, turned) { return 0 } }
+    // แถวเดียวหรือคอลัมน์เดียวมาจากผลบวกเดียวกันเมื่อสลับด้าน
+    if turned == 1 && n == 1 { return rows_product(out, b, a, 1, k, m, 0, work, alone) }
+    if turned == 2 && m == 1 { return rows_product(out, b, a, n, k, 1, 0, work, alone) }
+    rows_product(out, a, b, m, k, n, turned, work, alone)
+}
+fn rows_product(out: Int, a: Int, b: Int, m: Int, k: Int, n: Int, turned: Int, work: Int, alone: Int) {
+    simple = turned != 2 && n > 1 && (k <= 2 || m <= 2)
+    // การปลุกแกนอื่นใช้เวลาราวหนึ่งล้านผลคูณ
+    var workers = 1
+    if work >= 2000000 && alone == 0 { workers = worker_count() }
+    if work < 32000000 { workers = least(workers, 4) }
+    var size = m
+    if workers > 1 { size = (m + 4 * workers - 1) / (4 * workers) }
+    size = least((size + 7) / 8 * 8, 64)
+    parts = (m + size - 1) / size
+    // คอลัมน์ที่ไม่เต็มสิบหก หรืออยู่ไกลกัน นำมาเรียงใกล้กันก่อนครั้งเดียวสำหรับทุกแถว
+    var from = n / 16 * 16
+    if n == 1 || turned == 2 || n > 64 && m >= 16 { from = 0 }
+    if simple { from = n }
+    panels = (n - from + 15) / 16
+    at = allocate(104 + parts * 336)
+    put_word(at, out)
+    put_word(at + 8, a)
+    put_word(at + 16, b)
+    put_word(at + 24, m)
+    put_word(at + 32, k)
+    put_word(at + 40, n)
+    put_word(at + 48, turned)
+    put_word(at + 56, from)
+    put_word(at + 72, size)
+    put_word(at + 80, processor_fuses())
+    put_word(at + 88, memory_truth(simple))
+    var near = 0
+    if panels > 0 { near = allocate(panels * k * 64) }
+    put_word(at + 64, near)
+    if workers > 1 && panels * k > 2048 { share_out(panels, at, code_here("@panel_part")) } else { for i in 0..panels { panel_part(at, i) } }
+    if workers > 1 { share_out(parts, at, code_here("@product_part")) } else { for i in 0..parts { product_part(at, i) } }
+    if panels > 0 { give_back(near, panels * k * 64) }
+    give_back(at, 104 + parts * 336)
+}
+// สิบหกคอลัมน์ของด้านขวาวางติดกัน ที่ไม่มีเป็นศูนย์ และผลของมันไม่ถูกใช้
+fn panel_part(at: Int, part: Int) -> Int {
+    b = word_at(at + 16)
+    k = word_at(at + 32)
+    n = word_at(at + 40)
+    first = word_at(at + 56) + part * 16
+    to = word_at(at + 64) + part * k * 64
+    wide = least(16, n - first)
+    if wide < 16 { lanes_set(to, k * 16, 0.0) }
+    if word_at(at + 48) == 2 { for c in 0..wide { for i in 0..k { put_half(to + (i * 16 + c) * 4, half_at(b + ((first + c) * k + i) * 4)) } } } else if wide == 16 {
+        for i in 0..k { for c in 0..8 { put_word(to + i * 64 + c * 8, word_at(b + (i * n + first) * 4 + c * 8)) } }
+    } else { for i in 0..k { for c in 0..wide { put_half(to + (i * 16 + c) * 4, half_at(b + (i * n + first + c) * 4)) } } }
+    return 0
+}
+// รันในเธรดใดก็ได้
+fn product_part(at: Int, part: Int) -> Int {
+    out = word_at(at)
+    a = word_at(at + 8)
+    b = word_at(at + 16)
+    m = word_at(at + 24)
+    k = word_at(at + 32)
+    n = word_at(at + 40)
+    fast = word_at(at + 80)
+    first = part * word_at(at + 72)
+    end = least(first + word_at(at + 72), m)
+    // จากแถวหนึ่งไปแถวถัดไป และจากค่าหนึ่งไปค่าถัดไปของด้านซ้าย
+    var row = k * 4
+    var step = 4
+    if word_at(at + 48) == 1 {
+        row = 4
+        step = m * 4
+    }
+    if word_at(at + 88) != 0 {
+        for r in first..end {
+            lanes_set(out + r * n * 4, n, 0.0)
+            for i in 0..k { lanes_more(out + r * n * 4, b + i * n * 4, n, fast, memory_single(half_at(a + r * row + i * step))) }
+        }
+        return 0
+    }
+    w = at + 104 + part * 336
+    extra = w + 80
+    from = word_at(at + 56)
+    put_word(w + 32, step)
+    put_word(w + 56, k)
+    var start = 0
+    while start < n {
+        if start < from {
+            put_word(w + 40, b + start * 4)
+            put_word(w + 48, n * 4)
+        } else {
+            put_word(w + 40, word_at(at + 64) + (start - from) * k * 4)
+            put_word(w + 48, 64)
+        }
+        wide = least(16, n - start)
+        var r = first
+        while r < end {
+            rows = least(4, end - r)
+            for i in 0..4 { put_word(w + i * 8, a + (r + least(i, rows - 1)) * row) }
+            to = out + (r * n + start) * 4
+            if rows == 4 && wide == 16 {
+                put_word(w + 64, to)
+                put_word(w + 72, n * 4)
+                lanes_tile(w, fast)
+            } else {
+                put_word(w + 64, extra)
+                put_word(w + 72, 64)
+                lanes_tile(w, fast)
+                for i in 0..rows { for c in 0..wide { put_half(to + (i * n + c) * 4, half_at(extra + (i * 16 + c) * 4)) } }
+            }
+            r = r + 4
+        }
+        start = start + 16
+    }
+    return 0
+}
+
+// ---- สิ่งที่เครื่องมี ----
+
+// 1 เมื่อตัวประมวลผลแบบ x86-64 คูณและบวกโดยปัดครั้งเดียวได้ ARM64 ทำได้เสมอโดยไม่ดูค่านี้
+fn processor_fuses() -> Int {
+    if cell_at(616) == 0 { put_cell(616, 1 + processor_has("hw.optional.fma") * processor_has("hw.optional.avx2_0")) }
+    return cell_at(616) - 1
+}
+fn processor_has(name: Int) -> Int {
+    at = allocate(16)
+    put_word(at, 0)
+    put_word(at + 8, 4)
+    asked = for_system(name)
+    system_call("sysctlbyname", asked + 32, at, at + 8, 0, 0)
+    text_drop(asked)
+    out = memory_truth(half_at(at) == 1)
+    give_back(at, 16)
+    return out
+}
+// ที่อยู่ของ cblas_sgemm หรือ 1 เมื่อไม่มี ไลบรารีเปิดเมื่อใช้ครั้งแรกเท่านั้นและไม่ปิด
+fn system_product() -> Int {
+    if cell_at(608) == 0 {
+        path = for_system("/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib")
+        name = for_system("cblas_sgemm")
+        library = system_call("dlopen", path + 32, 5)
+        var found = 0
+        if library != 0 { found = system_call("dlsym", library, name + 32) }
+        if found == 0 { found = 1 }
+        put_cell(608, found)
+        text_drop(path)
+        text_drop(name)
+    }
+    return cell_at(608)
+}
+fn product_by_system(out: Int, a: Int, b: Int, m: Int, k: Int, n: Int, turned: Int) -> Bool {
+    call = system_product()
+    if call == 1 { return false }
+    w = allocate(104)
+    put_word(w, call)
+    // ทีละแถว 111 คือไม่สลับ 112 คือสลับ
+    put_word(w + 8, 101)
+    put_word(w + 16, 111 + memory_truth(turned == 1))
+    put_word(w + 24, 111 + memory_truth(turned == 2))
+    put_word(w + 32, m)
+    put_word(w + 40, n)
+    put_word(w + 48, k)
+    put_word(w + 56, a)
+    put_word(w + 64, k)
+    if turned == 1 { put_word(w + 64, m) }
+    put_word(w + 72, b)
+    put_word(w + 80, n)
+    if turned == 2 { put_word(w + 80, k) }
+    put_word(w + 88, out)
+    put_word(w + 96, n)
+    lanes_gemm(w)
+    give_back(w, 104)
+    return true
+}

@@ -1,0 +1,94 @@
+// หน้าเว็บที่ lib/html.tai กำลังเขียน เป็น Array ปน: 0 ข้อความซึ่งยาวขึ้นในที่เดิม 1 จำนวน node ที่ยังรับได้
+// 2 และ 3 ชื่อ element และ attribute ที่ตรวจผ่านแล้ว อย่างละไม่เกิน 16
+
+fn low_page() -> Int {
+    out = holder(4)
+    hold_new(out, 0, 4, text_new(4096))
+    hold_new(out, 1, 2, 100000)
+    hold_new(out, 2, 5, list_new(4, 16))
+    hold_new(out, 3, 5, list_new(4, 16))
+    return give(5, out)
+}
+fn page_bytes(page: Int, from: Int, count: Int) -> Bool {
+    t = list_item(page, 0)
+    if size_of(t) + count > 8388608 { return false }
+    hold_at(page, 0, text_add_bytes(t, from, count))
+    return true
+}
+fn page_too_long() -> Int = wrong_with(21, text_start("HTML exceeds 8 MiB"))
+fn low_page_add(page: Int, s: Int) -> Int {
+    if page_bytes(page, s + 32, size_of(s)) { return give(0, 0) }
+    return page_too_long()
+}
+fn low_page_three(page: Int, before: Int, name: Int, after: Int) -> Int {
+    if page_bytes(page, before + 32, size_of(before)) && page_bytes(page, name + 32, size_of(name)) && page_bytes(page, after + 32, size_of(after)) { return give(0, 0) }
+    return page_too_long()
+}
+fn low_page_escaped(page: Int, s: Int) -> Int {
+    var from = 0
+    for i in 0..size_of(s) {
+        b = byte_of(s, i)
+        if b <= 62 && (b == 38 || b == 60 || b == 62 || b == 34 || b == 39 || b == 0) {
+            if b == 0 { return wrong_with(21, text_start("NUL in HTML")) }
+            if !page_bytes(page, s + 32 + from, i - from) { return page_too_long() }
+            var t = "&amp;"
+            if b == 60 { t = "&lt;" } else if b == 62 { t = "&gt;" } else if b == 34 { t = "&quot;" } else if b == 39 { t = "&#39;" }
+            if !page_bytes(page, t + 32, size_of(t)) { return page_too_long() }
+            from = i + 1
+        }
+    }
+    if page_bytes(page, s + 32 + from, size_of(s) - from) { return give(0, 0) }
+    return page_too_long()
+}
+// หนึ่ง node ที่ลึก depth
+fn low_page_node(page: Int, depth: Int) -> Int {
+    left = list_item(page, 1)
+    if depth > 64 || left == 0 { return wrong_with(21, text_start("HTML tree too large")) }
+    hold_at(page, 1, left - 1)
+    return give(0, 0)
+}
+fn low_page_text(page: Int) -> Int {
+    t = list_item(page, 0)
+    value_keep(4, t)
+    return give(4, t)
+}
+fn low_page_knows(page: Int, which: Int, name: Int) -> Int {
+    known = list_item(page, which)
+    for i in 0..size_of(known) { if text_same(list_item(known, i), name) { return give(1, 1) } }
+    return give(1, 0)
+}
+fn low_page_learns(page: Int, which: Int, name: Int) -> Int {
+    known = list_item(page, which)
+    if size_of(known) < 16 {
+        value_keep(4, name)
+        hold_at(page, which, list_push(known, 4, name))
+    }
+    return give(0, 0)
+}
+// [tag, attrs, children] ของ node หรือ Array ว่างเมื่อขาดชื่อใดชื่อหนึ่ง
+fn low_node(tag: Int, x: Int) -> Int {
+    out = holder(3)
+    set_size(out, 0)
+    for k in 0..3 {
+        var name = "tag"
+        if k == 1 { name = "attrs" } else if k == 2 { name = "children" }
+        var i = 0
+        var t = 0
+        var y = 0
+        if tag == 6 {
+            i = dict_find(x, name)
+            if i < 0 { return give(5, out) }
+            t = dict_tag(x, i)
+            y = dict_item(x, i)
+        } else {
+            i = shape_find(x, name)
+            if i < 0 { return give(5, out) }
+            t = shape_tag(x, i)
+            y = shape_item(x, i)
+        }
+        value_keep(t, y)
+        hold_new(out, k, t, y)
+        set_size(out, k + 1)
+    }
+    return give(5, out)
+}

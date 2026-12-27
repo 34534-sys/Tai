@@ -83,14 +83,16 @@ fn not_yet(b: Body, what: String) -> Body {
 fn no_value(b: Body, what: String) -> Got = plain(not_yet(b, what), 0, "Int")
 
 fn code_of(t: String) -> Int {
-    if t == "Float64" || starts_with(t, "=4") || t == "#4" { return 4 }
+    if is_real(t) || starts_with(t, "=4") || t == "#4" { return 4 }
     if t == "Bool" || starts_with(t, "=0") || t == "#0" { return 0 }
     return 3
 }
-fn has_value(t: String) -> Bool = !in_words(base_of(t), " Unit Float32 Matrix Tensor Model Layer Database ")
+// Float32 อยู่ในรีจิสเตอร์เป็น Float64 ที่มีค่าเท่ากัน ผลของทุกการคำนวณปัดกลับ
+fn is_real(t: String) -> Bool = t == "Float64" || t == "Float32"
+fn has_value(t: String) -> Bool = !in_words(base_of(t), " Unit Model Layer Database ")
 // ชนิด fn f คือรู้แล้วว่าเป็นฟังก์ชัน f จึงเรียกได้ตรง ๆ ส่วน fn รู้เมื่อรัน
 fn is_fn(t: String) -> Bool = t == "fn" || starts_with(t, "fn ")
-fn is_plain(t: String) -> Bool = t == "Int" || t == "Float64" || t == "Bool"
+fn is_plain(t: String) -> Bool = t == "Int" || is_real(t) || t == "Bool"
 // ว่างอาจเป็นก้อนก็ได้
 fn is_owned(t: String) -> Bool = has_value(t) && !is_plain(t) && !is_split(t)
 fn is_split(t: String) -> Bool = starts_with(t, "=")
@@ -114,7 +116,7 @@ fn split_type(all: Dict, start: String) -> String {
     if len(f.types) == 0 || len(f.types) > 5 { return t }
     var out = "="
     for x in f.types {
-        if !is_plain(x) { return t }
+        if !is_plain(x) || x == "Float32" { return t }
         out = out + str(code_of(x))
     }
     return out + " " + t
@@ -129,6 +131,7 @@ fn split_got(b: Body, type: String, parts: Array<Int>) -> Got = Got(b, parts[0],
 fn tag_of(t: String) -> Int {
     if is_fn(t) { return 9 }
     base = base_of(t)
+    if base == "Float32" { return -3 }
     for i, n in ["ReadTask", "$rows", "$secret"] { if base == n { return i + 10 } }
     if base == "Missing" { return 8 }
     for i, n in ["Unit", "Bool", "Int", "Float64", "String", "Array", "Dict"] { if base == n { return i } }
@@ -275,16 +278,17 @@ fn boxed(w: Around, got: Got) -> Got {
         wide = made(tag.b, 35, 3, got.v, -1, -1, 0)
         return Got(wide.b, wide.v, "", false, tag.v, [])
     }
-    if got.type == "Float64" {
+    if is_real(got.type) {
         bits = made(tag.b, 22, 3, got.v, -1, -1, 0)
         return Got(bits.b, bits.v, "", false, tag.v, [])
     }
     return Got(tag.b, got.v, "", got.own, tag.v, [])
 }
+fn as_kind(got: Got, t: String) -> Got = plain(got.b, got.v, t)
 // ค่าที่ตรวจชนิดแล้ว
 fn opened(b: Body, got: Got, t: String) -> Got {
     if t == "Bool" { return made(b, 34, 0, got.v, -1, -1, 0) }
-    if t == "Float64" { return made(b, 22, 4, got.v, -1, -1, 0) }
+    if is_real(t) { return as_kind(made(b, 22, 4, got.v, -1, -1, 0), t) }
     return Got(b, got.v, t, got.own && is_owned(t), got.tag, [])
 }
 // เลขข้อผิดพลาดที่รู้เมื่อรัน 0 คือไม่ผิด
@@ -309,7 +313,10 @@ fn as_type(w: Around, got: Got, wanted: String) -> Got {
     if got.b.care.catch < 0 { return changed_type(w, got, wanted) }
     // ค่าที่ผิดชนิดต้องคืนด้วย
     out = changed_type(w, Got(wait(got.b, got), got.v, got.type, got.own, got.tag, got.parts), wanted)
-    return Got(with_held(out.b, no_wait(got.b, got.v).care.held), out.v, out.type, out.own, out.tag, out.parts)
+    // ค่าที่ยืมมายังรอการคืนของเจ้าของ
+    var held = got.b.care.held
+    if got.own { held = no_wait(got.b, got.v).care.held }
+    return Got(with_held(out.b, held), out.v, out.type, out.own, out.tag, out.parts)
 }
 fn changed_type(w: Around, got: Got, wanted: String) -> Got {
     t = got.type
@@ -377,7 +384,7 @@ fn changed_type(w: Around, got: Got, wanted: String) -> Got {
     if tag == 6 { check = "@dict_fits" }
     code = low_call(w, kind.b, check, [got.v, kind.v, family.v, name.v])
     c = fault_code(code.b, code.v)
-    if tag == 6 || tag_of(inner) > 4 { return Got(c, got.v, wanted, got.own, -1, []) }
+    if tag == 6 || tag_of(inner) > 4 || inner == "Float32" { return Got(c, got.v, wanted, got.own, -1, []) }
     own = kept(w, Got(c, got.v, "Array", got.own, -1, []))
     into = low_call(w, own.b, "@list_into", [own.v, kind.v])
     return Got(into.b, into.v, wanted, true, -1, [])
@@ -427,6 +434,8 @@ fn with_shape(w: Around, b: Body, n: String) -> Body {
     if enum_of(n) != "" { is_case = 1 }
     if n == "DataFrame" { is_case = 2 }
     if n == "CsvScan" { is_case = 3 }
+    if n == "Tensor" { is_case = 4 }
+    if n == "Matrix" { is_case = 5 }
     var all = [c.shared.known[kind], c.shared.known[kind], c.shared.known[shown_name(n)], len(f.keys), is_case]
     var order: Array<Int> = []
     for i, k in f.keys {
@@ -622,6 +631,7 @@ fn real_of(text: String) -> Int {
 }
 fn as_real(g: Got) -> Got {
     if g.type == "Float64" { return g }
+    if g.type == "Float32" { return plain(g.b, g.v, "Float64") }
     return made(g.b, 29, 4, g.v, -1, -1, 0)
 }
 fn test_number(op: String, real: Bool) -> Int {
@@ -804,10 +814,19 @@ fn any_value(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
     how = test_number(op, false)
     var number = 6
     for i, x in ["+", "-", "*", "/", "%"] { if x == op { number = i + 1 } }
-    what = whole(right.b, number)
-    code = low_call(w, wait(wait(what.b, left), right), "@value_math", [what.v, left.tag, left.v, right.tag, right.v])
-    got = from_cells(fault_code(code.b, code.v), true)
-    c = dropped(w, dropped(w, got.b, left), right)
+    var got = right
+    var c = right.b
+    // โปรแกรมที่มี Tensor ถามก่อนว่าค่าที่ไม่รู้ชนิดเป็น Tensor หรือไม่
+    if has(w.all, "&any_math") && (in_words(p.type, " Tensor ") || in_words(q.type, " Tensor ") || p.type == "" || q.type == "") {
+        got = with_values(w, wait(wait(c, left), right), "&any_math", [Whole(number)], [Kept(left.v, "", left.own, left.tag, []), Kept(right.v, "", right.own, right.tag, [])])
+        c = got.b
+        if p.type == "Tensor" || q.type == "Tensor" { return Got(c, got.v, "Tensor", got.own, -1, []) }
+    } else {
+        what = whole(c, number)
+        code = low_call(w, wait(wait(what.b, left), right), "@value_math", [what.v, left.tag, left.v, right.tag, right.v])
+        got = from_cells(fault_code(code.b, code.v), true)
+        c = dropped(w, dropped(w, got.b, left), right)
+    }
     if how >= 0 {
         if op == ">=" {
             // 0 หรือ 1 ไม่ใช่ -1 หรือ 2
@@ -890,7 +909,7 @@ fn taken_from(w: Around, got: Got, of: Got) -> Got {
 }
 // อ่านค่าชนิด t ที่ at + ระยะ ซึ่งมีชนิดอยู่ก่อนแปดไบต์
 fn cell(b: Body, at: Int, off: Int, t: String) -> Got {
-    if t == "Float64" { return made(b, 18, 4, at, -1, -1, off + 8) }
+    if is_real(t) { return as_kind(made(b, 18, 4, at, -1, -1, off + 8), t) }
     v = made(b, 18, 3, at, -1, -1, off + 8)
     if t == "" {
         tag = made(v.b, 18, 3, at, -1, -1, off)
@@ -1020,7 +1039,7 @@ fn item_at(w: Around, b: Body, of: Got, i: Int) -> Got {
         place = made(b, 3, 3, of.v, i, -1, 0)
         return made(place.b, 18, 0, place.v, -1, -1, 32)
     }
-    flat = tag_of(inner) <= 4
+    flat = tag_of(inner) <= 4 && inner != "Float32"
     var by = 4
     if flat { by = 3 }
     size = whole(b, by)
@@ -1131,7 +1150,14 @@ fn calculated_value(b: Body, op: String, p: Got, q: Got, right: Expr) -> Got {
     left = as_real(plain(b, p.v, p.type))
     other = as_real(plain(left.b, q.v, q.type))
     if how >= 0 { return made(other.b, 16, 0, left.v, other.v, -1, test_number(op, true)) }
-    var c = other.b
+    got = real_value(other.b, op, left, other)
+    if p.type == "Float64" || q.type == "Float64" || got.b.at < 0 { return got }
+    // ทุกการคำนวณกับ Float32 คิดด้วย Float64 แล้วปัดครั้งเดียว ซึ่งได้ค่าเดียวกับการคิดด้วย Float32
+    bits = made(got.b, 44, 3, got.v, -1, -1, 0)
+    return as_kind(made(bits.b, 43, 4, bits.v, -1, -1, 0), "Float32")
+}
+fn real_value(b: Body, op: String, left: Got, other: Got) -> Got {
+    var c = b
     if (op == "/" || op == "%") && !b.low {
         zero = made(c, 2, 4, -1, -1, -1, 0)
         test = made(zero.b, 16, 0, other.v, zero.v, -1, 0)
@@ -1394,6 +1420,11 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         return plain(fail_if(test.b, test.v, 10), -1, "Unit")
     }
     if in_words(n, " map filter sort_by ") && len(args) == 2 || n == "reduce" && len(args) == 3 { return higher(w, b, n, args) }
+    if n == "sum" && len(args) == 1 && has(w.all, "&any_sum") {
+        got = evaluate(w, b, args[0])
+        if base_of(got.type) == "Array" || !has_value(got.type) { return ordered(w, b, n, got) }
+        return with_values(w, wait(got.b, got), "&any_sum", [], [Kept(got.v, got.type, got.own, got.tag, got.parts)])
+    }
     if (n == "max" || n == "min") && len(args) == 1 || n == "sort" && len(args) == 1 || n == "sum" && len(args) == 1 { return ordered(w, b, n, evaluate(w, b, args[0])) }
     if n == "parallel_map" && len(args) == 3 {
         start = as_type(w, evaluate(w, b, args[0]), "Int")
@@ -1430,7 +1461,7 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     }
     if word_call(n) != "" && len(all) == len(split(word_call(n), " ")) - 2 { return of_words(w, c, n, word_call(n), all) }
     if contains(" len contains slice keys values has ", f" {n} ") && (texts < len(all) || in_words(n, " has keys values ")) { return of_values(w, c, n, all) }
-    if (n == "int" || n == "round") && len(all) == 1 && !in_words(all[0].type, " Int Float64 ") {
+    if (n == "int" || n == "round") && len(all) == 1 && !in_words(all[0].type, " Int Float64 Float32 ") {
         x: Kept = all[0]
         any = boxed(w, Got(c, x.v, x.type, x.own, x.tag, x.parts))
         name = constant_text(any.b, n)
@@ -1449,18 +1480,18 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
             return with_hidden(w, c, h, Invoke(n, [Items(h.args)]))
         }
     }
-    if texts == 0 || in_words(n, " bit_and bit_or bit_xor bit_not shift_left shift_right sqrt sin cos exp log pow abs f64 ") {
+    if texts == 0 || in_words(n, " bit_and bit_or bit_xor bit_not shift_left shift_right sqrt sin cos exp log pow abs f64 f32 ") {
         // ค่าที่รู้ชนิดเมื่อรันกลายเป็นตัวเลข ชนิดที่ผิดแน่ก็ผิดเมื่อรันถึงตรงนี้
         for i, start in all {
             var x = start
-            if !in_words(x.type, " Int Float64 ") && x.type != "" {
+            if !in_words(x.type, " Int Float64 Float32 ") && x.type != "" {
                 any = boxed(w, Got(c, x.v, x.type, x.own, x.tag, x.parts))
                 c = any.b
                 x = Kept(any.v, "", any.own, any.tag, [])
             }
             if x.type == "" {
                 var got = Got(c, x.v, "", x.own, x.tag, [])
-                if in_words(n, " bit_and bit_or bit_xor bit_not shift_left shift_right ") { got = as_type(w, got, "Int") } else if in_words(n, " sqrt sin cos exp log pow abs f64 ") {
+                if in_words(n, " bit_and bit_or bit_xor bit_not shift_left shift_right ") { got = as_type(w, got, "Int") } else if in_words(n, " sqrt sin cos exp log pow abs f64 f32 ") {
                     code = low_call(w, c, "@value_real", [x.tag, x.v])
                     real = from_cells(fault_code(code.b, code.v), false)
                     got = opened(real.b, real, "Float64")
@@ -1665,7 +1696,7 @@ fn of_library(w: Around, b: Body, n: String, own: String, args: Array) -> Got {
         // ชนิดของ lib/ ตรวจในนั้น เพราะบางฟังก์ชันรับได้สองชนิด
         // arrange, group_by และการรวมตารางรับชื่อเดียวหรือหลายชื่อ
         several = i == 1 && (n == "arrange" || n == "group_by") || i == 2 && ends_with(n, "_join")
-        if !several && !in_words(takes.types[i], " number DataFrame CsvScan ") && takes.types[i] != "" { got = must_be(w, got, takes.types[i], n) }
+        if !several && !in_words(takes.types[i], " number DataFrame CsvScan Tensor Matrix ") && !in_words(n, " tensor tensor_fill tensor_at reshape ") && takes.types[i] != "" { got = must_be(w, got, takes.types[i], n) }
         c = wait(no_wait(got.b, x.v), got)
         ready = push(ready, Kept(got.v, got.type, got.own, got.tag, got.parts))
     }
@@ -1868,6 +1899,13 @@ fn hidden_values(w: Around, start: Body, all: Array) -> Hidden {
     return Hidden(Around(w.all, names, w.result, w.end, w.next, w.base, -1), c, args, all)
 }
 // ผลของ x ซึ่งใช้ค่าใน h แล้วคืนค่าเหล่านั้น before คือตัวแปรก่อนมีค่าใน h
+// ฟังก์ชันของ lib/ ชื่อ n กับค่าที่คำนวณแล้วและรอการคืนอยู่
+fn with_values(w: Around, b: Body, n: String, first: Array, all: Array) -> Got {
+    h = hidden_values(w, b, all)
+    var args = first
+    for x in h.args { args = push(args, x) }
+    return with_hidden(w, b, h, Invoke(n, args))
+}
 fn with_hidden(w: Around, before: Body, h: Hidden, x: Expr) -> Got {
     var got = evaluate(h.w, h.b, x)
     if got.b.at < 0 || got.b.error != "" { return got }
@@ -2444,9 +2482,13 @@ fn shown(w: Around, got: Got) -> Got {
 fn built_in(b: Body, n: String, all: Array) -> Got {
     if len(all) == 0 { return no_value(b, n) }
     x: Kept = all[0]
-    if contains(" sqrt abs sin cos exp log pow f64 ", f" {n} ") {
+    if contains(" sqrt abs sin cos exp log pow f64 f32 ", f" {n} ") {
         real = as_real(plain(b, x.v, x.type))
         if n == "f64" { return real }
+        if n == "f32" {
+            bits = made(real.b, 44, 3, real.v, -1, -1, 0)
+            return as_kind(made(bits.b, 43, 4, bits.v, -1, -1, 0), "Float32")
+        }
         if n == "sqrt" { return made(real.b, 27, 4, real.v, -1, -1, 0) }
         if n == "abs" { return made(real.b, 28, 4, real.v, -1, -1, 0) }
         if n != "pow" { return from_system(real.b, n, [real.v], 4) }
@@ -2609,6 +2651,9 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
     }
     if n == "memory_truth" { return made(x.b, 35, 3, x.v, -1, -1, 0) }
     if n == "memory_real" { return made(x.b, 18, 4, x.v, -1, -1, 0) }
+    // สี่ไบต์ของ Float32 เป็น Float64 และกลับ
+    if n == "memory_single" { return made(x.b, 43, 4, x.v, -1, -1, 0) }
+    if n == "memory_single_bits" { return made(x.b, 44, 3, x.v, -1, -1, 0) }
     if n == "f64" { return made(x.b, 29, 4, x.v, -1, -1, 0) }
     if n == "int" { return made(x.b, 30, 3, x.v, -1, -1, 0) }
     if n == "abs" { return made(x.b, 28, 4, x.v, -1, -1, 0) }

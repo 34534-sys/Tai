@@ -1,5 +1,5 @@
 // ค่าที่รู้ชนิดเมื่อรัน เป็นสองจำนวน: ชนิด แล้วค่า
-// ชนิด: 0 Unit, 1 Bool, 2 Int, 3 Float64 (บิต), 4 ข้อความ, 5 Array, 6 Dict, 7 struct หรือ enum, 8 ไม่มีค่า, 9 ฟังก์ชัน
+// ชนิด: -3 Float32 (บิตของ Float64 ที่เท่ากัน), 0 Unit, 1 Bool, 2 Int, 3 Float64 (บิต), 4 ข้อความ, 5 Array, 6 Dict, 7 struct หรือ enum, 8 ไม่มีค่า, 9 ฟังก์ชัน
 // ตั้งแต่ 4 ยกเว้น 8 คือที่อยู่ของก้อนที่ขึ้นต้นด้วยจำนวนเจ้าของ
 //
 // ฟังก์ชันที่ทำไม่สำเร็จได้ให้เลขข้อผิดพลาดบวกหนึ่ง (0 คือสำเร็จ) และวางค่าที่ได้ไว้ที่ 384 (ชนิด) 392 (ค่า) 400 (ก้อนที่เปลี่ยนแล้ว)
@@ -24,6 +24,8 @@ fn value_keep(tag: Int, x: Int) {
         if owners > 0 { memory_set(3, x, owners + 1) }
     }
 }
+// ทศนิยมสองชนิดเก็บเป็นบิตของ Float64: 3 Float64 และ -3 Float32 ซึ่งไม่ใช่ก้อน
+fn is_real(tag: Int) -> Bool = tag == 3 || tag == 0 - 3
 fn value_drop(tag: Int, x: Int) {
     if tag >= 4 && tag != 8 {
         owners = memory_get(3, x)
@@ -65,6 +67,7 @@ fn type_name(tag: Int, x: Int) -> Int {
     if tag == 1 { return "Bool" }
     if tag == 2 { return "Int" }
     if tag == 3 { return "Float64" }
+    if tag == 0 - 3 { return "Float32" }
     if tag == 4 { return "String" }
     if tag == 5 { return "Array" }
     if tag == 6 { return "Dict" }
@@ -76,8 +79,11 @@ fn type_name(tag: Int, x: Int) -> Int {
 }
 // expected ..., got ... wanted คือ 0 number แล้วตามชนิด ข้อความของคู่นี้อยู่ในตารางของโปรแกรม
 fn misfit(wanted: Int, tag: Int, x: Int) -> Int {
-    if wanted >= 10 { return misfit_named(type_name(wanted, 0), tag, x) }
-    return wrong_with(33 + wanted * 10 + least(tag, 9), type_name(tag, x))
+    if wanted >= 10 || wanted < 0 { return misfit_named(type_name(wanted, 0), tag, x) }
+    var got = least(tag, 9)
+    // Float32 ไม่มีคำแนะนำของตัวเอง เหมือนค่าที่หายไป
+    if got < 0 { got = 8 }
+    return wrong_with(33 + wanted * 10 + got, type_name(tag, x))
 }
 fn misfit_named(wanted: Int, tag: Int, x: Int) -> Int = wrong_with(20, text_append(text_append(text_append(text_start("expected "), wanted), ", got "), type_name(tag, x)))
 // ชนิดตรงกับที่ต้องการหรือไม่ family คือเลขของ struct หรือ enum และ name คือชื่อของมัน
@@ -95,7 +101,7 @@ fn cannot(before: Int, tag: Int, x: Int) -> Int = wrong_with(21, text_append(tex
 
 fn value_same(t: Int, x: Int, u: Int, y: Int) -> Bool {
     if t != u { return false }
-    if t == 3 { return memory_as_real(x) == memory_as_real(y) }
+    if is_real(t) { return memory_as_real(x) == memory_as_real(y) }
     if t == 4 { return text_same(x, y) }
     if x == y && t < 5 { return true }
     if t == 10 { return x == y }
@@ -107,8 +113,9 @@ fn value_same(t: Int, x: Int, u: Int, y: Int) -> Bool {
 }
 // == ของโปรแกรม: จำนวนเต็มเท่ากับทศนิยมได้
 fn value_equal(t: Int, x: Int, u: Int, y: Int) -> Bool {
-    if t == 2 && u == 3 { return f64(x) == memory_as_real(y) }
-    if t == 3 && u == 2 { return memory_as_real(x) == f64(y) }
+    if t == 2 && is_real(u) { return f64(x) == memory_as_real(y) }
+    if is_real(t) && u == 2 { return memory_as_real(x) == f64(y) }
+    if is_real(t) && is_real(u) { return memory_as_real(x) == memory_as_real(y) }
     return value_same(t, x, u, y)
 }
 
@@ -121,14 +128,16 @@ fn value_math(op: Int, t: Int, x: Int, u: Int, y: Int) -> Int {
         if u != 4 { return misfit(4, u, y) }
         return give(4, text_join(x, y))
     }
-    if t != 2 && t != 3 { return misfit(0, t, x) }
-    if u != 2 && u != 3 { return misfit(0, u, y) }
+    if t != 2 && !is_real(t) { return misfit(0, t, x) }
+    if u != 2 && !is_real(u) { return misfit(0, u, y) }
     if t == 2 && u == 2 { return whole_math(op, x, y) }
     var a = memory_as_real(x)
     if t == 2 { a = f64(x) }
     var b = memory_as_real(y)
     if u == 2 { b = f64(y) }
-    return real_math(op, a, b)
+    code = real_math(op, a, b)
+    if op == 6 || t == 3 || u == 3 || code != 0 { return code }
+    return give(0 - 3, memory_bits(memory_single(memory_single_bits(given_real()))))
 }
 fn whole_math(op: Int, x: Int, y: Int) -> Int {
     if op == 1 {
@@ -181,7 +190,7 @@ fn real_math(op: Int, a: Float64, b: Float64) -> Int {
 // ค่าที่ k ใน x ผู้รับเป็นเจ้าของ field คือเขียนว่า x.k
 fn value_get(tag: Int, x: Int, t: Int, k: Int, field: Int) -> Int {
     if is_table(tag, x) { return table_get(x, t, k) }
-    if is_scan(tag, x) { return 16 - memory_truth(field == 0) }
+    if is_sealed(tag, x) { return 16 - memory_truth(field == 0) }
     if tag == 6 {
         if t != 4 { return 17 }
         i = dict_find(x, k)
@@ -268,7 +277,7 @@ fn no_real_of(tag: Int, x: Int) -> Int {
 // ตัวเลขใด ๆ เป็นทศนิยม
 fn value_real(tag: Int, x: Int) -> Int {
     if tag == 2 { return give(3, memory_bits(f64(x))) }
-    if tag == 3 { return give(3, x) }
+    if is_real(tag) { return give(3, x) }
     return no_real_of(tag, x)
 }
 fn is_struct(tag: Int, x: Int) -> Bool = tag == 7 && memory_get(3, shape_of(x) + 32) == 0
@@ -321,6 +330,7 @@ fn text_add(t: Int, tag: Int, x: Int) -> Int {
     }
     if tag == 2 { return text_add_whole(t, x) }
     if tag == 3 { return text_add_real(t, memory_as_real(x)) }
+    if tag == 0 - 3 { return text_add_single(t, memory_as_real(x)) }
     if tag == 4 { return text_append(t, x) }
     if tag == 5 { return text_add_list(t, x) }
     if tag == 6 { return text_add_dict(t, x) }
@@ -357,7 +367,7 @@ fn no_number(name: Int, tag: Int, x: Int) -> Int {
 // int และ round ของค่าที่รู้ชนิดเมื่อรัน
 fn value_whole(tag: Int, x: Int, nearest: Int, name: Int) -> Int {
     if tag == 2 { return give(2, x) }
-    if tag != 3 { return no_number(name, tag, x) }
+    if !is_real(tag) { return no_number(name, tag, x) }
     a = memory_as_real(x)
     if a != a || a - a != 0.0 { return 5 }
     if a >= 9223372036854775808.0 || a < 0.0 - 9223372036854775808.0 { return 1 }

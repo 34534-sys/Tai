@@ -359,9 +359,10 @@ fn cell_text(work: Int, s: Int, p: Int, row: Int, end: Int) -> Int {
         return after
     }
     var hash = 0
-    if doubled == 0 && count <= 128 {
+    if count <= 128 {
         hash = span_hash(word_at(work + 32), from, count)
-        id = word_known(word_at(s + 24), hash, from, count)
+        var id = 0 - 1
+        if doubled == 0 { id = word_known(word_at(s + 24), hash, from, count) }
         if id >= 0 {
             put_pair(out, id)
             return after
@@ -378,7 +379,8 @@ fn cell_text(work: Int, s: Int, p: Int, row: Int, end: Int) -> Int {
             if shift_right(bit_xor(x, hash), 16) == 0 {
                 i = bit_and(x, 65535) - 1
                 span = word_at(own + i * 8)
-                if span_count(span) == count { if span_same(word_at(work) + shift_right(span, 32), from, count) {
+                // ข้อความที่มีเครื่องหมายคำพูดซ้อนเทียบอย่างที่อยู่ในไฟล์
+                if span_count(span) == count && bit_and(span, 1) == doubled { if span_same(word_at(work) + shift_right(span, 32), from, count) {
                     put_pair(out, 32768 + i)
                     return after
                 } }

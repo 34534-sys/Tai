@@ -8,13 +8,17 @@ fn json_add(t: Int, tag: Int, x: Int, depth: Int) -> Int {
     if tag == 4 { return json_quote(t, x) }
     if tag == 0 || tag == 8 { return text_append(t, "null") }
     if tag == 1 || tag == 2 { return text_add(t, tag, x) }
-    if tag == 3 {
+    if is_real(tag) {
         a = memory_as_real(x)
-        if a - a == 0.0 { return json_real(t, a) }
+        if a - a == 0.0 {
+            if tag == 3 { return json_real(t, a) }
+            from = scratch()
+            return text_add_bytes(t, from, code_single(from, a) - from)
+        }
     }
     if tag == 5 { return json_list(t, x, depth) }
     if tag == 6 { return json_dict(t, x, depth) }
-    if tag == 7 && !is_table(tag, x) && !is_scan(tag, x) { return json_shape(t, x, depth) }
+    if tag == 7 && !is_sealed(tag, x) { return json_shape(t, x, depth) }
     if tag == 9 {
         // ฟังก์ชันที่มีชื่อแสดงเป็น fn f ข้อความนี้ใช้เฉพาะชื่อ
         name = shape_shown(x)

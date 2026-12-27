@@ -1,0 +1,256 @@
+// Tensor และ Matrix ของ lib/tensor.tai ช่องของ Tensor: 0 ขนาดของแต่ละแกน 1 ค่า ช่องของ Matrix: 0 แถว 1 คอลัมน์ 2 ค่า
+// ค่าคือ Array แบบ 25: Float32 ตัวละสี่ไบต์ ซึ่งโปรแกรมไม่เห็น และเปลี่ยนได้เฉพาะเมื่อยังสร้างไม่เสร็จ
+
+fn single_in(at: Int, i: Int) -> Float64 = memory_single(half_at(at + i * 4))
+fn put_single(at: Int, i: Int, x: Float64) { put_half(at + i * 4, memory_single_bits(x)) }
+// ก้อนที่ใหญ่กว่า 1,008 ไบต์ของระบบเริ่มที่ผลคูณของ 512 ค่าที่ 128 จึงลงตัวกับ cache line ซึ่งหน่วยคำนวณเมทริกซ์ของแมคทำเร็วกว่าหลายเท่า
+fn singles_at(x: Int) -> Int = x + 128
+fn singles_new(count: Int) -> Int {
+    out = list_new(25, count)
+    set_size(out, count)
+    return out
+}
+fn low_unset(count: Int) -> Int = give(5, singles_new(count))
+fn low_singles(count: Int, x: Float64) -> Int {
+    out = singles_new(count)
+    lanes_set(singles_at(out), count, x)
+    return give(5, out)
+}
+// ตัวเลขของหนึ่งแถว เริ่มที่ค่าที่ at ถ้า depth ไม่เป็น 0 ค่านี้อยู่ใน Array ซ้อนกันเท่านั้นชั้น
+fn low_put_row(data: Int, at: Int, row: Int, depth: Int) -> Int {
+    to = singles_at(data) + at * 4
+    count = size_of(row)
+    kind = word_at(row + 24)
+    if kind == 2 { for i in 0..count { put_single(to, i, f64(word_at(row + 32 + i * 8))) } } else if kind == 3 { lanes_narrow(to, row + 32, count) } else {
+        for i in 0..count {
+            tag = list_tag(row, i)
+            x = list_item(row, i)
+            if tag == 5 && depth > 0 {
+                if depth >= 16 || size_of(x) == 0 { return wrong_with(21, text_start("tensor expects nonempty arrays of rank <= 16")) }
+                return wrong_with(21, text_start("ragged tensor"))
+            }
+            what = value_real(tag, x)
+            if what != 0 { return what }
+            put_single(to, i, given_real())
+        }
+    }
+    return give(0, 0)
+}
+fn low_flat(data: Int) -> Int {
+    count = size_of(data)
+    out = list_new(3, count)
+    set_size(out, count)
+    lanes_widen(out + 32, singles_at(data), count)
+    return give(5, out)
+}
+// บวกตามลำดับ ผลรวมของศูนย์ที่ติดลบล้วนยังติดลบ
+fn low_added(data: Int) -> Int {
+    var sum = memory_as_real(shift_left(1, 63))
+    for i in 0..size_of(data) { sum = sum + single_in(singles_at(data), i) }
+    return give(3, memory_bits(sum))
+}
+fn low_single(data: Int, i: Int) -> Int = give(0 - 3, memory_bits(single_in(singles_at(data), i)))
+fn low_has_zero(data: Int) -> Int {
+    for i in 0..size_of(data) { if single_in(singles_at(data), i) == 0.0 { return give(1, 1) } }
+    return give(1, 0)
+}
+
+// Array ที่มีแต่ Float64 ให้ตัวเดิม ที่มีแต่ Int ให้ Array ใหม่ของ Float64 แบบอื่นให้ Array ว่าง
+fn low_reals(a: Int) -> Int {
+    kind = word_at(a + 24)
+    if kind == 3 {
+        value_keep(5, a)
+        return give(5, a)
+    }
+    count = size_of(a)
+    if kind != 2 { return give(5, list_new(3, 0)) }
+    out = list_new(3, count)
+    set_size(out, count)
+    for i in 0..count { put_real(out + 32 + i * 8, f64(word_at(a + 32 + i * 8))) }
+    return give(5, out)
+}
+fn low_dot(a: Int, b: Int) -> Int {
+    var sum = 0.0
+    for i in 0..size_of(a) { sum = sum + real_in(a + 32 + i * 8) * real_in(b + 32 + i * 8) }
+    return give(3, memory_bits(sum))
+}
+fn low_vadd(a: Int, b: Int) -> Int {
+    out = list_new(3, size_of(a))
+    set_size(out, size_of(a))
+    doubles_add(out + 32, a + 32, b + 32, size_of(a))
+    return give(5, out)
+}
+
+// ---- คำนวณทีละคู่ ----
+
+fn low_math(op: Int, t: Int, x: Int, u: Int, y: Int) -> Int = value_math(op, t, x, u, y)
+fn low_sum(tag: Int, x: Int) -> Int = value_sum(tag, x)
+
+// op: 1 + 2 - 3 * 4 / ด้านที่สั้นกว่าเริ่มใหม่เมื่อหมด และยาวหารด้านที่ยาวลงตัว
+fn low_paired(op: Int, a: Int, b: Int) -> Int {
+    count = greatest(size_of(a), size_of(b))
+    out = singles_new(count)
+    at = allocate(48)
+    put_word(at, singles_at(out))
+    put_word(at + 8, singles_at(a))
+    put_word(at + 16, singles_at(b))
+    put_word(at + 24, size_of(a))
+    put_word(at + 32, size_of(b))
+    put_word(at + 40, op)
+    if count < 131072 { paired_range(at, 0, count) } else { share_out(pieces_of(count), at, code_here("@paired_part")) }
+    give_back(at, 48)
+    return give(5, out)
+}
+fn pieces_of(count: Int) -> Int {
+    if cell_at(560) == 0 { return (count + 32767) / 32768 }
+    return worker_count()
+}
+fn paired_part(at: Int, part: Int) -> Int {
+    count = greatest(word_at(at + 24), word_at(at + 32))
+    size = (count + pieces_of(count) - 1) / pieces_of(count)
+    if part * size < count { paired_range(at, part * size, least((part + 1) * size, count)) }
+    return 0
+}
+fn paired_range(at: Int, first: Int, end: Int) {
+    op = word_at(at + 40)
+    wide = word_at(at + 24)
+    far = word_at(at + 32)
+    var from = first
+    while from < end {
+        var count = end - from
+        x = word_at(at + 8) + from % wide * 4
+        y = word_at(at + 16) + from % far * 4
+        to = word_at(at) + from * 4
+        if wide == 1 {
+            by = memory_single(half_at(x))
+            if op == 1 { lanes_add_by(to, y, count, by) } else if op == 2 { lanes_by_sub(to, y, count, by) } else if op == 3 { lanes_mul_by(to, y, count, by) } else { lanes_by_div(to, y, count, by) }
+        } else if far == 1 {
+            by = memory_single(half_at(y))
+            if op == 1 { lanes_add_by(to, x, count, by) } else if op == 2 { lanes_sub_by(to, x, count, by) } else if op == 3 { lanes_mul_by(to, x, count, by) } else { lanes_div_by(to, x, count, by) }
+        } else {
+            count = least(count, least(wide - from % wide, far - from % far))
+            if op == 1 { lanes_add(to, x, y, count) } else if op == 2 { lanes_sub(to, x, y, count) } else if op == 3 { lanes_mul(to, x, y, count) } else { lanes_div(to, x, y, count) }
+        }
+        from = from + count
+    }
+}
+// ค่าที่ใช้กับที่ i ของผลซึ่งมีขนาด out แกนที่ยาว 1 ใช้ค่าเดิมซ้ำ
+fn spread_place(start: Int, shape: Int, out: Int) -> Int {
+    var i = start
+    var p = 0
+    var stride = 1
+    rank = size_of(shape)
+    for k in 0..rank {
+        extent = word_at(out + 32 + (size_of(out) - 1 - k) * 8)
+        dim = word_at(shape + 32 + (rank - 1 - k) * 8)
+        if dim != 1 { p = p + i % extent * stride }
+        stride = stride * dim
+        i = i / extent
+    }
+    return p
+}
+fn low_place(i: Int, shape: Int, out: Int) -> Int = give(2, spread_place(i, shape, out))
+fn low_broadcast(op: Int, a: Int, first: Int, b: Int, second: Int, shape: Int, count: Int) -> Int {
+    out = singles_new(count)
+    for i in 0..count {
+        x = single_in(singles_at(a), spread_place(i, first, shape))
+        y = single_in(singles_at(b), spread_place(i, second, shape))
+        var z = x + y
+        if op == 2 { z = x - y }
+        if op == 3 { z = x * y }
+        if op == 4 { z = x / y }
+        put_single(singles_at(out), i, z)
+    }
+    return give(5, out)
+}
+fn low_positive(data: Int) -> Int {
+    out = singles_new(size_of(data))
+    lanes_positive(singles_at(out), singles_at(data), size_of(data))
+    return give(5, out)
+}
+// สลับสองแกนสุดท้ายซึ่งยาว m และ n ทีละช่อง 32 x 32 ทั้งสองฝั่งจึงอยู่ใกล้กัน
+fn low_turned(data: Int, m: Int, n: Int) -> Int {
+    count = size_of(data)
+    out = singles_new(count)
+    var from = 0
+    while from < count {
+        turn_one(singles_at(out) + from * 4, singles_at(data) + from * 4, m, n)
+        from = from + m * n
+    }
+    return give(5, out)
+}
+fn turn_one(to: Int, x: Int, m: Int, n: Int) {
+    var top = 0
+    while top < m {
+        var left = 0
+        while left < n {
+            for i in top..least(top + 32, m) {
+                var q = to + (left * m + i) * 4
+                for p in i * n + left..i * n + least(left + 32, n) {
+                    put_half(q, half_at(x + p * 4))
+                    q = q + m * 4
+                }
+            }
+            left = left + 32
+        }
+        top = top + 32
+    }
+}
+
+// ---- เท่ากันและข้อความ ----
+
+fn is_sealed(tag: Int, x: Int) -> Bool = tag == 7 && word_at(shape_of(x) + 32) >= 2
+fn is_matrix(x: Int) -> Bool = word_at(shape_of(x) + 32) == 5
+fn is_tensor(x: Int) -> Bool = word_at(shape_of(x) + 32) == 4
+fn singles_same(a: Int, b: Int) -> Bool {
+    if size_of(a) != size_of(b) { return false }
+    for i in 0..size_of(a) { if single_in(singles_at(a), i) != single_in(singles_at(b), i) { return false } }
+    return true
+}
+fn tensor_same(x: Int, y: Int) -> Bool {
+    if is_matrix(x) { return shape_item(x, 0) == shape_item(y, 0) && shape_item(x, 1) == shape_item(y, 1) && singles_same(shape_item(x, 2), shape_item(y, 2)) }
+    return list_same(shape_item(x, 0), shape_item(y, 0)) && singles_same(shape_item(x, 1), shape_item(y, 1))
+}
+fn tensor_text(start: Int, x: Int) -> Int {
+    if is_matrix(x) {
+        t = text_append(text_add_whole(text_append(start, "Matrix("), shape_item(x, 0)), " x ")
+        return text_append(text_add_whole(t, shape_item(x, 1)), ")")
+    }
+    shape = shape_item(x, 0)
+    data = shape_item(x, 1)
+    var t = text_append(text_add_list(text_append(start, "Tensor"), shape), " ")
+    if size_of(data) > 64 {
+        for i in 0..8 {
+            if i == 0 { t = text_append(t, "[") } else { t = text_append(t, ", ") }
+            a = single_in(singles_at(data), i)
+            if a - a == 0.0 {
+                from = scratch()
+                t = text_add_bytes(t, from, code_single(from, a) - from)
+            } else { t = text_add_single(t, a) }
+        }
+        return text_append(text_add_whole(text_append(t, "] ... ("), size_of(data)), " values)")
+    }
+    // แกนที่ลึกกว่าจบแล้วปิดด้วย ] และเปิดแกนใหม่ด้วย [
+    count = size_of(data)
+    for i in 0..count {
+        opens = edges_at(shape, i)
+        if i > 0 {
+            for k in 0..opens { t = text_append(t, "]") }
+            t = text_append(t, ", ")
+        }
+        for k in 0..opens { t = text_append(t, "[") }
+        t = text_add_single(t, single_in(singles_at(data), i))
+    }
+    for k in 0..size_of(shape) { t = text_append(t, "]") }
+    return t
+}
+// จำนวนแกนที่เริ่มใหม่ที่ค่าที่ i
+fn edges_at(shape: Int, i: Int) -> Int {
+    var size = 1
+    var out = 0
+    for k in 0..size_of(shape) {
+        size = size * word_at(shape + 32 + (size_of(shape) - 1 - k) * 8)
+        if i % size == 0 { out = out + 1 }
+    }
+    return out
+}

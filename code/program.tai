@@ -3,6 +3,7 @@ import tree
 import lower
 import make
 import make64
+import lanes
 import file
 import arm64
 import x64
@@ -338,15 +339,15 @@ fn machine_code(cpu: Int, body: Body, done: Ordered) -> Machine {
 fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, library: Array, runner: Array, files: Files) -> Built {
     var all = routines(routines(routines({}, runner, "@"), steps, ""), library, "")
     if len(library) > 0 { all["?takes"] = signatures() }
-    if !has(all, "%DataFrame") {
-        // โปรแกรมที่ไม่มีตารางไม่มีโค้ดของตาราง
-        for n in ["@table_get", "@table_same", "@table_text", "@scan_text"] {
+    // โปรแกรมที่ไม่มีตารางหรือ Tensor ไม่มีโค้ดของมัน
+    for owner, all_of_it in {"%DataFrame": ["@table_get", "@table_same", "@table_text", "@scan_text"], "%Tensor": ["@tensor_same", "@tensor_text"]} { if !has(all, owner) {
+        for n in all_of_it {
             f: Routine = all[n]
             var none = Whole(0)
             if f.result == "Bool" { none = Truth(false) }
             all[n] = Routine(f.params, f.types, f.result, [Line(0, Give(none))], true)
         }
-    }
+    } }
     for n in keys(all) { if !starts_with(n, "%") && !starts_with(n, "?") {
         f: Routine = all[n]
         if !f.low {
@@ -406,6 +407,15 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, li
     var i = 0
     while i < len(shared.queue) {
         n = shared.queue[i]
+        if starts_with(n, "@lanes_") || starts_with(n, "@doubles_") {
+            part = lanes_code(cpu, all, n)
+            if part.error != "" { return Built([], f"{n}: {part.error}") }
+            while len(code) % 16 != 0 { code = push(code, 0) }
+            starts = push(starts, len(code))
+            for x in part.bytes { code = push(code, x) }
+            i += 1
+            continue
+        }
         body = lowered(around_of(all, n), routine_of(all, n), shared)
         if body.error != "" {
             if starts_with(n, "@") { return Built([], f"{n}: {body.error}") }

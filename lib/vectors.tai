@@ -1,13 +1,20 @@
 // dot และ vadd: Array ของตัวเลขสองชุดที่ยาวเท่ากัน
+import low
 
 fn own_dot(a: Array, b: Array) -> Float64 {
     if len(a) != len(b) { fail("vector length mismatch") }
+    x = low_reals(a)
+    y = low_reals(b)
+    if len(x) == len(a) && len(y) == len(b) { return low_dot(x, y) }
     var out = 0.0
     for i in 0..len(a) { out += f64(a[i]) * f64(b[i]) }
     return out
 }
 fn own_vadd(a: Array, b: Array) -> Array<Float64> {
     if len(a) != len(b) { fail("vector length mismatch") }
+    x = low_reals(a)
+    y = low_reals(b)
+    if len(x) == len(a) && len(y) == len(b) { return low_vadd(x, y) }
     var out: Array<Float64> = []
     for i in 0..len(a) { out = push(out, f64(a[i]) + f64(b[i])) }
     return out

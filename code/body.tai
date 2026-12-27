@@ -43,7 +43,7 @@ fn inputs(insts: Array<Int>, pool: Array<Int>, i: Int) -> Array<Int> {
     return out
 }
 // ผลหายไปได้ถ้าไม่มีใครใช้
-fn is_quiet(op: Int) -> Bool = op < 36 && op != 19 && op != 20 || op == 42
+fn is_quiet(op: Int) -> Bool = op < 36 && op != 19 && op != 20 || op >= 42
 
 // ลำดับที่ตัวที่ต้องผ่านก่อนมาก่อนเสมอ มีเฉพาะช่องที่ไปถึงได้
 fn walk(blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>) -> Array<Int> {

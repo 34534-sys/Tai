@@ -3,7 +3,7 @@ import low
 import chart
 
 fn own_element(tag: String, attrs, children) -> Dict {
-    if low_type(low_names(attrs)) == "Unit" { fail("invalid element arguments or status") }
+    if !has_names(attrs) { fail("invalid element arguments or status") }
     return {"tag": tag, "attrs": attrs, "children": children}
 }
 fn own_element_in(tag: String, children) -> Dict = {"tag": tag, "attrs": {}, "children": children}
@@ -11,12 +11,15 @@ fn own_component(tag: String, css: String, children) -> Dict = {"tag": tag, "att
 fn own_component_in(tag: String, children) -> Dict = {"tag": tag, "attrs": "", "children": children}
 fn own_html_page_in(title: String, children) -> String = own_html_page(title, "", children)
 fn own_html_page(title: String, css: String, children) -> String {
-    var p = Page([], 0, 100000)
-    p = page_add(p, "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + html_escaped(title) + "</title>")
-    p = page_add(p, style_link(css) + "</head><body>")
-    p = rendered(p, children, 0)
-    p = page_add(p, "</body></html>")
-    return join(p.parts, "")
+    page = low_page()
+    low_page_add(page, "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>")
+    low_page_escaped(page, title)
+    low_page_add(page, "</title>")
+    style_link(page, css)
+    low_page_add(page, "</head><body>")
+    render(page, children, 0)
+    low_page_add(page, "</body></html>")
+    return low_page_text(page)
 }
 fn answer_of(name: String, code: Int, body: String, format: String) -> Dict {
     if code < 200 || code > 599 { fail(f"invalid {name} arguments or status") }
@@ -27,21 +30,13 @@ fn own_css_response(code: Int, body: String) -> Dict = answer_of("css_response",
 
 // ---- ต้นไม้ของหน้า ----
 
-// size คือจำนวนไบต์ left คือจำนวน node ที่ยังรับได้
-struct Page { parts: Array<String>, size: Int, left: Int }
-fn page_add(p: Page, s: String) -> Page {
-    size = p.size + low_bytes(s)
-    if size > 8388608 { fail("HTML exceeds 8 MiB") }
-    return Page(push(p.parts, s), size, p.left)
-}
-fn html_escaped(s: String) -> String {
-    if contains(s, from_codes([0])) { fail("NUL in HTML") }
-    return replace(replace(replace(replace(replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;"), "'", "&#39;")
-}
-fn style_link(path: String) -> String {
-    if path == "" { return "" }
-    must_be_local(path)
-    return "<link rel=\"stylesheet\" href=\"" + html_escaped(path) + "\">"
+fn style_link(page: Array, path: String) {
+    if path != "" {
+        must_be_local(path)
+        low_page_add(page, "<link rel=\"stylesheet\" href=\"")
+        low_page_escaped(page, path)
+        low_page_add(page, "\">")
+    }
 }
 fn must_be_local(path: String) {
     var fine = (starts_with(path, "/") || starts_with(path, "#")) && !starts_with(path, "//")
@@ -57,55 +52,70 @@ fn plain_name(n: String) -> Bool {
     for c in codes(n) { if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) { return false } }
     return true
 }
-fn attributes(all) -> String {
-    var out: Array<String> = []
+// Dict หรือ struct
+fn has_names(x) -> Bool = low_tag(x) == 6 || low_tag(x) == 7 && low_type(low_names(x)) != "Unit"
+fn is_number(tag: Int) -> Bool = tag == 2 || tag == 3 || tag == -3
+fn attributes(page: Array, all) {
     for n in low_names(all) {
         x = low_part(all, n)
-        type = low_type(x)
-        if !known_attribute(n) { fail("unsupported HTML attribute " + n) }
+        type = low_tag(x)
+        if !low_page_knows(page, 3, n) {
+            if !known_attribute(n) { fail("unsupported HTML attribute " + n) }
+            low_page_learns(page, 3, n)
+        }
         if n == "action" || n == "href" || n == "src" {
-            if type != "String" { fail("expected a local URL") }
+            if type != 4 { fail("expected a local URL") }
             must_be_local(x)
         }
-        if type == "Bool" { if x { out = push(out, " " + n) } } else if type == "String" { out = push(out, " " + n + "=\"" + html_escaped(x) + "\"") } else if type == "Int" || type == "Float64" { out = push(out, " " + n + "=\"" + str(x) + "\"") } else { fail("expected scalar HTML attribute") }
+        if type != 1 || x == true {
+            if type == 1 { low_page_three(page, " ", n, "") } else {
+                low_page_three(page, " ", n, "=\"")
+                if type == 4 { low_page_escaped(page, x) } else if is_number(type) { low_page_add(page, str(x)) } else { fail("expected scalar HTML attribute") }
+                low_page_add(page, "\"")
+            }
+        }
     }
-    return join(out, "")
 }
-fn rendered(before: Page, x, depth: Int) -> Page {
-    if depth > 64 || before.left == 0 { fail("HTML tree too large") }
-    var p = Page(before.parts, before.size, before.left - 1)
-    type = low_type(x)
-    if type == "String" { return page_add(p, html_escaped(x)) }
-    if type == "Int" || type == "Bool" || type == "Float64" { return page_add(p, str(x)) }
-    if type == "Array" {
-        for child in x { p = rendered(p, child, depth + 1) }
-        return p
+fn render(page: Array, x, depth: Int) {
+    low_page_node(page, depth)
+    type = low_tag(x)
+    if type == 4 { low_page_escaped(page, x) } else if type == 1 || is_number(type) { low_page_add(page, str(x)) } else if type == 5 { for child in x { render(page, child, depth + 1) } } else { render_node(page, x, depth) }
+}
+fn render_node(page: Array, x, depth: Int) {
+    if !has_names(x) { fail("invalid HTML child") }
+    parts = low_node(x)
+    if len(parts) < 3 { fail("expected HTML node") }
+    if low_tag(parts[0]) != 4 { fail("expected HTML node") }
+    tag: String = parts[0]
+    attrs = parts[1]
+    children = parts[2]
+    if tag == "chart" {
+        low_page_add(page, drawn(x))
+        return 0
     }
-    if low_type(low_names(x)) == "Unit" { fail("invalid HTML child") }
-    if !has(x, "tag") || !has(x, "attrs") || !has(x, "children") { fail("expected HTML node") }
-    named = low_part(x, "tag")
-    if low_type(named) != "String" { fail("expected HTML node") }
-    tag: String = named
-    attrs = low_part(x, "attrs")
-    children = low_part(x, "children")
-    if tag == "chart" { return page_add(p, drawn(x)) }
-    shadow = low_type(attrs) == "String"
+    shadow = low_tag(attrs) == 4
     if shadow {
         if !contains(tag, "-") || !plain_name(tag) || codes(tag)[0] < 97 { fail("expected component name such as tai-card") }
-        p = page_add(p, "<" + tag + "><template shadowrootmode=\"open\">" + style_link(attrs))
+        low_page_three(page, "<", tag, "><template shadowrootmode=\"open\">")
+        style_link(page, attrs)
     } else {
-        if !known_element(tag) { fail("unsupported HTML element " + tag) }
-        if low_type(low_names(attrs)) == "Unit" { fail("invalid attributes") }
-        p = page_add(p, "<" + tag + attributes(attrs) + ">")
+        if !low_page_knows(page, 2, tag) {
+            if !known_element(tag) { fail("unsupported HTML element " + tag) }
+            low_page_learns(page, 2, tag)
+        }
+        if !has_names(attrs) { fail("invalid attributes") }
+        low_page_three(page, "<", tag, "")
+        attributes(page, attrs)
+        low_page_add(page, ">")
     }
     if tag == "input" || tag == "img" || tag == "hr" || tag == "br" {
-        kind = low_type(children)
-        if kind == "String" || kind == "Array" { if len(children) == 0 { return p } }
+        kind = low_tag(children)
+        if kind == 4 || kind == 5 { if len(children) == 0 { return 0 } }
         fail("void element must have empty children")
     }
-    p = rendered(p, children, depth + 1)
-    if shadow { p = page_add(p, "</template>") }
-    return page_add(p, "</" + tag + ">")
+    render(page, children, depth + 1)
+    if shadow { low_page_add(page, "</template>") }
+    low_page_three(page, "</", tag, ">")
 }
 
 // ---- ฟอร์ม ----
