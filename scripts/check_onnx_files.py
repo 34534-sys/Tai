@@ -206,7 +206,7 @@ def main():
     tai = os.path.abspath(sys.argv[1])
     first = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     seeds = int(sys.argv[3]) if len(sys.argv) > 3 else 3
-    env = dict(os.environ, TAI_JIT="off", TAI_FUSED="off" if CPU == "x86_64" else "")
+    env = dict(os.environ, TAI_JIT="off", TAI_FUSED="off" if CPU.endswith("x86_64") else "")
     wrong = lines = used = 0
     here = check_lower.HERE
     with tempfile.TemporaryDirectory() as t:
@@ -215,6 +215,7 @@ def main():
         maker.mkdir()
         for f in [*(here / "front").glob("*.tai"), *(here / "code").glob("*.tai"), here / "scripts" / "build_with_tai.tai"]:
             shutil.copy(f, maker)
+        begin = check_lower.starts(where)
         for seed in range(first, first + seeds):
             r = random.Random(seed)
             (where / "all.tai").write_text(program(where, 150))
@@ -223,7 +224,7 @@ def main():
             if not (where / "all").exists():
                 sys.exit(o.stdout + o.stderr)
             (where / "all").chmod(0o755)
-            known, own = (subprocess.run(c, cwd=where, env=env, capture_output=True, text=True) for c in ([tai, "run", "all.tai"], [str(where / "all")]))
+            known, own = (subprocess.run(c, cwd=where, env=env, capture_output=True, text=True) for c in ([tai, "run", "all.tai"], begin + [str(where / "all")]))
             a, b = known.stdout.splitlines(), own.stdout.splitlines()
             lines += len(a)
             used += sum(x.startswith("[") for x in a)

@@ -13,7 +13,7 @@ import random
 
 import check_lower
 
-SPLIT = os.environ.get("TAI_CPU") == "x86_64"
+SPLIT = os.environ.get("TAI_CPU", "").endswith("x86_64")
 if SPLIT:
     os.environ["TAI_FUSED"] = "off"
 

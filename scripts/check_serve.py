@@ -13,6 +13,8 @@ import sys
 import tempfile
 import threading
 
+import check_lower
+
 home = pathlib.Path(__file__).resolve().parents[1]
 tai, maker = (pathlib.Path(x).resolve() for x in (sys.argv[1], os.environ["TAI_MAKER"]))
 first, count = (int(x) for x in (sys.argv[2:4] + ["1", "20"][len(sys.argv) - 2:])[:2])
@@ -172,6 +174,7 @@ def serve(command, folder, requests):
 kinds, wrong, resets = {}, 0, 0
 with tempfile.TemporaryDirectory() as folder:
     folder = pathlib.Path(folder)
+    begin = check_lower.starts(folder)
     for seed in range(first, first + count):
         r = random.Random(seed)
         typed = r.random() < 0.5
@@ -182,7 +185,7 @@ with tempfile.TemporaryDirectory() as folder:
             sys.exit(f"seed {seed}: {made.stdout}{made.stderr}")
         (folder / "a.out").chmod(0o755)
         requests = [(request(r), [r.random() for _ in range(r.choice([0, 0, 0, 1, 3]))]) for _ in range(REQUESTS)]
-        a, b = (serve(c, folder, requests) for c in ([tai, "run", "a.tai"], ["./a.out"]))
+        a, b = (serve(c, folder, requests) for c in ([tai, "run", "a.tai"], begin + ["./a.out"]))
         bad = a[0] != b[0] or len(a[1]) != len(b[1])
         if bad:
             print(f"seed {seed}: output differs\n{a[0][-1500:].decode(errors='replace')}\n=====\n{b[0][-1500:].decode(errors='replace')}")

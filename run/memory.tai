@@ -124,7 +124,8 @@ fn unguard(at: Int, size: Int) {
     room = guarded_room(size)
     base = at + bit_and(size + 7, 0 - 8) - room
     var wrong = 0
-    if bit_and(base, 16383) != 0 { wrong = 1 } else {
+    // บน x86-64 ระบบให้ที่อยู่ที่หารด้วย 4,096 ลงตัว
+    if bit_and(base, 4095) != 0 { wrong = 1 } else {
         for i in 0..bit_and(at - base, 63) { if memory_get(0, at - 1 - i) != 0xa5 { wrong = 1 } }
         for i in size..bit_and(size + 7, 0 - 8) { if memory_get(0, at + i) != 0xa5 { wrong = 1 } }
     }

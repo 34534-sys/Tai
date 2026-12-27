@@ -284,7 +284,7 @@ def made(tai, where, name, text):
 def told(command, place):
     """What is said about each file, and the files that stopped the program."""
     out, last, bad = {}, '', []
-    env = dict(os.environ, TAI_JIT='off', TAI_FUSED='off' if CPU == 'x86_64' else '')
+    env = dict(os.environ, TAI_JIT='off', TAI_FUSED='off' if CPU.endswith('x86_64') else '')
     while True:
         p = subprocess.run(command + [last], cwd=place, env=env, capture_output=True, text=True, errors='replace')
         for part in p.stdout.split('== ')[1:]:
@@ -307,6 +307,7 @@ def main():
         here = check_lower.HERE
         for f in [*(here / 'front').glob('*.tai'), *(here / 'code').glob('*.tai'), here / 'scripts' / 'build_with_tai.tai']: shutil.copy(f, maker)
         made(tai, where, 'read', READ)
+        begin = check_lower.starts(where)
         for seed in range(first, first + seeds):
             r, rng = random.Random(seed), np.random.default_rng(seed)
             a, b = where / 'a', where / 'b'
@@ -314,7 +315,7 @@ def main():
             files(a / 'p', 400)
             shutil.copytree(a, b)
             known, crashed = told([tai, 'run', str(where / 'read.tai')], a)
-            own, alive = told([str(where / 'read')], b)
+            own, alive = told(begin + [str(where / 'read')], b)
             for n in alive: print(f'seed {seed} {n}: stopped')
             wrong += len(alive); total += len(known) - len(crashed); stopped += len(crashed)
             damaged += sum('damaged or' in x for x in known.values())
@@ -328,9 +329,9 @@ def main():
             for x in (a, b): shutil.rmtree(x); x.mkdir()
             (where / 'write').unlink(missing_ok=True)
             made(tai, where, 'write', writing(40))
-            env = dict(os.environ, TAI_JIT='off', TAI_FUSED='off' if CPU == 'x86_64' else '')
+            env = dict(os.environ, TAI_JIT='off', TAI_FUSED='off' if CPU.endswith('x86_64') else '')
             shutil.copy(where / 'write.tai', a); shutil.copy(where / 'write.tai', b)
-            o = [subprocess.run(c, cwd=x, env=env, capture_output=True, text=True) for x, c in ((a, [tai, 'run', 'write.tai']), (b, [str(where / 'write')]))]
+            o = [subprocess.run(c, cwd=x, env=env, capture_output=True, text=True) for x, c in ((a, [tai, 'run', 'write.tai']), (b, begin + [str(where / 'write')]))]
             same = o[0].stdout == o[1].stdout and o[0].stderr == o[1].stderr
             left = subprocess.run(['diff', '-rq', str(a), str(b)], capture_output=True, text=True).stdout
             if not same or left:

@@ -8,7 +8,7 @@ import random
 
 import check_lower
 
-if os.environ.get("TAI_CPU") == "x86_64":
+if os.environ.get("TAI_CPU", "").endswith("x86_64"):
     # Rosetta cannot add and multiply with one rounding.
     os.environ["TAI_FUSED"] = "off"
 
