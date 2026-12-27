@@ -304,6 +304,101 @@ fn tables() {
 fn pages() {
     on_both_cpus("pages", include_str!("lower_pages.txt"))
 }
+/// Windows of AppKit, driven by `window_test`. scripts/check_windows.py makes more of them.
+/// tests/window.rs and tests/browser.rs try programs of the maker too when TAI_MAKER is set.
+#[test]
+fn windows() {
+    let check = home().join("scripts/window_page.py");
+    let o = Command::new("python3").arg(check).arg("check").output();
+    let o = o.unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    on_both_cpus("windows", include_str!("lower_windows.txt"))
+}
+/// A window in a browser: every route once, and a mistake in the handler that ends the program.
+#[test]
+fn windows_in_a_browser() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let d = dir("browser");
+    let src = r#"fn h(event: Dict) -> Dict {
+    print(event)
+    if event.action == "bad" { return {"message": 1 / 0} }
+    return {"message": event.text, "rows": [{"n": 1}], "state": 5}
+}
+window({"buttons": ["go", "bad"], "columns": ["n"]}, h)
+"#;
+    let post = |path: &str, body: &str| {
+        let n = body.len();
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\nX-Tai-Token: TOKEN\r\nContent-Length: {n}\r\n\r\n{body}"
+        )
+    };
+    let get = |path: &str| format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\n\r\n");
+    let asked = [
+        get("/?t=TOKEN"),
+        get("/"),
+        get("/app.js?t=TOKEN"),
+        get("/app.css?t=TOKEN"),
+        get("/none?t=TOKEN"),
+        get("/favicon.ico"),
+        get("/launch/1"),
+        get("/?t=TOKEN").replace("GET", "HEAD"),
+        get("/?t=TOKEN").replace("127.0.0.1", "localhost"),
+        post("/event", r#"{"action":"open"}"#),
+        post("/event", r#"{"action":"go","text":"ไทย","row":0}"#),
+        post("/event", r#"{"action":"go","row":1}"#),
+        post("/event", r#"{"action":"go","text":5}"#),
+        post("/event", "[1"),
+        post("/close?grace=1", ""),
+        post("/event", r#"{"action":"bad"}"#),
+    ];
+    let mut known: Option<(String, String, Vec<String>)> = None;
+    let mut c = Command::new("arch");
+    let other = c.args(["-x86_64", "/usr/bin/true"]).status().unwrap();
+    for cpu in ["", "arm64", "arm64-guard", "x86_64"] {
+        if cpu == "x86_64" && !other.success() {
+            continue;
+        }
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
+        c.args(["run", "0.tai"]);
+        fs::write(d.0.join("0.tai"), src).unwrap();
+        if !cpu.is_empty() {
+            let o = build(&d, cpu, &[src]);
+            assert!(o.status.success(), "{}", text(&o));
+            let own = d.0.join("0");
+            Command::new("chmod").arg("+x").arg(&own).status().unwrap();
+            c = Command::new(own);
+        }
+        c.current_dir(&d.0);
+        c.env("TAI_WINDOW", "browser").env("TAI_NO_BROWSER", "1");
+        c.stdout(std::process::Stdio::piped());
+        let mut p = c.stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let mut told = BufReader::new(p.stderr.take().unwrap());
+        let mut first = String::new();
+        told.read_line(&mut first).unwrap();
+        let (place, token) = first.trim_end().split_once("/?t=").unwrap();
+        let port = place.rsplit(':').next().unwrap();
+        let answers = asked.iter().map(|x| {
+            let mut s = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+            let x = x.replace("PORT", port).replace("TOKEN", token);
+            s.write_all(x.as_bytes()).unwrap();
+            let mut out = Vec::new();
+            let _ = s.read_to_end(&mut out);
+            let out = String::from_utf8(out).unwrap();
+            out.replace(token, "TOKEN").replace(port, "PORT")
+        });
+        let answers: Vec<_> = answers.collect();
+        let (mut said, mut printed) = (String::new(), String::new());
+        told.read_to_string(&mut said).unwrap();
+        let mut out = p.stdout.take().unwrap();
+        out.read_to_string(&mut printed).unwrap();
+        assert!(!p.wait().unwrap().success(), "{cpu}: {said}");
+        let all = (said, printed, answers);
+        match &known {
+            None => known = Some(all),
+            Some(x) => assert_eq!(*x, all, "{cpu}"),
+        }
+    }
+}
 /// `serve`: the same requests, right and wrong, to both. scripts/check_serve.py makes more of them.
 #[test]
 fn serving() {

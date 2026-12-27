@@ -543,7 +543,7 @@ fn app_folder(name: Int) -> Int {
     text_drop(short)
     for i in 0..size_of(name) { if is_slash(name, i) || byte_of(name, i) == 92 { odd = true } }
     if odd { return wrong_with(20, text_start("expected an application name")) }
-    home = system_call("getenv", bytes_of("HOME"))
+    home = environment("HOME")
     if home == 0 { return wrong_with(21, text_start("HOME is unavailable")) }
     if byte_at(home) != 47 { return wrong_with(20, text_start("expected absolute HOME")) }
     no = may_have_folder(name)

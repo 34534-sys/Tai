@@ -13,11 +13,11 @@ fn own_chart(kind: String, x, y, title: String, x_title: String, y_title: String
 }
 fn own_svg(node: Dict) -> String = drawn(node)
 fn drawn(node) -> String {
-    if has(node, "tag") && has(node, "attrs") {
+    if low_type(node) == "Dict" { if has(node, "tag") && has(node, "attrs") {
         tag = low_part(node, "tag")
         all = low_part(node, "attrs")
         if low_type(tag) == "String" && low_type(all) == "Dict" { if tag == "chart" { return chart_drawn(chart_from(all)) } }
-    }
+    } }
     fail("svg expects what chart gives")
     return ""
 }

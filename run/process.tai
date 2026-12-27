@@ -22,6 +22,18 @@ fn random_next() -> Float64 {
     z = bit_xor(z, high_bits(z, 27)) * (0 - 0x6b2fb644ecceee15)
     return f64(high_bits(bit_xor(z, high_bits(z, 31)), 11)) / 9007199254740992.0
 }
+// ที่ของค่าใน environment หรือ 0
+fn environment(name: Int) -> Int {
+    p = for_system(name)
+    from = system_call("getenv", p + 32)
+    text_drop(p)
+    return from
+}
+fn sleep_for(thousandths: Int) { system_call("usleep", thousandths * 1000) }
+// ไบต์ที่เดาไม่ได้
+fn random_bytes(at: Int, count: Int) { system_call("arc4random_buf", at, count) }
+// ช่อง file ของโปรแกรมที่จะเริ่มไม่ต่อกับอะไร 2 คืออ่านและเขียน
+fn nothing_at(actions: Int, file: Int) { system_call("posix_spawn_file_actions_addopen", actions, file, bytes_of("/dev/null"), 2, 0) }
 fn high_bits(x: Int, places: Int) -> Int = bit_and(shift_right(x, places), shift_right(0x7fffffffffffffff, places - 1))
 fn random_from(x: Int) { put_cell(408, x) }
 
@@ -178,7 +190,7 @@ fn run_kept(program: Int, list: Int) -> Int {
         actions = at + 16
         system_call("posix_spawn_file_actions_init", actions)
         // ท่อที่ได้เลข 0 ถึง 2 เกิดเมื่อโปรแกรมนี้เริ่มโดยไม่มีไฟล์เหล่านั้น
-        system_call("posix_spawn_file_actions_addopen", actions, 0, bytes_of("/dev/null"), 0, 0)
+        nothing_at(actions, 0)
         system_call("posix_spawn_file_actions_adddup2", actions, half_at(at + 4), 1)
         system_call("posix_spawn_file_actions_adddup2", actions, half_at(at + 12), 2)
         for i in 0..4 { if half_at(at + i * 4) > 2 { system_call("posix_spawn_file_actions_addclose", actions, half_at(at + i * 4)) } }

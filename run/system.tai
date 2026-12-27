@@ -132,6 +132,8 @@ fn kind_of_words(what: Int, more: Int) -> Int {
     if text_starts(more, "invalid training option") { return 1004 }
     if text_starts(more, "column '") && text_ends(more, " in the second") { return 1005 }
     if text_starts(more, "JSON cannot encode a task") { return 1006 }
+    if text_starts(more, "expected String") { return 1008 }
+    if text_starts(more, "expected Int") { return 1009 }
     return 0
 }
 fn add_line(t: Int, line: Int) -> Int = text_append(text_add_whole(t, line), ": ")
@@ -210,19 +212,40 @@ fn attempt_wrong() -> Int {
     return attempt_result(t, 0, 0, 0)
 }
 // เหมือน attempt_wrong แต่บอกที่ด้วย: ในไฟล์หลักคือบรรทัดกับข้อความ ในโมดูลคือทุกอย่างที่โปรแกรมที่หยุดบอก
+// value คือทุกอย่างที่ low_raise ต้องใช้ให้ผิดแบบเดิมอีกครั้ง
 fn attempt_told() -> Int {
+    // low_raise ใน lib/ ฝากบรรทัดไว้โดยยังไม่มีใครรับ
+    fault_at(0)
     line = cell_at(56)
+    var kept = list_push(list_push(list_push(list_new(0, 4), 2, cell_at(0)), 2, line), 2, cell_at(600))
+    if cell_at(48) != 0 {
+        value_keep(4, cell_at(48))
+        kept = list_push(kept, 4, cell_at(48))
+    }
     table = memory_here(0) + cell_at(40)
     files = memory_here(0) + word_at(table + 40)
     if word_at(files) > 0 && line >= word_at(files + 8) {
         t = explained(text_start(""), cell_at(0) - 1, line)
         value_drop(6, attempt_wrong())
         if text_ends(t, "\n") { t = text_until(t, t + 31 + size_of(t)) }
-        return attempt_result(text_add_own(text_start("line "), t), 0, 0, 0)
+        return attempt_result(text_add_own(text_start("line "), t), 0, 5, kept)
     }
     d = attempt_wrong()
-    old = dict_item(d, dict_find(d, "error"))
-    return dict_put(d, "error", 4, text_append(add_line(text_start("line "), line), old))
+    var t = text_start("")
+    // ที่ผิดใน lib/ ยังไม่มีบรรทัด
+    if line > 0 { t = add_line(text_append(t, "line "), line) }
+    t = text_append(t, dict_item(d, dict_find(d, "error")))
+    return dict_put(dict_put(d, "error", 4, t), "value", 5, kept)
+}
+fn low_raise(kept: Int) -> Int {
+    line = list_item(kept, 1)
+    if line > 0 { put_cell(600, 0 - line * 4294967296 - list_item(kept, 2)) }
+    if size_of(kept) > 3 {
+        more = list_item(kept, 3)
+        value_keep(4, more)
+        put_cell(48, more)
+    }
+    return list_item(kept, 0)
 }
 fn text_before(t: Int, part: Int) -> Int {
     at = text_find(t, part, 0)
@@ -235,5 +258,13 @@ fn fault_from(line: Int, last: Int) {
     fault_at(line)
     if cell_at(56) > last && cell_at(600) == 0 { put_cell(600, line) }
 }
-fn fault_at(line: Int) { if cell_at(56) == 0 { put_cell(56, line) } }
+fn fault_at(line: Int) {
+    if cell_at(56) != 0 { return 0 }
+    // บรรทัดที่ low_raise ฝากไว้
+    kept = 0 - cell_at(600)
+    if kept <= 0 { put_cell(56, line) } else {
+        put_cell(56, kept / 4294967296)
+        put_cell(600, kept % 4294967296)
+    }
+}
 fn attempt_result(error: Int, ok: Int, tag: Int, x: Int) -> Int = dict_put(dict_put(dict_put(dict_new(3), "error", 4, error), "ok", 1, ok), "value", tag, x)

@@ -1,0 +1,312 @@
+// หน้าต่างของ macOS หน้าตาและพฤติกรรมเดียวกับ src/ui.m ตัวที่บอกว่าเปิดอะไรคือ lib/window.tai
+//
+// AppKit โหลดเมื่อเปิดหน้าต่างแรก ทุกคำสั่งส่งผ่าน objc_msgSend บนเธรดหลัก
+// ตัวรับเหตุการณ์คือวัตถุของคลาส TaiWindowController มีที่ของตัวเอง 80 ไบต์:
+//   0 แอป 8 หน้าต่าง 16 ช่องพิมพ์ 24 ข้อความ 32 ตาราง 40 กราฟ 48 แถวซึ่งเป็น Array ของ Tai
+//   56 ปุ่มทั้งหมด 64 ปุ่มที่ถูกกดซึ่งนับจาก 1 หรือ 0 เมื่อปิด 72 กำลังรอเหตุการณ์อยู่
+// คลาสจำตัวรับที่เปิดอยู่ไว้ หน้าต่างจึงมีได้ทีละบาน
+
+fn selector(name: Int) -> Int = system_call("sel_registerName", bytes_of(name))
+fn native_class(name: Int) -> Int = system_call("objc_getClass", bytes_of(name))
+fn ask(object: Int, name: Int, a: Int, b: Int, c: Int, d: Int) -> Int = system_call("objc_msgSend", object, selector(name), a, b, c, d)
+fn ask_real(object: Int, name: Int, a: Float64, b: Float64) -> Int = system_call("objc_msgSend", object, selector(name), a, b)
+fn tell(object: Int, name: Int, a: Int) { ask(object, name, a, 0, 0, 0) }
+fn of_object(object: Int, name: Int) -> Int = ask(object, name, 0, 0, 0, 0)
+fn is_yes(x: Int) -> Bool = bit_and(x, 255) != 0
+// วัตถุใหม่ซึ่งอยู่จนจบ pool ถ้าไม่มีใครเก็บไว้
+fn view_of(class: Int) -> Int = of_object(of_object(of_object(native_class(class), "alloc"), "init"), "autorelease")
+fn native_text(t: Int) -> Int = of_object(ask(of_object(native_class("NSString"), "alloc"), "initWithBytes:length:encoding:", t + 32, size_of(t), 4, 0), "autorelease")
+fn new_pool() -> Int = of_object(of_object(native_class("NSAutoreleasePool"), "alloc"), "init")
+fn end_pool(pool: Int) { of_object(pool, "drain") }
+// CGRect ส่งต่างกันในแต่ละ CPU ที่อยู่ของมันไม่ต่าง
+fn put_frame(view: Int, x: Float64, y: Float64, wide: Float64, high: Float64) {
+    at = allocate(32)
+    put_real(at, x)
+    put_real(at + 8, y)
+    put_real(at + 16, wide)
+    put_real(at + 24, high)
+    box = ask(native_class("NSValue"), "valueWithBytes:objCType:", at, bytes_of("{CGRect={CGPoint=dd}{CGSize=dd}}"), 0, 0)
+    give_back(at, 32)
+    ask(view, "setValue:forKey:", box, native_text("frame"), 0, 0)
+}
+fn width_of(view: Int) -> Float64 {
+    at = allocate(32)
+    ask(ask(view, "valueForKey:", native_text("frame"), 0, 0, 0), "getValue:", at, 0, 0, 0)
+    x = real_in(at + 16)
+    give_back(at, 32)
+    return x
+}
+
+// ---- ที่ AppKit เรียก ----
+
+fn own_part(self: Int) -> Int = system_call("object_getIndexedIvars", self)
+fn chosen(self: Int, choice: Int) {
+    at = own_part(self)
+    put_word(at + 64, choice)
+    if word_at(at + 72) != 0 { tell(word_at(at), "stopModalWithCode:", choice) }
+}
+fn ui_clicked(self: Int, name: Int, button: Int) -> Int {
+    chosen(self, of_object(button, "tag"))
+    return 0
+}
+fn ui_closing(self: Int, name: Int, window: Int) -> Int {
+    chosen(self, 0)
+    return 0
+}
+fn ui_count(self: Int, name: Int, table: Int) -> Int = rows_in(own_part(self))
+fn rows_in(at: Int) -> Int {
+    rows = word_at(at + 48)
+    if rows == 0 { return 0 }
+    return size_of(rows)
+}
+fn ui_cell(self: Int, name: Int, table: Int, column: Int, row: Int) -> Int {
+    at = own_part(self)
+    if row < 0 || row >= rows_in(at) { return 0 }
+    return native_text(list_item(list_item(word_at(at + 48), row), of_object(of_object(column, "identifier"), "integerValue")))
+}
+fn add_method(class: Int, name: Int, code: Int, types: Int) { system_call("class_addMethod", class, selector(name), code, bytes_of(types)) }
+fn controller_class() -> Int {
+    known = native_class("TaiWindowController")
+    if known != 0 { return known }
+    class = system_call("objc_allocateClassPair", native_class("NSObject"), bytes_of("TaiWindowController"), 0)
+    add_method(class, "clicked:", code_here("@ui_clicked"), "v@:@")
+    add_method(class, "windowShouldClose:", code_here("@ui_closing"), "B@:@")
+    add_method(class, "numberOfRowsInTableView:", code_here("@ui_count"), "q@:@")
+    add_method(class, "tableView:objectValueForTableColumn:row:", code_here("@ui_cell"), "@@:@@q")
+    system_call("objc_registerClassPair", class)
+    return class
+}
+fn remember(class: Int, controller: Int) { system_call("objc_setAssociatedObject", class, selector("clicked:"), controller, 0) }
+
+// ---- เปิด ----
+
+fn add_label(inside: Int, text: Int, y: Float64, high: Float64, size: Float64, weight: Float64) -> Int {
+    view = ask(native_class("NSTextField"), "labelWithString:", native_text(text), 0, 0, 0)
+    put_frame(view, 26.0, y, 608.0, high)
+    tell(view, "setFont:", ask_real(native_class("NSFont"), "systemFontOfSize:weight:", size, weight))
+    tell(view, "setLineBreakMode:", 4)
+    tell(inside, "addSubview:", view)
+    return view
+}
+fn add_item(menu: Int, name: Int, action: Int, key: Int) -> Int {
+    var what = 0
+    if size_of(action) > 0 { what = selector(action) }
+    return ask(menu, "addItemWithTitle:action:keyEquivalent:", native_text(name), what, native_text(key), 0)
+}
+fn add_menu(bar: Int, name: Int) -> Int {
+    menu = view_of("NSMenu")
+    tell(menu, "setTitle:", native_text(name))
+    tell(add_item(bar, name, "", ""), "setSubmenu:", menu)
+    return menu
+}
+fn put_menus(app: Int, window: Int) {
+    bar = view_of("NSMenu")
+    first = add_menu(bar, "Tai")
+    tell(add_item(first, "Close", "performClose:", "w"), "setTarget:", window)
+    tell(add_item(first, "Quit", "performClose:", "q"), "setTarget:", window)
+    edit = add_menu(bar, "Edit")
+    add_item(edit, "Cut", "cut:", "x")
+    add_item(edit, "Copy", "copy:", "c")
+    add_item(edit, "Paste", "paste:", "v")
+    add_item(edit, "Select All", "selectAll:", "a")
+    tell(app, "setMainMenu:", bar)
+}
+// ปุ่มเรียงจากซ้าย ให้ false เมื่อกว้างเกินหน้าต่าง
+fn add_buttons(inside: Int, controller: Int, names: Int, y: Float64) -> Bool {
+    all = word_at(own_part(controller) + 56)
+    var x = 22.0
+    for i in 0..size_of(names) {
+        b = ask(native_class("NSButton"), "buttonWithTitle:target:action:", native_text(list_item(names, i)), controller, selector("clicked:"), 0)
+        tell(b, "setTag:", i + 1)
+        tell(b, "setControlSize:", 3)
+        if i == 0 { tell(b, "setKeyEquivalent:", native_text("\r")) }
+        of_object(b, "sizeToFit")
+        var wide = width_of(b) + 8.0
+        if wide < 98.0 { wide = 98.0 }
+        if x + wide > 645.0 { return false }
+        put_frame(b, x, y, wide, 40.0)
+        tell(inside, "addSubview:", b)
+        tell(all, "addObject:", b)
+        x = x + wide + 4.0
+    }
+    return true
+}
+fn add_table(inside: Int, controller: Int, headers: Int, high: Float64) -> Int {
+    scroll = view_of("NSScrollView")
+    put_frame(scroll, 26.0, 24.0, 608.0, high)
+    tell(scroll, "setHasVerticalScroller:", 1)
+    tell(scroll, "setBorderType:", 2)
+    table = view_of("NSTableView")
+    put_frame(table, 0.0, 0.0, 608.0, high)
+    tell(table, "setUsesAlternatingRowBackgroundColors:", 1)
+    tell(table, "setAllowsMultipleSelection:", 0)
+    ask_real(table, "setRowHeight:", 28.0, 0.0)
+    for i in 0..size_of(headers) {
+        number = text_add_whole(text_new(20), i)
+        column = of_object(ask(of_object(native_class("NSTableColumn"), "alloc"), "initWithIdentifier:", native_text(number), 0, 0, 0), "autorelease")
+        text_drop(number)
+        tell(column, "setEditable:", 0)
+        tell(column, "setTitle:", native_text(list_item(headers, i)))
+        ask_real(column, "setWidth:", 584.0 / f64(size_of(headers)), 0.0)
+        tell(table, "addTableColumn:", column)
+    }
+    tell(table, "setDataSource:", controller)
+    tell(scroll, "setDocumentView:", table)
+    tell(inside, "addSubview:", scroll)
+    return table
+}
+// ตัวรับเหตุการณ์ หรือ -1 เมื่อไม่มี AppKit -2 เมื่อมีหน้าต่างอยู่แล้วหรือไม่ใช่เธรดหลัก -3 เมื่อปุ่มกว้างเกิน
+fn low_ui_open(title: Int, label: Int, placeholder: Int, buttons: Int, headers: Int, chart: Bool, test: Bool) -> Int {
+    if four(system_call("pthread_main_np")) == 0 { return give(2, 0 - 2) }
+    class = controller_class()
+    if system_call("objc_getAssociatedObject", class, selector("clicked:")) != 0 { return give(2, 0 - 2) }
+    if system_call("dlopen", bytes_of("/System/Library/Frameworks/AppKit.framework/AppKit"), 6) == 0 { return give(2, 0 - 1) }
+    pool = new_pool()
+    app = of_object(native_class("NSApplication"), "sharedApplication")
+    var policy = 0
+    if test { policy = 1 }
+    tell(app, "setActivationPolicy:", policy)
+    controller = system_call("class_createInstance", class, 80)
+    remember(class, controller)
+    at = own_part(controller)
+    window = of_object(of_object(native_class("NSWindow"), "alloc"), "init")
+    put_word(at, app)
+    put_word(at + 8, window)
+    put_word(at + 56, of_object(of_object(native_class("NSMutableArray"), "alloc"), "init"))
+    // ที่ของกราฟกว้างเท่าส่วนอื่นและสูงเท่ากราฟส่วนใหญ่
+    var room = 0.0
+    if chart { room = 363.0 }
+    var h = 246.0 + room
+    if size_of(headers) > 0 { h = 478.0 + room }
+    tell(window, "setStyleMask:", 7)
+    ask_real(window, "setContentSize:", 660.0, h)
+    tell(window, "setReleasedWhenClosed:", 0)
+    tell(window, "setTitle:", native_text(title))
+    tell(window, "setDelegate:", controller)
+    of_object(window, "center")
+    inside = of_object(window, "contentView")
+    add_label(inside, label, h - 56.0, 34.0, 21.0, 0.3)
+    field = view_of("NSTextField")
+    put_frame(field, 26.0, h - 105.0, 608.0, 34.0)
+    tell(field, "setFont:", ask_real(native_class("NSFont"), "systemFontOfSize:", 17.0, 0.0))
+    tell(field, "setPlaceholderString:", native_text(placeholder))
+    tell(field, "setBezelStyle:", 1)
+    tell(inside, "addSubview:", field)
+    put_word(at + 16, field)
+    if !add_buttons(inside, controller, buttons, h - 158.0) {
+        end_pool(pool)
+        close_window(controller)
+        return give(2, 0 - 3)
+    }
+    message = add_label(inside, "", h - 201.0, 30.0, 15.0, 0.0)
+    tell(message, "setTextColor:", of_object(native_class("NSColor"), "secondaryLabelColor"))
+    put_word(at + 24, message)
+    if chart {
+        image = view_of("NSImageView")
+        put_frame(image, 26.0, h - 201.0 - room, 608.0, room - 8.0)
+        tell(image, "setImageScaling:", 3)
+        tell(inside, "addSubview:", image)
+        put_word(at + 40, image)
+    }
+    if size_of(headers) > 0 { put_word(at + 32, add_table(inside, controller, headers, h - 234.0 - room)) }
+    if !test {
+        put_menus(app, window)
+        of_object(app, "finishLaunching")
+        tell(window, "makeKeyAndOrderFront:", 0)
+        tell(window, "makeFirstResponder:", field)
+        tell(app, "activateIgnoringOtherApps:", 1)
+    }
+    end_pool(pool)
+    return give(2, controller)
+}
+
+// ---- ใช้ ----
+
+fn low_ui_text(ui: Int, message: Bool, text: Int) -> Int {
+    pool = new_pool()
+    at = own_part(ui)
+    shown = native_text(text)
+    if message {
+        tell(word_at(at + 24), "setStringValue:", shown)
+        tell(word_at(at + 24), "setToolTip:", shown)
+    } else { tell(word_at(at + 16), "setStringValue:", shown) }
+    of_object(word_at(at + 8), "displayIfNeeded")
+    end_pool(pool)
+    return give(0, 0)
+}
+fn low_ui_rows(ui: Int, rows: Int) -> Int {
+    pool = new_pool()
+    at = own_part(ui)
+    old = word_at(at + 48)
+    value_keep(5, rows)
+    put_word(at + 48, rows)
+    if old != 0 { value_drop(5, old) }
+    tell(word_at(at + 32), "deselectAll:", 0)
+    of_object(word_at(at + 32), "reloadData")
+    end_pool(pool)
+    return give(0, 0)
+}
+fn low_ui_chart(ui: Int, svg: Int) -> Int {
+    pool = new_pool()
+    bytes = ask(native_class("NSData"), "dataWithBytes:length:", svg + 32, size_of(svg), 0, 0)
+    image = of_object(ask(of_object(native_class("NSImage"), "alloc"), "initWithData:", bytes, 0, 0, 0), "autorelease")
+    if image != 0 { tell(word_at(own_part(ui) + 40), "setImage:", image) }
+    end_pool(pool)
+    if image == 0 { return give(1, 0) }
+    return give(1, 1)
+}
+// [ปุ่มที่กดนับจาก 1 หรือ 0 เมื่อปิด, ข้อความในช่องพิมพ์, แถวที่เลือกหรือ -1] หรือ [-1] เมื่อผิด
+// ไม่ live คือกดปุ่ม button เอง ซึ่งนับจาก 0 หรือ -1 คือปิด หลังเลือกแถว row และพิมพ์ text ถ้า typed
+fn low_ui_next(ui: Int, live: Bool, button: Int, row: Int, text: Int, typed: Bool) -> Int {
+    at = own_part(ui)
+    if !live && (row >= rows_in(at) || button >= of_object(word_at(at + 56), "count")) { return answer_code(0 - 1) }
+    pool = new_pool()
+    window = word_at(at + 8)
+    field = word_at(at + 16)
+    table = word_at(at + 32)
+    put_word(at + 64, 0 - 1)
+    if live {
+        put_word(at + 72, 1)
+        tell(word_at(at), "runModalForWindow:", window)
+        put_word(at + 72, 0)
+    } else {
+        if typed { tell(field, "setStringValue:", native_text(text)) }
+        if row >= 0 { ask(table, "selectRowIndexes:byExtendingSelection:", ask(native_class("NSIndexSet"), "indexSetWithIndex:", row, 0, 0, 0), 0, 0, 0) }
+        if button < 0 { tell(window, "performClose:", 0) } else { tell(ask(word_at(at + 56), "objectAtIndex:", button, 0, 0, 0), "performClick:", 0) }
+    }
+    choice = word_at(at + 64)
+    // ข้อความที่มีครึ่งเดียวของตัวอักษรเขียนเป็น UTF-8 ไม่ได้
+    bytes = ask(of_object(field, "stringValue"), "dataUsingEncoding:", 4, 0, 0, 0)
+    if choice < 0 || bytes == 0 {
+        end_pool(pool)
+        return answer_code(0 - 1)
+    }
+    from = of_object(bytes, "bytes")
+    got = text_from(from, from + of_object(bytes, "length"))
+    var selected = 0 - 1
+    if table != 0 { selected = of_object(table, "selectedRow") }
+    end_pool(pool)
+    return give(5, list_push(list_push(list_push(list_new(0, 3), 2, choice), 4, got), 2, selected))
+}
+fn low_ui_close(ui: Int) -> Int {
+    close_window(ui)
+    return give(0, 0)
+}
+fn close_window(ui: Int) {
+    pool = new_pool()
+    at = own_part(ui)
+    app = word_at(at)
+    window = word_at(at + 8)
+    if word_at(at + 32) != 0 { tell(word_at(at + 32), "setDataSource:", 0) }
+    tell(window, "setDelegate:", 0)
+    tell(window, "orderOut:", 0)
+    of_object(window, "close")
+    tell(app, "setMainMenu:", 0)
+    tell(app, "setActivationPolicy:", 1)
+    if word_at(at + 48) != 0 { value_drop(5, word_at(at + 48)) }
+    of_object(word_at(at + 56), "release")
+    of_object(window, "release")
+    remember(of_object(ui, "class"), 0)
+    of_object(ui, "release")
+    end_pool(pool)
+}

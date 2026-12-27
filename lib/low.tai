@@ -179,3 +179,20 @@ fn low_body(line: Int, until: Int, start: String, count: Int) -> Array = []
 fn low_soon() -> Int = 0
 fn low_answer(line: Int, text: String) { }
 fn low_tell(text: String) { }
+// ให้ผิดแบบเดิมอีกครั้ง kept คือ value ที่ low_attempt ให้
+fn low_raise(kept: Array) { }
+fn low_accept_until(server: Int, until: Int) -> Int = 0
+fn low_drain(line: Int) { }
+fn low_now() -> Int = 0
+fn low_token() -> String = ""
+fn low_env(name: String) -> String = ""
+fn low_start(program: String, word: String) { }
+
+// ---- run/appkit.tai ----
+
+fn low_ui_open(title: String, label: String, placeholder: String, buttons: Array, headers: Array, chart: Bool, test: Bool) -> Int = 0
+fn low_ui_text(ui: Int, message: Bool, text: String) { }
+fn low_ui_rows(ui: Int, rows: Array) { }
+fn low_ui_chart(ui: Int, svg: String) -> Bool = true
+fn low_ui_next(ui: Int, live: Bool, button: Int, row: Int, text: String, typed: Bool) -> Array = []
+fn low_ui_close(ui: Int) { }

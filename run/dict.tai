@@ -22,7 +22,7 @@ fn dict_write(d: Int, i: Int, tag: Int, x: Int) {
 fn text_hash(t: Int) -> Int {
     var h = memory_get(3, memory_here(112))
     if h == 0 {
-        system_call("arc4random_buf", memory_here(112), 8)
+        random_bytes(memory_here(112), 8)
         h = bit_or(memory_get(3, memory_here(112)), 1)
         memory_set(3, memory_here(112), h)
     }

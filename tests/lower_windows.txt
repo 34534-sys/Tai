@@ -1,0 +1,125 @@
+fn h0(event) {
+    print(event)
+    if event.action == "open" { return {"message": "two\nlines" + event.text, "state": len(str(event))} }
+    if event.action == "ลบ" { return {"rows": 1} }
+    if event.action == "OK" { return {} }
+    return {"text": "ไทย ☕"}
+}
+print(window_test({"buttons": ["ลบ", "OK"]}, [{"action": "ลบ"}, {"action": "ลบ"}], h0))
+----
+fn h0(event) {
+    print(event)
+    if event.action == "open" { return {"message": "a much longer text a much longer text a much longer text " + event.text, "text": "\t", "rows": [{"title": "x", "n": 2.5, "ชื่อ": "x", "id": 26}, {"title": -7, "n": 1e300, "ชื่อ": "x", "id": 87}, {"title": 1, "n": 1, "ชื่อ": 1e300, "id": 28}], "state": len(str(event))} }
+    if event.action == "add" { return {"message": "a" + event.text, "rows": [{"title": f32(1.5), "n": f32(1.5), "ชื่อ": "ไทย", "id": 69}, {"title": true, "n": na(), "ชื่อ": "x", "id": 46}, {"title": na(), "n": -7, "ชื่อ": na(), "id": 30}, {"title": 1e300, "n": 2.5, "ชื่อ": 1, "id": 48}, {"title": 1e300, "n": 1, "ชื่อ": true, "id": 86}, {"title": -7, "n": 1e300, "ชื่อ": true, "id": 22}, {"title": "ไทย", "n": na(), "ชื่อ": f32(1.5), "id": 44}, {"title": 1e300, "n": f32(1.5), "ชื่อ": "x", "id": 26}, {"title": f32(1.5), "n": true, "ชื่อ": 2.5, "id": 59}, {"title": true, "n": true, "ชื่อ": 1, "id": 34}, {"title": 2.5, "n": true, "ชื่อ": 1, "id": 64}, {"title": "x", "n": 1e300, "ชื่อ": 1e300, "id": 19}, {"title": na(), "n": -7, "ชื่อ": true, "id": 67}, {"title": "x", "n": na(), "ชื่อ": f32(1.5), "id": 94}, {"title": 1, "n": na(), "ชื่อ": "x", "id": 65}, {"n": na(), "ชื่อ": 1e300, "id": 32}, {"title": 2.5, "n": 1e300, "ชื่อ": na(), "id": 53}, {"title": f32(1.5), "n": 1, "ชื่อ": 1e300, "id": 72}, {"title": na(), "n": 1, "ชื่อ": "ไทย", "id": 55}, {"title": true, "n": 1e300, "ชื่อ": "x", "id": 47}, {"title": 2.5, "n": 1, "ชื่อ": 2.5, "id": 3}, {"title": "ไทย", "n": 1e300, "ชื่อ": true, "id": 48}, {"title": true, "n": na(), "ชื่อ": na(), "id": 88}, {"title": -7, "n": true, "ชื่อ": 1e300, "id": 76}, {"title": true, "n": -7, "ชื่อ": "ไทย", "id": 45}, {"title": 2.5, "n": -7, "ชื่อ": na(), "id": 39}, {"title": "ไทย", "n": "x", "ชื่อ": 2.5, "id": 3}, {"title": f32(1.5), "n": 2.5, "ชื่อ": 1, "id": 85}, {"title": "x", "n": -7, "ชื่อ": true, "id": 0}, {"title": true, "n": "ไทย", "ชื่อ": na(), "id": 28}, {"title": "x", "n": 2.5, "ชื่อ": 1e300, "id": 59}, {"title": true, "n": f32(1.5), "ชื่อ": f32(1.5), "id": 6}, {"title": 1e300, "n": "ไทย", "ชื่อ": 1e300, "id": 86}, {"title": -7, "n": 1e300, "ชื่อ": na()}, {"title": "x", "n": na(), "ชื่อ": 2.5, "id": 17}, {"title": 2.5, "n": na(), "ชื่อ": f32(1.5), "id": 5}, {"title": "ไทย", "n": na(), "ชื่อ": "ไทย", "id": 77}, {"title": 1, "n": "ไทย", "ชื่อ": "ไทย", "id": 54}, {"title": "ไทย", "n": "ไทย", "ชื่อ": f32(1.5), "id": 49}, {"title": 2.5, "n": 2.5, "ชื่อ": true, "id": 32}]} }
+    return {"rows": [{"title": 1, "n": 2.5, "ชื่อ": na(), "id": 5}], "state": len(str(event)), "message": 5}
+}
+print(window_test({"buttons": ["Go on", "ลบ", "add"], "columns": ["title", "n", "ชื่อ"], "title": "", "chart": true}, [{"action": "ลบ", "text": "open"}, {"action": "Go on", "row": 0}, {"action": "ลบ"}, {"action": "ลบ"}, {"action": "Go on", "row": 0}], h0))
+fn h1(event: Dict) -> Dict {
+    print(event)
+    if event.action == "open" { return {"chart": chart("bar", ["ก", "ข"], [7, -2.5], title = "two\nlines")} }
+    if event.action == "pick" { return {"message": " " + event.text, "state": "", "chart": chart("bar", ["ก", "ข"], [7, -2.5], title = "\t")} }
+    return {"message": "a" + event.text}
+}
+print(attempt(window_test({"label": "a much longer text a much longer text a much longer text ", "chart": true, "buttons": ["a", "b", "c", "d", "e"]}, [{"action": "pick"}, {"action": "pick"}, {"action": "pick"}], h1)).error)
+----
+fn h0(event: Dict) -> Dict {
+    print(event)
+    if event.action == "OK" { return {"message": "\t" + event.text, "state": len(str(event))} }
+    if event.action == "add" { return {} }
+    if event.action == "Go on" { return {"message": "ไทย ☕" + event.text, "rows": [{"ชื่อ": na(), "title": 2.5, "x": "x", "id": 58}, {"ชื่อ": na(), "title": 2.5, "x": "ไทย", "id": 33}, {"ชื่อ": "x", "title": -7, "x": true, "id": 66}], "state": len(str(event))} }
+    if event.action == "pick" { return {} }
+    return {"message": "ไทย ☕" + event.text, "state": [event.state, event.action]}
+}
+print(attempt(window_test({"buttons": ["OK", "add", "Go on", "pick"], "columns": ["ชื่อ", "title", "x"], "headers": ["H0", "H1", "H2"]}, [], h0)))
+fn h1(event: Dict) -> Dict {
+    print(event)
+    if event.action == "open" { return {"text": "a", "chart": chart("line", ["ก", "ข"], [6, -2.5], title = "say \"x\"")} }
+    if event.action == "add" { return {"message": "open" + event.text, "rows": [{"n": 2.5, "x": true, "ชื่อ": "ไทย", "id": 72}, {"n": "x", "x": na(), "ชื่อ": 2.5, "id": 2}], "chart": chart("bar", ["ก", "ข"], [1, -2.5], title = " ")} }
+    return {"chart": chart("line", ["ก", "ข"], [4, -2.5], title = "a")}
+}
+print(attempt(window_test({"buttons": ["add"], "columns": ["n", "x", "ชื่อ"], "title": "a", "placeholder": "a much longer text a much longer text a much longer text ", "chart": true}, [{"action": "add"}, {"action": "add", "text": "OK"}], h1)))
+fn h2(event: Dict) -> Dict {
+    print(event)
+    if event.action == "open" { return {"message": " " + event.text, "state": len(str(event)), "chart": chart("bar", ["ก", "ข"], [3, -2.5], title = "a much longer text a much longer text a much longer text ")} }
+    if event.action == "OK" { return {"message": "say \"x\"" + event.text, "state": event} }
+    return {"message": "ไทย ☕" + event.text, "rows": [{"ชื่อ": true, "n": -7, "id": 21}, {"ชื่อ": 1, "n": 1e300, "id": 83}, {"ชื่อ": 1, "n": f32(1.5), "id": 65}], "state": len(str(event))}
+}
+print(window_test({"buttons": ["Go on", "pick", "OK"], "columns": ["ชื่อ", "n"], "title": 5, "placeholder": "open", "chart": true}, [{"action": "pick", "text": "say \"x\"", "row": 0}, {"action": "OK", "text": "\t"}, {"action": "Go on", "row": 1}, {"action": "Go on", "text": "say \"x\""}], h2))
+----
+fn h0(event: Dict) -> Dict {
+    print(event)
+    if event.action == "open" { return {"state": len(str(event))} }
+    return {"message": "OK" + event.text, "rows": []}
+}
+print(attempt(window_test({"buttons": ["ลบ"], "columns": ["n", "title"], "title": "two\nlines", "label": 5, "placeholder": "say \"x\""}, [{"action": "ลบ", "row": -2}, {"action": "ลบ", "row": 39}, {"action": "ลบ", "text": "open", "row": -1}, {"action": "ลบ", "text": " "}], h0)))
+fn h1(event) {
+    print(event)
+    if event.action == "open" { return {"message": "ไทย ☕" + event.text, "state": event, "chart": chart("line", ["ก", "ข"], [7, -2.5], title = "open")} }
+    if event.action == "OK" { return {"message": "a" + event.text, "text": "two\nlines", "chart": 3} }
+    if event.action == "add" { return {"message": " " + event.text, "text": "", "chart": chart("bar", ["ก", "ข"], [1, -2.5], title = "say \"x\"")} }
+    if event.action == "Go on" { return {"message": "say \"x\"" + event.text, "state": len(str(event)), "chart": chart("bar", ["ก", "ข"], [1, -2.5], title = "OK")} }
+    return {"message": "ไทย ☕" + event.text, "state": event, "chart": chart("bar", ["ก", "ข"], [5, -2.5], title = "a much longer text a much longer text a much longer text ")}
+}
+print(attempt(window_test({"buttons": ["OK", "add", "Go on"], "placeholder": "a much longer text a much longer text a much longer text ", "chart": true}, [{"action": "OK"}, {"action": "add"}], h1)))
+----
+fn h0(event) {
+    print(event)
+    if event.action == "OK" { return {"message": "say \"x\"" + event.text, "rows": []} }
+    return {"message": "open" + event.text, "rows": [{"n": f32(1.5), "ชื่อ": true, "id": 63}]}
+}
+print(attempt(window_test({"buttons": ["OK"], "columns": ["n", "ชื่อ"], "headers": ["H0", "H1"]}, [{"action": "OK"}, {"action": "OK", "row": 1}, {"action": "OK"}], h0)))
+----
+fn h0(event: Dict) -> Dict {
+    print(event)
+    if event.action == "open" { return {"message": "a much longer text a much longer text a much longer text " + event.text, "text": "open", "rows": [{"x": "x", "n": 1, "id": 53}], "state": len(str(event))} }
+    return {"message": "" + event.text, "text": "\t", "state": event}
+}
+print(attempt(window_test({"buttons": ["ลบ", "Go on"], "columns": ["x", "n"], "label": "\t"}, [{"action": "ลบ", "text": "OK", "row": 0}, {"action": "ลบ"}], h0)).error)
+fn h1(event: Dict) -> Dict {
+    print(event)
+    if event.action == "add" { return {"message": "a" + event.text, "state": len(str(event))} }
+    return {}
+}
+print(window_test({"buttons": ["add", "pick"], "label": "", "placeholder": " "}, [{"action": "pick", "text": "a"}, {"action": "add", "text": "say \"x\""}, {"action": "add", "text": "say \"x\""}], h1))
+fn h2(event: Dict) -> Dict {
+    print(event)
+    if event.action == "open" { return {"message": "say \"x\"" + event.text, "state": "a much longer text a much longer text a much longer text "} }
+    if event.action == "OK" { return {"message": "say \"x\"" + event.text, "text": "open"} }
+    return {"message": "open" + event.text, "text": " ", "rows": [{"n": "x", "x": -7, "title": na(), "id": 90}, {"n": 1e300, "x": 1e300, "title": -7, "id": 50}, {"n": na(), "x": "ไทย", "title": na(), "id": 31}]}
+}
+print(attempt(window_test({"buttons": ["Go on", "OK", "ลบ"], "columns": ["n", "x", "title"]}, [{"action": "ลบ", "text": "\t"}], h2)))
+----
+fn h0(event) {
+    print(event)
+    if event.action == "open" { return {"message": "\t" + event.text, "state": "a", "chart": chart("bar", ["ก", "ข"], [0, -2.5], title = "say \"x\"")} }
+    if event.action == "Go on" { return {"message": "" + event.text, "chart": chart("bar", ["ก", "ข"], [4, -2.5], title = "\t")} }
+    if event.action == "OK" { return {"message": "a much longer text a much longer text a much longer text " + event.text, "text": "two\nlines", "state": [event.state, event.action], "chart": chart("bar", ["ก", "ข"], [8, -2.5], title = "")} }
+    return {"message": "\t" + event.text}
+}
+print(attempt(window_test({"buttons": ["Go on", "OK", "pick"], "columns": ["ชื่อ", "title", "x"], "chart": true}, [], h0)))
+fn h1(event) {
+    print(event)
+    if event.action == "open" { return {"rows": [{"x": 1, "title": 2.5, "n": true, "id": 48}, {"x": 2.5, "title": 2.5, "n": 1, "id": 84}]} }
+    if event.action == "pick" { return {"text": " ", "rows": [{"x": 1, "title": true, "n": -7, "id": 57}, {"x": 2.5, "title": 1e300, "n": 1e300, "id": 75}, {"x": "ไทย", "title": 2.5, "n": true, "id": 76}, {"x": -7, "title": "x", "n": f32(1.5), "id": 55}, {"x": -7, "title": 2.5, "n": 2.5, "id": 57}, {"x": f32(1.5), "title": 1e300, "n": "x", "id": 10}, {"x": 1e300, "title": f32(1.5), "n": true, "id": 51}, {"x": "ไทย", "title": "ไทย", "n": 1e300, "id": 20}, {"x": 2.5, "title": 1e300, "n": "x", "id": 31}, {"x": 1e300, "title": -7, "n": 2.5, "id": 56}, {"x": 1e300, "title": f32(1.5), "n": 1e300, "id": 35}, {"x": na(), "title": true, "n": "x", "id": 68}, {"x": "ไทย", "title": 1e300, "n": -7, "id": 39}, {"x": "ไทย", "title": 2.5, "n": -7, "id": 13}, {"x": "ไทย", "title": 2.5, "n": na(), "id": 67}, {"x": -7, "title": f32(1.5), "n": "x", "id": 48}, {"x": 1e300, "title": f32(1.5), "n": "ไทย", "id": 38}, {"x": -7, "title": 1e300, "n": true, "id": 74}, {"x": "ไทย", "title": na(), "n": na(), "id": 90}, {"x": -7, "title": na(), "n": 1, "id": 70}, {"x": true, "title": 1, "n": 2.5, "id": 71}, {"x": na(), "title": na(), "n": "ไทย", "id": 24}, {"x": 2.5, "title": 1e300, "n": "ไทย", "id": 5}, {"x": -7, "title": f32(1.5), "n": 1, "id": 20}, {"x": "ไทย", "title": "x", "n": 2.5, "id": 10}, {"x": 2.5, "title": 1e300, "n": na(), "id": 56}, {"x": 2.5, "title": 2.5, "n": 1e300, "id": 66}, {"x": 2.5, "title": 1e300, "n": 2.5, "id": 11}, {"x": 1e300, "title": 1, "n": 2.5, "id": 41}, {"x": na(), "title": -7, "n": -7, "id": 51}, {"x": 1, "title": 2.5, "n": true, "id": 49}, {"x": "x", "title": 1e300, "n": na(), "id": 43}, {"x": "ไทย", "title": -7, "n": 1, "id": 1}, {"x": 1, "title": na(), "n": "x", "id": 27}, {"x": 2.5, "title": "x", "n": true, "id": 10}, {"x": -7, "title": f32(1.5), "n": true, "id": 97}, {"x": f32(1.5), "title": 1, "n": "x", "id": 87}, {"x": -7, "title": 2.5, "n": na(), "id": 85}, {"x": 2.5, "title": "x", "n": -7, "id": 94}, {"x": 1, "title": -7, "n": f32(1.5), "id": 50}], "state": event} }
+    if event.action == "ลบ" { return {"message": "two\nlines" + event.text} }
+    if event.action == "Go on" { return {"message": "ไทย ☕" + event.text} }
+    return {"message": "say \"x\"" + event.text, "rows": [{"x": 1e300, "title": -7, "n": "ไทย", "id": 34}, {"x": 1, "title": na(), "n": 1e300, "id": 42}, {"x": 2.5, "title": 2.5, "n": 1e300, "id": true}, {"x": 1e300, "title": "x", "n": 2.5, "id": 36}, {"x": "x", "title": "x", "n": 2.5, "id": 17}, {"x": -7, "title": na(), "n": true, "id": 81}, {"x": na(), "title": "ไทย", "n": f32(1.5), "id": 67}, {"x": f32(1.5), "title": 1, "n": f32(1.5), "id": 95}, {"x": na(), "title": 1, "n": na(), "id": 29}, {"x": 1, "title": na(), "n": "x", "id": 64}, {"x": f32(1.5), "title": 1, "n": "ไทย", "id": 2}, {"x": -7, "title": f32(1.5), "n": -7, "id": 97}, {"x": 1e300, "title": 2.5, "n": 1e300, "id": 24}, {"x": 1, "title": 1, "n": na(), "id": 17}, {"x": 2.5, "title": na(), "n": na(), "id": 26}, {"x": 1, "title": -7, "n": "x", "id": 89}, {"x": -7, "title": na(), "n": na(), "id": 72}, {"x": "ไทย", "title": f32(1.5), "n": -7, "id": 97}, {"x": "ไทย", "title": true, "n": na(), "id": 13}, {"x": 1e300, "title": true, "n": 2.5, "id": 20}, {"x": true, "title": 2.5, "n": na(), "id": 7}, {"x": 1e300, "title": na(), "n": na(), "id": 54}, {"x": "ไทย", "title": 1, "n": 1, "id": 69}, {"x": "x", "title": f32(1.5), "n": true, "id": 98}, {"x": 2.5, "title": f32(1.5), "n": -7, "id": 77}, {"x": 1e300, "title": 2.5, "n": -7, "id": 77}, {"x": 1, "title": 1e300, "n": 1e300, "id": 76}, {"x": f32(1.5), "title": 1, "n": "ไทย", "id": 43}, {"x": -7, "title": 1e300, "n": na(), "id": 81}, {"x": "x", "title": 1, "n": na(), "id": 60}, {"x": "ไทย", "title": true, "n": na(), "id": 9}, {"x": na(), "title": 2.5, "n": 2.5, "id": 69}, {"x": -7, "title": -7, "n": 1, "id": 65}, {"x": 1e300, "title": 1, "n": "ไทย", "id": 61}, {"x": 2.5, "title": -7, "n": "x", "id": 2}, {"x": "ไทย", "title": 1, "n": na(), "id": 15}, {"x": 2.5, "title": "x", "n": "x", "id": 85}, {"x": 1, "title": f32(1.5), "n": true, "id": 86}, {"x": f32(1.5), "title": -7, "n": true, "id": 28}, {"x": "ไทย", "title": -7, "n": -7, "id": 49}]}
+}
+print(attempt(window_test({"buttons": ["pick", "ลบ", "Go on"], "columns": ["x", "title", "n"], "placeholder": "ไทย ☕"}, [], h1)))
+----
+fn any(x) {
+    all: Array = [x, ""]
+    return all[0]
+}
+fn h(event: Dict) -> Dict {
+    print(event)
+    if event.action == "go" { fail("ก " + str(event.selected)) }
+    if event.action == "in" { return window_test({}, [], h) }
+    return {"message": event.text, "rows": [{"a": 1, "b": na()}, {"a": "ข", "b": 2.5}]}
+}
+cfg = {"title": "ก", "buttons": ["go", "in"], "columns": ["a", "b"], "headers": ["A", "B"], "placeholder": "p"}
+print(attempt(window_test(cfg, [{"action": "in"}], h)))
+print(attempt(window_test(cfg, [{"action": "go", "row": 1, "text": "x"}], h)))
+print(attempt(window_test(cfg, any(5), h)).error, attempt(window_test(any(5), [], h)).error)
+print(window_test({"columns": ["a", "b"]}, [], h))
+window_test(cfg, [{"action": "go", "row": 0}], h)

@@ -1,0 +1,399 @@
+// หน้าต่างของโปรแกรม กติกาและข้อความผิดเดียวกับ src/ui.rs
+//
+// มีสามแบบที่ทำเหมือนกัน: AppKit (run/appkit.tai) แบบไม่มีจอสำหรับ window_test และหน้าเว็บบนเครื่องนี้
+// TAI_WINDOW=headless หรือ browser เลือกแบบอื่นแทน AppKit
+import low
+import chart
+import server
+import window_page
+
+fn own_window(config, handler: fn) -> Dict {
+    low_may_serve("window")
+    if low_env("TAI_WINDOW") == "browser" { return in_browser(config_of(config), handler) }
+    return on_screen(config_of(config), [], true, handler)
+}
+fn own_window_test(config, events, handler: fn) -> Dict {
+    cfg = config_of(config)
+    if low_type(events) != "Array" { fail("window_test expects Array events") }
+    if low_env("TAI_WINDOW") == "headless" { return unseen(cfg, events, handler) }
+    return on_screen(cfg, events, false, handler)
+}
+
+// ---- สิ่งที่โปรแกรมให้ ----
+
+struct Config { title: String, label: String, placeholder: String, buttons: Array<String>, headers: Array<String>, columns: Array<String>, chart: Bool }
+fn names_of(x) -> Dict {
+    if low_type(x) != "Dict" { fail("window expects a Dict") }
+    return x
+}
+fn words_in(d: Dict, k: String, default: String) -> String {
+    if !has(d, k) { return default }
+    if low_type(d[k]) != "String" { fail("expected String for " + k) }
+    return d[k]
+}
+fn labels(d: Dict, k: String, default: Array<String>, most: Int) -> Array<String> {
+    if !has(d, k) { return default }
+    if low_type(d[k]) != "Array" { fail("expected Array for " + k) }
+    all: Array = d[k]
+    if len(all) > most { fail(f"at most {most} {k}") }
+    var out: Array<String> = []
+    for x in all {
+        var fine = low_type(x) == "String"
+        if fine { fine = trim(x) != "" && !contains(out, x) }
+        if !fine { fail("expected unique nonempty strings for " + k) }
+        out = push(out, x)
+    }
+    return out
+}
+fn config_of(given) -> Config {
+    d = names_of(given)
+    title = words_in(d, "title", "Tai")
+    buttons = labels(d, "buttons", ["OK"], 4)
+    if len(buttons) == 0 || contains(buttons, "open") { fail("provide at least one button and reserve open for startup") }
+    columns = labels(d, "columns", [], 6)
+    headers = labels(d, "headers", columns, 6)
+    if len(headers) != len(columns) { fail("headers and columns must have equal lengths") }
+    label = words_in(d, "label", title)
+    placeholder = words_in(d, "placeholder", "")
+    var chart = false
+    if has(d, "chart") {
+        if low_type(d["chart"]) != "Bool" { fail("expected Bool for chart") }
+        chart = d["chart"]
+    }
+    return Config(title, label, placeholder, buttons, headers, columns, chart)
+}
+// สิ่งที่ผลของ handler ขอให้แสดง ช่องที่ไม่เปลี่ยนมี new_ เป็น false
+struct Update { message: String, new_text: Bool, text: String, new_rows: Bool, rows: Array, raw: Array, chart: String }
+fn cell_text(row: Dict, key: String) -> String {
+    if !has(row, key) { fail("missing column " + key) }
+    x = row[key]
+    kind = low_type(x)
+    if kind == "String" { return x }
+    if kind == "Missing" || kind == "Unit" { return "" }
+    if kind != "Int" && kind != "Bool" && kind != "Float64" && kind != "Float32" { fail("expected scalar column " + key) }
+    return str(x)
+}
+fn update_of(d: Dict, cfg: Config) -> Update {
+    var svg = ""
+    if has(d, "chart") {
+        if !cfg.chart { fail("the window has no room for a chart, add \"chart\": true to its config") }
+        svg = drawn(d["chart"])
+    }
+    message = words_in(d, "message", "")
+    text = words_in(d, "text", "")
+    if !has(d, "rows") { return Update(message, has(d, "text"), text, false, [], [], svg) }
+    if low_type(d["rows"]) != "Array" { fail("rows must be an Array of Dict") }
+    raw: Array = d["rows"]
+    if len(raw) > 10000 || len(raw) > 0 && len(cfg.columns) == 0 { fail("window needs columns and supports at most 10000 rows") }
+    var rows: Array = []
+    for one in raw {
+        row = names_of(one)
+        var cells: Array<String> = []
+        for key in cfg.columns { cells = push(cells, cell_text(row, key)) }
+        rows = push(rows, cells)
+    }
+    return Update(message, has(d, "text"), text, true, rows, raw, svg)
+}
+// button นับจาก 0 หรือ -1 คือปิดหน้าต่าง row เป็น -1 คือไม่เลือกใหม่
+struct Step { button: Int, row: Int, text: String, typed: Bool }
+fn step_of(events: Array, i: Int, buttons: Array<String>) -> Step {
+    if i >= len(events) { return Step(-1, -1, "", false) }
+    d = names_of(events[i])
+    if !has(d, "action") { fail("expected test action") }
+    var button = -1
+    if low_type(d["action"]) == "String" { for k, x in buttons { if x == d["action"] { button = k } } }
+    if button < 0 { fail("unknown test button") }
+    text = words_in(d, "text", "")
+    var row = -1
+    if has(d, "row") {
+        given: Int = d["row"]
+        row = given
+        if row < -1 { fail("invalid test row") }
+    }
+    return Step(button, row, text, has(d, "text"))
+}
+// สิ่งที่อยู่ระหว่างเหตุการณ์ state มีค่าเดียวที่เป็นชนิดใดก็ได้ last คือผลล่าสุดของ handler
+struct View { state: Array, last: Dict, raw: Array, rows: Array, message: String, input: String, chart: String }
+fn first_view() -> View {
+    none: Dict = {}
+    return View([none], none, [], [], "", "", "")
+}
+fn row_of(raw: Array, i: Int) {
+    if i >= 0 && i < len(raw) { return raw[i] }
+    none: Dict = {}
+    return none
+}
+struct Shown { view: View, change: Update }
+fn stepped(cfg: Config, v: View, action: String, input: String, selected, handler: fn) -> Shown {
+    result = names_of(handler({"action": action, "text": input, "selected": selected, "state": v.state[0]}))
+    var state = v.state
+    if has(result, "state") { state = [result["state"]] }
+    u = update_of(result, cfg)
+    var raw = v.raw
+    var rows = v.rows
+    if u.new_rows {
+        raw = u.raw
+        rows = u.rows
+    }
+    var now = input
+    if u.new_text { now = u.text }
+    var svg = v.chart
+    if u.chart != "" { svg = u.chart }
+    return Shown(View(state, result, raw, rows, u.message, now, svg), u)
+}
+
+// ---- ไม่มีจอ ----
+
+fn unseen(cfg: Config, events: Array, handler: fn) -> Dict {
+    var v = first_view()
+    var action = "open"
+    var row = -1
+    var i = 0
+    while true {
+        got = stepped(cfg, v, action, v.input, row_of(v.raw, row), handler)
+        v = got.view
+        if got.change.new_rows { row = -1 }
+        s = step_of(events, i, cfg.buttons)
+        i += 1
+        if s.row >= len(v.rows) { fail("invalid window action or selection") }
+        if s.button < 0 { return v.last }
+        if s.row >= 0 { row = s.row }
+        action = cfg.buttons[s.button]
+        if s.typed { v = View(v.state, v.last, v.raw, v.rows, v.message, s.text, v.chart) }
+    }
+    return v.last
+}
+
+// ---- AppKit ----
+
+fn on_screen(cfg: Config, events: Array, live: Bool, handler: fn) -> Dict {
+    ui = low_ui_open(cfg.title, cfg.label, cfg.placeholder, cfg.buttons, cfg.headers, cfg.chart, !live)
+    if ui == -2 { fail("window requires the main thread with no other open window") }
+    if ui == -3 { fail("button labels are too wide") }
+    if ui == -1 { fail("could not start AppKit") }
+    // หน้าต่างปิดเสมอ แม้ handler ผิด
+    got = low_attempt(while_open(ui, cfg, events, live, handler))
+    low_ui_close(ui)
+    if !got["ok"] { low_raise(got["value"]) }
+    return got["value"]
+}
+fn while_open(ui: Int, cfg: Config, events: Array, live: Bool, handler: fn) -> Dict {
+    var v = first_view()
+    var action = "open"
+    var input = ""
+    var row = -1
+    var i = 0
+    while true {
+        got = stepped(cfg, v, action, input, row_of(v.raw, row), handler)
+        v = got.view
+        u = got.change
+        if u.new_text { low_ui_text(ui, false, u.text) }
+        low_ui_text(ui, true, u.message)
+        if u.new_rows { low_ui_rows(ui, u.rows) }
+        if u.chart != "" { if !low_ui_chart(ui, u.chart) { fail("cannot update AppKit window") } }
+        var s = Step(-1, -1, "", false)
+        if !live { s = step_of(events, i, cfg.buttons) }
+        i += 1
+        next = low_ui_next(ui, live, s.button, s.row, s.text, s.typed)
+        if next[0] == 0 { return v.last }
+        if next[0] < 0 || next[0] > len(cfg.buttons) { fail("invalid window action or selection") }
+        action = cfg.buttons[next[0] - 1]
+        input = next[1]
+        row = next[2]
+    }
+    return v.last
+}
+
+// ---- หน้าเว็บ ----
+//
+// ฟังที่ 127.0.0.1 เท่านั้น ทุกคำขอต้องมีเลขลับ 128 บิตและ Host ที่ตรง ตามที่ src/ui.rs อธิบาย
+// เบราว์เซอร์ได้ที่อยู่ /launch/ ซึ่งใช้ได้ครั้งเดียวใน 60 วินาที ไม่ใช่เลขลับ เพราะผู้ใช้อื่นในเครื่องอ่านคำสั่งได้
+
+fn same_words(a: String, b: String) -> Bool {
+    x = to_bytes(a)
+    y = to_bytes(b)
+    if len(x) != len(y) { return false }
+    var other = 0
+    for i in 0..len(x) { other = bit_or(other, bit_xor(x[i], y[i])) }
+    return other == 0
+}
+// เวลาของที่อยู่ที่ใช้ครั้งเดียว เทสต์ทำให้สั้นลงได้ แต่ยาวขึ้นไม่ได้
+fn launch_time() -> Int {
+    n = length_in(low_env("TAI_WINDOW_LAUNCH_TTL_MS"))
+    if n < 0 { return 60000 }
+    return min(n, 60000)
+}
+fn page_reply(line: Int, code: Int, mime: String, extra: String, body: String) {
+    reply(line, code, mime, f"Content-Length: {low_bytes(body)}\r\n{page_headers()}{extra}", body)
+}
+fn page_headers() -> String = "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
+fn page_wrong(line: Int, code: Int, head: Bool) {
+    var extra = ""
+    if code == 405 { extra = "Allow: GET, POST\r\n" }
+    var body = f"{{\"error\":{code}}}"
+    if head { body = "" }
+    page_reply(line, code, "application/json", extra, body)
+    low_drain(line)
+}
+// -1 เมื่อไม่มี ไม่อย่างนั้นคือค่าหลัง name=
+fn param(query: String, name: String) -> Array<String> {
+    for p in split(query, "&") { if starts_with(p, name + "=") { return [slice(p, len(name) + 1, len(p))] } }
+    return []
+}
+fn full(cfg: Config, v: View) -> String {
+    return json_encode({"title": cfg.title, "label": cfg.label, "placeholder": cfg.placeholder, "buttons": cfg.buttons, "headers": cfg.headers, "message": v.message, "text": v.input, "rows": v.rows, "chart": v.chart})
+}
+fn change_text(u: Update) -> String {
+    var d: Dict = {"message": u.message}
+    if u.new_text { d["text"] = u.text }
+    if u.new_rows { d["rows"] = u.rows }
+    if u.chart != "" { d["chart"] = u.chart }
+    return json_encode(d)
+}
+// pending คือเวลาที่จบเมื่อแท็บปิดไปแล้ว หรือ 0 launch ว่างเมื่อใช้แล้ว end คือปิดหน้าต่างแล้ว
+struct Site { port: Int, token: String, launch: String, until: Int, pending: Int, view: View, end: Bool }
+fn with_view(s: Site, v: View) -> Site = Site(s.port, s.token, s.launch, s.until, 0, v, false)
+fn with_pending(s: Site, at: Int) -> Site = Site(s.port, s.token, s.launch, s.until, at, s.view, false)
+fn in_browser(cfg: Config, handler: fn) -> Dict {
+    server = low_listen(0)
+    got = low_attempt(while_served(server[0], server[1], cfg, handler))
+    low_hang_up(server[0])
+    if !got["ok"] { low_raise(got["value"]) }
+    return got["value"]
+}
+fn while_served(server: Int, port: Int, cfg: Config, handler: fn) -> Dict {
+    token = low_token()
+    none: Dict = {}
+    // หน้าแรกที่เบราว์เซอร์ได้มีผลของ open แล้ว
+    first = stepped(cfg, first_view(), "open", "", none, handler)
+    low_tell(f"Tai window http://127.0.0.1:{port}/?t={token}")
+    low_tell("open this URL if no browser appeared")
+    var launch = ""
+    var until = 0
+    if low_env("TAI_NO_BROWSER") != "1" {
+        time = launch_time()
+        launch = low_token()
+        var program = low_env("TAI_BROWSER")
+        if program == "" { program = "open" }
+        low_start(program, f"http://127.0.0.1:{port}/launch/{launch}")
+        until = low_now() + time * 1000000
+    }
+    var s = Site(port, token, launch, until, 0, first.view, false)
+    var errors = 0
+    while !s.end {
+        line = low_accept_until(server, s.pending)
+        if line == -2 {
+            errors += 1
+            if errors >= 100 { fail("window: cannot accept connections") }
+        } else if line == -1 { return s.view.last } else {
+            errors = 0
+            got = low_attempt(visited(line, cfg, s, handler))
+            low_hang_up(line)
+            if !got["ok"] { low_raise(got["value"]) }
+            s = got["value"]
+        }
+    }
+    return s.view.last
+}
+fn visited(line: Int, cfg: Config, s: Site, handler: fn) -> Site {
+    req = heard(line, s.port, 65536, 403)
+    if has(req, "code") {
+        page_wrong(line, req["code"], false)
+        return s
+    }
+    method = req["method"]
+    path = req["path"]
+    query = req["query"]
+    headers = req["headers"]
+    head = method == "HEAD"
+    // เบราว์เซอร์ขอเองโดยไม่มีเลขลับ
+    if path == "/favicon.ico" {
+        reply(line, 204, "text/plain", page_headers(), "")
+        return s
+    }
+    if headers["host"] != f"127.0.0.1:{s.port}" {
+        page_wrong(line, 403, head)
+        return s
+    }
+    if starts_with(path, "/launch/") {
+        if method != "GET" || s.launch == "" || low_now() >= s.until || !same_words(slice(path, 8, len(path)), s.launch) {
+            page_wrong(line, 403, head)
+            return s
+        }
+        page_reply(line, 303, "text/plain", f"Location: /?t={s.token}\r\n", "")
+        return Site(s.port, s.token, "", 0, s.pending, s.view, false)
+    }
+    var given = ""
+    if has(headers, "x-tai-token") { given = headers["x-tai-token"] } else { for x in param(query, "t") { given = x } }
+    if !same_words(given, s.token) {
+        page_wrong(line, 403, head)
+        return s
+    }
+    known = path == "/" || path == "/app.js" || path == "/app.css"
+    posted = path == "/event" || path == "/close"
+    if !known && !posted || known && method != "GET" || posted && method != "POST" {
+        if known || posted { page_wrong(line, 405, head) } else { page_wrong(line, 404, head) }
+        return s
+    }
+    if path == "/" {
+        page_reply(line, 200, "text/html", "", replace(window_page(), "{{TOKEN}}", s.token))
+        return with_pending(s, 0)
+    }
+    if path == "/app.js" { page_reply(line, 200, "text/javascript", "", window_script()) }
+    if path == "/app.css" { page_reply(line, 200, "text/css", "", window_style()) }
+    if known { return s }
+    if path == "/close" {
+        if param(query, "grace") == ["1"] {
+            page_reply(line, 200, "application/json", "", "{\"closed\":false}")
+            return with_pending(s, low_now() + 3000000000)
+        }
+        page_reply(line, 200, "application/json", "", "{\"closed\":true}")
+        return Site(s.port, s.token, s.launch, s.until, 0, s.view, true)
+    }
+    return event_done(line, cfg, with_pending(s, 0), req["body"], handler)
+}
+// ชนิดของช่องใน JSON ที่ผิดคือคำขอที่ผิด ไม่ใช่โปรแกรมที่ผิด
+fn event_done(line: Int, cfg: Config, s: Site, body: String, handler: fn) -> Site {
+    got = attempt(json_decode(body))
+    var good = got.ok
+    if good { good = low_type(got.value) == "Dict" }
+    if good { good = has(got.value, "action") }
+    if !good {
+        page_wrong(line, 400, false)
+        return s
+    }
+    d: Dict = got.value
+    opened = low_type(d["action"]) == "String"
+    if opened { if d["action"] == "open" {
+        page_reply(line, 200, "application/json", "", full(cfg, s.view))
+        return s
+    } }
+    v = s.view
+    var fine = false
+    if low_type(d["action"]) == "String" { fine = contains(cfg.buttons, d["action"]) }
+    var input = v.input
+    if fine && has(d, "text") {
+        fine = low_type(d["text"]) == "String"
+        if fine { input = d["text"] }
+    }
+    var row = -1
+    if fine && has(d, "row") {
+        fine = low_type(d["row"]) == "Int"
+        if fine {
+            row = d["row"]
+            fine = row >= -1 && row < len(v.rows)
+        }
+    }
+    if !fine {
+        page_wrong(line, 400, false)
+        return s
+    }
+    now = low_attempt(stepped(cfg, v, d["action"], input, row_of(v.raw, row), handler))
+    if !now["ok"] {
+        page_reply(line, 500, "application/json", "", json_encode({"error": now["error"]}))
+        low_raise(now["value"])
+    }
+    done: Shown = now["value"]
+    page_reply(line, 200, "application/json", "", change_text(done.change))
+    return with_view(s, done.view)
+}

@@ -59,6 +59,16 @@ impl Window {
                 .unwrap();
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
             Command::new(exe)
+        } else if let Some(maker) = std::env::var_os("TAI_MAKER") {
+            // The same tests for a program without Rust inside, made by the maker written in Tai.
+            let exe = dir.join("w-own");
+            let run = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("run");
+            let cpu = std::env::var("TAI_CPU").unwrap_or("arm64".into());
+            let mut c = Command::new(maker);
+            let o = c.arg(run).arg(cpu).arg(&file).arg(&exe).output().unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+            Command::new("chmod").arg("+x").arg(&exe).status().unwrap();
+            Command::new(exe)
         } else {
             let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
             c.arg("run").arg(&file);

@@ -176,7 +176,7 @@ fn task_free(at: Int) {
 // เธรดหลักเขียนต่อท้ายได้โดยไม่ล็อก เธรดนี้ส่งเฉพาะบรรทัดที่จบแล้ว คือถึง 528 และไม่ย้ายหรือล้างที่พัก
 fn print_late(x: Int) -> Int {
     while true {
-        system_call("usleep", 50000)
+        sleep_for(50)
         lock_print()
         sent = cell_at(520)
         ready = cell_at(528)

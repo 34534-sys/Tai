@@ -24,10 +24,11 @@ fn set_line(line: Int, name: Int, count: Int, a: Int, b: Int) {
 }
 fn new_line() -> Int {
     line = system_call("socket", 2, 1, 0)
-    // ไม่ส่งต่อให้โปรแกรมที่เริ่มทีหลัง
-    if !is_minus(line) { system_call("fcntl", line, 2, 1) }
+    if !is_minus(line) { keep_here(line) }
     return line
 }
+// ไม่ส่งต่อให้โปรแกรมที่เริ่มทีหลัง
+fn keep_here(line: Int) { system_call("fcntl", line, 2, 1) }
 // [เซิร์ฟเวอร์, พอร์ต] พอร์ต 0 คือให้ระบบเลือก
 fn low_listen(port: Int) -> Int {
     line = new_line()
@@ -61,10 +62,74 @@ fn low_accept(server: Int) -> Int {
         if why == 4 { return low_accept(server) }
         return wrong_with(12, system_reason(why))
     }
+    keep_here(line)
     // ผู้รับที่ปิดไปแล้วเป็นข้อผิดพลาดของการส่ง ไม่ใช่สัญญาณที่หยุดโปรแกรม
     set_line(line, 0x1022, 4, 1, 0)
     set_line(line, 0x1005, 16, 3, 0)
     return give(2, four(line))
+}
+// เหมือน low_accept แต่ให้ -1 เมื่อถึงเวลา until ก่อน (0 คือไม่มีกำหนด) และ -2 เมื่อระบบรับไม่ได้
+fn low_accept_until(server: Int, until: Int) -> Int {
+    if until > 0 {
+        at = allocate(16)
+        put_word(at, server + 0x100000000)
+        var left = 1
+        var came = 0
+        while left > 0 && came == 0 {
+            left = (until - system_call("clock_gettime_nsec_np", 8) + 999999) / 1000000
+            if left > 0 { came = four(system_call("poll", at, 1, left)) }
+            // ถูกขัดจังหวะ
+            if came > 1 { came = 0 }
+        }
+        give_back(at, 16)
+        if came == 0 { return give(2, 0 - 1) }
+    }
+    if low_accept(server) == 0 { return 0 }
+    text_drop(cell_at(48))
+    put_cell(48, 0)
+    sleep_for(50)
+    return give(2, 0 - 2)
+}
+// อ่านทิ้งส่วนที่อีกฝั่งยังส่งอยู่ การปิดจึงไม่ลบคำตอบที่ยังไปไม่ถึง
+fn low_drain(line: Int) -> Int {
+    system_call("shutdown", line, 1)
+    set_line(line, 0x1006, 16, 0, 500000)
+    at = system_memory(65536)
+    var left = 1048576
+    while left > 0 {
+        got = read_some(line, at, 65536)
+        if got <= 0 { left = 0 } else { left = left - got }
+    }
+    system_free(at)
+    return give(0, 0)
+}
+fn low_now() -> Int = give(2, system_call("clock_gettime_nsec_np", 8))
+// 16 ไบต์ที่เดาไม่ได้ เขียนด้วยเลขฐานสิบหก
+fn low_token() -> Int {
+    at = allocate(16)
+    random_bytes(at, 16)
+    var t = text_new(32)
+    for i in 0..16 { t = text_until(t, put_byte(put_byte(t + 32 + i * 2, hex_letter(byte_at(at + i) / 16)), hex_letter(byte_at(at + i) % 16))) }
+    give_back(at, 16)
+    return give(4, t)
+}
+// ว่างเมื่อไม่มี
+fn low_env(name: Int) -> Int {
+    from = environment(name)
+    if from == 0 { return give(4, text_new(0)) }
+    return give(4, text_lossy(text_until_zero(from)))
+}
+// เริ่มโปรแกรมโดยไม่รอและไม่ให้ช่องของโปรแกรมนี้ เริ่มไม่ได้ก็ไม่เป็นไร
+fn low_start(program: Int, word: Int) -> Int {
+    all = list_push(list_push(list_new(4, 2), 4, for_system(program)), 4, for_system(word))
+    actions = allocate(16)
+    system_call("posix_spawn_file_actions_init", actions)
+    for i in 0..3 { nothing_at(actions, i) }
+    started(all, actions)
+    system_call("posix_spawn_file_actions_destroy", actions)
+    give_back(actions, 16)
+    value_drop(5, all)
+    return give(0, 0)
 }
 fn low_hang_up(line: Int) -> Int {
     close(line)

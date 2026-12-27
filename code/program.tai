@@ -225,6 +225,8 @@ fn helps_of(lines: Array<String>, marks: Array<Int>) -> Array {
         Help(0, 1004, "The options are epochs, batch_size, lr, optimizer and shuffle"),
         Help(0, 1005, "Read both the same way, e.g. read_csv_as(\"a.csv\", {\"id\": \"String\", \"price\": \"Float64\"})"),
         Help(0, 1006, "For a table, encode its columns, e.g. json_encode({\"price\": df.price})"),
+        Help(0, 1008, "Convert the value with str(value)"),
+        Help(0, 1009, "Use a whole number, e.g. count: Int = 3"),
         Help(0, 1007, "Give one column of the table, e.g. mean(df.price)"),
         Help(0, 0, "Keep each Int operation within -9223372036854775808 to 9223372036854775807"),
         Help(0, 1, "Check the divisor first, e.g. if n != 0 { print(total / n) }"),
@@ -530,7 +532,7 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, written: Array, 
 fn system_names(cpu: Int, all: Array<String>) -> Array<String> {
     var out: Array<String> = []
     for n in all {
-        if starts_with(n, "sqlite3_") { out = push(out, "/usr/lib/libsqlite3.dylib:" + n) } else if cpu == 0 { out = push(out, n) } else if in_words(n, " stat lstat opendir readdir ") { out = push(out, n + "$INODE64") } else if n == "realpath" { out = push(out, "realpath$DARWIN_EXTSN") } else { out = push(out, n) }
+        if starts_with(n, "sqlite3_") { out = push(out, "/usr/lib/libsqlite3.dylib:" + n) } else if starts_with(n, "objc_") || starts_with(n, "class_") || starts_with(n, "object_") || starts_with(n, "sel_") { out = push(out, "/usr/lib/libobjc.A.dylib:" + n) } else if cpu == 0 { out = push(out, n) } else if in_words(n, " stat lstat opendir readdir ") { out = push(out, n + "$INODE64") } else if n == "realpath" { out = push(out, "realpath$DARWIN_EXTSN") } else { out = push(out, n) }
     }
     return out
 }
