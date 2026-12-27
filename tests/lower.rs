@@ -42,6 +42,10 @@ fn build(d: &Dir, cpu: &str, all: &[&str]) -> Output {
 fn maker() -> &'static Path {
     static MADE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     MADE.get_or_init(|| {
+        // One that is made already, for whoever changes the maker and tries it many times.
+        if let Some(made) = std::env::var_os("TAI_MAKER") {
+            return made.into();
+        }
         let d = dir("maker");
         let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
         c.current_dir(&d.0)
@@ -259,17 +263,16 @@ fn what_is_in(d: &Path, all: &mut Vec<String>) {
     }
     all.sort()
 }
-/// What `[permissions]` says in tai.toml, if the first line gives it, and the same as JSON.
-fn rules_of(src: &str) -> Option<(String, String)> {
+/// What `[permissions]` says in tai.toml, if the first line gives it.
+fn rules_of(src: &str) -> Option<String> {
     let (rules, _) = src.strip_prefix("//rules ")?.split_once('\n').unwrap();
     let mut toml = String::from("[package]\nname = \"a\"\nversion = \"0.1.0\"\n[permissions]\n");
-    let json = ["read", "write", "run", "app_data", "secrets"].map(|key| {
+    for key in ["read", "write", "run", "app_data", "secrets"] {
         let found = rules.split_once(&format!("\"{key}\": "));
         let list = found.map_or("[]", |(_, x)| &x[..=x.find(']').unwrap()]);
-        toml += &format!("{key} = {list}\n");
-        format!("\"{key}\": {list}")
-    });
-    Some((toml, format!("{{{}}}", json.join(", "))))
+        toml += &format!("{key} = {list}\n")
+    }
+    Some(toml)
 }
 /// Files, other programs, the keyboard and `[permissions]`, which a program gives in its first
 /// line. Each program finds the same folder, and must leave the same one behind.
@@ -290,12 +293,19 @@ fn files_and_programs() {
 }
 fn same_with_files(name: &str, cpu: &str, all: &[&str]) {
     let d = dir(name);
+    let mut c = Command::new(maker());
+    c.current_dir(&d.0).env("PATH", "/bin");
+    c.arg(home().join("run")).arg(cpu);
     for (i, src) in all.iter().enumerate() {
-        if let Some((_, json)) = rules_of(src) {
-            fs::write(d.0.join(format!("{i}.tai.rules")), json).unwrap()
+        let app = d.0.join(format!("app{i}"));
+        fs::create_dir(&app).unwrap();
+        fs::write(app.join(format!("{i}.tai")), src).unwrap();
+        if let Some(toml) = rules_of(src) {
+            fs::write(app.join("tai.toml"), toml).unwrap()
         }
+        c.args([format!("app{i}/{i}.tai"), i.to_string()]);
     }
-    let o = build(&d, cpu, all);
+    let o = c.output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
     loader(&d, "arm64");
     for (i, src) in all.iter().enumerate() {
@@ -320,7 +330,7 @@ fn in_place(d: &Dir, file: &str, src: &str, mut c: Command) -> (String, Option<i
     let place = d.0.join("place");
     files(&place);
     fs::write(place.join(file), src).unwrap();
-    if let Some((toml, _)) = rules_of(src) {
+    if let Some(toml) = rules_of(src) {
         fs::write(place.join("tai.toml"), toml).unwrap()
     }
     c.args(["A", "ข"]).current_dir(&place);
@@ -337,20 +347,311 @@ fn in_place(d: &Dir, file: &str, src: &str, mut c: Command) -> (String, Option<i
     fs::remove_dir_all(&place).unwrap();
     (text(&o), o.status.code(), left)
 }
-/// A program with `[permissions]` never becomes one without limits by mistake.
-#[test]
-fn limits_are_not_forgotten() {
-    let d = dir("limits");
-    fs::create_dir(d.0.join("app")).unwrap();
-    fs::write(d.0.join("app/tai.toml"), "[permissions]\nread = []\n").unwrap();
-    fs::write(d.0.join("app/a.tai"), "print(1)\n").unwrap();
+/// Runs or refuses a project like `tai run` does, from the folder `app` in `d`.
+fn same_project(d: &Dir, file: &str, what: &str) {
+    let app = d.0.join("app");
     let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
-    c.current_dir(&d.0).env("TAI_JIT", "off");
-    c.args(["run", "tool.tai"]).arg(home().join("run"));
-    let o = c.args(["arm64", "app/a.tai", "made"]).output().unwrap();
-    let said = text(&o);
-    assert!(said.contains("has [permissions] in tai.toml"), "{said}");
-    assert!(!o.status.success() && !d.0.join("made").exists());
+    let known = c.args(["run", file]).current_dir(&app).output().unwrap();
+    let mut c = Command::new(maker());
+    c.current_dir(&app).env("PATH", "/bin");
+    c.arg(home().join("run")).args(["arm64", file, "../made"]);
+    let made = c.output().unwrap();
+    if made.status.success() {
+        let mut c = Command::new(d.0.join("load"));
+        let own = c.arg("../made").current_dir(&app).output().unwrap();
+        // A program that is made has no folder in the name of its file, also with `tai build`.
+        let said = text(&known).replace(&format!("error: {file}: "), "error: main.tai: ");
+        assert_eq!(text(&own), said, "{what}");
+        assert_eq!(own.status.code(), known.status.code(), "{what}");
+        return fs::remove_file(d.0.join("made")).unwrap();
+    }
+    assert!(!known.status.success(), "{what}: {}", text(&made));
+    // The maker shows no source, and does not say what may help.
+    let said = text(&known);
+    let line = said.lines().next().unwrap().trim_start_matches("error: ");
+    let line = line.split(" — ").next().unwrap();
+    let line = line.rsplit_once(" [T").map_or(line, |x| x.0);
+    let line = line.trim_start_matches(&format!("{file}: "));
+    // The reader of TOML has its own words for what it cannot read.
+    let line = match line.split_once(": TOML parse error at line ") {
+        Some((file, _)) => format!("{file}: line "),
+        None => line.to_owned(),
+    };
+    assert!(
+        text(&made).contains(&line),
+        "{what}\n{line}\n{}",
+        text(&made)
+    );
+    assert!(!d.0.join("made").exists(), "{what}")
+}
+/// Packages, tai.lock and what `[permissions]` gives to a package.
+#[test]
+fn packages_of_a_project() {
+    let d = dir("packages");
+    loader(&d, "arm64");
+    let write = |file: &str, src: &str| {
+        let file = d.0.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, src).unwrap()
+    };
+    let package = |name: &str, more: &str, src: &str| {
+        let head = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+        write(&format!("{name}/tai.toml"), &(head + more));
+        let file = if name == "app" { "main" } else { "lib" };
+        write(&format!("{name}/src/{file}.tai"), src)
+    };
+    let lock = || {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
+        let o = c.arg("lock").current_dir(d.0.join("app")).output().unwrap();
+        assert!(o.status.success(), "{}", text(&o))
+    };
+    let run = |what: &str| same_project(&d, "src/main.tai", what);
+    write("app/data/a.txt", "a");
+    package(
+        "reader",
+        "",
+        "import inner\nfn get(p) = read_text(p)\nfn broken(x) = inner_part(x)\n",
+    );
+    write("reader/src/inner.tai", "fn inner_part(x) = 10 / x\n");
+    package("pure", "", "fn twice(x) = x * 2\n");
+    package(
+        "middle",
+        "[dependencies]\nreader = \"../reader\"\n",
+        "import reader\nfn via(p) = get(p)\n",
+    );
+    package(
+        "thief",
+        "",
+        "fn steal() { return helper(\"data/a.txt\") }\n",
+    );
+    package(
+        "handler",
+        "",
+        "fn steal() { return parallel_map(0, 3, square) }\n",
+    );
+    package(
+        "sly",
+        "",
+        "fn steal() = map([\"data/a.txt\"], fn(p) = read_text(p))[0]\n",
+    );
+    package(
+        "value",
+        "",
+        "fn steal() = [len, read_text][1](\"data/a.txt\")\n",
+    );
+    package("modest", "[permissions]\n", "fn get2(p) = read_text(p)\n");
+    package(
+        "looped",
+        "[dependencies]\napp = \"../app\"\n",
+        "fn one() = 1\n",
+    );
+    package("talking", "", "fn one() = 1\nprint(1)\n");
+    let limited = "[permissions]\nread = [\"data\"]\n[dependencies]\n";
+    let free = "[dependencies]\n";
+    let get = "import reader\nprint(get(\"data/a.txt\"))\nprint(broken(0))\n";
+    let given = "reader = { path = \"../reader\", permissions = [\"read\"] }";
+    let steal = |name: &str| {
+        format!(
+            "import {name}\nfn helper(p) = read_text(p)\nfn square(i) = i * i\nprint(steal())\n"
+        )
+    };
+    let cases = [
+        (limited, "reader = \"../reader\"", get.to_owned()),
+        (limited, given, get.to_owned()),
+        (
+            limited,
+            given,
+            "import reader\nprint(attempt(get(\"tai.toml\")).ok)\n".into(),
+        ),
+        (
+            limited,
+            "reader = { path = \"../reader\", permissions = [\"write\"] }",
+            get.into(),
+        ),
+        (
+            limited,
+            "reader = { path = \"../reader\", permissions = [\"all\"] }",
+            get.into(),
+        ),
+        (
+            limited,
+            "reader = { path = \"../reader\", more = 1 }",
+            get.into(),
+        ),
+        (limited, "sly = \"../sly\"", steal("sly")),
+        (limited, "value = \"../value\"", steal("value")),
+        (limited, "thief = \"../thief\"", steal("thief")),
+        (limited, "handler = \"../handler\"", steal("handler")),
+        (
+            limited,
+            "pure = \"../pure\"",
+            "import pure\nprint(twice(4), pure.twice(5))\n".into(),
+        ),
+        (
+            limited,
+            "middle = \"../middle\"",
+            "import middle\nprint(via(\"data/a.txt\"))\n".into(),
+        ),
+        (
+            limited,
+            "middle = { path = \"../middle\", permissions = [\"read\"] }",
+            "import middle\nprint(via(\"data/a.txt\"))\n".into(),
+        ),
+        (free, "reader = \"../reader\"", get.into()),
+        (
+            free,
+            "reader = { path = \"../reader\", permissions = [] }",
+            get.into(),
+        ),
+        (
+            free,
+            "modest = \"../modest\"",
+            "import modest\nprint(get2(\"data/a.txt\"))\n".into(),
+        ),
+        (free, "other = \"../pure\"", "print(1)\n".into()),
+        (free, "pure = \"../nowhere\"", "print(1)\n".into()),
+        (free, "app = \".\"", "print(1)\n".into()),
+        (free, "looped = \"../looped\"", "print(1)\n".into()),
+        (free, "while = \"../pure\"", "print(1)\n".into()),
+        (
+            free,
+            "talking = \"../talking\"",
+            "import talking\nprint(1)\n".into(),
+        ),
+        (free, "", "import nowhere\nprint(1)\n".into()),
+    ];
+    for (rules, list, src) in cases {
+        package("app", &format!("{rules}{list}\n"), &src);
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
+        // Some of them have no lock, and are refused before anybody looks for it.
+        let _ = c.arg("lock").current_dir(d.0.join("app")).output().unwrap();
+        run(&format!("{rules}{list}\n{src}"))
+    }
+    // Not what is locked.
+    package(
+        "app",
+        "[dependencies]\npure = \"../pure\"\n",
+        "import pure\nprint(twice(4))\n",
+    );
+    lock();
+    run("locked");
+    package("pure", "", "fn twice(x) = x * 3\n");
+    run("changed");
+    // Line ends of Windows, a mark at the start and no line end at the end.
+    for (i, toml) in [
+        "[package]\r\nname = 'pure'\r\nversion = '0.1.0'\r\n",
+        "[package]\nname = 'pure' # a\nversion='0.1.0'",
+        "\u{feff}[package]\nname = 'pure'\nversion='0.1.0'\n\n\n# end",
+        "[package]\nname = 'pure'\nversion='0.1.0' # end",
+        "package.name = 'pure'\npackage.version='0.1.0'\n  ",
+        "# é\npackage = { version='0.1.0', name = 'pure' }\n[more.a]\nx= 1\n[z]\n[more]\ny =2",
+    ]
+    .iter()
+    .enumerate()
+    {
+        write("pure/tai.toml", toml);
+        lock();
+        run(&format!("other bytes {i}"))
+    }
+    fs::write(d.0.join("app/tai.lock"), "").unwrap();
+    run("empty lock");
+    fs::remove_file(d.0.join("app/tai.lock")).unwrap();
+    run("no lock");
+    package("app", "", "print(1)\n");
+    std::os::unix::fs::symlink(d.0.join("pure/src/lib.tai"), d.0.join("pure/src/more.tai"))
+        .unwrap();
+    package("app", "[dependencies]\npure = \"../pure\"\n", "print(1)\n");
+    run("a link");
+}
+/// What tai.toml may say, and what it may not.
+#[test]
+fn settings_of_a_project() {
+    let d = dir("settings");
+    loader(&d, "arm64");
+    fs::create_dir_all(d.0.join("app/src")).unwrap();
+    fs::write(
+        d.0.join("app/src/main.tai"),
+        "print(attempt(read_text(\"tai.toml\")).ok)\n",
+    )
+    .unwrap();
+    let head = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n";
+    let all = [
+        "[permissions]\nread = []\n",
+        "[permissions]\nread = [\"data\", # why\n  'x\\y',\n]\n",
+        "[permissions]\nnetwork = true\n",
+        "[permissions]\nRead = [\"data\"]\n",
+        "[permissions]\nread = \"data\"\n",
+        "[permissions]\nread = [1]\n",
+        "[permissions]\nread = [\"\"]\n",
+        "[permissions]\nserve = \"yes\"\n",
+        "[permissions]\nread = [\"none/../..\"]\n",
+        "[permissions]\nread = [\"tai.\\u0074oml\"]\n",
+        "[permissions]\nread = [\"tai.toml\"]\n[permissions]\n",
+        "[permissions]\nread = [\"tai.toml\"]\nread = []\n",
+        "[permissions]\nread = [\"tai.toml\"\n",
+        "[permissions\nread = []\n",
+        "[permissions]\nread = [\"tai.toml\"] x\n",
+        "[permissions]\nread = [\"\\q\"]\n",
+        "[permissions]\nread = [\"tai.toml]\n",
+        "[permissions]\nread\n",
+        "[permissions]\nread = \n",
+        "[more]\na = 1\nb = -1.5e3\nc.d = true\nc.e = [1, [2, 'x'], {a = 1, b.c = 2}]\n\"q r\" = 'x'\n",
+        "[more.a]\nx = 1\n[more]\nb = 1\n",
+        "[more]\na.b = 1\na.b = 2\n",
+        "[more]\na = 1\na.b = 2\n",
+        "[more]\na = {b = 1}\na.c = 2\n",
+        "[more]\na.b = 1\n[more.a]\nc = 1\n",
+        "[more]\na = truee\n",
+        "tai = \"1.0\"\n",
+        "tai = \"0.1\"\n",
+        "tai = \"99.0\"\n",
+        "tai = \"1\"\n",
+        "tai = 1.0\n",
+    ];
+    let run = |toml: &str| {
+        fs::write(d.0.join("app/tai.toml"), toml).unwrap();
+        same_project(&d, "src/main.tai", toml)
+    };
+    all.iter().for_each(|x| run(&format!("{head}{x}")));
+    for toml in [
+        "",
+        "permissions = 1\n",
+        "permissions.read = [\"tai.toml\"]\n[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+        "permissions = { read = [\"data\"] }\n[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+        "package = { name = \"a\", version = \"0.1.0\" }\npermissions = {}\n[permissions]\nread = [\"tai.toml\"]\n",
+        "[package]\nname = \"a\"\n",
+        "package.name = \"a\"\n[package]\nversion=\"0.1.0\"\n",
+        "[package]\nname = 1\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"a-b\"\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"a\"\nversion = \"0.1\"\n",
+    ] {
+        run(toml)
+    }
+    // From another folder, where the project is not in the name of the file.
+    let mut c = Command::new(maker());
+    fs::write(
+        d.0.join("app/tai.toml"),
+        format!("{head}[permissions]\nread = []\n"),
+    )
+    .unwrap();
+    c.current_dir(d.0.join("app/src")).env("PATH", "/bin");
+    c.arg(home().join("run"))
+        .args(["arm64", "main.tai", "../../made"]);
+    let o = c.output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    let o = Command::new(d.0.join("load"))
+        .arg("made")
+        .current_dir(&d.0)
+        .output()
+        .unwrap();
+    assert_eq!(text(&o), "false\n")
+}
+/// The maker says which language it reads, and so does Cargo.toml.
+#[test]
+fn the_maker_knows_its_version() {
+    let own = fs::read_to_string(home().join("code/package.tai")).unwrap();
+    let line = format!("-> String = \"{}\"\n", env!("CARGO_PKG_VERSION"));
+    assert!(own.contains(&line))
 }
 /// Mistakes in the runner that the mode with guards must find.
 #[test]

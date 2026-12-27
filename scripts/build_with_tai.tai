@@ -1,5 +1,5 @@
 // สร้างไฟล์โปรแกรมด้วยส่วนหน้า ตัวแปลง ตัวสร้าง และตัวรันที่เขียนด้วย Tai
-// โปรแกรม a.tai ที่มี [permissions] ต้องมีไฟล์ a.tai.rules ซึ่งเป็น JSON ของข้อเหล่านั้น
+// แพ็กเกจและ [permissions] มาจาก tai.toml ที่ใกล้ที่สุดเหนือไฟล์ของโปรแกรม
 // อาร์กิวเมนต์: โฟลเดอร์ run, CPU (arm64 หรือ x86_64 ต่อท้ายด้วย -guard คือโหมดเฝ้า) แล้วโปรแกรมกับไฟล์ที่สร้างทีละคู่
 import parse
 import flat
@@ -8,6 +8,7 @@ import arguments
 import check
 import lower
 import program
+import package
 fn runner_of(folder: String) -> Array {
     var runner: Array = []
     var known: Dict<String> = {}
@@ -26,77 +27,56 @@ fn runner_of(folder: String) -> Array {
     }
     return runner
 }
-// โปรแกรมที่ควรมีข้อจำกัดต้องไม่ถูกสร้างแบบไม่จำกัดโดยไม่มีใครรู้
-fn has_permissions(path: String) -> Bool {
-    parts = split(path, "/")
-    for i in 0..len(parts) {
-        file = join(push(slice(parts, 0, i), "tai.toml"), "/")
-        if exists(file) { if contains(read_text(file), "[permissions]") { return true } }
-    }
-    return false
-}
-// ข้อผิดพลาด หรือว่าง
-fn rules_text(file: String) -> String {
-    given = json_decode(read_text(file))
-    var out = ""
-    for pair in [["read", "r"], ["write", "w"], ["run", "x"], ["app_data", "a"], ["secrets", "e"]] {
-        for name in given[pair[0]] {
-            // ไบต์ศูนย์คั่นแต่ละข้อ
-            if contains(name, from_codes([0])) { fail("a name in [permissions] has a zero byte in it") }
-            out = out + pair[1] + name + from_codes([0])
-        }
-    }
-    return out
-}
 // ทุกไฟล์ของโปรแกรม steps เรียงโดยโมดูลมาก่อนผู้ที่ import มัน names คือชื่อใน import แรกของแต่ละไฟล์
-struct Gathered { files: Files, steps: Array, names: Array<String>, imports: Array, targets: Array, next: Int, error: String }
-fn gathered(path: String) -> Gathered {
-    empty = Gathered(Files([file_name(path)], [1], [], []), [], [""], [[]], [[]], 0, "")
-    return with_file(empty, slice(path, 0, len(path) - len(file_name(path))), path, 0, [])
+// paths คือที่อยู่เต็มของแต่ละไฟล์ done บอกว่าไฟล์นั้นอ่านจบแล้ว
+struct Gathered { files: Files, steps: Array, names: Array<String>, imports: Array, targets: Array, paths: Array<String>, done: Array<Bool>, next: Int }
+fn gathered(graph: Graph, path: String, name: String) -> Gathered {
+    return with_file(graph, Gathered(Files([name], [1], [], []), [], [""], [[]], [[]], [path], [false], 0), 0, 1)
 }
-fn not_gathered(g: Gathered, error: String) -> Gathered = Gathered(g.files, g.steps, g.names, g.imports, g.targets, g.next, error)
-fn with_file(start: Gathered, folder: String, path: String, at: Int, above: Array<String>) -> Gathered {
-    source = read_text(path)
+fn with_file(graph: Graph, start: Gathered, at: Int, deep: Int) -> Gathered {
+    path = start.paths[at]
+    source = source_of(graph, path)
     read = read_file(source, start.next)
-    if read.error != "" {
-        if at == 0 { return not_gathered(start, read.error) }
-        return not_gathered(start, f"{file_name(path)}: {read.error}")
-    }
     f = start.files
+    if read.error != "" {
+        if at == 0 { fail(read.error) }
+        fail(f"{f.names[at]}: {read.error}")
+    }
     first = len(f.lines) + 1
     var firsts = f.firsts
     firsts[at] = first
     var together = f.lines
     for x in split(source, "\n") { together = push(together, x) }
-    var all = Gathered(Files(f.names, firsts, together, f.owners), start.steps, start.names, start.imports, start.targets, read.next, "")
+    var all = Gathered(Files(f.names, firsts, together, f.owners), start.steps, start.names, start.imports, start.targets, start.paths, start.done, read.next)
     for one in moved_lines(read.steps, first - 1) {
+        line = one.line - first + 1
         match one.step {
             Import(n) {
-                // แพ็กเกจต้องหาจาก tai.toml ซึ่งเป็นงานของคำสั่ง tai
-                file = f"{folder}{n}.tai"
-                if !exists(file) { return not_gathered(all, f"line {one.line - first + 1}: import {n} is not a file next to the program, which does not work in the runner written in Tai yet") }
-                if file == path || contains(above, file) { return not_gathered(all, "cyclic or too deep import: " + file) }
+                file = module_path(graph, path, n)
+                if file == "" { fail(f"{path}: line {line}: module '{n}' not found") }
+                if file == path { fail(f"{path}:{line}: cyclic import '{n}' resolves to this file. Rename the file to avoid shadowing the module") }
                 var there = -1
-                for i, x in all.files.names { if i > 0 && x == n + ".tai" { there = i } }
-                if there < 0 {
-                    there = len(all.files.names)
+                for i, x in all.paths { if x == file { there = i } }
+                if there >= 0 { if !all.done[there] || deep >= 64 { fail("cyclic or too deep import: " + file) } } else {
+                    if deep >= 64 { fail("cyclic or too deep import: " + file) }
+                    there = len(all.paths)
                     g = all.files
-                    more = Files(push(g.names, n + ".tai"), push(g.firsts, 0), g.lines, g.owners)
-                    all = with_file(Gathered(more, all.steps, push(all.names, n), push(all.imports, []), push(all.targets, []), all.next, ""), folder, file, there, push(above, path))
-                    if all.error != "" { return all }
+                    more = Files(push(g.names, path_from(file, folder_of(all.paths[0]))), push(g.firsts, 0), g.lines, g.owners)
+                    all = with_file(graph, Gathered(more, all.steps, push(all.names, n), push(all.imports, []), push(all.targets, []), push(all.paths, file), push(all.done, false), all.next), there, deep + 1)
                 }
                 if !contains(all.imports[at], n) {
-                    all = Gathered(all.files, all.steps, all.names, set_at(all.imports, at, push(all.imports[at], n)), set_at(all.targets, at, push(all.targets[at], there)), all.next, "")
+                    all = Gathered(all.files, all.steps, all.names, set_at(all.imports, at, push(all.imports[at], n)), set_at(all.targets, at, push(all.targets[at], there)), all.paths, all.done, all.next)
                 }
             }
             else {
+                if at > 0 && defines(one.step) == "" { fail(f"{path}:{line}: modules accept definitions and imports only") }
                 g = all.files
                 own = Files(g.names, g.firsts, g.lines, push(g.owners, at))
-                all = Gathered(own, push(all.steps, one), all.names, all.imports, all.targets, all.next, "")
+                all = Gathered(own, push(all.steps, one), all.names, all.imports, all.targets, all.paths, all.done, all.next)
             }
         }
     }
-    return all
+    return Gathered(all.files, all.steps, all.names, all.imports, all.targets, all.paths, set_at(all.done, at, true), all.next)
 }
 // "line N" ของข้อความที่ต่อกัน เป็นชื่อไฟล์กับบรรทัดในไฟล์นั้น
 fn in_file(files: Files, error: String) -> String {
@@ -108,21 +88,27 @@ fn in_file(files: Files, error: String) -> String {
     if at == 0 { return error }
     return f"{files.names[at]}: line {line_in_file(files, got.value)}:" + join(slice(parts, 1, len(parts)), ":")
 }
-fn build_with_tai(cpu: Int, guard: Int, runner: Array, path: String, out: String) -> String {
-    limited = exists(path + ".rules")
-    var rules = ""
-    if limited { rules = rules_text(path + ".rules") } else if has_permissions(path) { return f"this program has [permissions] in tai.toml, they must be in {path}.rules" }
-    got = gathered(path)
-    if got.error != "" { return got.error }
+fn build_with_tai(cpu: Int, guard: Int, runner: Array, path: String, out: String) {
+    file = real_path(path)
+    graph = graph_of(file)
+    got = gathered(graph, file, file_name(path))
     var modules: Array<Bool> = []
     for x in got.files.owners { modules = push(modules, x > 0) }
     settled = link_program(got.steps, got.files.owners, got.names, got.imports, got.targets)
-    if settled.error != "" { return in_file(got.files, settled.error) }
-    checked = check_program(settled.steps, modules, false)
-    if checked.error != "" { return in_file(got.files, checked.error) }
+    if settled.error != "" { fail(in_file(got.files, settled.error)) }
+    check_packages(graph, settled.steps, got.files, got.paths)
+    // โปรแกรมที่มี [permissions] ต้องไม่ถูกสร้างแบบไม่จำกัด
+    var limited = false
+    var rules = ""
+    if graph.root != "" {
+        limited = graph.packages[graph.root].limited
+        rules = graph.packages[graph.root].rules
+    }
+    checked = check_program(settled.steps, modules, limited)
+    if checked.error != "" { fail(in_file(got.files, checked.error)) }
     done = mac_file(cpu, guard, limited, rules, settled.steps, runner, got.files)
-    if done.error == "" { overwrite_bytes(out, done.bytes) }
-    return in_file(got.files, done.error)
+    if done.error != "" { fail(in_file(got.files, done.error)) }
+    overwrite_bytes(out, done.bytes)
 }
 asked = args()
 the_runner = runner_of(asked[0])
@@ -133,9 +119,9 @@ if ends_with(asked[1], "-guard") { guard = 1 }
 var wrong = 0
 var next = 2
 while next + 1 < len(asked) {
-    e = build_with_tai(cpu, guard, the_runner, asked[next], asked[next + 1])
-    if e != "" {
-        print(asked[next] + ":", e)
+    made = attempt(build_with_tai(cpu, guard, the_runner, asked[next], asked[next + 1]))
+    if !made.ok {
+        print(asked[next] + ":", made.error)
         wrong += 1
     }
     next += 2

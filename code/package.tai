@@ -1,0 +1,666 @@
+// แพ็กเกจของโปรแกรม: tai.toml, tai.lock และสิทธิ์ของแต่ละแพ็กเกจ ตรงกับ src/project.rs และ src/project/grants.rs
+//
+// ทุกที่อยู่เป็นที่อยู่เต็มที่ไม่มีลิงก์ ทุกฟังก์ชันที่พบข้อผิดพลาดเรียก fail ผู้เรียกใช้ attempt
+import arguments
+import letters
+import parse
+import program
+import sha256
+import tree
+
+// ส่วนของ TOML ที่ tai.toml ใช้ ตารางใน [[ ]] และข้อความหลายบรรทัดไม่รับ
+enum Toml { Absent, Text(text: String), Flag(on: Bool), Many(all: Array), Table(all: Dict, open: Bool), Other }
+struct Spot { value: Toml, next: Int }
+struct Path { names: Array<String>, next: Int }
+
+fn toml_wrong(all: Array<Int>, at: Int, why: String) {
+    var line = 1
+    for i in 0..min(at, len(all)) { if all[i] == 10 { line += 1 } }
+    fail(f"line {line}: {why}")
+}
+fn code_at(all: Array<Int>, at: Int) -> Int {
+    if at < len(all) { return all[at] }
+    return -1
+}
+fn after_blanks(all: Array<Int>, start: Int) -> Int {
+    var at = start
+    while code_at(all, at) == 32 || code_at(all, at) == 9 { at += 1 }
+    return at
+}
+fn after_comment(all: Array<Int>, start: Int) -> Int {
+    var at = after_blanks(all, start)
+    if code_at(all, at) == 35 { while at < len(all) && all[at] != 10 { at += 1 } }
+    if code_at(all, at) == 13 && code_at(all, at + 1) == 10 { at += 1 }
+    return at
+}
+fn after_lines(all: Array<Int>, start: Int) -> Int {
+    var at = after_comment(all, start)
+    while code_at(all, at) == 10 { at = after_comment(all, at + 1) }
+    return at
+}
+fn toml_words(all: Array<Int>, start: Int) -> Spot {
+    quote = all[start]
+    if code_at(all, start + 1) == quote && code_at(all, start + 2) == quote { toml_wrong(all, start, "text of several lines does not work here") }
+    var out: Array<Int> = []
+    var at = start + 1
+    while code_at(all, at) != quote {
+        c = code_at(all, at)
+        if c == 127 || c < 32 && c != 9 { toml_wrong(all, at, "text without its closing quote") }
+        at += 1
+        if c == 92 && quote == 34 {
+            d = code_at(all, at)
+            at += 1
+            plain = position([98, 116, 110, 102, 114, 34, 92], d)
+            if plain >= 0 { out = push(out, [8, 9, 10, 12, 13, 34, 92][plain]) } else {
+                var size = 0
+                if d == 117 { size = 4 }
+                if d == 85 { size = 8 }
+                if size == 0 || at + size > len(all) { toml_wrong(all, at, "unknown \\ in text") }
+                got = attempt(parse_hex(from_codes(slice(all, at, at + size))))
+                if !got.ok || got.value > 1114111 || got.value >= 55296 && got.value < 57344 { toml_wrong(all, at, "unknown \\ in text") }
+                out = push(out, got.value)
+                at += size
+            }
+        } else { out = push(out, c) }
+    }
+    return Spot(Text(from_codes(out)), at + 1)
+}
+fn position(all: Array<Int>, x: Int) -> Int {
+    for i, y in all { if y == x { return i } }
+    return -1
+}
+fn is_bare(c: Int) -> Bool = c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c == 45
+fn toml_key(all: Array<Int>, start: Int) -> Path {
+    var names: Array<String> = []
+    var at = after_blanks(all, start)
+    while true {
+        c = code_at(all, at)
+        if c == 34 || c == 39 {
+            got = toml_words(all, at)
+            names = push(names, words_of(got.value)[0])
+            at = got.next
+        } else {
+            first = at
+            while is_bare(code_at(all, at)) { at += 1 }
+            if at == first { toml_wrong(all, at, "expected a name") }
+            names = push(names, from_codes(slice(all, first, at)))
+        }
+        at = after_blanks(all, at)
+        if code_at(all, at) != 46 { return Path(names, at) }
+        at = after_blanks(all, at + 1)
+    }
+    return Path(names, at)
+}
+fn toml_value(all: Array<Int>, start: Int) -> Spot {
+    c = code_at(all, start)
+    if c == 34 || c == 39 { return toml_words(all, start) }
+    var at = start + 1
+    if c == 91 {
+        var items: Array = []
+        at = after_lines(all, at)
+        while code_at(all, at) != 93 {
+            got = toml_value(all, at)
+            items = push(items, got.value)
+            at = after_lines(all, got.next)
+            if code_at(all, at) == 44 { at = after_lines(all, at + 1) } else if code_at(all, at) != 93 { toml_wrong(all, at, "expected , or ]") }
+        }
+        return Spot(Many(items), at + 1)
+    }
+    if c == 123 {
+        var table = Table({}, true)
+        at = after_blanks(all, at)
+        var more = code_at(all, at) != 125
+        while more {
+            key = toml_key(all, at)
+            if code_at(all, key.next) != 61 { toml_wrong(all, key.next, "expected =") }
+            got = toml_value(all, after_blanks(all, key.next + 1))
+            table = toml_put(all, at, table, key.names, got.value)
+            at = after_blanks(all, got.next)
+            more = code_at(all, at) == 44
+            if more { at += 1 } else if code_at(all, at) != 125 { toml_wrong(all, at, "expected , or }") }
+        }
+        return Spot(Table(toml_table(table), false), at + 1)
+    }
+    at = start
+    while is_bare(code_at(all, at)) || in_codes(" .+:", code_at(all, at)) && code_at(all, at) != 32 { at += 1 }
+    word = from_codes(slice(all, start, at))
+    if word == "true" { return Spot(Flag(true), at) }
+    if word == "false" { return Spot(Flag(false), at) }
+    number = at > start && (c >= 48 && c <= 57 || c == 43 || c == 45 || word == "inf" || word == "nan")
+    if !number { toml_wrong(all, start, "expected a value") }
+    return Spot(Other, at)
+}
+fn in_codes(text: String, c: Int) -> Bool = position(codes(text), c) >= 0
+fn toml_table(t: Toml) -> Dict {
+    match t {
+        Table(all, _) { return all }
+        else { return {} }
+    }
+}
+fn toml_put(all: Array<Int>, at: Int, t: Toml, names: Array<String>, v: Toml) -> Toml {
+    inside = toml_table(t)
+    match t {
+        Table(_, open) { if !open { toml_wrong(all, at, f"{names[0]} is given twice") } }
+        else { toml_wrong(all, at, f"{names[0]} is given twice") }
+    }
+    if len(names) == 1 {
+        if has(inside, names[0]) { toml_wrong(all, at, f"{names[0]} is given twice") }
+        return Table(put(inside, names[0], v), true)
+    }
+    var next = Table({}, true)
+    if has(inside, names[0]) { next = inside[names[0]] }
+    return Table(put(inside, names[0], toml_put(all, at, next, slice(names, 1, len(names)), v)), true)
+}
+fn toml_of(source: String) -> Toml {
+    all = codes(without_mark(source))
+    var doc = Table({}, true)
+    var section: Array<String> = []
+    // ชื่อเต็มของแต่ละตาราง → มาจาก [ ] หรือจากชื่อที่มีจุด
+    var made: Dict<Bool> = {}
+    var at = after_lines(all, 0)
+    while at < len(all) {
+        if all[at] == 91 {
+            if code_at(all, at + 1) == 91 { toml_wrong(all, at, "[[ ]] does not work here") }
+            key = toml_key(all, at + 1)
+            if code_at(all, key.next) != 93 { toml_wrong(all, key.next, "expected ]") }
+            section = key.names
+            name = json_encode(section)
+            if has(made, name) { toml_wrong(all, at, section_name(section) + " is given twice") }
+            made[name] = true
+            if is_absent(toml_at(doc, section)) { doc = toml_put(all, at, doc, section, Table({}, true)) } else {
+                match toml_at(doc, section) {
+                    Table(_, open) { if !open { toml_wrong(all, at, section_name(section) + " is given twice") } }
+                    else { toml_wrong(all, at, section_name(section) + " is given twice") }
+                }
+            }
+            at = key.next + 1
+        } else {
+            key = toml_key(all, at)
+            if code_at(all, key.next) != 61 { toml_wrong(all, key.next, "expected =") }
+            got = toml_value(all, after_blanks(all, key.next + 1))
+            for i in 1..len(key.names) {
+                name = json_encode(joined(section, slice(key.names, 0, i)))
+                if has(made, name) { if made[name] { toml_wrong(all, at, f"{key.names[i - 1]} is given twice") } }
+                made[name] = false
+            }
+            doc = toml_put(all, at, doc, joined(section, key.names), got.value)
+            at = got.next
+        }
+        at = after_comment(all, at)
+        if at < len(all) && all[at] != 10 { toml_wrong(all, at, "expected the end of the line") }
+        at = after_lines(all, at)
+    }
+    return doc
+}
+fn section_name(names: Array<String>) -> String = "[" + join(names, ".") + "]"
+fn joined(a: Array<String>, b: Array<String>) -> Array<String> {
+    var out = a
+    for x in b { out = push(out, x) }
+    return out
+}
+fn toml_at(start: Toml, names: Array<String>) -> Toml {
+    var t = start
+    for n in names {
+        all = toml_table(t)
+        if !has(all, n) { return Absent }
+        t = all[n]
+    }
+    return t
+}
+fn is_absent(t: Toml) -> Bool {
+    match t {
+        Absent { return true }
+        else { return false }
+    }
+}
+fn is_table(t: Toml) -> Bool {
+    match t {
+        Table { return true }
+        else { return false }
+    }
+}
+// ข้อความเดียว หรือ [] ถ้าไม่ใช่ข้อความ
+fn words_of(t: Toml) -> Array<String> {
+    match t {
+        Text(x) { return [x] }
+        else { return [] }
+    }
+}
+
+fn permission_kinds() -> Array<String> = ["read", "write", "run", "app_data", "serve", "secrets"]
+fn every_permission() -> Int = 63
+fn kind_bit(kind: String) -> Int {
+    for i, x in permission_kinds() { if x == kind { return shift_left(1, i) } }
+    return 0
+}
+fn needed_permissions(n: String) -> Array<String> {
+    around = f" {n} "
+    if contains(" read_text read_async read_csv read_csv_as scan_csv scan_csv_as csv_rows load load_onnx read_bytes read_image exists is_dir list_dir list_files ", around) { return ["read"] }
+    if contains(" write_text write_csv overwrite_csv save overwrite_model make_dir overwrite_text write_bytes overwrite_bytes write_image overwrite_image ", around) { return ["write"] }
+    if contains(" copy_file move_file db_open ", around) { return ["read", "write"] }
+    if contains(" run run_live ", around) { return ["run"] }
+    if n == "app_data_dir" { return ["app_data"] }
+    if n == "secret_env" { return ["secrets"] }
+    if contains(" serve serve_n window ", around) { return ["serve"] }
+    return []
+}
+
+// ที่อยู่เต็มที่ไม่มีลิงก์ของแต่ละชื่อ ว่างถ้าไม่มี
+fn real_paths(names: Array<String>) -> Array<String> {
+    got = run("realpath", push_front("--", names))
+    if got["code"] == 0 {
+        all = split(got["output"], "\n")
+        if len(all) == len(names) + 1 { return slice(all, 0, len(names)) }
+        fail("a name of a file has more than one line")
+    }
+    if len(names) == 1 { return [""] }
+    var out: Array<String> = []
+    for n in names { out = push(out, real_paths([n])[0]) }
+    return out
+}
+fn push_front(x: String, all: Array<String>) -> Array<String> = joined([x], all)
+fn real_path(name: String) -> String {
+    out = real_paths([name])[0]
+    if out == "" { fail(f"{name}: no such file or folder") }
+    return out
+}
+fn folder_of(path: String) -> String {
+    parts = split(path, "/")
+    if len(parts) < 3 { return "/" }
+    return join(slice(parts, 0, len(parts) - 1), "/")
+}
+fn is_under(path: String, folder: String) -> Bool = path == folder || starts_with(path, folder + "/")
+// ที่อยู่ของ path เมื่อเริ่มจาก base ข้อความผิดของโปรแกรมจึงไม่บอกที่อยู่ในเครื่องที่สร้าง
+fn path_from(path: String, base: String) -> String {
+    p = split(path, "/")
+    b = split(base, "/")
+    var same = 0
+    while same < len(p) && same < len(b) && p[same] == b[same] { same += 1 }
+    var out: Array<String> = []
+    for _i in same..len(b) { out = push(out, "..") }
+    return join(joined(out, slice(p, same, len(p))), "/")
+}
+// โฟลเดอร์ที่ใกล้ที่สุดเหนือไฟล์ที่มี tai.toml หรือว่าง
+fn project_root(file: String) -> String {
+    var at = folder_of(file)
+    while true {
+        if exists(at + "/tai.toml") { return at }
+        if at == "/" { return "" }
+        at = folder_of(at)
+    }
+    return ""
+}
+
+struct Manifest { dir: String, name: String, version: String, text: String, doc: Toml, limited: Bool, rules: String, own: Int }
+fn package_name_ok(n: String) {
+    var fine = n != "" && len(n) <= 100
+    for i, c in codes(n) { if !is_bare(c) || c == 45 || i == 0 && c >= 48 && c <= 57 { fine = false } }
+    if fine { fine = read_file("import " + n, 0).error == "" }
+    if !fine { fail(f"invalid package name '{n}', use letters, digits and _, e.g. my_app") }
+}
+fn is_number(x: String) -> Bool {
+    for c in codes(x) { if c < 48 || c > 57 { return false } }
+    return x != ""
+}
+fn all_numbers(all: Array<String>, count: Int) -> Bool {
+    for x in all { if !is_number(x) { return false } }
+    return len(all) == count
+}
+// เท่ากับ version ใน Cargo.toml
+fn tai_version() -> String = "1.0.0-rc.2"
+struct Rules { text: String, own: Int }
+fn rules_in(item: Toml) -> Rules {
+    if !is_table(item) { fail("expected a [permissions] table") }
+    var out = ""
+    var own = 0
+    all = toml_table(item)
+    for key in keys(all) {
+        mark = position_of(["read", "write", "run", "app_data", "secrets"], key)
+        if key == "serve" {
+            match all[key] {
+                Flag(on) { if on { own += kind_bit(key) } }
+                else { fail("serve under [permissions] must be true or false") }
+            }
+        } else if mark < 0 { fail(f"unknown permission {json_encode(key)}, Tai {tai_version()} knows read, write, run, app_data, serve and secrets") } else {
+            names = names_in(key, all[key])
+            for n in names {
+                // ไบต์ศูนย์คั่นแต่ละข้อ
+                if contains(n, from_codes([0])) { fail("a name in [permissions] has a zero byte in it") }
+                out = out + ["r", "w", "x", "a", "e"][mark] + n + from_codes([0])
+            }
+            if len(names) > 0 { own += kind_bit(key) }
+        }
+    }
+    return Rules(out, own)
+}
+fn position_of(all: Array<String>, x: String) -> Int {
+    for i, y in all { if y == x { return i } }
+    return -1
+}
+fn names_in(key: String, item: Toml) -> Array<String> {
+    var out: Array<String> = []
+    var fine = false
+    match item {
+        Many(all) {
+            fine = true
+            for x in all {
+                one = words_of(x)
+                if len(one) == 0 || one == [""] { fine = false } else { out = push(out, one[0]) }
+            }
+        }
+        else {}
+    }
+    if !fine { fail(key + " under [permissions] must be a list such as [\"data\"]") }
+    return out
+}
+// tai.toml ในโฟลเดอร์ dir
+fn manifest_of(dir: String) -> Manifest {
+    path = dir + "/tai.toml"
+    source = read_text(path)
+    got = attempt(manifest_from(dir, source))
+    if !got.ok { fail(path + ": " + got.error) }
+    return got.value
+}
+fn manifest_from(dir: String, source: String) -> Manifest {
+    doc = toml_of(source)
+    name = words_of(toml_at(doc, ["package", "name"]))
+    if len(name) == 0 { fail("missing package.name") }
+    package_name_ok(name[0])
+    version = words_of(toml_at(doc, ["package", "version"]))
+    if len(version) == 0 { fail("missing package.version") }
+    if !all_numbers(split(version[0], "."), 3) { fail("version must be major.minor.patch") }
+    var rules = Rules("", every_permission())
+    limited = !is_absent(toml_at(doc, ["permissions"]))
+    if limited { rules = rules_in(toml_at(doc, ["permissions"])) }
+    given = toml_at(doc, ["package", "tai"])
+    if !is_absent(given) {
+        var asked: Array<String> = []
+        for x in words_of(given) { asked = split(x, ".") }
+        if !all_numbers(asked, 2) { fail("package.tai must be a Tai version such as \"1.0\"") }
+        major = parse_int(asked[0])
+        minor = parse_int(asked[1])
+        now = split(tai_version(), ".")
+        if major > parse_int(now[0]) || major == parse_int(now[0]) && minor > parse_int(now[1]) { fail(f"{name[0]} needs Tai {major}.{minor} or newer, this is Tai {tai_version()}") }
+    }
+    return Manifest(dir, name[0], version[0], as_written(source), doc, limited, rules.text, rules.own)
+}
+// แกนเดิมเขียนไฟล์กลับก่อนคิดลายนิ้วมือ จึงไม่มี BOM และทุกบรรทัดที่มีค่าจบด้วย \n ตัวเดียว
+fn as_written(source: String) -> String {
+    text = replace(without_mark(source), "\r\n", "\n")
+    lines = split(text, "\n")
+    last = trim(lines[len(lines) - 1])
+    if last == "" || starts_with(last, "#") { return text }
+    return text + "\n"
+}
+fn without_mark(source: String) -> String {
+    all = codes(source)
+    if code_at(all, 0) == 0xfeff { return from_codes(slice(all, 1, len(all))) }
+    return source
+}
+
+// given: ใครให้สิทธิ์อะไรกับใคร sources: ที่อยู่ของไฟล์ → เนื้อหาที่ตรงกับ tai.lock
+struct Given { from: String, to: String, may: Int }
+struct Graph { root: String, packages: Dict, edges: Dict, pins: Dict<String>, given: Array, some: Bool, sources: Dict<String>, error: String }
+fn no_graph(error: String) -> Graph = Graph("", {}, {}, {}, [], false, {}, error)
+fn dependency_dir(g: Graph, m: Manifest, alias: String, item: Toml) -> String {
+    package_name_ok(alias)
+    all = toml_table(item)
+    fetched = g.root + "/.tai/packages"
+    if has(all, "git") {
+        url = words_of(all["git"])
+        tag = words_of(toml_at(item, ["tag"]))
+        var fine = len(url) == 1 && len(tag) == 1
+        for key in keys(all) { if !contains(["git", "tag", "permissions", "separate"], key) { fine = false } }
+        if !fine { fail(alias + ": expected { git = \"https://...\", tag = \"v1.0.0\" }") }
+        if is_under(m.dir, fetched) && starts_with(url[0], "file:") { fail(f"package {m.name} is from Git, so what it needs must be too, but {alias} is a folder") }
+        label = f"{fetched}/{alias}.from"
+        var from: Array<String> = []
+        if exists(label) { from = split(read_text(label), " ") }
+        if len(from) < 3 || !is_dir(f"{fetched}/{alias}") { fail(f"package {alias} {tag[0]} is not here yet, run tai fetch") }
+        if from[1] != tag[0] || trim(from[2]) != url[0] { fail(f"package {alias} {tag[0]} is not here yet, run tai fetch") }
+        return real_path(f"{fetched}/{alias}")
+    }
+    if is_under(m.dir, fetched) { fail(f"package {m.name} is from Git, so what it needs must be too, but {alias} is a folder") }
+    var dir = words_of(item)
+    if is_table(item) {
+        dir = words_of(toml_at(item, ["path"]))
+        for key in keys(all) { if !contains(["path", "permissions", "separate"], key) { dir = [] } }
+    }
+    if len(dir) == 0 { fail(f"{alias}: expected local package directory") }
+    if starts_with(dir[0], "/") { return real_path(dir[0]) }
+    return real_path(f"{m.dir}/{dir[0]}")
+}
+// สิทธิ์ที่ m ให้แพ็กเกจนี้ หรือ -1 ถ้าไม่ได้จำกัดอะไร
+fn given_to(m: Manifest, at_root: Bool, alias: String, item: Toml) -> Int {
+    all = toml_table(item)
+    if has(all, "separate") {
+        match all["separate"] {
+            Flag(on) { if on { fail(f"{alias}: separate does not work in the runner written in Tai yet") } }
+            else { fail(f"{alias}: separate must be true or false") }
+        }
+    }
+    if has(all, "permissions") {
+        var out = 0
+        wrong = f"{alias}: permissions of a package must be a list of read, write, run, app_data, serve and secrets"
+        match all["permissions"] {
+            Many(kinds) {
+                for x in kinds {
+                    var one = 0
+                    for n in words_of(x) { one = kind_bit(n) }
+                    if one == 0 { fail(wrong) }
+                    out = bit_or(out, one)
+                }
+            }
+            else { fail(wrong) }
+        }
+        return out
+    }
+    if has(all, "git") { return 0 }
+    return -1
+}
+fn visited(start: Graph, m: Manifest, above: Array<String>) -> Graph {
+    if len(above) >= 64 || contains(above, m.dir) { fail(m.dir + ": cyclic or too deep package dependency") }
+    if has(start.edges, m.dir) { return start }
+    at_root = m.dir == start.root
+    var g = Graph(start.root, put(start.packages, m.dir, m), start.edges, start.pins, start.given, start.some || m.limited, start.sources, "")
+    needs = toml_at(m.doc, ["dependencies"])
+    if !is_absent(needs) && !is_table(needs) { fail("expected [dependencies] table") }
+    listed = toml_table(needs)
+    var deps: Dict<String> = {}
+    for alias in sort(keys(listed)) { deps[alias] = dependency_dir(g, m, alias, listed[alias]) }
+    var given = g.given
+    var some = g.some
+    for alias in keys(deps) {
+        var may = given_to(m, at_root, alias, listed[alias])
+        if may >= 0 { some = true } else if at_root && m.limited { may = 0 } else { may = every_permission() }
+        given = push(given, Given(m.dir, deps[alias], may))
+    }
+    var pins = g.pins
+    var sources = g.sources
+    if !at_root {
+        src = m.dir + "/src"
+        if !is_dir(src) || !exists(src + "/lib.tai") { fail(src + ": expected src/lib.tai in a real directory") }
+        var files = [src]
+        for n in sort(list_dir(src)) { if len(n) > 4 && ends_with(n, ".tai") || len(n) > 5 && ends_with(n, ".nora") { files = push(files, f"{src}/{n}") } }
+        real = real_paths(files)
+        if real[0] != src { fail(src + ": expected src/lib.tai in a real directory") }
+        var bytes = to_bytes(m.text)
+        for i in 1..len(files) {
+            if real[i] != files[i] || is_dir(files[i]) { fail(files[i] + ": expected a regular dependency source, no symlinks") }
+            source = read_text(files[i])
+            sources[files[i]] = source
+            bytes = push(bytes, 0)
+            for x in to_bytes(file_name(files[i])) { bytes = push(bytes, x) }
+            bytes = push(bytes, 0)
+            for x in sha256(to_bytes(source)) { bytes = push(bytes, x) }
+        }
+        var pin = m.version + " "
+        for x in sha256(bytes) { pin = pin + hex(x, 2) }
+        fetched = g.root + "/.tai/packages"
+        if is_under(m.dir, fetched) { pin = pin + " git " + trim(read_text(f"{fetched}/{m.name}.from")) }
+        if has(pins, m.name) { fail("multiple sources for package " + m.name) }
+        pins[m.name] = pin
+    }
+    g = Graph(g.root, g.packages, g.edges, pins, given, some, sources, "")
+    for alias in keys(deps) {
+        dir = deps[alias]
+        if !has(g.edges, dir) {
+            child = manifest_of(dir)
+            if child.name != alias { fail(f"{dir}: expected package {alias}, found {child.name}") }
+            g = visited(g, child, push(above, m.dir))
+        } else if g.packages[dir].name != alias { fail(f"{dir}: expected package {alias}, found {g.packages[dir].name}") }
+    }
+    return Graph(g.root, g.packages, put(g.edges, m.dir, deps), g.pins, g.given, g.some, g.sources, "")
+}
+fn lock_text(pins: Dict<String>) -> String {
+    var out = "# Generated by Tai. Run tai lock to update local dependency pins.\n"
+    for n in sort(keys(pins)) { out = out + n + " " + pins[n] + "\n" }
+    return out
+}
+// ทุกแพ็กเกจของโปรแกรมในไฟล์นี้ ซึ่งต้องตรงกับ tai.lock
+fn graph_of(file: String) -> Graph {
+    root = project_root(file)
+    if root == "" { return no_graph("") }
+    empty = no_graph("")
+    g = visited(Graph(root, empty.packages, empty.edges, empty.pins, empty.given, false, empty.sources, ""), manifest_of(root), [])
+    lock = root + "/tai.lock"
+    if len(g.pins) > 0 || exists(lock) {
+        got = attempt(read_text(lock))
+        if !got.ok { fail(f"{lock}: No such file or directory (os error 2), inspect local sources then run tai lock") }
+        if got.value != lock_text(g.pins) {
+            lines = split(got.value, "\n")
+            var changed: Array<String> = []
+            for n in sort(keys(g.pins)) { if !contains(lines, n + " " + g.pins[n]) { changed = push(changed, n) } }
+            var detail = "dependency set or lock format changed"
+            if len(changed) > 0 { detail = "dependencies changed: " + join(changed, ", ") }
+            fail(f"{lock}: {detail}, inspect local sources then run tai lock")
+        }
+    }
+    return g
+}
+// แพ็กเกจของไฟล์ ว่างถ้าเป็นของโปรแกรมเอง
+fn package_of(g: Graph, file: String) -> String {
+    owner = owner_of(g, file)
+    if owner == g.root { return "" }
+    return owner
+}
+fn owner_of(g: Graph, file: String) -> String {
+    var at = folder_of(file)
+    while at != "/" {
+        if has(g.edges, at) { return at }
+        at = folder_of(at)
+    }
+    return ""
+}
+// ไฟล์ที่ import n ในไฟล์นี้หมายถึง หรือว่าง
+fn module_path(g: Graph, from: String, n: String) -> String {
+    var ends = [".tai", ".nora"]
+    if ends_with(from, ".nora") { ends = [".nora", ".tai"] }
+    owner = owner_of(g, from)
+    var dirs = [folder_of(from)]
+    if owner != "" { dirs = push(dirs, owner + "/src") }
+    for dir in dirs { for x in ends { if exists(f"{dir}/{n}{x}") { return real_path(f"{dir}/{n}{x}") } } }
+    if owner != "" { if has(g.edges[owner], n) { return g.edges[owner][n] + "/src/lib.tai" } }
+    return ""
+}
+fn source_of(g: Graph, file: String) -> String {
+    if has(g.sources, file) { return g.sources[file] }
+    if package_of(g, file) != "" { fail(file + ": unlocked dependency source") }
+    return read_text(file)
+}
+// สิทธิ์ของแต่ละแพ็กเกจหลังตัดด้วยของทุกคนที่ใช้มัน
+fn final_permissions(g: Graph) -> Dict<Int> {
+    var out: Dict<Int> = {}
+    for dir in keys(g.packages) {
+        m = g.packages[dir]
+        out[dir] = m.own
+        if dir == g.root { out[dir] = every_permission() }
+    }
+    var changing = true
+    while changing {
+        changing = false
+        for x in g.given {
+            now = bit_and(out[x.to], bit_and(out[x.from], x.may))
+            if now != out[x.to] {
+                out[x.to] = now
+                changing = true
+            }
+        }
+    }
+    return out
+}
+fn all_imported(g: Graph, dir: String, found: Dict<Bool>) -> Dict<Bool> {
+    var out = found
+    if has(out, dir) { return out }
+    out[dir] = true
+    for alias in keys(g.edges[dir]) { out = all_imported(g, g.edges[dir][alias], out) }
+    return out
+}
+// ฟังก์ชันที่คำสั่งเหล่านี้เรียกหรือใช้เป็นค่า ตามลำดับ
+struct Called { line: Int, name: String }
+fn calls_in(body: Array, start: Array) -> Array {
+    var out = start
+    for one in body {
+        for x in step_values(one.step) { out = calls_of(one.line, x, out) }
+        for b in step_blocks(one.step) { out = calls_in(b, out) }
+    }
+    return out
+}
+fn calls_of(line: Int, x: Expr, start: Array) -> Array {
+    var out = start
+    match x {
+        Global(n) { out = push(out, Called(line, n)) }
+        Closure(n, _) { out = push(out, Called(line, n)) }
+        Apply(f, n, args) {
+            out = calls_of(line, f, out)
+            if n != "" { out = push(out, Called(line, n)) }
+            for y in args { out = calls_of(line, y, out) }
+            return out
+        }
+        Invoke(n, args) {
+            out = push(out, Called(line, n))
+            if knows_by_name(n) && len(args) > 0 {
+                last: Expr = args[len(args) - 1]
+                match last {
+                    Variable(f, _, _) { out = push(out, Called(line, f)) }
+                    else {}
+                }
+            }
+        }
+        else {}
+    }
+    for y in parts(x) { out = calls_of(line, y, out) }
+    return out
+}
+// แพ็กเกจใช้ได้เฉพาะฟังก์ชันที่ตัวเองมีสิทธิ์และฟังก์ชันของตัวเองหรือที่มัน import paths คือที่อยู่ของแต่ละไฟล์
+fn check_packages(g: Graph, steps: Array, files: Files, paths: Array<String>) {
+    if g.some { check_owners(g, steps, files, paths) }
+}
+fn check_owners(g: Graph, steps: Array, files: Files, paths: Array<String>) {
+    may = final_permissions(g)
+    var owners: Array<String> = []
+    for p in paths { owners = push(owners, package_of(g, p)) }
+    var makers: Dict<String> = {}
+    for i, one in steps { match one.step {
+        Define(n, _, _, _, _, _) { if !has(makers, n) { makers[n] = owners[files.owners[i]] } }
+        Shape(n, _, _) { if !has(makers, n) { makers[n] = owners[files.owners[i]] } }
+        else {}
+    } }
+    for i, one in steps {
+        owner = owners[files.owners[i]]
+        if owner != "" {
+            name = g.packages[owner].name
+            near = all_imported(g, owner, {})
+            for c in calls_in([one], []) {
+                where = f"package {name}, line {line_in_file(files, max(c.line, 1))}: "
+                if has(makers, c.name) {
+                    if !has(near, makers[c.name]) { fail(f"{where}calls {c.name}, which is not in this package or one that it imports") }
+                } else {
+                    for kind in needed_permissions(c.name) {
+                        if bit_and(may[owner], kind_bit(kind)) == 0 { fail(f"{where}{c.name} needs the permission \"{kind}\", which tai.toml does not give to {name}") }
+                    }
+                }
+            }
+        }
+    }
+}
