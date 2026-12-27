@@ -554,12 +554,14 @@ fn records(
                 && !bytes.is_empty()
             {
                 // Batches have a certain number of records. The first one may still find
-                // decimals in a column of numbers, those after it may not.
+                // decimals in a column of numbers, those after it may not. A column with
+                // nothing in the first one holds texts from then on.
                 let left = |rec: usize| match plan {
                     Some(_) => BATCH - (rec - 1) % BATCH,
                     None => usize::MAX,
                 };
-                let pieces = if plan.is_some() && kinds.contains(&Kind::Number) {
+                let settled = |kind: &Kind| !matches!(kind, Kind::Number | Kind::Blank);
+                let pieces = if plan.is_some() && !kinds.iter().all(settled) {
                     cells::parse(bytes, &kinds, left(rec)).into_iter().collect()
                 } else {
                     cells::pieces(bytes, &kinds, workers)

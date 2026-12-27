@@ -15,6 +15,10 @@ fn plan(x: CsvScan) -> CsvScan {
 }
 source = scan_csv("missing.csv")
 assert(!attempt(source |> summarize(n=count())).ok)
+blank = scan_csv("blank.csv") |> group_by(note) |> summarize(n=count(),total=sum(price))
+assert_eq(blank.note,["","x"])
+assert_eq(blank.n,[5000,1])
+assert_eq(blank.total,[7500.0,2.5])
 for path in ["0.csv","1.csv","4095.csv","4096.csv","4097.csv","8192.csv","8205.csv"] {
     original = read_csv(path)
     lazy = scan_csv(path)
@@ -62,6 +66,12 @@ print("ok")
     fs::write(
         root.join("late.csv"),
         format!("key,price\n{}01,2.5\n", "1,1\n".repeat(4096)),
+    )
+    .unwrap();
+    // A quote makes the first records go one by one, the others are read together.
+    fs::write(
+        root.join("blank.csv"),
+        format!("price,note\n\"1.5\",\n{}2.5,x\n", "1.5,\n".repeat(4999)),
     )
     .unwrap();
     fs::write(root.join("bad.csv"), "key,price\na,2\nb\n").unwrap();

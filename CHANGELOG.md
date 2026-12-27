@@ -2,6 +2,14 @@
 
 เลขรุ่นใช้แบบ MAJOR.MINOR.PATCH ส่วนที่รับรองว่าจะไม่เปลี่ยนใน 1.x อยู่ใน [docs/STABILITY-TH.md](docs/STABILITY-TH.md) วิธีย้ายโปรแกรมและข้อมูลอยู่ใน [MIGRATION.md](MIGRATION.md)
 
+## 1.0.0-rc.5
+
+### แก้แล้ว
+
+- ไฟล์ `.tai` ที่บันทึกแบบ UTF-8 with BOM เช่น จาก Notepad บน Windows รันได้แล้ว เดิมหยุดด้วย `line 1: expected identifier` และ `tai fmt --write` เอาเครื่องหมายนั้นออกให้
+- `scan_csv` หยุดด้วย `length mismatch` กับไฟล์ที่ถูกต้อง เมื่อคอลัมน์หนึ่งว่างทั้ง 4,096 แถวแรก ตอนนี้อ่านได้ตามปกติ
+- `dot([], [])` ได้ 0 เดิมแสดง -0
+
 ## 1.0.0-rc.4
 
 ### ใหม่
