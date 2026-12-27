@@ -156,6 +156,8 @@ static void mac(void) {
     uint8_t *base = 0, *data = 0, *start = 0;
     size_t code = 0;
     uint64_t first = 0x100000000;
+    void *owners[8] = {0};
+    int known = 0;
     for (int pass = 0; pass < 2; pass++) for (size_t i = 0, h = 32; i < get(16, 4); i++, h += get(h + 4, 4)) {
         CHECK(h + get(h + 4, 4) <= 32 + get(20, 4) && get(h + 4, 4) >= 8);
         uint64_t kind = get(h, 4);
@@ -167,6 +169,11 @@ static void mac(void) {
             if (may & 4) code = get(h + 32, 8);
             if (may & 2) data = base + at;
         }
+        if (kind == 12 && !pass) {
+            CHECK(known < 8);
+            owners[known] = dlopen((char *)file + h + get(h + 8, 4), RTLD_LAZY);
+            CHECK(owners[known++]);
+        }
         if (kind == 0x80000022 && pass) {
             for (size_t at = get(h + 8, 4), end = at + get(h + 12, 4); at < end && get(at, 1);) {
                 CHECK(get(at, 1) == 0x11 && get(at + 1, 1) == 0x22);
@@ -176,13 +183,14 @@ static void mac(void) {
                 CHECK(get(at++, 1) == 0x51);
             }
             for (size_t at = get(h + 16, 4), end = at + get(h + 20, 4); at < end && get(at, 1);) {
-                CHECK(get(at, 1) == 0x11 && get(at + 1, 1) == 0x40 && get(at + 2, 1) == '_');
+                int owner = get(at, 1) - 0x11;
+                CHECK(owner >= 0 && owner < known && get(at + 1, 1) == 0x40 && get(at + 2, 1) == '_');
                 char *name = (char *)file + at + 3;
                 at += 4 + strlen(name);
                 CHECK(get(at, 1) == 0x51 && get(at + 1, 1) == 0x72);
                 at += 2;
                 uint64_t *to = (uint64_t *)(data + sevens(&at));
-                *to = (uint64_t)dlsym(RTLD_DEFAULT, name);
+                *to = (uint64_t)dlsym(owners[owner], name);
                 CHECK(*to && get(at++, 1) == 0x90);
             }
         }

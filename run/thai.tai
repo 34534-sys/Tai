@@ -70,32 +70,32 @@ fn thai_letter(state: Int, c: Int) -> Bool {
     }
     place = thai_place(small)
     if place == 0 { return false }
-    at = memory_get(3, state)
-    memory_set(0, at, shift_right(place, 16))
-    memory_set(0, at + 1, bit_and(shift_right(place, 8), 255))
-    memory_set(0, at + 2, bit_and(place, 255))
-    memory_set(3, state, at + 3)
+    at = word_at(state)
+    put_byte_at(at, shift_right(place, 16))
+    put_byte_at(at + 1, bit_and(shift_right(place, 8), 255))
+    put_byte_at(at + 2, bit_and(place, 255))
+    put_word(state, at + 3)
     thai_note(state, 8, 1)
     if upper { thai_note(state, 16, 2) } else { thai_note(state, 16, 1) }
     return true
 }
-fn thai_note(state: Int, part: Int, x: Int) { memory_set(3, state + part, put_byte(memory_get(3, state + part), x)) }
+fn thai_note(state: Int, part: Int, x: Int) { put_word(state + part, put_byte(word_at(state + part), x)) }
 fn thai_key(t: Int) -> Int {
     // หนึ่งไบต์ของคำให้ไม่เกินสามไบต์ในส่วนแรก และหนึ่งไบต์ในส่วนอื่น
     room = size_of(t)
     key = text_new(room * 5 + 4)
     state = scratch() + 512
-    memory_set(3, state, key + 32)
+    put_word(state, key + 32)
     second = key + 32 + room * 3 + 3
-    memory_set(3, state + 8, second)
+    put_word(state + 8, second)
     third = second + room + 1
-    memory_set(3, state + 16, third)
+    put_word(state + 16, third)
     end = t + 32 + room
     var at = t + 32
     var counts = true
     while at < end {
         c = char_at(at)
-        at = at + char_size(memory_get(0, at))
+        at = at + char_size(byte_at(at))
         var next = 0
         if at < end { next = char_at(at) }
         if c >= 0xe40 && c <= 0xe44 && next >= 0xe01 && next <= 0xe2e {
@@ -107,8 +107,8 @@ fn thai_key(t: Int) -> Int {
         } else if c == 0xe33 || c == 0xe4d && next == 0xe32 {
             thai_letter(state, 0xe32)
             counts = thai_letter(state, 0xe4d)
-            if c == 0xe33 { memory_set(0, memory_get(3, state + 16) - 1, 3) } else {
-                memory_set(0, memory_get(3, state + 16) - 1, 2)
+            if c == 0xe33 { put_byte_at(word_at(state + 16) - 1, 3) } else {
+                put_byte_at(word_at(state + 16) - 1, 2)
                 at = at + 3
             }
         } else if thai_mark(c) != 0 {
@@ -123,11 +123,11 @@ fn thai_key(t: Int) -> Int {
             }
         } else { counts = thai_letter(state, c) }
     }
-    var to = put_byte(put_byte(put_byte(memory_get(3, state), 0), 0), 0)
-    more = memory_get(3, state + 8) - second
+    var to = put_byte(put_byte(put_byte(word_at(state), 0), 0), 0)
+    more = word_at(state + 8) - second
     copy_bytes(to, second, more)
     to = put_byte(to + more, 0)
-    last = memory_get(3, state + 16) - third
+    last = word_at(state + 16) - third
     copy_bytes(to, third, last)
     return text_until(key, to + last)
 }

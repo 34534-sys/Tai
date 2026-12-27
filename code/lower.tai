@@ -89,7 +89,7 @@ fn code_of(t: String) -> Int {
 }
 // Float32 อยู่ในรีจิสเตอร์เป็น Float64 ที่มีค่าเท่ากัน ผลของทุกการคำนวณปัดกลับ
 fn is_real(t: String) -> Bool = t == "Float64" || t == "Float32"
-fn has_value(t: String) -> Bool = !in_words(base_of(t), " Unit Database ")
+fn has_value(t: String) -> Bool = !in_words(base_of(t), " Unit ")
 // ชนิด fn f คือรู้แล้วว่าเป็นฟังก์ชัน f จึงเรียกได้ตรง ๆ ส่วน fn รู้เมื่อรัน
 fn is_fn(t: String) -> Bool = t == "fn" || starts_with(t, "fn ")
 fn is_plain(t: String) -> Bool = t == "Int" || is_real(t) || t == "Bool"
@@ -438,6 +438,7 @@ fn with_shape(w: Around, b: Body, n: String) -> Body {
     if n == "Matrix" { is_case = 5 }
     if n == "Layer" { is_case = 6 }
     if n == "Model" { is_case = 7 }
+    if n == "Database" { is_case = 8 }
     var all = [c.shared.known[kind], c.shared.known[kind], c.shared.known[shown_name(n)], len(f.keys), is_case]
     var order: Array<Int> = []
     for i, k in f.keys {
@@ -1760,7 +1761,7 @@ fn of_library(w: Around, b: Body, n: String, own: String, args: Array) -> Got {
         // ชนิดของ lib/ ตรวจในนั้น เพราะบางฟังก์ชันรับได้สองชนิด
         // arrange, group_by และการรวมตารางรับชื่อเดียวหรือหลายชื่อ
         several = i == 1 && (n == "arrange" || n == "group_by") || i == 2 && ends_with(n, "_join")
-        if !several && !in_words(takes.types[i], " number DataFrame CsvScan Tensor Matrix Model Layer ") && !in_words(n, " tensor tensor_fill tensor_at reshape ") && takes.types[i] != "" { got = must_be(w, got, takes.types[i], n) }
+        if !several && !in_words(takes.types[i], " number DataFrame CsvScan Tensor Matrix Model Layer ") && !starts_with(n, "db_") && !in_words(n, " tensor tensor_fill tensor_at reshape ") && takes.types[i] != "" { got = must_be(w, got, takes.types[i], n) }
         c = wait(no_wait(got.b, x.v), got)
         ready = push(ready, Kept(got.v, got.type, got.own, got.tag, got.parts))
     }

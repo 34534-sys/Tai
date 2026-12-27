@@ -1,19 +1,19 @@
 // struct และ enum: 0 จำนวนเจ้าของ, 8 ระยะไปคำอธิบายในข้อมูลของโปรแกรม, 16 เป็นต้นไปคือช่อง ช่องละสิบหกไบต์
-// คำอธิบาย: 0 เลขของชนิด, 8 ชื่อของชนิด, 16 ชื่อที่พิมพ์, 24 จำนวนช่อง, 32 0 struct 1 แบบของ enum 2 ตาราง 3 CsvScan 4 Tensor 5 Matrix 6 Layer 7 Model ซึ่งช่องแรกคือข้อความที่พิมพ์,
+// คำอธิบาย: 0 เลขของชนิด, 8 ชื่อของชนิด, 16 ชื่อที่พิมพ์, 24 จำนวนช่อง, 32 0 struct 1 แบบของ enum 2 ตาราง 3 CsvScan 4 Tensor 5 Matrix 6 Layer 7 Model 8 Database ซึ่งช่องแรกคือข้อความที่พิมพ์,
 // 40 เป็นต้นไปคือชื่อของช่องตามที่ประกาศ แล้วตามด้วยเลขของช่องตามลำดับชื่อ ชื่อเป็นระยะในข้อมูล
 
-fn shape_of(x: Int) -> Int = memory_here(0) + memory_get(3, x + 8)
-fn shape_key(shape: Int, i: Int) -> Int = memory_here(0) + memory_get(3, shape + 40 + i * 8)
-fn shape_count(x: Int) -> Int = memory_get(3, shape_of(x) + 24)
-fn shape_shown(x: Int) -> Int = memory_here(0) + memory_get(3, shape_of(x) + 16)
-fn shape_tag(x: Int, i: Int) -> Int = memory_get(3, x + 16 + i * 16)
-fn shape_item(x: Int, i: Int) -> Int = memory_get(3, x + 24 + i * 16)
+fn shape_of(x: Int) -> Int = memory_here(0) + word_at(x + 8)
+fn shape_key(shape: Int, i: Int) -> Int = memory_here(0) + word_at(shape + 40 + i * 8)
+fn shape_count(x: Int) -> Int = word_at(shape_of(x) + 24)
+fn shape_shown(x: Int) -> Int = memory_here(0) + word_at(shape_of(x) + 16)
+fn shape_tag(x: Int, i: Int) -> Int = word_at(x + 16 + i * 16)
+fn shape_item(x: Int, i: Int) -> Int = word_at(x + 24 + i * 16)
 // ช่องที่ k ตามลำดับชื่อ
-fn shape_in_order(x: Int, k: Int) -> Int = memory_get(3, shape_of(x) + 40 + (shape_count(x) + k) * 8)
+fn shape_in_order(x: Int, k: Int) -> Int = word_at(shape_of(x) + 40 + (shape_count(x) + k) * 8)
 fn shape_new(shape: Int, count: Int) -> Int {
     at = allocate(16 + count * 16)
-    memory_set(3, at, 1)
-    memory_set(3, at + 8, shape)
+    put_word(at, 1)
+    put_word(at + 8, shape)
     return at
 }
 fn shape_free(x: Int) {
@@ -28,12 +28,14 @@ fn shape_find(x: Int, key: Int) -> Int {
 }
 fn is_layer(x: Int) -> Bool = word_at(shape_of(x) + 32) == 6
 fn is_model(x: Int) -> Bool = word_at(shape_of(x) + 32) == 7
+fn is_database(x: Int) -> Bool = word_at(shape_of(x) + 32) == 8
 fn shape_same(x: Int, y: Int) -> Bool {
-    if memory_get(3, x + 8) != memory_get(3, y + 8) { return false }
+    if word_at(x + 8) != word_at(y + 8) { return false }
     if is_table(7, x) { return table_same(x, y) }
     if is_tensor(x) || is_matrix(x) { return tensor_same(x, y) }
     if is_layer(x) { return text_same(shape_item(x, 0), shape_item(y, 0)) }
     if is_model(x) { return x == y }
+    if is_database(x) { return shape_item(x, 1) == shape_item(y, 1) }
     for i in 0..shape_count(x) {
         if !value_same(shape_tag(x, i), shape_item(x, i), shape_tag(y, i), shape_item(y, i)) { return false }
     }
@@ -43,11 +45,11 @@ fn text_add_shape(start: Int, x: Int) -> Int {
     if is_table(7, x) { return table_text(start, x) }
     if is_scan(7, x) { return scan_text(start, x) }
     if is_tensor(x) || is_matrix(x) { return tensor_text(start, x) }
-    if is_layer(x) || is_model(x) { return text_append(start, shape_item(x, 0)) }
+    if is_layer(x) || is_model(x) || is_database(x) { return text_append(start, shape_item(x, 0)) }
     shape = shape_of(x)
     count = shape_count(x)
     var t = text_append(start, shape_shown(x))
-    if memory_get(3, shape + 32) != 0 {
+    if word_at(shape + 32) != 0 {
         if count == 0 { return t }
         for i in 0..count {
             if i == 0 { t = text_append(t, "(") } else { t = text_append(t, ", ") }

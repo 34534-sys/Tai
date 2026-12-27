@@ -1,0 +1,54 @@
+// ฐานข้อมูล SQLite: ตรวจสิ่งที่รับและทำตาราง การคุยกับ SQLite อยู่ใน run/sqlite.tai
+import low
+import frame
+
+// held คือฐานข้อมูลที่เปิด ทุกชื่อของมันถือก้อนเดียวกัน จึงปิดพร้อมกัน
+struct OwnDatabase { shown: String, held: Array }
+
+fn held_by(d, fine: Bool, n: String) -> Array {
+    if low_type(d) != "Database" || !fine { fail("invalid arguments to " + n) }
+    base: OwnDatabase = d
+    return base.held
+}
+fn is_words(x) -> Bool = low_type(x) == "String"
+fn is_list(x) -> Bool = low_type(x) == "Array"
+fn own_db_open(path) -> OwnDatabase {
+    if !is_words(path) { fail("invalid arguments to db_open") }
+    return OwnDatabase("<Database>", low_db_open(path))
+}
+fn own_db_close(d) {
+    h = held_by(d, true, "db_close")
+    low_db_ready(h)
+    low_db_close(h)
+}
+fn own_db_begin(d) { low_db_command(held_by(d, true, "db_begin"), "BEGIN") }
+fn own_db_commit(d) { low_db_command(held_by(d, true, "db_commit"), "COMMIT") }
+fn own_db_rollback(d) { low_db_command(held_by(d, true, "db_rollback"), "ROLLBACK") }
+fn own_db_execute(d, sql, values) -> Int = low_db_execute(held_by(d, is_words(sql) && is_list(values), "db_execute"), sql, values)
+fn own_db_many(d, sql, rows) -> Int = low_db_many(held_by(d, is_words(sql) && is_list(rows), "db_many"), sql, rows)
+fn own_db_query(d, sql, values) -> Array = low_db_query(held_by(d, is_words(sql) && is_list(values), "db_query"), sql, values, 0)
+fn own_db_frame(d, sql, values) -> OwnDataFrame {
+    both = low_db_query(held_by(d, is_words(sql) && is_list(values), "db_frame"), sql, values, 1)
+    var columns: Array<Array> = []
+    for c in both[1] { columns = push(columns, low_tight(c)) }
+    return OwnDataFrame(both[0], columns, low_range(len(columns[0])), [])
+}
+fn quoted_name(n: String) -> String = "\"" + replace(n, "\"", "\"\"") + "\""
+fn own_db_write(d, table, t) -> Int {
+    h = held_by(d, is_words(table) && low_type(t) == "DataFrame", "db_write")
+    low_db_ready(h)
+    f: OwnDataFrame = t
+    kinds = ["", " INTEGER", " REAL", " TEXT"]
+    var types: Array<String> = []
+    var marks: Array<String> = []
+    for i, n in f.names {
+        kind = low_db_kind(f.columns[i], f.rows)
+        if kind < 0 { fail(f"cannot store column '{n}' in SQLite") }
+        types = push(types, quoted_name(n) + kinds[kind])
+        marks = push(marks, "?")
+    }
+    name = quoted_name(table)
+    wanted = join(types, ", ")
+    places = join(marks, ", ")
+    return low_db_write(h, f"CREATE TABLE {name} ({wanted})", f"INSERT INTO {name} VALUES ({places})", f.columns, f.rows)
+}

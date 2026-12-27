@@ -8,10 +8,6 @@ import file
 // ARM64 บางเครื่องมีหน้าละ 64 KB
 fn e_page() -> Int = 65536
 fn e_segment(kind: Int, may: Int, at: Int, size: Int, room: Int, line: Int) -> Array<Int> = all_bytes([fours([kind, may]), eights([at, at, at, size, room, line])])
-fn position(all: Array<String>, x: String) -> Int {
-    for i, y in all { if y == x { return i } }
-    return -1
-}
 
 fn linux_program(p: Program) -> Array<Int> {
     let_in = ["/lib/ld-linux-aarch64.so.1", "/lib64/ld-linux-x86-64.so.2"][p.cpu]

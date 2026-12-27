@@ -153,3 +153,15 @@ fn low_read_picture(path: String) -> Array = [0, 0, 0, []]
 fn low_has_nan(data: Array) -> Bool = false
 fn low_write_picture(path: String, new: Int, kind: Int, sides: Array<Int>, data: Array) { }
 fn low_resize(data: Array, sides: Array<Int>, high: Int, wide: Int) -> Array = data
+
+// ---- run/sqlite.tai ----
+
+fn low_db_open(path: String) -> Array = []
+fn low_db_close(h: Array) { }
+fn low_db_ready(h: Array) { }
+fn low_db_command(h: Array, sql: String) { }
+fn low_db_execute(h: Array, sql: String, values: Array) -> Int = 0
+fn low_db_many(h: Array, sql: String, rows: Array) -> Int = 0
+fn low_db_write(h: Array, create: String, sql: String, columns: Array<Array>, rows: Array) -> Int = 0
+fn low_db_kind(a: Array, rows: Array) -> Int = 0
+fn low_db_query(h: Array, sql: String, values: Array, table: Int) -> Array = values

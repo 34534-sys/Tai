@@ -335,6 +335,11 @@ fn models_in_files() {
 fn pictures() {
     on_both_cpus("pictures", include_str!("lower_pictures.txt"))
 }
+/// SQLite of the system, in memory and in files, with and without `[permissions]`.
+#[test]
+fn databases() {
+    on_both_cpus("databases", include_str!("lower_databases.txt"))
+}
 fn on_both_cpus(name: &str, all: &str) {
     let all: Vec<_> = all
         .split("\n----\n")
@@ -913,9 +918,9 @@ fn a_function_with_thousands_of_values() {
 #[test]
 fn what_does_not_work_yet_is_said() {
     let d = dir("refused");
-    let o = build(&d, "arm64", &["x = 1\nd = db_open(\"a.db\")\n"]);
+    let o = build(&d, "arm64", &["x = 1\nd = metal_available()\n"]);
     assert_eq!(o.status.code(), Some(1));
-    let wanted = "0.tai: line 2: db_open of text does not work in the runner written in Tai yet";
+    let wanted = "0.tai: line 2: metal_available does not work in the runner written in Tai yet";
     assert!(text(&o).contains(wanted), "{}", text(&o));
     assert!(!d.0.join("0").exists());
     // A function given by name to something of the language that is not there yet.

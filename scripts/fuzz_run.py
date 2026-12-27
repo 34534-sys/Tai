@@ -2,7 +2,7 @@
 """Readers of data in the runner written in Tai, given text that was changed at random.
 
 Use: scripts/fuzz_run.py TAI MAKER TARGET SECONDS [SEED]
-TARGET is json, csv, numbers, text, frame (CSV files as tables) or source; all takes them in turn.
+TARGET is json, csv, numbers, text, frame (CSV files as tables), database (SQLite files) or source; all takes them in turn.
 MAKER is a maker without Rust inside (KEEP=file scripts/check_self.sh TAI).
 
 Every answer must be the one of `tai run`, and one round in ten also runs in the mode with guards,
@@ -12,6 +12,7 @@ the folder FUZZ_KEEP, or here as fuzz-TARGET-SEED.
 import os
 import random
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,16 @@ PROGRAMS = {
     types = ["Int", "Float64", "String", "Int?", "Float64?", "String?"]
     u = attempt(read_csv_as(one, put({}, n, types[len(one) * len(n) % 6])))
     if u.ok { print(u.value == t.value, u.value) } else { print(u.error) }""",
+    "database": """d = attempt(db_open(one))
+    if d.ok {
+        db: Database = d.value
+        print(attempt(db_query(db, "SELECT type, name, sql FROM sqlite_master", [])))
+        for q in ["SELECT * FROM t", "SELECT name, count(*) AS n FROM t GROUP BY name", "SELECT * FROM u ORDER BY x DESC", "PRAGMA integrity_check"] {
+            print(attempt(db_query(db, q, [])))
+            print(attempt(db_frame(db, q, [])))
+        }
+        print(attempt(db_execute(db, "UPDATE t SET amount = 1 WHERE id = ?", [3])), attempt(db_close(db)))
+    } else { print(d.error) }""",
 }
 SEEDS = {
     "json": ['{"a": [1, 2.5, -3e10, true, null], "ข": {"x": "\\u0e01\\ud83d\\ude00\\n"}}', "[[[[]]]]", '"\\\\\\""', "[1e308, 5e-324, -0.0, 9223372036854775807]", '{"a":1,"a":2}', " \t\n[ ]\r ", "-", "0123", "1.", "1e", "tru", "[1,]"],
@@ -67,6 +78,43 @@ def changed(r, seeds):
     return x.replace(CUT, "")
 
 
+def databases():
+    """Small files as SQLite writes them."""
+    out = []
+    for size, code, many in ((512, "UTF-8", 12), (1024, "UTF-16le", 30), (4096, "UTF-8", 200)):
+        with tempfile.TemporaryDirectory() as d:
+            db = sqlite3.connect(f"{d}/a.db")
+            db.execute(f"PRAGMA page_size = {size}")
+            db.execute(f"PRAGMA encoding = '{code}'")
+            db.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, amount REAL, \"ชื่อ\" TEXT)")
+            db.execute("CREATE TABLE u (x)")
+            db.execute("CREATE INDEX i ON t (name)")
+            db.executemany("INSERT INTO t VALUES (?, ?, ?, ?)", [(i, f"n{i % 7}", i / 4, "ไทย" * (i % 90)) for i in range(many)])
+            db.executemany("INSERT INTO u VALUES (?)", [(1,), (None,), (2.5,), ("ก",), (1 << 60,), ("long " * 300,)])
+            db.commit()
+            db.close()
+            with open(f"{d}/a.db", "rb") as f:
+                out.append(f.read())
+    return out
+
+
+def damaged(r, seeds):
+    x = bytearray(r.choice(seeds))
+    for _ in range(r.choice([0, 1, 1, 2, 5, 40])):
+        at = r.randrange(len(x) if r.random() < 0.6 else 120)
+        way = r.randrange(5)
+        if way < 3:
+            x[at] = r.choice([0, 1, 2, 127, 128, 255, r.randrange(256), x[at] ^ 1 << r.randrange(8)])
+        elif way == 3:
+            to = r.randrange(len(x))
+            size = min(r.randrange(1, 40), len(x) - max(at, to))
+            x[to:to + size] = x[at:at + size]
+        elif r.random() < 0.2:
+            del x[max(at, 100):]
+            break
+    return bytes(x)
+
+
 def run(command, where):
     try:
         o = limited.run(command, 600, cwd=where)
@@ -87,7 +135,31 @@ def keep(target, seed, text):
 def readers(tai, maker, target, until, seed):
     r = random.Random(seed)
     cases = wrong = rounds = 0
+    whole = databases() if target == "database" else []
+    unsteady = 0
+
+    def place(some=None):
+        for i, x in enumerate(files) if some is None else [(some, files[some])]:
+            for end in ("", "-wal", "-shm", "-journal"):
+                if os.path.exists(f"{d}/{i}.db{end}"):
+                    os.remove(f"{d}/{i}.db{end}")
+            with open(f"{d}/{i}.db", "wb") as f:
+                f.write(x)
+
     with tempfile.TemporaryDirectory() as d:
+        def agree(i, program):
+            """The answers for one file alone."""
+            with open(f"{d}/cases.txt", "w") as f:
+                f.write(f"{i}.db")
+            seen = [set(), set()]
+            for _ in range(12):
+                for some, command in zip(seen, ([tai, "run", "main.tai"], [program])):
+                    place(i)
+                    some.add((run(command, d), open(f"{d}/{i}.db", "rb").read()))
+                if seen[0] & seen[1]:
+                    return True
+            return False
+
         with open(f"{d}/main.tai", "w") as f:
             f.write(f'for one in split(read_text("cases.txt"), "{CUT}") {{\n    {PROGRAMS[target]}\n}}\n')
         for cpu, out in (("arm64", "own"), ("arm64-guard", "guarded")):
@@ -97,7 +169,8 @@ def readers(tai, maker, target, until, seed):
             number = r.randrange(1 << 40)
             guarded = rounds % 10 == 9
             one = random.Random(number)
-            all_of = [changed(one, SEEDS[target]) for _ in range(20 if guarded else 300 if target == "frame" else 2000)]
+            count = 20 if guarded else 300 if target in ("frame", "database") else 2000
+            all_of = [damaged(one, whole) if target == "database" else changed(one, SEEDS[target]) for _ in range(count)]
             if target == "frame":
                 for i, x in enumerate(all_of):
                     data = x.encode()
@@ -107,19 +180,38 @@ def readers(tai, maker, target, until, seed):
                     with open(f"{d}/{i}.csv", "wb") as f:
                         f.write(data)
                 all_of = [f"{i}.csv" for i in range(len(all_of))]
+            files = all_of if target == "database" else []
+            if files:
+                all_of = [f"{i}.db" for i in range(len(files))]
+                place()
             with open(f"{d}/cases.txt", "w", encoding="utf-8", newline="") as f:
                 f.write(CUT.join(all_of))
             known = run([tai, "run", "main.tai"], d)
-            own = run(["./guarded" if guarded else "./own"], d)
-            if own != known:
+            left = [open(f"{d}/{x}", "rb").read() for x in all_of] if files else 0
+            if files:
+                place()
+            program = "./guarded" if guarded else "./own"
+            own = run([program], d)
+            if files and own != known:
+                # With some damaged files SQLite answers from memory that it never wrote, and
+                # gives `tai run` another answer the next time. Both must give a common one.
+                apart = [i for i in range(len(files)) if not agree(i, program)]
+                if not apart:
+                    unsteady += 1
+                    own = known
+                    left = [open(f"{d}/{x}", "rb").read() for x in all_of]
+            same = not files or left == [open(f"{d}/{x}", "rb").read() for x in all_of]
+            if own != known or not same:
                 wrong += 1
                 a, b = known[1].split(b"\n"), own[1].split(b"\n")
                 print(next(((x, y) for x, y in zip(a, b) if x != y), (known[::2], own[::2])), flush=True)
-                keep(target, number, CUT.join(open(f"{d}/{x}", "rb").read().decode(errors="replace") for x in all_of) if target == "frame" else CUT.join(all_of))
+                keep(target, number, CUT.join(open(f"{d}/{x}", "rb").read().decode(errors="replace") for x in all_of) if target in ("frame", "database") else CUT.join(all_of))
                 if wrong > 5:
                     break
             cases += len(all_of)
             rounds += 1
+    if unsteady:
+        print(f"{target}: {unsteady} rounds where SQLite is not steady", flush=True)
     return cases, wrong
 
 

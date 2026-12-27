@@ -57,6 +57,7 @@ fn list_free(a: Int) {
     kind = word_at(a + 24)
     if kind == 25 { return give_back(a, word_at(a + 16) * 4 + 128) }
     if kind == 26 { return node_free(a) }
+    if kind == 27 { return database_free(a) }
     if kind == 0 {
         for i in 0..size_of(a) {
             tag = word_at(a + 32 + i * 16)

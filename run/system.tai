@@ -9,6 +9,7 @@
 //   440 สิทธิ์ของโปรแกรม ดู allow.tai
 //   448 ข้อความของตัวรันเอง, 640 เป็นต้นไปคือข้อความคงที่ของโปรแกรม แล้วตามด้วยตารางข้อความผิด
 
+//   120 ฐานข้อมูลที่เปิดล่าสุด ดู sqlite.tai
 //   512 ตัวล็อกของที่พัก, 520 ส่งแล้วถึงไหน, 528 บรรทัดที่จบแล้วถึงไหน, 536 มีเธรดที่ส่งให้, 544 เลขข้อผิดพลาดของการพิมพ์
 //   552 จำนวนบรรทัดที่ส่งทีละบรรทัดแล้ว, 560 set_workers, 568 งานอ่านไฟล์ที่ยังไม่มีใครรับ, 576 เธรดที่ส่งให้
 //   632 ก้อนที่รอใช้ซ้ำ ดู memory.tai
@@ -17,23 +18,23 @@
 
 // ที่ว่างสำหรับ count ไบต์ ซึ่งไม่เกิน 512
 fn room_to_print(count: Int) -> Int {
-    var at = memory_get(3, memory_here(8))
+    var at = word_at(memory_here(8))
     if at == 0 {
         at = system_call("malloc", 65536)
         if at == 0 { no_memory() }
-        memory_set(3, memory_here(8), at)
+        put_word(memory_here(8), at)
         // จอเห็นทันที ไฟล์และท่อรอให้เต็มก่อน
-        memory_set(3, memory_here(32), bit_and(system_call("isatty", 1), 1))
+        put_word(memory_here(32), bit_and(system_call("isatty", 1), 1))
         // ท่อที่อีกฝั่งปิดเป็นข้อผิดพลาดที่บอกได้ ไม่ใช่สัญญาณที่หยุดโปรแกรม
         system_call("signal", 13, 1)
     }
-    if memory_get(3, memory_here(16)) + count > 65536 { send() }
-    return at + memory_get(3, memory_here(16))
+    if word_at(memory_here(16)) + count > 65536 { send() }
+    return at + word_at(memory_here(16))
 }
-fn print_until(end: Int) { memory_set(3, memory_here(16), end - memory_get(3, memory_here(8))) }
+fn print_until(end: Int) { put_word(memory_here(16), end - word_at(memory_here(8))) }
 fn print_byte(x: Int) {
     at = room_to_print(1)
-    memory_set(0, at, x)
+    put_byte_at(at, x)
     print_until(at + 1)
 }
 fn send() {
@@ -84,6 +85,7 @@ fn print_real(x: Float64) { print_until(write_real(room_to_print(400), x)) }
 // 32 จำนวนคำแนะนำกับคำแนะนำ แต่ละข้อความเก็บเป็นระยะกับความยาว
 fn finish(failed: Int) {
     send()
+    if failed != 0 { databases_close() }
     forget_rules()
     // ข้อผิดพลาดที่รู้เมื่อโปรแกรมจบแล้วไม่มีบรรทัด
     why = cell_at(544)

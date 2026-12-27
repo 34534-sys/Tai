@@ -8,7 +8,7 @@ import sha256
 // start     ไบต์ที่เริ่มรัน นับจากต้นโค้ด
 // data      ไบต์ของข้อมูล และ empty คือไบต์ที่เป็นศูนย์ซึ่งต่อท้ายตอนรัน แต่ไม่อยู่ในไฟล์
 // pointers  ที่ในข้อมูลซึ่งเก็บแปดไบต์เป็นระยะในข้อมูล ให้กลายเป็นที่อยู่จริง
-// imports   ชื่อฟังก์ชันของระบบ บน Linux และ Windows เขียนชื่อไฟล์ที่มีมันไว้ข้างหน้าได้ เช่น KERNEL32.dll:ExitProcess
+// imports   ชื่อฟังก์ชันของระบบ เขียนชื่อไฟล์ที่มีมันไว้ข้างหน้าได้ เช่น KERNEL32.dll:ExitProcess บน macOS ชื่อไฟล์ยาวได้ 31 ไบต์
 // links     ของที่ต้องเติมในโค้ด ทีละสามตัว: ไบต์ในโค้ด, แบบ, เป้าหมาย
 //   แบบ 1 adrp แล้ว add ให้เป็นที่อยู่ของข้อมูล
 //   แบบ 2 adrp แล้ว ldr ให้เป็นฟังก์ชันของระบบลำดับนั้น
@@ -79,6 +79,10 @@ fn linked_code(p: Program, code_at: Int, data: Int, got: Int) -> Array<Int> {
 // แปดไบต์ที่ at เป็นจำนวนเต็ม
 fn read_eight(bytes: Array<Int>, at: Int) -> Int = read_four(bytes, at) + read_four(bytes, at + 4) * 0x100000000
 // ไฟล์และชื่อของฟังก์ชันของระบบ ใช้ usual ถ้าไม่ได้บอกไฟล์
+fn position(all: Array<String>, x: String) -> Int {
+    for i, y in all { if y == x { return i } }
+    return -1
+}
 fn owner_and_name(x: String, usual: String) -> Array<String> {
     parts = split(x, ":")
     if len(parts) == 1 { return [usual, x] }
@@ -144,9 +148,14 @@ fn mac_program(p: Program, name: String) -> Array<Int> {
         moves = all_bytes([moves, [0x11, 0x22], sevens(before + at), [0x51]])
     }
     if len(moves) > 0 { moves = push(moves, 0) }
-    // แต่ละชื่อ: จากไฟล์ที่โหลดลำดับหนึ่ง, ชื่อ, ชนิดที่อยู่, ส่วนที่สอง, ที่, ใส่เลย
+    // แต่ละชื่อ: จากไฟล์ที่โหลดลำดับไหน, ชื่อ, ชนิดที่อยู่, ส่วนที่สอง, ที่, ใส่เลย
     var names: Array<Int> = []
-    for k, x in p.imports { names = all_bytes([names, [0x11, 0x40], to_bytes("_" + x), [0, 0x51, 0x72], sevens(8 * k), [0x90]]) }
+    var owners = ["/usr/lib/libSystem.B.dylib"]
+    for k, x in p.imports {
+        both = owner_and_name(x, owners[0])
+        if position(owners, both[0]) < 0 { owners = push(owners, both[0]) }
+        names = all_bytes([names, [0x11 + position(owners, both[0]), 0x40], to_bytes("_" + both[1]), [0, 0x51, 0x72], sevens(8 * k), [0x90]])
+    }
     if len(names) > 0 { names = push(names, 0) }
     moves = padded(moves, round_up(len(moves), 8))
     names = padded(names, round_up(len(names), 8))
@@ -181,10 +190,10 @@ fn mac_program(p: Program, name: String) -> Array<Int> {
         all_bytes([fours([27, 24]), slice(sha256(all_bytes([code, filled])), 0, 16)]),
         // รันบน macOS 11 ขึ้นไป และทำตาม SDK 15 ถ้าบอกรุ่นต่ำกว่า 13 ระบบให้ malloc รุ่นเก่าซึ่งขอหน้าใหม่ทุกครั้งที่ก้อนใหญ่
         fours([50, 24, 1, 0x000b0000, 0x000f0000, 0]),
-        all_bytes([fours([0x80000028, 24]), eights([m_code() + p.start, 0])]),
-        all_bytes([fours([12, 56, 24, 2, 0x00010000, 0x00010000]), padded(to_bytes("/usr/lib/libSystem.B.dylib"), 32)]),
-        fours([29, 16, signature_at, signature])
+        all_bytes([fours([0x80000028, 24]), eights([m_code() + p.start, 0])])
     ] { parts = push(parts, x) }
+    for x in owners { parts = push(parts, all_bytes([fours([12, 56, 24, 2, 0x00010000, 0x00010000]), padded(to_bytes(x), 32)])) }
+    parts = push(parts, fours([29, 16, signature_at, signature]))
     body = all_bytes(parts)
     var cpu = [0x0100000c, 0]
     if p.cpu == 1 { cpu = [0x01000007, 3] }

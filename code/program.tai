@@ -358,7 +358,7 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, li
     var all = routines(routines(routines({}, runner, "@"), steps, ""), library, "")
     if len(library) > 0 { all["?takes"] = signatures() }
     // โปรแกรมที่ไม่มีตารางหรือ Tensor ไม่มีโค้ดของมัน
-    for owner, all_of_it in {"%DataFrame": ["@table_get", "@table_same", "@table_text", "@scan_text"], "%Tensor": ["@tensor_same", "@tensor_text"]} { if !has(all, owner) {
+    for owner, all_of_it in {"%DataFrame": ["@table_get", "@table_same", "@table_text", "@scan_text"], "%Tensor": ["@tensor_same", "@tensor_text"], "%Database": ["@database_free", "@databases_close"]} { if !has(all, owner) {
         for n in all_of_it {
             f: Routine = all[n]
             var none = Whole(0)
@@ -497,10 +497,9 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, li
 }
 // บน x86-64 ฟังก์ชันเหล่านี้ที่ชื่อสั้นเป็นรุ่นเก่า ซึ่งวางข้อมูลต่างกัน
 fn system_names(cpu: Int, all: Array<String>) -> Array<String> {
-    if cpu == 0 { return all }
     var out: Array<String> = []
     for n in all {
-        if in_words(n, " stat lstat opendir readdir ") { out = push(out, n + "$INODE64") } else if n == "realpath" { out = push(out, "realpath$DARWIN_EXTSN") } else { out = push(out, n) }
+        if starts_with(n, "sqlite3_") { out = push(out, "/usr/lib/libsqlite3.dylib:" + n) } else if cpu == 0 { out = push(out, n) } else if in_words(n, " stat lstat opendir readdir ") { out = push(out, n + "$INODE64") } else if n == "realpath" { out = push(out, "realpath$DARWIN_EXTSN") } else { out = push(out, n) }
     }
     return out
 }
