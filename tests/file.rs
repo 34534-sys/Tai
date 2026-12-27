@@ -86,7 +86,7 @@ fn the_sum_is_the_known_one() {
 #[test]
 fn the_smallest_program_only_ends() {
     let src = format!(
-        "import arm64\nimport file\np = Program(0, fours([a_movz(0, 7, 0), a_ret()]), 0, [], 0, [], [], []){END}"
+        "import arm64\nimport file\np = Program(0, fours([a_movz(0, 7, 0), a_ret()]), 0, [], 0, [], [], [], 0){END}"
     );
     let o = written(&dir("small", &src), &[]);
     assert_eq!(o.status.code(), Some(7), "{}", text(&o));
@@ -154,7 +154,7 @@ words = push(words, a_blr(15))
 var data = eights([24])
 data = padded(data, 24)
 data = push(all_bytes([data, to_bytes("fib %ld สวัสดี\n")]), 0)
-p = Program(0, fours(words), 4 * start, data, 50000, [0], ["exit", "printf"], links)"#;
+p = Program(0, fours(words), 4 * start, data, 50000, [0], ["exit", "printf"], links, 0)"#;
     let o = written(
         &dir("data", &format!("{}{END}", src.replace("FIB\n", FIB))),
         &[],
@@ -210,7 +210,7 @@ links = all_bytes([links, [len(code) - 4, 4, 0]])
 code = all_bytes([code, x_call_at(11)])
 var data = padded(eights([24]), 24)
 data = push(all_bytes([data, to_bytes("fib %ld สวัสดี\n")]), 0)
-p = Program(1, code, start, data, 50000, [0], ["exit", "printf"], links)"#;
+p = Program(1, code, start, data, 50000, [0], ["exit", "printf"], links, 0)"#;
     let src = src.replace("FIB\n", FIB);
     let o = written(&dir("other", &format!("{src}{END}")), &[]);
     assert_eq!(text(&o), "fib 196418 สวัสดี\n");
@@ -273,7 +273,7 @@ words = push(words, a_add(1, 0, 0, 9, 0))
 links = push(push(push(links, 4 * len(words)), 2), 0)
 words = push(push(push(words, page(15)), a_ldr(3, 15, 15, 0)), a_blr(15))
 data = all_bytes([eights([8]), to_bytes("สวัสดี\n")])
-p = Program(0, fours(words), 4 * start, data, 50000, [0], ["exit", "write"], links)
+p = Program(0, fours(words), 4 * start, data, 50000, [0], ["exit", "write"], links, 0)
 write_bytes("out", linux_program(p))
 "#;
     let d = dir("linux-arm", &arm.replace("FIB\n", FIB));
@@ -316,7 +316,7 @@ code = all_bytes([code, x_call_at(0), x_constant(7, 20)])
 code = all_bytes([code, x_call(0 - len(code) - 5), x_movzx(7, 0), x_load(3, 1, 3, -1, 0, 0), x_add(1, 7, 1), x_load_near(0, 0)])
 links = all_bytes([links, [len(code) - 4, 4, 0]])
 code = all_bytes([code, x_call_at(0)])
-p = Program(1, code, start, data, 50000, [0], ["exit", "write"], links)
+p = Program(1, code, start, data, 50000, [0], ["exit", "write"], links, 0)
 write_bytes("out", linux_program(p))
 "#;
 const WINDOWS: &str = r#"
@@ -334,6 +334,6 @@ code = all_bytes([code, x_call_at(0), x_constant(1, 20)])
 code = all_bytes([code, x_call(0 - len(code) - 5), x_movzx(1, 0), x_load(3, 2, 3, -1, 0, 0), x_add(1, 1, 2), x_load_near(0, 0)])
 links = all_bytes([links, [len(code) - 4, 4, 0]])
 code = all_bytes([code, x_call_at(0)])
-p = Program(1, code, start, data, 50000, [0], ["KERNEL32.dll:ExitProcess", "KERNEL32.dll:GetStdHandle", "KERNEL32.dll:WriteFile", "_abs64"], links)
+p = Program(1, code, start, data, 50000, [0], ["KERNEL32.dll:ExitProcess", "KERNEL32.dll:GetStdHandle", "KERNEL32.dll:WriteFile", "_abs64"], links, 0)
 write_bytes("out", windows_program(p, false))
 "#;

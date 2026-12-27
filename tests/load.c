@@ -5,6 +5,8 @@
 // It stops at everything in the file that is not as the format says.
 #include <crt_externs.h>
 #include <dlfcn.h>
+#include <math.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,18 +87,7 @@ static void elf(void) {
 #endif
 }
 #ifdef __x86_64__
-#define WINDOWS __attribute__((ms_abi))
-WINDOWS static void ExitProcess(unsigned x) { fflush(stdout); _exit(x); }
-WINDOWS static void *GetStdHandle(int x) { CHECK(x == -11); return (void *)1; }
-WINDOWS static int WriteFile(void *to, char *text, unsigned bytes, unsigned *done, void *none) {
-    CHECK(none == 0 && to == (void *)1);
-    *done = write(1, text, bytes);
-    return 1;
-}
-WINDOWS static long long labs_(long long x) { return x < 0 ? -x : x; }
-static struct { const char *owner, *name; void *at; } all[] = {
-    {"KERNEL32.dll", "ExitProcess", ExitProcess}, {"KERNEL32.dll", "GetStdHandle", GetStdHandle},
-    {"KERNEL32.dll", "WriteFile", WriteFile}, {"msvcrt.dll", "_abs64", labs_}};
+#include "load_windows.h"
 static void pe(void) {
     size_t h = get(60, 4), o = h + 24;
     CHECK(get(h, 4) == 0x4550 && get(h + 4, 2) == 0x8664 && get(o, 2) == 0x20b);
@@ -127,16 +118,19 @@ static void pe(void) {
     for (uint32_t *f = (uint32_t *)(base + get(o + 112 + 8, 4)); f[3]; f += 5) {
         uint64_t *asked = (uint64_t *)(base + f[0]), *to = (uint64_t *)(base + f[4]);
         for (; *asked; asked++, to++) {
-            void *found = 0;
-            for (int k = 0; k < 4; k++)
-                if (!strcmp(all[k].owner, (char *)base + f[3]) && !strcmp(all[k].name, (char *)base + *asked + 2)) found = all[k].at;
+            void *found = windows_name((char *)base + f[3], (char *)base + *asked + 2);
             CHECK(found && *to == *asked);
             *to = (uint64_t)found;
         }
         CHECK(!*to);
     }
     CHECK(!mprotect(base + 4096, get(sections + 8, 4), PROT_READ | PROT_EXEC));
-    ((WINDOWS void (*)(void))(base + get(o + 16, 4)))();
+    // The stack that the file asks for. The program starts as a function that was called.
+    size_t stack = get(o + 72, 8);
+    uint8_t *own = mmap(0, stack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    CHECK(own != MAP_FAILED);
+    signal(SIGPIPE, SIG_IGN);
+    __asm__ volatile("mov %0, %%rsp\n sub $32, %%rsp\n call *%1" :: "r"(own + stack), "r"(base + get(o + 16, 4)));
 }
 #else
 static void pe(void) { CHECK(!"this CPU"); }

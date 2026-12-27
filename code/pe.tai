@@ -18,7 +18,7 @@ fn windows_program(p: Program, window: Bool) -> Array<Int> {
     // ชื่อเรียงตามไฟล์ เพราะตารางของแต่ละไฟล์ต้องอยู่ติดกัน แต่ละตารางจบด้วยศูนย์
     var owners: Array<String> = []
     for x in p.imports {
-        owner = owner_and_name(x, "msvcrt.dll")[0]
+        owner = owner_and_name(x, "ucrtbase.dll")[0]
         if !contains(owners, owner) { owners = push(owners, owner) }
     }
     slots = len(p.imports) + len(owners)
@@ -34,7 +34,7 @@ fn windows_program(p: Program, window: Bool) -> Array<Int> {
     for owner in owners {
         first = 8 * (len(table) / 8)
         for i, x in p.imports {
-            both = owner_and_name(x, "msvcrt.dll")
+            both = owner_and_name(x, "ucrtbase.dll")
             if both[0] == owner {
                 slot_of[i] = len(table) / 8
                 table = all_bytes([table, eights([data_at + names_at + len(names)])])
@@ -58,7 +58,7 @@ fn windows_program(p: Program, window: Bool) -> Array<Int> {
         if links[i + 1] == 4 { links[i + 2] = slot_of[links[i + 2]] }
         i += 3
     }
-    moved = Program(p.cpu, p.code, p.start, p.data, p.empty, p.pointers, p.imports, links)
+    moved = Program(p.cpu, p.code, p.start, p.data, p.empty, p.pointers, p.imports, links, p.stack)
     code = linked_code(moved, w_base() + code_at, data, w_base() + data_at)
 
     // ที่อยู่ที่ต้องเลื่อน รวมเป็นหน้า แต่ละหน้ามีจำนวนคู่
@@ -111,7 +111,7 @@ fn windows_program(p: Program, window: Bool) -> Array<Int> {
         fours([w_page(), w_line(), 6, 0, 6, 0, end, head, 0]),
         low_bytes(kind, 2),
         low_bytes(0x8160, 2),
-        eights([0x800000, 0x10000, 0x100000, 0x1000]),
+        eights([max(p.stack, 0x800000), 0x10000, 0x100000, 0x1000]),
         fours([0, 16])
     ])
     var places = padded([], 128)

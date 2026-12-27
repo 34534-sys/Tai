@@ -421,7 +421,7 @@ fn compiled_piece(s: Session, source: String, next: Int, before: Array, defs: Ar
     names = made.shared
     now = Made(Shared(names.index, names.queue, names.imports, names.system, long_of([]), ended, names.known), [], made.starts, made.ways, [], made.frame, 0, "")
     after = Session(s.cpu, s.json, s.texts, s.runner, shelf, library, now, base + len(made.code), end, defined, push(s.sources, source), s.vars, [], next, ready.used, near)
-    program = Program(s.cpu, made.code, 0, [], 0, [], [], made.links)
+    program = Program(s.cpu, made.code, 0, [], 0, [], [], made.links, 0)
     return Piece(after, linked_code(program, base, data_at(), links_at()), base, long_from(ended, s.data - 640), s.data, len(old.system), base + made.entry, table, round_up(made.frame * 30206 + 0x10000000, 16384), kept_kinds, error)
 }
 // ชื่อที่เป็นตัวแปรจากชิ้นก่อนในชิ้นนี้

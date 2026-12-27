@@ -80,20 +80,20 @@ fn build_with(d: &Dir, runner: &Path, cpu: &str, all: &[&str]) -> Output {
 /// macOS looks at every new program for a second. This one runs them all.
 fn loader(d: &Dir, cpu: &str) {
     let mut c = Command::new("clang");
-    let cpu = cpu.trim_start_matches("linux-");
+    let cpu = cpu.rsplit('-').next().unwrap();
     c.args(["-w", "-O1", "-arch", cpu, "-o", "load"])
         .arg(home().join("tests/load.c"));
     let o = c.current_dir(&d.0).output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
 }
-/// Every CPU this Mac can run, the mode with guards, and the files for Linux, at the same time.
-/// load.c does what Linux does otherwise than a Mac. A real Linux is still to be tried.
+/// Every CPU this Mac can run, the mode with guards, and the files for Linux and Windows, at the same time.
+/// load.c does what Linux and Windows do otherwise than a Mac. Real ones are still to be tried.
 fn same(name: &str, all: &[&str]) {
     let mut c = Command::new("arch");
     let other = c.args(["-x86_64", "/usr/bin/true"]).status();
     let mut cpus = vec!["arm64", "arm64-guard", "linux-arm64"];
     match other.unwrap().success() {
-        true => cpus.extend(["x86_64", "linux-x86_64"]),
+        true => cpus.extend(["x86_64", "linux-x86_64", "windows-x86_64"]),
         false => eprintln!("x86-64 not tried: this Mac has no Rosetta"),
     }
     // Many programs are divided over a few builds.
@@ -291,7 +291,7 @@ fn files_and_programs() {
         .collect();
     let all: Vec<_> = all.iter().map(|x| &**x).collect();
     std::thread::scope(|s| {
-        for cpu in ["arm64", "arm64-guard", "linux-arm64"] {
+        for cpu in ["arm64", "arm64-guard", "linux-arm64", "windows-x86_64"] {
             for (part, all) in all.chunks(all.len().div_ceil(3)).enumerate() {
                 s.spawn(move || same_with_files(&format!("files-{cpu}-{part}"), cpu, all));
             }
@@ -358,8 +358,15 @@ window({"buttons": ["go", "bad"], "columns": ["n"]}, h)
     let mut known: Option<(String, String, Vec<String>)> = None;
     let mut c = Command::new("arch");
     let other = c.args(["-x86_64", "/usr/bin/true"]).status().unwrap();
-    for cpu in ["", "arm64", "arm64-guard", "linux-arm64", "x86_64"] {
-        if cpu == "x86_64" && !other.success() {
+    for cpu in [
+        "",
+        "arm64",
+        "arm64-guard",
+        "linux-arm64",
+        "x86_64",
+        "windows-x86_64",
+    ] {
+        if cpu.ends_with("x86_64") && !other.success() {
             continue;
         }
         let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
@@ -371,7 +378,7 @@ window({"buttons": ["go", "bad"], "columns": ["n"]}, h)
             let own = d.0.join("0");
             Command::new("chmod").arg("+x").arg(&own).status().unwrap();
             c = Command::new(&own);
-            if cpu.starts_with("linux") {
+            if cpu.contains("linux") || cpu.contains("windows") {
                 loader(&d, cpu);
                 c = Command::new(d.0.join("load"));
                 c.arg(own);
@@ -464,8 +471,15 @@ print("end")
     let mut c = Command::new("arch");
     let other = c.args(["-x86_64", "/usr/bin/true"]).status().unwrap();
     let mut known: Option<(String, String, Vec<String>)> = None;
-    for cpu in ["", "arm64", "arm64-guard", "linux-arm64", "x86_64"] {
-        if cpu == "x86_64" && !other.success() {
+    for cpu in [
+        "",
+        "arm64",
+        "arm64-guard",
+        "linux-arm64",
+        "x86_64",
+        "windows-x86_64",
+    ] {
+        if cpu.ends_with("x86_64") && !other.success() {
             continue;
         }
         let src = src.replace("COUNT", &asked.len().to_string());
@@ -478,7 +492,7 @@ print("end")
             let own = d.0.join("0");
             Command::new("chmod").arg("+x").arg(&own).status().unwrap();
             c = Command::new(&own);
-            if cpu.starts_with("linux") {
+            if cpu.contains("linux") || cpu.contains("windows") {
                 loader(&d, cpu);
                 c = Command::new(d.0.join("load"));
                 c.arg(own);
@@ -575,7 +589,10 @@ fn on_both_cpus(name: &str, all: &str) {
         .unwrap()
         .success()
     {
-        cpus.push("x86_64")
+        cpus.push("x86_64");
+        if name != "gpu" {
+            cpus.push("windows-x86_64")
+        }
     }
     std::thread::scope(|s| {
         for cpu in cpus {
@@ -606,18 +623,26 @@ fn same_with_files(name: &str, cpu: &str, all: &[&str]) {
         let file = format!("{i}.tai");
         let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
         c.args(["run", &file]);
-        if cpu == "x86_64" {
+        if cpu.ends_with("x86_64") {
             // Rosetta cannot add and multiply with one rounding.
             c.env("TAI_FUSED", "off");
         }
-        if cpu.starts_with("linux") {
+        if cpu.starts_with("linux") || cpu.starts_with("windows") {
             // It has no windows of its own, which this turns off on a Mac.
             c.env("TAI_WINDOW", "headless");
         }
-        let known = in_place(&d, &file, src, c);
+        let mut known = in_place(&d, &file, src, c);
         let mut c = Command::new(d.0.join("load"));
         c.arg(d.0.join(i.to_string()));
         let mut own = in_place(&d, &file, src, c);
+        if cpu.starts_with("windows") {
+            own.0 = as_windows(&own.0);
+            known.0 = as_windows(&known.0);
+            // A new file there has the permissions of its folder.
+            for x in known.2.iter_mut().chain(&mut own.2) {
+                *x = x.replace("\" 100600 ", "\" 100644 ")
+            }
+        }
         if cpu.starts_with("linux") {
             // Where programs keep what is theirs.
             let mac = |x: &str| {
@@ -634,6 +659,33 @@ fn same_with_files(name: &str, cpu: &str, all: &[&str]) {
         let same = new.is_empty() && gone.is_empty();
         assert!(same, "{cpu}\n{src}\n{new:?}\n{gone:?}");
     }
+}
+/// The same words for what Windows says otherwise: it opens no folder as a file, and it has its own
+/// numbers of mistakes, which load.c calls problems.
+fn as_windows(text: &str) -> String {
+    let mut out = text.replace("C:/", "/");
+    for (from, to) in [
+        ("Problem 1. (os error 1)", "not a regular file"),
+        (
+            "Problem 19. (os error 19)",
+            "Read-only file system (os error 30)",
+        ),
+        (
+            "Problem 2. (os error 2)",
+            "No such file or directory (os error 2)",
+        ),
+        (
+            "Problem 267. (os error 267)",
+            "Not a directory (os error 20)",
+        ),
+        (": is a folder", ": permission denied"),
+        ("load .: permission denied", ". is not a Tai model file"),
+        ("/: permission denied", "Is a directory (os error 21)"),
+        (".: permission denied", "Is a directory (os error 21)"),
+    ] {
+        out = out.replace(from, to)
+    }
+    out
 }
 /// The output, the exit code and what is left of a program in a folder made for it.
 fn in_place(d: &Dir, file: &str, src: &str, mut c: Command) -> (String, Option<i32>, Vec<String>) {
@@ -657,6 +709,8 @@ fn in_place(d: &Dir, file: &str, src: &str, mut c: Command) -> (String, Option<i
     }
     c.args(["A", "ข"]).current_dir(&place);
     c.env("HOME", place.join("home")).env("TAI_SEEN", "ปิดไว้");
+    let apps = place.join("home/Library/Application Support");
+    c.env("APPDATA", format!("C:{}", apps.display()));
     c.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1228,6 +1282,115 @@ fn memory_is_only_for_the_runner() {
         ],
     )
 }
+/// What only Windows does: a screen that takes UTF-16, lines from the keyboard, both kinds of
+/// slash, names of devices, folders of applications, and how a program gets its words.
+#[test]
+fn only_on_windows() {
+    let mut c = Command::new("arch");
+    let other = c.args(["-x86_64", "/usr/bin/true"]).status().unwrap();
+    if !other.success() {
+        return eprintln!("x86-64 not tried: this Mac has no Rosetta");
+    }
+    let d = dir("only-windows");
+    let run = |src: &str, toml: &str, screen: bool| {
+        use std::{io::Write, process::Stdio};
+        if !toml.is_empty() {
+            fs::write(d.0.join("tai.toml"), toml).unwrap();
+        }
+        let o = build(&d, "windows-x86_64", &[src]);
+        assert!(o.status.success(), "{}", text(&o));
+        let mut c = Command::new(d.0.join("load"));
+        c.args(["0", "ก ข", r"a\", r#""q\""#, ""]).current_dir(&d.0);
+        c.env("APPDATA", format!("C:{}/apps", d.0.display()));
+        if screen {
+            c.env("TAI_SCREEN", "1");
+        }
+        c.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut c = c.spawn().unwrap();
+        let mut keys = c.stdin.take().unwrap();
+        let _ = keys.write_all("ชื่อ 😀\n\u{1a}\n".as_bytes());
+        drop(keys);
+        text(&c.wait_with_output().unwrap())
+    };
+    loader(&d, "windows-x86_64");
+    let long = "ก😀".repeat(9000);
+    let src = format!(
+        r#"print(args())
+print("{long}")
+print(input("? "))
+print(attempt(input()).error)
+fail("จบ")
+"#
+    );
+    let out = run(&src, "", true);
+    let want = format!(
+        r#"[ก ข, a\, "q\", ]
+{long}
+? ชื่อ 😀
+input: there is nothing more to read
+error: 0.tai: line 5: จบ"#
+    );
+    assert!(out.starts_with(&want), "{out}");
+    let src = r#"make_dir("a\\b/c")
+write_text("a\\b\\c\\d.txt", "x")
+print(list_files("a\\b"), file_name("a\\b"), read_text("a/b/c\\d.txt"))
+print(ends_with(app_data_dir("mine"), "apps/mine"), list_dir("apps"))
+r = run("sh", ["-c", "printf '[%s]' \"$@\"", "x", "a b", "c\\", "d\\\"", "", "ก", "\\\\ \\"])
+print(r.output, r.code)
+for x in ["x.bat", "a.CMD", "no such", "./none"] { print(attempt(run(x, [])).error) }
+print(run_live("sh", ["-c", "exit 7"]))
+r2 = run("sh", ["-c", "head -c 300000 /dev/zero | tr '\\0' a >&2; head -c 300000 /dev/zero | tr '\\0' b"])
+print(len(r2.output), len(r2.error))
+print(attempt(run("sh", ["-c", "yes >&2"])).error)
+print(attempt(run("sh", ["-c", "yes"])).error)
+"#;
+    let want = r#"[a/b/c/d.txt] b x
+true [mine]
+[a b][c\][d\"][][ก][\\ \] 0
+run: x.bat: Problem 193. (os error 193)
+run: a.CMD: Problem 193. (os error 193)
+run: no such: program not found
+run: ./none: program not found
+7
+300000 300000
+run: sh: output is larger than 64 MB, use run_live or write to a file
+run: sh: output is larger than 64 MB, use run_live or write to a file
+"#;
+    assert_eq!(run(src, "", false), want);
+    let src = r#"write_text("out\\new.txt", "1")
+for x in ["out/nul", "out/COM1.txt", "out/a.", "out/a:b", "out\\lpt²", "out/x~1", "out/..\\y", "z", "out\\p.tai"] {
+    print(attempt(write_text(x, "")).error)
+}
+print(read_text("out/../out\\new.txt"), list_dir("out"))
+"#;
+    let toml = r#"[package]
+name = "p"
+version = "1.0.0"
+[permissions]
+read = ["out"]
+write = ["out"]
+"#;
+    fs::create_dir(d.0.join("out")).unwrap();
+    let odd = "a name with a special meaning on Windows";
+    let no =
+        "no permission to write this, `write` under [permissions] in tai.toml does not allow it";
+    let want = format!(
+        r#"out/nul: {odd}
+out/COM1.txt: {odd}
+out/a.: {odd}
+out/a:b: {odd}
+out\lpt²: {odd}
+out/x~1: {odd}
+out/..\y: {no}
+z: {no}
+out\p.tai: a program with [permissions] cannot change Tai programs or tai.toml
+1 [new.txt]
+"#
+    );
+    assert_eq!(run(src, toml, false), want);
+}
 /// Every place that touches memory is in `run`, or in `sys` for what another system does otherwise.
 /// What a program can hold has fewer of them than Rust had `unsafe`.
 #[test]
@@ -1256,7 +1419,7 @@ fn places_that_touch_memory_are_counted() {
     };
     let all = fs::read_dir(home().join("run")).unwrap();
     let common: Vec<_> = all.flat_map(|f| functions(f.unwrap().path())).collect();
-    for files in [&[][..], &["others", "linux"]] {
+    for files in [&[][..], &["others", "linux"], &["others", "windows"]] {
         let own = files.iter();
         let own: Vec<_> = own
             .flat_map(|f| functions(home().join(format!("sys/{f}.tai"))))

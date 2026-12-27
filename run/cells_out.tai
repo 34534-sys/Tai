@@ -34,7 +34,7 @@ fn low_write_csv(path: Int, new: Int, names: Int, columns: Int, rows: Int) -> In
         // ไฟล์ที่เขียนไม่ครบไม่เหลือไว้
         if why == 0 - 6 {
             p = for_system(path)
-            system_call("unlink", p + 32)
+            drop_file(p + 32)
             text_drop(p)
         }
     } else { why = replaced_file(path, 0 - work) }

@@ -1,0 +1,628 @@
+// สิ่งที่ Windows ทำต่างจาก Mac ใช้ Windows 10 รุ่น 1709 ขึ้นไป บน x86-64
+//
+// ฟังก์ชันในนี้แทนฟังก์ชันชื่อเดียวกันใน run/ เลขของไฟล์คือ handle ของระบบ ซึ่งลงใน 31 บิตเสมอ
+// 0 ถึง 2 คือแป้นพิมพ์ จอ และช่องของข้อผิดพลาด ฟังก์ชันที่ใช้ในทุกเธรดขอที่ว่างจาก system_memory เท่านั้น
+
+// ---- เหตุผล ----
+
+// เลขที่ reason ใน run/files.tai รู้จัก ที่เหลือคือเลขของระบบบวกหนึ่งล้าน
+fn known_wrong(code: Int) -> Int {
+    if code == 2 || code == 3 { return 2 }
+    if code == 5 || code == 10013 { return 13 }
+    if code == 80 || code == 183 { return 17 }
+    if code == 267 { return 20 }
+    if code == 336 { return 21 }
+    if code == 123 || code == 206 { return number_too_long() }
+    if code == 17 { return 18 }
+    return code + 1000000
+}
+fn system_number(why: Int) -> Int {
+    if why >= 1000000 { return why - 1000000 }
+    if why == 13 { return 5 }
+    if why == 17 { return 183 }
+    if why == 20 { return 267 }
+    if why == 21 { return 336 }
+    if why == 18 { return 17 }
+    if why == 12 { return 8 }
+    if why == number_too_long() { return 206 }
+    return why
+}
+fn number_too_long() -> Int = 38
+fn number_in_use() -> Int = 1010048
+fn last_wrong() -> Int = four(system_call("GetLastError"))
+fn system_wrong() -> Int = known_wrong(last_wrong())
+// ผลของฟังก์ชันที่ให้ศูนย์เมื่อผิด
+fn changed(done: Int) -> Int {
+    if four(done) == 0 { return system_wrong() }
+    return 0
+}
+// คืนก้อนโดยไม่ลบเลขของข้อผิดพลาดล่าสุด
+fn freed(at: Int, result: Int) -> Int {
+    why = last_wrong()
+    system_free(at)
+    system_call("SetLastError", why)
+    return result
+}
+fn system_reason(why: Int) -> Int {
+    code = system_number(why)
+    at = system_memory(4096)
+    count = four(system_call("FormatMessageW", 0x1200, 0, code, 0, at, 2000, 0))
+    put_pair(at + count * 2, 0)
+    words = narrow(at)
+    system_free(at)
+    t = text_until_zero(words)
+    system_free(words)
+    short = text_trim(t)
+    text_drop(t)
+    out = text_append(text_add_whole(text_append(text_start(short), " (os error "), code), ")")
+    text_drop(short)
+    return out
+}
+
+// ---- ข้อความแบบ UTF-16 ซึ่งผู้รับคืนด้วย system_free ----
+
+fn widened(from: Int, count: Int, to: Int, room: Int) -> Int = four(system_call("MultiByteToWideChar", 65001, 0, from, count, to, room))
+fn narrowed(how: Int, from: Int, count: Int, to: Int, room: Int) -> Int = four(system_call("WideCharToMultiByte", 65001, how, from, count, to, room, 0, 0))
+fn wide(from: Int) -> Int {
+    count = widened(from, 0 - 1, 0, 0)
+    to = system_memory(count * 2)
+    widened(from, 0 - 1, to, count)
+    return to
+}
+fn narrow(from: Int) -> Int {
+    count = narrowed(0, from, 0 - 1, 0, 0)
+    to = system_memory(count + 1)
+    narrowed(0, from, 0 - 1, to, count)
+    return to
+}
+
+// ---- ชื่อของไฟล์ ----
+
+fn is_slash(t: Int, i: Int) -> Bool = byte_of(t, i) == 47 || byte_of(t, i) == 92
+fn folder_shown(path: Int) -> Int {
+    t = text_from(path + 32, path + 32 + size_of(path))
+    for i in 0..size_of(t) { if byte_of(t, i) == 92 { put_byte(t + 32 + i, 47) } }
+    return t
+}
+// ที่อยู่เต็มจากระบบขึ้นต้นด้วย \\?\ ซึ่งใช้ / ไม่ได้
+fn below(folder: Int, x: Int) -> Int {
+    var t = text_start(folder)
+    if !is_slash(t, size_of(t) - 1) { if text_starts(t, "\\\\?\\") { t = text_append(t, "\\") } else { t = text_append(t, "/") } }
+    return text_append(t, x)
+}
+// C: คือโฟลเดอร์ปัจจุบันของดิสก์นั้น จึงต้องเหลือ \ ไว้
+fn parent_of(t: Int) -> Int {
+    from = name_start(t, without_slashes(t, size_of(t)))
+    end = without_slashes(t, from)
+    if end > 0 && from > end && byte_of(t, end - 1) == 58 { return with_zero(text_part(t, 0, end + 1)) }
+    if end > 0 { return with_zero(text_part(t, 0, end)) }
+    if size_of(t) > 0 && is_slash(t, 0) { return for_system("/") }
+    if size_of(t) > 1 && byte_of(t, 1) == 58 { return with_zero(text_part(t, 0, 2)) }
+    return for_system(".")
+}
+// ชื่อของอุปกรณ์ และชื่อที่ระบบตัดท้ายหรืออ่านเป็นอย่างอื่น กติกาเดียวกับ plain ใน src/allow.rs
+fn odd_name(name: Int) -> Bool {
+    count = size_of(name)
+    for i in 0..count { if byte_of(name, i) == 58 || byte_of(name, i) == 126 { return true } }
+    if count == 0 || byte_of(name, count - 1) == 46 || byte_of(name, count - 1) == 32 { return true }
+    var end = 0
+    while end < count && byte_of(name, end) != 46 { end = end + 1 }
+    while end > 0 && byte_of(name, end - 1) == 32 { end = end - 1 }
+    part = text_part(name, 0, end)
+    stem = text_lower(part)
+    text_drop(part)
+    var odd = text_same(stem, "con") || text_same(stem, "prn") || text_same(stem, "aux") || text_same(stem, "nul") || text_same(stem, "conin$") || text_same(stem, "conout$")
+    if text_starts(stem, "com") || text_starts(stem, "lpt") {
+        // ตัวเลขตัวเดียว รวมถึง ¹ ² ³
+        rest = text_part(stem, 3, size_of(stem))
+        if size_of(rest) == 1 && byte_of(rest, 0) >= 48 && byte_of(rest, 0) <= 57 || text_same(rest, "¹") || text_same(rest, "²") || text_same(rest, "³") { odd = true }
+        text_drop(rest)
+    }
+    text_drop(stem)
+    return odd
+}
+
+// ---- ไฟล์ ----
+
+fn handle_of(file: Int) -> Int {
+    if file < 0 || file > 2 { return file }
+    return system_call("GetStdHandle", 0 - 10 - file)
+}
+// how: 1 ไฟล์ใหม่ที่ห้ามมีอยู่แล้ว 3 ไฟล์ที่มีอยู่ โปรแกรมอื่นอ่าน เขียน และลบได้ระหว่างที่เปิด
+fn file_at(path: Int, may: Int, how: Int, flags: Int) -> Int {
+    name = wide(path)
+    return freed(name, system_call("CreateFileW", name, may, 7, 0, how, flags, 0))
+}
+fn open_file(path: Int) -> Int = file_at(path, 0x80000000, 3, 128)
+fn created(path: Int) -> Int {
+    file = file_at(path, 0x40000000, 1, 128)
+    if is_minus(file) { return 0 }
+    return file
+}
+fn number_of(file: Int) -> Int = file
+fn finished(file: Int) { close(file) }
+fn close(file: Int) { system_call("CloseHandle", file) }
+// ไฟล์ที่อ่านได้อย่างเดียวถูกปฏิเสธก่อนถึงที่นี่ และ CopyFileW รักษาสิ่งนี้เอง
+fn allowed(number: Int, mode: Int) -> Int = 0
+fn readable(path: Int) -> Int {
+    file = open_file(path)
+    if is_minus(file) { return system_wrong() }
+    close(file)
+    return 0
+}
+fn file_seek(file: Int, to: Int, from: Int) -> Int {
+    at = system_memory(8)
+    put_word(at, 0 - 1)
+    system_call("SetFilePointerEx", file, to, at, from)
+    return freed(at, word_at(at))
+}
+fn read_some(file: Int, to: Int, count: Int) -> Int {
+    from = handle_of(file)
+    if file == 0 && is_screen(0) == 1 { return keys_read(from, to, count) }
+    at = system_memory(8)
+    put_word(at, 0)
+    done = four(system_call("ReadFile", from, to, count, at, 0))
+    var got = half_at(at)
+    // 109 คืออีกฝั่งของท่อปิดแล้ว
+    if done == 0 { got = 0 - memory_truth(last_wrong() != 109) }
+    return freed(at, got)
+}
+// ผู้ใช้จบข้อมูลด้วย Ctrl-Z ที่ต้นบรรทัด
+fn keys_read(from: Int, to: Int, count: Int) -> Int {
+    room = least(count / 3, 4096)
+    at = system_memory(room * 2 + 8)
+    put_word(at, 0)
+    if four(system_call("ReadConsoleW", from, at + 8, room, at, 0)) == 0 { return freed(at, 0 - 1) }
+    var got = 0
+    if half_at(at) > 0 && pair_at(at + 8) != 26 { got = narrowed(0, at + 8, half_at(at), to, count) }
+    return freed(at, got)
+}
+fn is_screen(file: Int) -> Int {
+    at = system_memory(8)
+    return freed(at, memory_truth(four(system_call("GetConsoleMode", handle_of(file), at)) != 0))
+}
+fn write_some(file: Int, from: Int, count: Int) -> Int {
+    to = handle_of(file)
+    // โปรแกรมที่ไม่มีจอ
+    if to == 0 { return count }
+    if file < 3 && is_screen(file) == 1 { return screen_write(to, from, count) }
+    at = system_memory(8)
+    put_word(at, 0)
+    if four(system_call("WriteFile", to, from, least(count, 0x40000000), at, 0)) == 0 { return freed(at, 0 - 1) }
+    return freed(at, half_at(at))
+}
+// จอรับ UTF-16 และต้องไม่ตัดกลางตัวอักษร
+fn screen_write(to: Int, from: Int, count: Int) -> Int {
+    var end = least(count, 8192)
+    var lead = end - 1
+    while lead > 0 && end - lead < 4 && bit_and(byte_at(from + lead), 192) == 128 { lead = lead - 1 }
+    first = byte_at(from + lead)
+    more = memory_truth(first >= 192) + memory_truth(first >= 224) + memory_truth(first >= 240)
+    if lead > 0 && lead + 1 + more > end { end = lead }
+    at = system_memory(end * 2 + 8)
+    units = widened(from, end, at + 8, end)
+    if four(system_call("WriteConsoleW", to, at + 8, units, at, 0)) == 0 { return freed(at, 0 - 1) }
+    return freed(at, end)
+}
+fn no_signals() {}
+fn on_disk(file: Int) -> Int = changed(system_call("FlushFileBuffers", file))
+fn new_folder(path: Int) -> Int {
+    name = wide(path)
+    return changed(freed(name, system_call("CreateDirectoryW", name, 0)))
+}
+fn drop_file(path: Int) {
+    name = wide(path)
+    system_call("DeleteFileW", name)
+    system_free(name)
+}
+fn drop_folder(path: Int) {
+    name = wide(path)
+    system_call("RemoveDirectoryW", name)
+    system_free(name)
+}
+// how: 0 ห้ามทับ 1 แทนไฟล์เดิม 2 สำเนา 3 ชื่อที่สอง
+fn from_to(from: Int, to: Int, how: Int) -> Int {
+    a = wide(from)
+    b = wide(to)
+    var done = 0
+    if how == 2 { done = system_call("CopyFileW", a, b, 1) } else if how == 3 { done = system_call("CreateHardLinkW", b, a, 0) } else { done = system_call("MoveFileExW", a, b, how) }
+    return changed(freed(a, freed(b, done)))
+}
+fn renamed(from: Int, to: Int) -> Int = from_to(from, to, 1)
+fn rename_new(from: Int, to: Int, folder: Bool) -> Int = from_to(from + 32, to + 32, 0)
+fn copied(from: Int, to: Int, mode: Int) -> Int = from_to(from + 32, to + 32, 2)
+fn linked(from: Int, to: Int) -> Int = from_to(from, to, 3)
+fn own_number() -> Int = four(system_call("GetCurrentProcessId"))
+// 0x02000000 คือเปิดโฟลเดอร์ได้ 0x00200000 คือไม่ตามลิงก์
+fn about_file(path: Int, link: Bool, at: Int) -> Int {
+    file = file_at(path, 0, 3, 0x02000000 + memory_truth(link) * 0x00200000)
+    if is_minus(file) { return system_wrong() }
+    var why = changed(system_call("GetFileInformationByHandle", file, at))
+    marks = half_at(at)
+    size = half_at(at + 32) * 0x100000000 + half_at(at + 36)
+    var mode = 0x8000 + 292
+    if bit_and(marks, 16) != 0 { mode = 0x4000 + 292 }
+    // โฟลเดอร์ที่อ่านได้อย่างเดียวยังเขียนข้างในได้
+    if bit_and(marks, 1) == 0 { mode = mode + 146 }
+    // จุดเชื่อมบางแบบเป็นไฟล์ธรรมดาที่เก็บไว้ที่อื่น บิตนี้ของแบบบอกว่าเป็นชื่อของสิ่งอื่น
+    if why == 0 && link && bit_and(marks, 0x400) != 0 {
+        why = changed(system_call("GetFileInformationByHandleEx", file, 9, at, 8))
+        if bit_and(half_at(at + 4), 0x20000000) != 0 { mode = 0xa000 + 438 }
+    }
+    close(file)
+    put_word(at, mode)
+    put_word(at + 8, size)
+    return why
+}
+fn full_path(path: Int) -> Int {
+    file = file_at(path, 0, 3, 0x02000000)
+    if is_minus(file) { return 0 }
+    at = system_memory(65544)
+    count = four(system_call("GetFinalPathNameByHandleW", file, at, 32768, 0))
+    why = last_wrong()
+    close(file)
+    system_call("SetLastError", why)
+    if count == 0 || count > 32767 { return freed(at, 0) }
+    return freed(at, narrow(at))
+}
+// ก้อนของการอ่านโฟลเดอร์: 0 เลขของระบบ 8 อ่านตัวแรกแล้ว 16 สิ่งที่ระบบเขียน ซึ่งชื่ออยู่ที่ 60 และ 700 ชนิดกับชื่อแบบ UTF-8
+fn open_folder(path: Int) -> Int {
+    t = text_until_zero(path)
+    all = with_zero(below(t, "*"))
+    text_drop(t)
+    name = wide(all + 32)
+    text_drop(all)
+    at = system_memory(2048)
+    file = freed(name, system_call("FindFirstFileW", name, at + 16))
+    if is_minus(file) { return freed(at, 0) }
+    put_word(at, file)
+    put_word(at + 8, 0)
+    return at
+}
+fn next_entry(at: Int) -> Int {
+    if word_at(at + 8) != 0 { if four(system_call("FindNextFileW", word_at(at), at + 16)) == 0 { return 0 } }
+    put_word(at + 8, 1)
+    var kind = 8
+    if bit_and(half_at(at + 16), 16) != 0 { kind = 4 }
+    if bit_and(half_at(at + 16), 0x400) != 0 { kind = 10 }
+    put_byte(at + 700, kind)
+    // ชื่อที่ไม่ใช่ข้อความ ให้เป็นไบต์ที่ไม่ใช่ UTF-8
+    if narrowed(128, at + 60, 0 - 1, at + 701, 1300) == 0 { put_byte(put_byte(at + 701, 255), 0) }
+    return at + 700
+}
+fn entry_name() -> Int = 1
+fn close_folder(at: Int) {
+    system_call("FindClose", word_at(at))
+    system_free(at)
+}
+fn apps_folder() -> Int {
+    base = environment("APPDATA")
+    if base != 0 {
+        t = text_until_zero(base)
+        if size_of(t) > 2 && (byte_of(t, 1) == 58 && is_slash(t, 2) || is_slash(t, 0) && is_slash(t, 1)) { return give(4, t) }
+        text_drop(t)
+    }
+    return wrong_with(21, text_start("APPDATA is unavailable"))
+}
+
+// ---- โปรเซส ----
+
+fn arguments() -> Int {
+    at = allocate(16)
+    all = system_call("CommandLineToArgvW", system_call("GetCommandLineW"), at)
+    count = half_at(at)
+    give_back(at, 16)
+    var out = list_new(0, count)
+    for i in 1..count {
+        word = narrow(word_at(all + i * 8))
+        out = list_push(out, 4, text_until_zero(word))
+        system_free(word)
+    }
+    system_call("LocalFree", all)
+    return out
+}
+// ผู้เรียกใช้ค่านี้ได้ตลอด จึงไม่คืน
+fn environment(name: Int) -> Int {
+    p = for_system(name)
+    asked = wide(p + 32)
+    text_drop(p)
+    count = four(system_call("GetEnvironmentVariableW", asked, 0, 0))
+    var out = 0
+    if count > 0 {
+        at = system_memory(count * 2)
+        put_pair(at, 0)
+        system_call("GetEnvironmentVariableW", asked, at, count)
+        out = narrow(at)
+        wipe(at, count * 2)
+        system_free(at)
+    }
+    system_free(asked)
+    return out
+}
+fn nanoseconds() -> Int {
+    at = allocate(16)
+    system_call("QueryPerformanceFrequency", at)
+    system_call("QueryPerformanceCounter", at + 8)
+    each = word_at(at)
+    now = word_at(at + 8)
+    give_back(at, 16)
+    return now / each * 1000000000 + now % each * 1000000000 / each
+}
+fn sleep_for(thousandths: Int) { system_call("Sleep", thousandths) }
+fn random_bytes(at: Int, count: Int) { if four(system_call("BCryptGenRandom", 0, at, count, 2)) != 0 { no_wall(text_start("the system gave no random bytes")) } }
+fn wipe(at: Int, count: Int) { system_call("memset", at, 0, count) }
+fn leave(code: Int) { system_call("ExitProcess", code) }
+fn new_pipe(at: Int) -> Int {
+    both = system_memory(16)
+    why = changed(system_call("CreatePipe", both, both + 8, 0, 0))
+    put_half(at, word_at(both))
+    put_half(at + 4, word_at(both + 8))
+    system_free(both)
+    return why
+}
+// รายการของไฟล์ที่ให้โปรแกรมอื่น: สามช่องแรกคือไฟล์ 0 ถึง 2 อีกสามช่องคือไฟล์ที่ต้องปิดเอง
+fn actions_room() -> Int = 48
+fn actions_start(at: Int) { for i in 0..6 { put_word(at + i * 8, 0) } }
+fn actions_end(at: Int) { for i in 3..6 { if word_at(at + i * 8) != 0 { close(word_at(at + i * 8)) } } }
+fn passes_on(file: Int, yes: Int) { system_call("SetHandleInformation", file, 1, yes) }
+fn nothing_at(actions: Int, file: Int) {
+    nothing = file_at(bytes_of("NUL"), 0xc0000000, 3, 128)
+    put_word(actions + 24 + file * 8, nothing)
+    file_becomes(actions, nothing, file)
+}
+fn file_becomes(actions: Int, from: Int, to: Int) {
+    passes_on(from, 1)
+    put_word(actions + to * 8, from)
+}
+fn file_closes(actions: Int, file: Int) {}
+// คำสั่งเป็นข้อความเดียว ซึ่งโปรแกรมนั้นแยกเองตามกติกาของระบบ \ เป็นคู่เฉพาะเมื่อตามด้วย "
+fn quoted_word(start: Int, word: Int, always: Bool) -> Int {
+    var quote = always || size_of(word) == 0
+    for i in 0..size_of(word) { if byte_of(word, i) == 32 || byte_of(word, i) == 9 { quote = true } }
+    var t = start
+    if quote { t = text_append(t, "\"") }
+    var slashes = 0
+    for i in 0..size_of(word) {
+        c = byte_of(word, i)
+        if c == 92 { slashes = slashes + 1 } else {
+            if c == 34 { for _k in 0..slashes + 1 { t = text_append(t, "\\") } }
+            slashes = 0
+        }
+        t = text_room(t, 1)
+        text_until(t, put_byte(t + 32 + size_of(t), c))
+    }
+    if quote {
+        for _k in 0..slashes { t = text_append(t, "\\") }
+        t = text_append(t, "\"")
+    }
+    return t
+}
+// ที่อยู่ของโปรแกรมแบบ UTF-16 หรือลบเลขข้อผิดพลาด ชื่อที่ไม่มีโฟลเดอร์หาในโฟลเดอร์ของระบบแล้วใน PATH ไม่หาในโฟลเดอร์ปัจจุบัน
+fn program_place(program: Int) -> Int {
+    small = text_lower(program)
+    // ไฟล์คำสั่งแยกอาร์กิวเมนต์ด้วยกติกาอื่น ซึ่งทำให้ข้อมูลกลายเป็นคำสั่งได้
+    batch = text_ends(small, ".bat") || text_ends(small, ".cmd")
+    text_drop(small)
+    if batch || contains_byte(program, 34) { return 0 - 1000193 }
+    if size_of(program) == 0 { return 0 - 2 }
+    name = wide(program + 32)
+    at = system_memory(65536)
+    if name_start(program, size_of(program)) > 0 || contains_byte(program, 58) {
+        // .exe ที่ไม่ได้เขียน
+        full = with_zero(text_append(text_start(program), ".exe"))
+        base = file_name(program)
+        mode = mode_of(full, false)
+        var out = name
+        if !contains_byte(base, 46) && is_file(mode) {
+            system_free(name)
+            out = wide(full + 32)
+        }
+        text_drop(base)
+        text_drop(full)
+        system_free(at)
+        return out
+    }
+    put_word(at, 0)
+    system_call("GetSystemDirectoryW", at, 32768)
+    system = narrow(at)
+    var folders = text_append(text_until_zero(system), ";")
+    system_free(system)
+    path = environment("PATH")
+    if path != 0 {
+        more = text_until_zero(path)
+        folders = text_append(folders, more)
+        text_drop(more)
+        system_free(path)
+    }
+    folders = with_zero(folders)
+    places = wide(folders + 32)
+    ending = wide(bytes_of(".exe"))
+    found = four(system_call("SearchPathW", places, name, ending, 32768, at, 0))
+    text_drop(folders)
+    system_free(places)
+    system_free(ending)
+    system_free(name)
+    if found > 0 && found < 32768 { return at }
+    system_free(at)
+    return 0 - 2
+}
+fn contains_byte(t: Int, x: Int) -> Bool {
+    for i in 0..size_of(t) { if byte_of(t, i) == x { return true } }
+    return false
+}
+// actions เป็น 0 คือใช้แป้นพิมพ์และจอเดียวกัน เลขที่ให้คือ handle ของโปรแกรมนั้น
+fn started(keep: Int, actions: Int) -> Int {
+    place = program_place(list_item(keep, 0))
+    if place < 0 { return place }
+    var line = quoted_word(text_new(64), list_item(keep, 0), true)
+    for i in 1..size_of(keep) { line = quoted_word(text_append(line, " "), list_item(keep, i), false) }
+    line = with_zero(line)
+    words = wide(line + 32)
+    text_drop(line)
+    // สิ่งที่ให้ระบบ 104 ไบต์ แล้วสิ่งที่ระบบตอบ: โปรแกรม เธรดแรก และเลขของทั้งสอง
+    at = allocate(128)
+    for i in 0..16 { put_word(at + i * 8, 0) }
+    put_half(at, 104)
+    put_half(at + 60, 0x100)
+    for i in 0..3 { if actions == 0 { system_call("DuplicateHandle", 0 - 1, handle_of(i), 0 - 1, at + 80 + i * 8, 0, 1, 2) } else { put_word(at + 80 + i * 8, word_at(actions + i * 8)) } }
+    why = changed(system_call("CreateProcessW", place, words, 0, 0, 1, 0, 0, 0, at, at + 104))
+    system_free(place)
+    system_free(words)
+    if actions == 0 { for i in 0..3 { if word_at(at + 80 + i * 8) != 0 { close(word_at(at + 80 + i * 8)) } } }
+    var id = 0 - why
+    if why == 0 {
+        close(word_at(at + 112))
+        id = word_at(at + 104)
+    }
+    give_back(at, 128)
+    return id
+}
+fn waited(id: Int) -> Int {
+    thread_done(id)
+    at = allocate(16)
+    system_call("GetExitCodeProcess", id, at)
+    code = half_at(at)
+    give_back(at, 16)
+    close(id)
+    if code >= 0x80000000 { return code - 0x100000000 }
+    return code
+}
+fn stopped(id: Int) { system_call("TerminateProcess", id, 1) }
+// งานอ่านท่อ: 0 ท่อ 8 โปรแกรม 16 ไบต์ที่อ่านได้ 24 จำนวน 32 เลขข้อผิดพลาด 40 ที่ว่างทั้งหมด รันในเธรดใดก็ได้
+// เมื่อผิด โปรแกรมนั้นถูกหยุด อีกท่อจึงจบด้วย
+fn pipe_work(at: Int) -> Int {
+    while true {
+        if word_at(at + 24) + 65536 > word_at(at + 40) {
+            put_word(at + 40, word_at(at + 40) * 2)
+            put_word(at + 16, system_call("realloc", word_at(at + 16), word_at(at + 40)))
+            if word_at(at + 16) == 0 { no_memory() }
+        }
+        got = read_some(word_at(at), word_at(at + 16) + word_at(at + 24), 65536)
+        if got == 0 { return 0 }
+        if got > 0 { put_word(at + 24, word_at(at + 24) + got) } else { put_word(at + 32, system_wrong()) }
+        if word_at(at + 24) > 0x4000000 { put_word(at + 32, 0 - 2) }
+        if word_at(at + 32) != 0 {
+            stopped(word_at(at + 8))
+            return 0
+        }
+    }
+    return 0
+}
+fn both_texts(at: Int, id: Int) -> Int {
+    all = system_memory(104)
+    for side in 0..2 {
+        work = all + side * 48
+        put_word(work, half_at(at + side * 8))
+        put_word(work + 8, id)
+        put_word(work + 16, system_memory(131072))
+        put_word(work + 24, 0)
+        put_word(work + 32, 0)
+        put_word(work + 40, 131072)
+    }
+    why = thread_begun(all + 96, code_here("@pipe_work"), all + 48)
+    if why == 0 {
+        pipe_work(all)
+        thread_joined(word_at(all + 96))
+    } else {
+        stopped(id)
+        put_word(all + 32, why)
+    }
+    var wrong = word_at(all + 32)
+    if wrong == 0 { wrong = word_at(all + 80) }
+    one = text_from(word_at(all + 16), word_at(all + 16) + word_at(all + 24))
+    two = text_from(word_at(all + 64), word_at(all + 64) + word_at(all + 72))
+    system_free(word_at(all + 16))
+    system_free(word_at(all + 64))
+    system_free(all)
+    code = waited(id)
+    if wrong != 0 {
+        text_drop(one)
+        text_drop(two)
+        return 0 - 10 - wrong
+    }
+    return dict_put(dict_put(dict_put(dict_new(3), "code", 2, code), "error", 4, text_lossy(two)), "output", 4, text_lossy(one))
+}
+
+// ---- หน่วยความจำ ----
+
+// แทนหน้าเดิมด้วยหน้าที่แตะไม่ได้ คือคืนหน่วยความจำแต่เก็บที่อยู่ไว้
+fn pages(at: Int, size: Int, may: Int) -> Int {
+    if at != 0 {
+        system_call("VirtualFree", at, size, 0x4000)
+        return at
+    }
+    got = system_call("VirtualAlloc", 0, size, 0x3000, 4)
+    if got == 0 { return 0 - 1 }
+    return got
+}
+fn closed_page(at: Int) {
+    old = system_memory(8)
+    system_call("VirtualProtect", at, 16384, 1, old)
+    system_free(old)
+}
+
+// ---- เธรด ----
+
+fn core_count() -> Int = four(system_call("GetActiveProcessorCount", 0xffff))
+fn thread_begun(at: Int, work: Int, x: Int) -> Int {
+    thread = system_call("CreateThread", 0, 0x800000, work, x, 0x10000, 0)
+    put_word(at, thread)
+    if thread == 0 { return system_wrong() }
+    return 0
+}
+fn thread_done(thread: Int) { system_call("WaitForSingleObject", thread, 0xffffffff) }
+fn thread_joined(thread: Int) {
+    thread_done(thread)
+    close(thread)
+}
+fn thread_left(thread: Int) { close(thread) }
+// ตัวล็อกแปดไบต์ ศูนย์คือยังไม่ล็อก
+fn lock_at(at: Int) { system_call("AcquireSRWLockExclusive", at) }
+fn unlock_at(at: Int) { system_call("ReleaseSRWLockExclusive", at) }
+fn lock_print() { lock_at(memory_here(512)) }
+fn unlock_print() { unlock_at(memory_here(512)) }
+
+// ---- เครือข่าย ----
+
+fn net_family() -> Int = 2
+fn line_wrong() -> Int = known_wrong(four(system_call("WSAGetLastError")))
+fn new_line() -> Int {
+    room = system_memory(512)
+    system_call("WSAStartup", 0x0202, room)
+    system_free(room)
+    line = system_call("socket", 2, 1, 0)
+    if !is_minus(line) { keep_here(line) }
+    return line
+}
+fn keep_here(line: Int) { passes_on(line, 0) }
+fn as_signed(x: Int) -> Int {
+    if is_minus(x) { return 0 - 1 }
+    return four(x)
+}
+fn line_read(line: Int, to: Int, count: Int) -> Int = as_signed(system_call("recv", line, to, count, 0))
+fn line_write(line: Int, from: Int, count: Int) {
+    var done = 0
+    while done < count {
+        got = as_signed(system_call("send", line, from + done, least(count - done, 0x40000000), 0))
+        if got > 0 { done = done + got } else { done = count }
+    }
+}
+fn line_close(line: Int) { system_call("closesocket", line) }
+fn line_called(line: Int, left: Int) -> Int {
+    at = allocate(16)
+    put_word(at, line)
+    put_word(at + 8, 0x100)
+    came = four(system_call("WSAPoll", at, 1, left))
+    give_back(at, 16)
+    return came
+}
+// เวลาเป็นมิลลิวินาที พอร์ตที่เพิ่งเลิกใช้เปิดใหม่ได้อยู่แล้ว ตัวเลือกเลข 4 ที่นี่ให้โปรแกรมอื่นแย่งพอร์ตได้ จึงไม่ใช้
+fn set_line(line: Int, name: Int, count: Int, a: Int, b: Int) {
+    if name == 0x1005 || name == 0x1006 {
+        at = allocate(16)
+        put_word(at, a * 1000 + (b + 999) / 1000)
+        system_call("setsockopt", line, 0xffff, name, at, 4)
+        give_back(at, 16)
+    }
+}
+fn opener() -> Int = list_push(list_push(list_new(4, 2), 4, for_system("rundll32.exe")), 4, for_system("url.dll,FileProtocolHandler"))

@@ -16,3 +16,36 @@ fn low_ui_next(ui: Int, live: Bool, button: Int, row: Int, text: Int, typed: Boo
 fn low_ui_close(ui: Int) -> Int = give(0, 0)
 
 fn build_wall(written: Int) { no_wall(text_start("--sandbox does not work on this system yet, only on a Mac")) }
+
+// ---- งานหลายแกน ----
+
+// ถามตัวประมวลผลเอง คำตอบเดียวรวมทุกอย่างที่ processor_fuses ถาม
+fn processor_has(name: Int) -> Int = lanes_known()
+// ก้อนของงาน: 0 งาน 8 ข้อมูล 16 จำนวน 24 งานถัดไปที่ยังไม่มีใครรับ 32 ตัวล็อก
+fn each_part(parts: Int, at: Int, work: Int) {
+    all = allocate(96)
+    for i in 0..12 { put_word(all + i * 8, 0) }
+    put_word(all, work)
+    put_word(all + 8, at)
+    put_word(all + 16, parts)
+    helpers = least(parts, core_count()) - 1
+    threads = allocate(helpers * 8 + 8)
+    var begun = 0
+    while begun < helpers && thread_begun(threads + begun * 8, code_here("@parts_taken"), all) == 0 { begun = begun + 1 }
+    parts_taken(all)
+    for i in 0..begun { thread_joined(word_at(threads + i * 8)) }
+    give_back(threads, helpers * 8 + 8)
+    give_back(all, 96)
+}
+// รันในหลายเธรดพร้อมกัน แต่ละเธรดรับงานจนหมด
+fn parts_taken(all: Int) -> Int {
+    while true {
+        lock_at(all + 32)
+        next = word_at(all + 24)
+        put_word(all + 24, next + 1)
+        unlock_at(all + 32)
+        if next >= word_at(all + 16) { return 0 }
+        call_at(word_at(all), word_at(all + 8), next)
+    }
+    return 0
+}

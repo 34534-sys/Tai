@@ -15,7 +15,20 @@ fn drop_folder(path: Int) { system_call("rmdir", path) }
 fn renamed(from: Int, to: Int) -> Int = system_done(system_call("rename", from, to))
 // ชื่อเริ่มที่ไบต์นี้ของสิ่งที่ readdir ให้ ชนิดอยู่ก่อนหน้า
 fn entry_name() -> Int = 21
+fn open_folder(path: Int) -> Int = system_call("opendir", path)
 fn next_entry(all: Int) -> Int = system_call("readdir", all)
+fn close_folder(all: Int) { system_call("closedir", all) }
+// โฟลเดอร์ตามที่จะแสดงในชื่อของสิ่งที่อยู่ข้างใน
+fn folder_shown(path: Int) -> Int = text_start(path)
+// ไฟล์ใหม่ซึ่งห้ามมีอยู่แล้ว หรือ 0 เลขสำหรับเขียนได้จาก number_of
+fn created(path: Int) -> Int = system_call("fopen", path, bytes_of("wxe"))
+fn number_of(file: Int) -> Int = system_call("fileno", file)
+fn finished(file: Int) { system_call("fclose", file) }
+fn allowed(number: Int, mode: Int) -> Int = system_done(system_call("fchmod", number, bit_and(mode, 4095)))
+fn readable(path: Int) -> Int = system_done(system_call("access", path, 4))
+// ชื่อที่สองของไฟล์เดียวกัน ซึ่งไม่ทับของเดิม
+fn linked(from: Int, to: Int) -> Int = system_done(system_call("link", from, to))
+fn own_number() -> Int = system_call("getpid")
 fn close(file: Int) { system_call("close", file) }
 fn is_minus(x: Int) -> Bool = bit_and(x, 0x80000000) != 0
 fn system_done(x: Int) -> Int {
@@ -271,14 +284,14 @@ fn on_disk(file: Int) -> Int {
 // ไฟล์ใหม่ที่มี body ห้ามมีชื่อนี้อยู่แล้ว mode คือสิทธิ์ หรือ -1 คือตามปกติของระบบ
 // body ที่เป็นลบคืองานเขียนตารางใน cells_out.tai หรือโมเดลใน models.tai ซึ่งขึ้นต้นด้วย -1
 fn new_file(path: Int, body: Int, mode: Int, safe: Bool) -> Int {
-    file = system_call("fopen", path + 32, bytes_of("wxe"))
+    file = created(path + 32)
     if file == 0 { return system_wrong() }
-    number = system_call("fileno", file)
+    number = number_of(file)
     var why = 0
     if body < 0 { if word_at(0 - body) < 0 { why = model_out(number, 0 - body) } else { why = table_out(number, 0 - body) } } else { why = write_all(number, body + 32, size_of(body)) }
-    if why == 0 && mode >= 0 { why = system_done(system_call("fchmod", number, bit_and(mode, 4095))) }
+    if why == 0 && mode >= 0 { why = allowed(number, mode) }
     if why == 0 && safe { why = on_disk(number) }
-    system_call("fclose", file)
+    finished(file)
     return why
 }
 fn write_new(path: Int, body: Int) -> Int {
@@ -308,8 +321,8 @@ fn new_scratch(target: Int) -> Int {
     home = parent_of(target)
     var next = 0
     while true {
-        var t = text_append(text_start(home), "/.tai-")
-        t = text_add_whole(text_append(text_add_whole(t, system_call("getpid")), "-"), next)
+        var t = below(home, ".tai-")
+        t = text_add_whole(text_append(text_add_whole(t, own_number()), "-"), next)
         t = with_zero(t)
         why = new_folder(t + 32)
         if why != 17 {
@@ -323,7 +336,7 @@ fn new_scratch(target: Int) -> Int {
     }
     return 0
 }
-fn scratch_file(folder: Int) -> Int = with_zero(text_append(text_start(folder), "/data"))
+fn scratch_file(folder: Int) -> Int = with_zero(below(folder, "data"))
 // คืนทั้งโฟลเดอร์และชื่อ ไฟล์ข้างในอาจได้ชื่ออื่นไปแล้ว
 fn no_scratch(folder: Int, file: Int) {
     drop_file(file + 32)
@@ -420,13 +433,13 @@ fn listed(name: Int, path: Int, deep: Bool) -> Int {
 // รายการที่ยังไม่เรียง หรือลบเลขข้อผิดพลาดของตัวรัน
 fn names_below(name: Int, path: Int, deep: Bool) -> Int {
     var out = list_new(0, 8)
-    var folders = list_push(list_new(0, 4), 4, text_start(path))
+    var folders = list_push(list_new(0, 4), 4, folder_shown(path))
     var code = 0
     while size_of(folders) > 0 {
         folder = list_item(folders, size_of(folders) - 1)
         set_size(folders, size_of(folders) - 1)
         p = for_system(folder)
-        all = system_call("opendir", p + 32)
+        all = open_folder(p + 32)
         text_drop(p)
         if all == 0 { code = file_wrong(name, folder, system_wrong()) } else {
             var entry = next_entry(all)
@@ -444,7 +457,7 @@ fn names_below(name: Int, path: Int, deep: Bool) -> Int {
                 }
                 if code == 0 { entry = next_entry(all) } else { entry = 0 }
             }
-            system_call("closedir", all)
+            close_folder(all)
         }
         text_drop(folder)
         if code != 0 {
@@ -513,7 +526,8 @@ fn file_copy_file(from: Int, to: Int) -> Int {
         if folder < 0 { code = file_wrong("copy_file", to, 0 - folder) } else {
             file = scratch_file(folder)
             // ไฟล์ต้นทางที่อ่านไม่ได้เป็นความผิดของต้นทาง
-            if is_minus(system_call("access", p + 32, 4)) { code = file_wrong("copy_file", from, system_wrong()) } else {
+            unread = readable(p + 32)
+            if unread != 0 { code = file_wrong("copy_file", from, unread) } else {
                 var why = copied(p, file, mode)
                 if why == 0 { why = rename_new(file, q, false) }
                 code = file_wrong("copy_file", to, why)

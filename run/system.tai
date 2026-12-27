@@ -23,13 +23,17 @@ fn room_to_print(count: Int) -> Int {
         at = system_memory(65536)
         put_word(memory_here(8), at)
         // จอเห็นทันที ไฟล์และท่อรอให้เต็มก่อน
-        put_word(memory_here(32), bit_and(system_call("isatty", 1), 1))
+        put_word(memory_here(32), is_screen(1))
         // ท่อที่อีกฝั่งปิดเป็นข้อผิดพลาดที่บอกได้ ไม่ใช่สัญญาณที่หยุดโปรแกรม
-        system_call("signal", 13, 1)
+        no_signals()
     }
     if word_at(memory_here(16)) + count > 65536 { send() }
     return at + word_at(memory_here(16))
 }
+fn is_screen(file: Int) -> Int = bit_and(system_call("isatty", file), 1)
+fn no_signals() { system_call("signal", 13, 1) }
+// จำนวนไบต์ที่เขียนแล้ว หรือลบ
+fn write_some(file: Int, from: Int, count: Int) -> Int = system_call("write", file, from, count)
 fn print_until(end: Int) { put_word(memory_here(16), end - word_at(memory_here(8))) }
 fn print_byte(x: Int) {
     at = room_to_print(1)
@@ -57,7 +61,7 @@ fn write_all(file: Int, from: Int, count: Int) -> Int {
     var at = from
     end = from + count
     while at < end {
-        done = system_call("write", file, at, end - at)
+        done = write_some(file, at, end - at)
         if done > 0 { at = at + done } else {
             why = system_wrong()
             // 4 คือถูกขัดจังหวะ
@@ -101,7 +105,7 @@ fn finish(failed: Int) {
         if old != 0 { text_drop(old) }
         if cell_at(88) != 0 { say_and_end(memory_here(493), 19, 71) }
     }
-    system_call("exit", failed)
+    leave(failed)
 }
 fn say(at: Int) { write_all(2, memory_here(0) + word_at(at), word_at(at + 8)) }
 fn say_text(t: Int) { write_all(2, t + 32, word_at(t + 8)) }

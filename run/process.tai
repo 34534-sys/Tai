@@ -242,6 +242,7 @@ fn close_pipe(at: Int) {
     close(half_at(at))
     close(half_at(at + 4))
 }
+fn stopped(id: Int) { system_call("kill", id, 9) }
 // อ่านสองท่อพร้อมกัน เพราะโปรแกรมนั้นหยุดรอเมื่อท่อใดเต็ม ให้ Dict หรือ -10 ลบเลขข้อผิดพลาด
 fn both_texts(at: Int, id: Int) -> Int {
     var one = text_new(65536)
@@ -275,7 +276,7 @@ fn both_texts(at: Int, id: Int) -> Int {
         if wrong != 0 { open = 0 }
     }
     if wrong != 0 {
-        system_call("kill", id, 9)
+        stopped(id)
         waited(id)
         text_drop(one)
         text_drop(two)

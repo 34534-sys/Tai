@@ -63,7 +63,7 @@ fn new_model(path: Int, body: Int) -> Int {
     if folder < 0 { why = 0 - folder } else {
         file = scratch_file(folder)
         why = new_file(file, body, 0 - 1, true)
-        if why == 0 { why = system_done(system_call("link", file + 32, target + 32)) }
+        if why == 0 { why = linked(file + 32, target + 32) }
         no_scratch(folder, file)
     }
     text_drop(target)

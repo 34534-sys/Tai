@@ -20,6 +20,8 @@ fn doubles_sub(to: Int, x: Int, y: Int, count: Int) { for i in 0..count { put_la
 fn doubles_mul(to: Int, x: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(x, i) * lane(y, i)) } }
 fn doubles_div(to: Int, x: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(x, i) / lane(y, i)) } }
 // ตัวต่อจากนี้เขียนเป็นคำสั่งเครื่องใน code/lanes.tai
+// 1 เมื่อตัวประมวลผลแบบ x86-64 มี AVX2 และ FMA และระบบเก็บรีจิสเตอร์ของมันให้
+fn lanes_known() -> Int = 0
 fn lanes_tile(w: Int, fast: Int) {}
 fn lanes_gemm(w: Int) {}
 fn lanes_narrow(to: Int, x: Int, count: Int) {}

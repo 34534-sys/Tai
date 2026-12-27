@@ -60,11 +60,14 @@ fn new_place(name: Int) -> Int {
     text_drop(home)
     if full < 0 { return full }
     last = text_part(name, from, end)
-    out = below(full, last)
+    var out = 0 - 1008
+    if !odd_name(last) { out = below(full, last) }
     text_drop(full)
     text_drop(last)
     return out
 }
+// ชื่อของไฟล์ใหม่ที่ระบบไม่ใช้ตามที่เขียน
+fn odd_name(name: Int) -> Bool = false
 // ท้ายของชื่อโดยไม่นับ / และ /. ที่ต่อท้าย
 fn plain_end(t: Int) -> Int {
     var end = without_slashes(t, size_of(t))
@@ -74,6 +77,7 @@ fn plain_end(t: Int) -> Int {
 fn place_reason(full: Int) -> Int {
     if full == 0 - 1001 { return reason(0 - 1) }
     if full == 0 - 1006 { return text_start("a link that leads nowhere") }
+    if full == 0 - 1008 { return text_start("a name with a special meaning on Windows") }
     return system_reason(0 - full)
 }
 fn refused(name: Int, what: Int, key: Int) -> Int {

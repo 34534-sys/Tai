@@ -621,6 +621,7 @@ fn lanes_code(cpu: Int, routines: Dict, n: String) -> LaneCode {
     if n == "@lanes_line" { return LaneCode(line_code(cpu), "") }
     if n == "@lanes_gemm" { return LaneCode(gemm_code(cpu), "") }
     if n == "@lanes_narrow" || n == "@lanes_widen" { return LaneCode(resize_code(cpu, n == "@lanes_widen"), "") }
+    if n == "@lanes_known" { return LaneCode(known_code(cpu), "") }
     f: Routine = routines[n]
     var size = 4
     if starts_with(n, "@doubles_") { size = 8 }
@@ -660,6 +661,41 @@ fn lanes_code(cpu: Int, routines: Dict, n: String) -> LaneCode {
     if !has(ints, "fast") { return LaneCode(plain, "") }
     r = [7, 6, 2, 1, 8, 9][ints["fast"]]
     return LaneCode(all_of([x_test(1, r, r), x_jump_if(1, len(plain)), plain, x_lanes(s.all, seats, size, count, true)]), "")
+}
+
+// ตัวประมวลผลบอกเองผ่าน cpuid และ xgetbv ว่าใช้ AVX2 กับ FMA ได้หรือไม่
+fn known_code(cpu: Int) -> Array<Int> {
+    if cpu == 0 { return fours([a_movz(0, 1, 0), a_ret()]) }
+    return [
+        0x53, 0xb8, 1, 0, 0, 0, 0x0f, 0xa2, 0x81, 0xe1, 0, 0x10, 0, 8, 0x81, 0xf9, 0, 0x10, 0, 8, 0x75, 32,
+        0x31, 0xc9, 0x0f, 1, 0xd0, 0x83, 0xe0, 6, 0x83, 0xf8, 6, 0x75, 19,
+        0xb8, 7, 0, 0, 0, 0x31, 0xc9, 0x0f, 0xa2, 0x89, 0xd8, 0xc1, 0xe8, 5, 0x83, 0xe0, 1, 0x5b, 0xc3,
+        0x31, 0xc0, 0x5b, 0xc3
+    ]
+}
+// ฟังก์ชันของไฟล์นี้รับค่าแบบ Mac และ Linux ตัวนี้ครอบมันให้รับแบบ Windows
+// ซึ่งค่าที่ i อยู่ในรีจิสเตอร์ที่ i ไม่ว่าชนิดใด ที่เหลืออยู่ใน stack และ rdi rsi xmm6 ถึง xmm15 เป็นของผู้เรียก
+fn windows_lanes(types: Array<String>, bytes: Array<Int>) -> Array<Int> {
+    var out = all_of([x_push(7), x_push(6), x_by(5, 1, 4, 168)])
+    for i in 0..10 { out = after(out, x_store_all(6 + i, 4, i * 16)) }
+    // ที่ของค่าแรก: หลังส่วนที่จอง สองรีจิสเตอร์ และที่อยู่กลับ
+    first = 168 + 16 + 8
+    for i, t in types { if i < 4 && t != "Float64" { out = after(out, x_store(3, [1, 2, 8, 9][i], 4, -1, 0, first + i * 8)) } }
+    var ints = 0
+    var reals = 0
+    for i, t in types {
+        if t == "Float64" {
+            if i >= 4 { out = after(out, x_load(4, reals, 4, -1, 0, first + i * 8)) } else if i != reals { out = after(out, x_movd(reals, i)) }
+            reals += 1
+        } else {
+            out = after(out, x_load(3, [7, 6, 2, 1, 8, 9][ints], 4, -1, 0, first + i * 8))
+            ints += 1
+        }
+    }
+    var end: Array<Int> = []
+    for i in 0..10 { end = after(end, x_load_all(6 + i, 4, i * 16)) }
+    end = all_of([end, x_by(0, 1, 4, 168), x_pop(6), x_pop(7), x_ret()])
+    return all_of([out, x_call(len(end)), end, bytes])
 }
 
 // ---- ชิ้นของผลคูณเมทริกซ์: 4 แถวคูณ 16 คอลัมน์ ----

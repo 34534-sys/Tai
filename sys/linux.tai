@@ -31,13 +31,13 @@ fn entry_name() -> Int = 19
 fn copied(from: Int, to: Int, mode: Int) -> Int {
     file = open_file(from + 32)
     if is_minus(file) { return system_wrong() }
-    out = system_call("fopen", to + 32, bytes_of("wxe"))
+    out = created(to + 32)
     if out == 0 {
         why = system_wrong()
         close(file)
         return why
     }
-    number = system_call("fileno", out)
+    number = number_of(out)
     at = system_memory(65536)
     var why = 0
     var left = true
@@ -48,9 +48,9 @@ fn copied(from: Int, to: Int, mode: Int) -> Int {
             if why == 4 { why = 0 }
         }
     }
-    if why == 0 { why = system_done(system_call("fchmod", number, bit_and(mode, 4095))) }
+    if why == 0 { why = allowed(number, mode) }
     system_free(at)
-    system_call("fclose", out)
+    finished(out)
     close(file)
     return why
 }
@@ -99,17 +99,6 @@ fn random_bytes(at: Int, count: Int) {
 }
 fn wipe(at: Int, count: Int) { system_call("explicit_bzero", at, count) }
 fn pages(at: Int, size: Int, may: Int) -> Int = system_call("mmap", at, size, may, 0x22 + memory_truth(at != 0) * 16, 0 - 1, 0)
-// หน่วยประมวลผลบอกสิ่งที่ทำได้ในไฟล์นี้ แต่ละคำมีช่องว่างคั่น
-fn processor_has(name: Int) -> Int {
-    all = whole_file("/proc/cpuinfo")
-    if all < 0 { return 0 }
-    var word = " avx2 "
-    if text_ends(name, ".fma") { word = " fma " }
-    out = memory_truth(text_contains(all, word))
-    text_drop(all)
-    return out
-}
-
 // ---- เธรด ----
 
 fn core_count() -> Int = system_call("sysconf", 84)
@@ -123,36 +112,10 @@ fn print_lock() -> Int {
     }
     return cell_at(512)
 }
-fn lock_print() { system_call("pthread_mutex_lock", print_lock()) }
-fn unlock_print() { system_call("pthread_mutex_unlock", print_lock()) }
-// ก้อนของงาน: 0 งาน 8 ข้อมูล 16 จำนวน 24 งานถัดไปที่ยังไม่มีใครรับ 32 ตัวล็อก
-fn each_part(parts: Int, at: Int, work: Int) {
-    all = allocate(96)
-    for i in 0..12 { put_word(all + i * 8, 0) }
-    put_word(all, work)
-    put_word(all + 8, at)
-    put_word(all + 16, parts)
-    helpers = least(parts, core_count()) - 1
-    threads = allocate(helpers * 8 + 8)
-    var begun = 0
-    while begun < helpers && bit_and(system_call("pthread_create", threads + begun * 8, 0, code_here("@parts_taken"), all), 0xffffffff) == 0 { begun = begun + 1 }
-    parts_taken(all)
-    for i in 0..begun { system_call("pthread_join", word_at(threads + i * 8), 0) }
-    give_back(threads, helpers * 8 + 8)
-    give_back(all, 96)
-}
-// รันในหลายเธรดพร้อมกัน แต่ละเธรดรับงานจนหมด
-fn parts_taken(all: Int) -> Int {
-    while true {
-        system_call("pthread_mutex_lock", all + 32)
-        next = word_at(all + 24)
-        put_word(all + 24, next + 1)
-        system_call("pthread_mutex_unlock", all + 32)
-        if next >= word_at(all + 16) { return 0 }
-        call_at(word_at(all), word_at(all + 8), next)
-    }
-    return 0
-}
+fn lock_print() { lock_at(print_lock()) }
+fn unlock_print() { unlock_at(print_lock()) }
+fn lock_at(at: Int) { system_call("pthread_mutex_lock", at) }
+fn unlock_at(at: Int) { system_call("pthread_mutex_unlock", at) }
 
 // ---- เครือข่าย ----
 

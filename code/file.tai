@@ -13,7 +13,8 @@ import sha256
 //   แบบ 1 adrp แล้ว add ให้เป็นที่อยู่ของข้อมูล
 //   แบบ 2 adrp แล้ว ldr ให้เป็นฟังก์ชันของระบบลำดับนั้น
 //   แบบ 3 และ 4 อย่างเดียวกันของ x86-64: สี่ไบต์สุดท้ายของคำสั่งคือระยะจากท้ายคำสั่ง
-struct Program { cpu: Int, code: Array<Int>, start: Int, data: Array<Int>, empty: Int, pointers: Array<Int>, imports: Array<String>, links: Array<Int> }
+// stack     ขนาดของ stack ที่ไฟล์ของ Windows ขอ หรือ 0 เมื่อโปรแกรมขอเองหรือใช้ตามปกติ
+struct Program { cpu: Int, code: Array<Int>, start: Int, data: Array<Int>, empty: Int, pointers: Array<Int>, imports: Array<String>, links: Array<Int>, stack: Int }
 
 fn low_bytes(x: Int, count: Int) -> Array<Int> {
     var out: Array<Int> = []

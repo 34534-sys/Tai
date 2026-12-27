@@ -5,6 +5,10 @@
 // parallel_map รับเฉพาะฟังก์ชันที่มีแต่การคำนวณ ซึ่งตัวตรวจรับรองแล้ว
 
 fn core_count() -> Int = system_call("sysconf", 58)
+// เธรดที่รัน work(x) อยู่ที่ at ให้เลขข้อผิดพลาดหรือ 0 ทุกเธรดต้องมีคนรอหรือปล่อย
+fn thread_begun(at: Int, work: Int, x: Int) -> Int = bit_and(system_call("pthread_create", at, 0, work, x), 0xffffffff)
+fn thread_joined(thread: Int) { system_call("pthread_join", thread, 0) }
+fn thread_left(thread: Int) { system_call("pthread_detach", thread) }
 fn worker_count() -> Int {
     asked = cell_at(560)
     if asked == 0 { return least(core_count(), 8) }
@@ -87,7 +91,7 @@ fn read_started(path: Int) -> Int {
     put_word(at + 40, 0)
     put_word(at + 48, 0)
     if has_zero(path) { put_word(at + 48, 0 - 1) }
-    why = bit_and(system_call("pthread_create", at + 8, 0, code_here("@read_work"), at), 0xffffffff)
+    why = thread_begun(at + 8, code_here("@read_work"), at)
     if why != 0 {
         text_drop(word_at(at + 24))
         give_back(at, 56)
@@ -141,7 +145,7 @@ fn read_failed(at: Int, why: Int) -> Int {
     return 0
 }
 fn read_joined(at: Int) {
-    system_call("pthread_join", word_at(at + 8), 0)
+    thread_joined(word_at(at + 8))
     put_word(at + 16, 1)
     put_cell(568, cell_at(568) - 1)
 }
@@ -202,7 +206,7 @@ fn print_later() {
     put_cell(536, 1)
     unlock_print()
     if helped == 0 {
-        if bit_and(system_call("pthread_create", memory_here(576), 0, code_here("@print_late"), 0), 0xffffffff) == 0 { system_call("pthread_detach", cell_at(576)) } else {
+        if thread_begun(memory_here(576), code_here("@print_late"), 0) == 0 { thread_left(cell_at(576)) } else {
             lock_print()
             put_cell(536, 0)
             unlock_print()
