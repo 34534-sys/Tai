@@ -20,7 +20,7 @@ for language, name in enumerate(("index.html", "th.html")):
         kept.append(html.escape(found[2], quote=False))
         return blocks[found[1]] % f"\0{len(kept) - 1}\0"
 
-    text = re.sub(r"\{\{(cmd|see)\|(.*?)\}\}", block, source, flags=re.S)
+    text = re.sub(r"\{\{(cmd|see)\|(.*?)\}\}(?!\})", block, source, flags=re.S)
     text = re.sub(r"\[\[((?:(?!\]\]).)*?)\|(.*?)\]\]", lambda found: found[language + 1], text, flags=re.S)
     text = re.sub("\0(\\d+)\0", lambda found: kept[int(found[1])], text)
     if "[[" in text or "{{" in text:
