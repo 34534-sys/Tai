@@ -256,7 +256,10 @@ def some(tai, where, load, seeds):
         if same[0] == same[1]:
             out.append((seed, "error" if known.returncode else "right", ""))
         else:
-            out.append((seed, "wrong", "\n".join(f"{c} {o[-300:].decode()} {e[-300:].decode()}" for c, o, e in same)))
+            # From a little before the first byte that differs.
+            both = [o + b"\n" + e for _, o, e in same]
+            at = max(0, next((i for i, (x, y) in enumerate(zip(*both)) if x != y), min(map(len, both))) - 80)
+            out.append((seed, "wrong", "\n".join(f"{c} {b[at : at + 400].decode(errors='replace')}" for (c, _, _), b in zip(same, both))))
     return out
 
 

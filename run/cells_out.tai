@@ -1,0 +1,163 @@
+// เขียนตารางเป็น CSV แต่ละแกนทำข้อความของแถวส่วนหนึ่งในที่ของตัวเอง แล้วแกนหลักเขียนลงไฟล์ตามลำดับ
+//
+// งาน: 0 จำนวนคอลัมน์ 8 คอลัมน์ 16 แถว 24 จำนวนแถว 32 แถวแรกของรอบนี้ 40 ส่วน 48 กำลังสิบพร้อมแล้ว 56 ชื่อคอลัมน์
+// คอลัมน์ละ 16 ไบต์: Array แล้วข้อความที่พร้อมเขียนของแต่ละคำ (แบบ 23)
+// ส่วนละ 32 ไบต์: ที่ของข้อความ ขนาด ใช้ไปเท่าไร ผล (0 ดี 1 มีค่าที่เขียนไม่ได้ 2 ที่ไม่พอ 3 ต้องใช้กำลังสิบ)
+
+// new เป็น 0 คือแทนไฟล์เดิมเมื่อเขียนครบแล้ว
+fn low_write_csv(path: Int, new: Int, names: Int, columns: Int, rows: Int) -> Int {
+    no = may_write(path)
+    if no != 0 { return no }
+    width = size_of(columns)
+    work = allocate(64)
+    cells = allocate(width * 16)
+    for c in 0..width {
+        a = list_item(columns, c)
+        put_word(cells + c * 16, a)
+        put_word(cells + c * 16 + 8, 0)
+        if word_at(a + 24) == 23 {
+            words = word_at(a + 32)
+            var fields = list_new(4, size_of(words))
+            for i in 0..size_of(words) { fields = list_push(fields, 4, csv_field(text_new(0), list_item(words, i))) }
+            put_word(cells + c * 16 + 8, fields)
+        }
+    }
+    put_word(work, width)
+    put_word(work + 8, cells)
+    put_word(work + 16, rows)
+    put_word(work + 24, size_of(rows))
+    put_word(work + 48, 0)
+    put_word(work + 56, names)
+    var why = 0
+    if new != 0 {
+        why = write_new(path, 0 - work)
+        // ไฟล์ที่เขียนไม่ครบไม่เหลือไว้
+        if why == 0 - 6 {
+            p = for_system(path)
+            system_call("unlink", p + 32)
+            text_drop(p)
+        }
+    } else { why = replaced_file(path, 0 - work) }
+    for c in 0..width { if word_at(cells + c * 16 + 8) != 0 { value_drop(5, word_at(cells + c * 16 + 8)) } }
+    give_back(cells, width * 16)
+    give_back(work, 64)
+    if why == 0 { return give(0, 0) }
+    return wrong_with(21, text_add_own(text_append(text_start(path), ": "), reason(why)))
+}
+// เลขข้อผิดพลาดของระบบ หรือ -6
+fn table_out(file: Int, work: Int) -> Int {
+    names = word_at(work + 56)
+    var head = text_new(64)
+    for i in 0..size_of(names) {
+        if i > 0 { head = text_append(head, ",") }
+        head = csv_field(head, list_item(names, i))
+    }
+    head = text_append(head, "\r\n")
+    var why = write_all(file, head + 32, size_of(head))
+    text_drop(head)
+    count = word_at(work + 24)
+    // แกนเร็วไม่เท่ากัน จึงมีมากกว่าแกนละหนึ่งส่วน
+    var parts = 1
+    if count > 8192 { parts = least((count + 8191) / 8192, worker_count() * 2) }
+    places = allocate(parts * 32)
+    put_word(work + 40, places)
+    room = least(count, 8192) * word_at(work) * 12 + 4096
+    for i in 0..parts {
+        put_word(places + i * 32, allocate(room))
+        put_word(places + i * 32 + 8, room)
+    }
+    scratch()
+    var first = 0
+    while first < count && why == 0 {
+        put_word(work + 32, first)
+        some = least(parts, (count - first + 8191) / 8192)
+        for i in 0..some { put_word(places + i * 32 + 24, 4) }
+        if some > 1 && worker_count() > 1 { each_part(some, work, code_here("@rows_part")) }
+        for i in 0..some { if why == 0 {
+            place = places + i * 32
+            // ที่ยังไม่เสร็จทำต่อในแกนหลัก ซึ่งขอที่เพิ่มและคำนวณกำลังสิบได้
+            while word_at(place + 24) > 1 {
+                if word_at(place + 24) == 2 {
+                    old = word_at(place + 8)
+                    give_back(word_at(place), old)
+                    put_word(place, allocate(old * 2))
+                    put_word(place + 8, old * 2)
+                }
+                if word_at(place + 24) == 3 {
+                    powers_ready()
+                    put_word(work + 48, 1)
+                }
+                rows_part(work, i)
+            }
+            why = write_all(file, word_at(place), word_at(place + 16))
+            if why == 0 && word_at(place + 24) == 1 { why = 0 - 6 }
+        } }
+        first = first + some * 8192
+    }
+    for i in 0..parts { give_back(word_at(places + i * 32), word_at(places + i * 32 + 8)) }
+    give_back(places, parts * 32)
+    return why
+}
+fn rows_part(work: Int, part: Int) -> Int {
+    place = word_at(work + 40) + part * 32
+    width = word_at(work)
+    cells = word_at(work + 8)
+    rows = word_at(work + 16)
+    from = word_at(work + 32) + part * 8192
+    end = least(from + 8192, word_at(work + 24))
+    limit = word_at(place) + word_at(place + 8) - 400
+    var to = word_at(place)
+    var what = 0
+    for i in from..end { if what == 0 {
+        row = row_at(rows, i)
+        for c in 0..width { if what == 0 {
+            if c > 0 { to = put_byte(to, 44) }
+            a = word_at(cells + c * 16)
+            kind = word_at(a + 24)
+            // ตัวเลขยาวไม่ถึง 340 ไบต์
+            if to > limit { what = 2 } else if kind == 2 { to = write_whole(to, word_at(a + 32 + row * 8)) } else if kind == 23 {
+                id = pair_at(a + 40 + row * 2)
+                if id != 65535 {
+                    t = word_at(word_at(cells + c * 16 + 8) + 32 + id * 8)
+                    if to + size_of(t) > limit { what = 2 } else {
+                        copy_bytes(to, t + 32, size_of(t))
+                        to = to + size_of(t)
+                    }
+                }
+            } else {
+                tag = list_tag(a, row)
+                x = list_item(a, row)
+                if tag == 2 { to = write_whole(to, x) } else if tag == 1 { to = write_truth(to, x) } else if tag == 3 {
+                    real = memory_as_real(x)
+                    if real - real != 0.0 { what = 1 } else if word_at(work + 48) == 0 && write_easy(to, abs(real)) == 0 { what = 3 } else { to = code_real(to, real) }
+                } else if tag == 4 {
+                    if to + size_of(x) * 2 + 2 > limit { what = 2 } else { to = write_field(to, x) }
+                } else if tag != 8 { what = 1 }
+            }
+        } }
+        if what == 0 { to = put_byte(put_byte(to, 13), 10) }
+    } }
+    put_word(place + 16, to - word_at(place))
+    put_word(place + 24, what)
+    return 0
+}
+// เหมือน csv_field ลงในที่ที่เตรียมไว้
+fn write_field(at: Int, s: Int) -> Int {
+    count = size_of(s)
+    var plain = !has_mark(s)
+    for i in 0..count {
+        c = byte_of(s, i)
+        if c < 45 { if csv_ends(c) || c == 34 { plain = false } }
+    }
+    if plain {
+        copy_bytes(at, s + 32, count)
+        return at + count
+    }
+    var to = put_byte(at, 34)
+    for i in 0..count {
+        c = byte_of(s, i)
+        if c == 34 { to = put_byte(to, 34) }
+        to = put_byte(to, c)
+    }
+    return put_byte(to, 34)
+}

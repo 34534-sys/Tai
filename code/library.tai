@@ -11,7 +11,7 @@ import program
 import tree
 
 // ฟังก์ชัน:ไฟล์
-fn library_table() -> String = " dot:vectors vadd:vectors dataframe:frame nrow:frame ncol:frame names:frame select:frame head:frame drop_na:frame fill_na:frame arrange:frame "
+fn library_table() -> String = " dot:vectors vadd:vectors dataframe:frame nrow:frame ncol:frame names:frame select:frame head:frame drop_na:frame fill_na:frame arrange:frame read_csv:csv read_csv_as:csv write_csv:csv overwrite_csv:csv scan_csv:csv scan_csv_as:csv "
 fn library_file(n: String) -> String {
     after = split(library_table(), f" {n}:")
     if len(after) == 1 { return "" }

@@ -14,7 +14,7 @@ fn json_add(t: Int, tag: Int, x: Int, depth: Int) -> Int {
     }
     if tag == 5 { return json_list(t, x, depth) }
     if tag == 6 { return json_dict(t, x, depth) }
-    if tag == 7 { return json_shape(t, x, depth) }
+    if tag == 7 && !is_table(tag, x) && !is_scan(tag, x) { return json_shape(t, x, depth) }
     if tag == 9 {
         // ฟังก์ชันที่มีชื่อแสดงเป็น fn f ข้อความนี้ใช้เฉพาะชื่อ
         name = shape_shown(x)
@@ -113,31 +113,7 @@ fn json_plain(from: Int, end: Int) -> Int {
 }
 fn json_real(t: Int, x: Float64) -> Int {
     from = scratch()
-    end = write_real(from, x)
-    size = abs(x)
-    if size < 10000000000000000.0 && (size >= 0.0001 || size == 0.0) {
-        out = text_add_bytes(t, from, end - from)
-        for p in from..end { if byte_at(p) == 46 { return out } }
-        return text_append(out, ".0")
-    }
-    // แบบมีเลขยกกำลัง: ตัวเลขแรก จุด แล้วตัวเลขที่เหลือโดยไม่มีศูนย์ท้าย
-    var first = from
-    var out = t
-    if x < 0.0 {
-        out = text_append(out, "-")
-        first = first + 1
-    }
-    var last = end
-    var power = end - first - 1
-    if size < 1.0 {
-        zeros = first + 2
-        first = zeros
-        while byte_at(first) == 48 { first = first + 1 }
-        power = zeros - first - 1
-    } else { while byte_at(last - 1) == 48 { last = last - 1 } }
-    out = text_add_bytes(out, first, 1)
-    if last - first > 1 { out = text_add_bytes(text_append(out, "."), first + 1, last - first - 1) }
-    return text_add_whole(text_append(out, "e"), power)
+    return text_add_bytes(t, from, code_real(from, x) - from)
 }
 fn json_encode_value(tag: Int, x: Int) -> Int {
     t = json_add(text_new(24), tag, x, 0)

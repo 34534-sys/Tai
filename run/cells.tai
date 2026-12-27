@@ -1,0 +1,988 @@
+// อ่าน CSV เป็นคอลัมน์ ผู้เรียกคือ lib/csv.tai ซึ่งถือกติกา
+//
+// ทางเร็ว (low_block) แบ่งก้อนของไฟล์ให้หลายแกน แต่ละแกนหยุดที่แถวแรกที่ไม่ปกติ ทางช้า (low_records) อ่านทีละแถว
+// เป็นข้อความ แล้วบอกว่าผิดอะไร ทั้งสองให้ค่าเดียวกัน แกนอื่นใช้เฉพาะก้อนที่แกนหลักเตรียมไว้ และไม่ขอหน่วยความจำ
+//
+// r คือก้อนใน csv.tai ของคอลัมน์ข้อความมีตาราง "คำ": 0 จำนวน, 8 Array ของข้อความ, 16 มีข้อความต่างกันมากเกินไปแล้ว,
+// 24 ช่องละแปดไบต์ 8192 ช่อง 48 บิตบนของแฮช แล้วเลขของคำบวกหนึ่ง
+//
+// งาน: 0 ต้นก้อน 8 จำนวนคอลัมน์ 16 จำนวนแถวที่รับได้ 24 กำลังสิบ 0 ถึง 22 แล้ว 128 บิตของส่วนสิบ 0 ถึง 27 32 เลขของแฮช 40 คอลัมน์ 48 ส่วน
+// ส่วนละ 32 ไบต์: เริ่ม จบ หยุดที่ จำนวนแถว
+// คอลัมน์ของแต่ละส่วน 64 ไบต์: 0 ชนิด 8 Array ที่เติม 16 มี -0 24 คำ 32 ที่ของคำใหม่ 40 จำนวนคำใหม่ 48 เก็บที่ของข้อความแทนเลข
+// ชนิด: 0 ข้าม 1 ยังไม่มีค่า 2 ตัวเลข 3 Int 4 Float64 5 Int หรือไม่มี 6 Float64 หรือไม่มี 7 ข้อความ 8 ข้อความหรือไม่มี
+
+fn greatest(a: Int, b: Int) -> Int {
+    if a > b { return a }
+    return b
+}
+fn find_byte(from: Int, c: Int, count: Int) -> Int = system_call("memchr", from, c, count)
+fn low_open(path: Int) -> Int = rows_start(path, 0)
+fn low_may_read(path: Int) -> Int {
+    no = may_read(path)
+    if no != 0 { return no }
+    return give(0, 0)
+}
+fn low_tag(tag: Int, x: Int) -> Int = give(2, tag)
+
+// ---- คำ ----
+
+fn words_free(r: Int) {
+    all = word_at(r + 72)
+    if all == 0 { return 0 }
+    for i in 0..word_at(r + 80) {
+        w = word_at(all + i * 8)
+        if w != 0 {
+            value_drop(5, word_at(w + 8))
+            give_back(w, 65560)
+        }
+    }
+    give_back(all, word_at(r + 80) * 8 + 8)
+    return 0
+}
+fn words_of(r: Int, width: Int, c: Int) -> Int {
+    if word_at(r + 72) == 0 {
+        put_word(r + 72, allocate(width * 8 + 8))
+        put_word(r + 80, width)
+        for i in 0..width { put_word(word_at(r + 72) + i * 8, 0) }
+    }
+    at = word_at(r + 72) + c * 8
+    if word_at(at) == 0 {
+        w = allocate(65560)
+        put_word(w, 0)
+        put_word(w + 8, list_new(4, 8))
+        put_word(w + 16, 0)
+        clear_words(w + 24)
+        put_word(at, w)
+    }
+    return word_at(at)
+}
+fn clear_words(table: Int) { for i in 0..8192 { put_word(table + i * 8, 0) } }
+fn span_hash(seed: Int, p: Int, count: Int) -> Int {
+    var h = bit_xor(seed, count)
+    var at = p
+    var left = count
+    while left >= 8 {
+        h = mixed(h, word_at(at))
+        at = at + 8
+        left = left - 8
+    }
+    if left == 0 { return mixed(h, 1) }
+    return mixed(h, bit_and(word_at(at), shift_left(1, left * 8) - 1))
+}
+// ทั้งสองที่อ่านเลยท้ายได้ 8 ไบต์
+fn span_same(p: Int, q: Int, count: Int) -> Bool {
+    var i = 0
+    while i + 8 <= count {
+        if word_at(p + i) != word_at(q + i) { return false }
+        i = i + 8
+    }
+    if i == count { return true }
+    return shift_left(bit_xor(word_at(p + i), word_at(q + i)), (8 - count + i) * 8) == 0
+}
+fn slot_of(hash: Int) -> Int = bit_and(shift_right(hash, 16), 8191)
+// เลขของคำในตารางของทุกส่วน หรือ -1
+fn word_known(w: Int, hash: Int, p: Int, count: Int) -> Int {
+    var at = slot_of(hash)
+    var x = word_at(w + 24 + at * 8)
+    while x != 0 {
+        if shift_right(bit_xor(x, hash), 16) == 0 {
+            id = bit_and(x, 65535) - 1
+            t = word_at(word_at(w + 8) + 32 + id * 8)
+            if size_of(t) == count { if span_same(t + 32, p, count) { return id } }
+        }
+        at = bit_and(at + 1, 8191)
+        x = word_at(w + 24 + at * 8)
+    }
+    return 0 - 1
+}
+fn slot_fill(table: Int, hash: Int, id: Int) {
+    var at = slot_of(hash)
+    while word_at(table + at * 8) != 0 { at = bit_and(at + 1, 8191) }
+    put_word(table + at * 8, bit_or(bit_and(hash, 0 - 65536), id + 1))
+}
+// เลขของคำ เพิ่มเมื่อยังไม่มี หรือ -1 เมื่อเต็มหรือยาวไป อ่านเลยท้ายของ p ได้ 8 ไบต์
+fn word_added(w: Int, seed: Int, p: Int, count: Int) -> Int {
+    if count > 128 { return 0 - 1 }
+    hash = span_hash(seed, p, count)
+    known = word_known(w, hash, p, count)
+    if known >= 0 || word_at(w) == 4096 { return known }
+    id = word_at(w)
+    put_word(w + 8, list_push(word_at(w + 8), 4, text_from(p, p + count)))
+    slot_fill(w + 24, hash, id)
+    put_word(w, id + 1)
+    return id
+}
+// ข้อความที่เหมือนกันใช้ก้อนเดียวกันเท่าที่ตารางมีที่ ผู้รับเป็นเจ้าของ
+fn word_text(w: Int, seed: Int, p: Int, count: Int) -> Int {
+    id = word_added(w, seed, p, count)
+    if id < 0 { return text_from(p, p + count) }
+    t = list_item(word_at(w + 8), id)
+    value_keep(4, t)
+    return t
+}
+fn words_seed() -> Int {
+    // ต่างกันทุกครั้งที่รัน จึงไม่มีใครเตรียมข้อความที่ชนกันไว้ก่อนได้
+    return text_hash("")
+}
+
+// ---- ช่องเดียว ในแกนใดก็ได้: ให้ที่ของตัวคั่นหลังช่อง หรือ 0 เมื่อไม่ปกติ ----
+
+// ลูกน้ำ ท้ายบรรทัด หรือเครื่องหมายคำพูดตัวถัดไป ซึ่งต้องมี ทีละแปดไบต์
+fn cell_end(p: Int) -> Int {
+    var at = p
+    while true {
+        x = word_at(at)
+        a = bit_xor(x, 0x2c2c2c2c2c2c2c2c)
+        b = bit_xor(x, 0x0a0a0a0a0a0a0a0a)
+        c = bit_xor(x, 0x0d0d0d0d0d0d0d0d)
+        d = bit_xor(x, 0x2222222222222222)
+        e = bit_or(bit_and(a - 0x0101010101010101, bit_xor(a, 0 - 1)), bit_and(b - 0x0101010101010101, bit_xor(b, 0 - 1)))
+        f = bit_or(bit_and(c - 0x0101010101010101, bit_xor(c, 0 - 1)), bit_and(d - 0x0101010101010101, bit_xor(d, 0 - 1)))
+        hits = bit_and(bit_or(e, f), 0 - 0x7f7f7f7f7f7f7f80)
+        if hits != 0 { return at + first_hit(hits) }
+        at = at + 8
+    }
+    return 0
+}
+// เลขของไบต์แรกที่บิตบนสุดเป็นหนึ่ง
+fn first_hit(hits: Int) -> Int = shift_right(bit_and(bit_and(hits, 0 - hits) - 1, 0x0101010101010101) * 0x0101010101010101, 56) - 1
+fn quote_at(from: Int, end: Int) -> Int {
+    var at = from
+    while at < end {
+        a = bit_xor(word_at(at), 0x2222222222222222)
+        hits = bit_and(bit_and(a - 0x0101010101010101, bit_xor(a, 0 - 1)), 0 - 0x7f7f7f7f7f7f7f80)
+        if hits != 0 { return least(at + first_hit(hits), end) }
+        at = at + 8
+    }
+    return end
+}
+fn is_gap(p: Int, count: Int) -> Bool {
+    if count == 0 { return true }
+    if count != 2 { return false }
+    return pair_at(p) == 0x414e
+}
+// จำนวนเต็มแบบปกติ ไม่เกิน 18 หลัก
+fn cell_whole(work: Int, s: Int, p: Int, row: Int, end: Int) -> Int {
+    var at = p
+    var first = byte_at(p)
+    quoted = first == 34
+    if quoted {
+        at = p + 1
+        first = byte_at(at)
+    }
+    if first == 45 { at = at + 1 }
+    from = at
+    var n = 0
+    var d = byte_at(at) - 48
+    while d >= 0 && d <= 9 {
+        n = n * 10 + d
+        at = at + 1
+        d = byte_at(at) - 48
+    }
+    count = at - from
+    if quoted && d == 0 - 14 {
+        at = at + 1
+        d = byte_at(at) - 48
+    } else if quoted { d = 0 }
+    // ลูกน้ำ \n และ \r
+    if count > 0 && count < 19 && (d == 0 - 4 || d == 0 - 38 || d == 0 - 35) {
+        if first == 45 {
+            if n == 0 { put_word(s + 16, 1) }
+            n = 0 - n
+        }
+        put_word(word_at(s + 8) + 32 + row * 8, n)
+        return at
+    }
+    return cell_odd(work, s, p, row, end)
+}
+fn cell_real(work: Int, s: Int, p: Int, row: Int, end: Int) -> Int {
+    var at = p
+    var first = byte_at(p)
+    quoted = first == 34
+    if quoted {
+        at = p + 1
+        first = byte_at(at)
+    }
+    if first == 45 { at = at + 1 }
+    from = at
+    var n = 0
+    var d = byte_at(at) - 48
+    while d >= 0 && d <= 9 {
+        n = n * 10 + d
+        at = at + 1
+        d = byte_at(at) - 48
+    }
+    var count = at - from
+    var scale = 0
+    if d == 0 - 2 && count > 0 {
+        point = at + 1
+        at = point
+        d = byte_at(at) - 48
+        while d >= 0 && d <= 9 {
+            n = n * 10 + d
+            at = at + 1
+            d = byte_at(at) - 48
+        }
+        scale = at - point
+        // ศูนย์หน้าจุดไม่นับ
+        if count == 1 && byte_at(from) == 48 { count = scale } else { count = count + scale }
+        if scale == 0 { count = 0 }
+    }
+    if quoted && d == 0 - 14 {
+        at = at + 1
+        d = byte_at(at) - 48
+    } else if quoted { d = 0 }
+    // ทั้งสองจำนวนแน่นอน หารกันจึงปัดครั้งเดียว
+    if count > 0 && count < 20 && n >= 0 && (d == 0 - 4 || d == 0 - 38 || d == 0 - 35) {
+        var x = 0 - 1
+        if n <= 0x20000000000000 && scale < 23 { x = memory_bits(f64(n) / memory_as_real(word_at(word_at(work + 24) + scale * 8))) } else if n != 0 && scale < 28 { x = divided_by_ten(n, scale, word_at(work + 24) + 184) }
+        if x != 0 - 1 {
+            if first == 45 { x = bit_xor(x, shift_left(1, 63)) }
+            put_word(word_at(s + 8) + 32 + row * 8, x)
+            return at
+        }
+    }
+    return cell_odd(work, s, p, row, end)
+}
+// ตัวเลขในแบบอื่น: ในเครื่องหมายคำพูด มีช่องว่าง มี e หลายหลัก หรือไม่มีค่า
+fn cell_odd(work: Int, s: Int, p: Int, row: Int, end: Int) -> Int {
+    kind = word_at(s)
+    var from = p
+    var to = 0
+    var after = 0
+    if byte_at(p) == 34 {
+        from = p + 1
+        to = quote_at(from, end)
+        if to == end { return 0 }
+        after = to + 1
+        if byte_at(after) == 34 { return 0 }
+    } else {
+        to = cell_end(p)
+        after = to
+    }
+    out = word_at(s + 8) + 32 + row * 8
+    if is_gap(from, to - from) {
+        if kind < 5 { return 0 }
+        put_word(out, no_number_of(kind - 3))
+        return after
+    }
+    while from < to && (byte_at(from) == 32 || byte_at(from) == 9) { from = from + 1 }
+    while from < to && (byte_at(to - 1) == 32 || byte_at(to - 1) == 9) { to = to - 1 }
+    first = after_sign(from, to)
+    var at = after_digits(first, to)
+    if at == to && at > first && at - first < 20 && kind != 4 && kind != 6 {
+        var n = 0
+        for i in first..to { n = n * 10 + byte_at(i) - 48 }
+        // 19 หลักไม่ล้น 64 บิตแบบไม่มีเครื่องหมาย เกินครึ่งคือเป็นลบ
+        if n >= 0 {
+            if byte_at(from) == 45 {
+                if n == 0 { put_word(s + 16, 1) }
+                n = 0 - n
+            }
+            put_word(out, n)
+            return after
+        }
+    }
+    // จำนวนเต็มที่ยาวกว่านั้นอาจยังเป็น Int เช่นมีศูนย์นำหน้า ทางช้าตัดสิน
+    if kind == 3 || kind == 5 || kind == 2 && at == to { return 0 }
+    var count = at - first
+    if at < to { if byte_at(at) == 46 {
+        rest = after_digits(at + 1, to)
+        count = count + rest - at - 1
+        at = rest
+    } }
+    if count == 0 { return 0 }
+    if at < to { if bit_or(byte_at(at), 32) == 101 {
+        power = after_sign(at + 1, to)
+        at = after_digits(power, to)
+        if at == power { return 0 }
+    } }
+    if at != to { return 0 }
+    // ข้างหลังเป็นตัวคั่นเสมอ ฟังก์ชันของระบบจึงหยุดที่เดียวกัน
+    x = system_real("strtod", from, 0)
+    if x - x != 0.0 { return 0 }
+    if kind == 2 {
+        list = word_at(s + 8) + 32
+        for i in 0..row { put_word(list + i * 8, memory_bits(f64(word_at(list + i * 8)))) }
+        put_word(s, 4)
+    }
+    put_word(out, memory_bits(x))
+    return after
+}
+fn cell_text(work: Int, s: Int, p: Int, row: Int, end: Int) -> Int {
+    kind = word_at(s)
+    var from = p
+    var to = 0
+    var after = 0
+    var doubled = 0
+    if byte_at(p) == 34 {
+        from = p + 1
+        to = quote_at(from, end)
+        if to == end { return 0 }
+        while byte_at(to + 1) == 34 {
+            doubled = 1
+            to = quote_at(to + 2, end)
+            if to >= end { return 0 }
+        }
+        after = to + 1
+    } else {
+        to = cell_end(p)
+        after = to
+    }
+    count = to - from
+    if kind < 2 {
+        if kind == 0 {
+            if text_valid(from, count) >= 0 { return 0 }
+            return after
+        }
+        // ยังไม่มีค่า: คำ 0 คือว่าง คำ 1 คือ NA
+        if !is_gap(from, count) { return 0 }
+        put_pair(word_at(s + 8) + 40 + row * 2, shift_right(count, 1))
+        return after
+    }
+    if word_at(s + 48) != 0 {
+        out = word_at(s + 8) + 32 + row * 8
+        if kind == 8 && is_gap(from, count) { put_word(out, 0 - 1) } else {
+            // ตารางไม่เปลี่ยนระหว่างที่แกนอื่นทำงาน จึงหาคำที่รู้แล้วที่นี่ได้
+            var known = 0 - 1
+            if doubled == 0 && count <= 128 { known = word_known(word_at(s + 24), span_hash(word_at(work + 32), from, count), from, count) }
+            if known >= 0 { put_word(out, 0 - 2 - known) } else {
+                if text_valid(from, count) >= 0 { return 0 }
+                put_word(out, span_of(from - word_at(work), count, doubled))
+            }
+        }
+        return after
+    }
+    out = word_at(s + 8) + 40 + row * 2
+    if kind == 8 && is_gap(from, count) {
+        put_pair(out, 65535)
+        return after
+    }
+    var hash = 0
+    if doubled == 0 && count <= 128 {
+        hash = span_hash(word_at(work + 32), from, count)
+        id = word_known(word_at(s + 24), hash, from, count)
+        if id >= 0 {
+            put_pair(out, id)
+            return after
+        }
+    }
+    // คำใหม่ของส่วนนี้: 4096 ที่ แล้วตาราง
+    own = word_at(s + 32)
+    used = word_at(s + 40)
+    if used == 0 { clear_words(own + 32768) }
+    if hash != 0 {
+        var at = slot_of(hash)
+        var x = word_at(own + 32768 + at * 8)
+        while x != 0 {
+            if shift_right(bit_xor(x, hash), 16) == 0 {
+                i = bit_and(x, 65535) - 1
+                span = word_at(own + i * 8)
+                if span_count(span) == count { if span_same(word_at(work) + shift_right(span, 32), from, count) {
+                    put_pair(out, 32768 + i)
+                    return after
+                } }
+            }
+            at = bit_and(at + 1, 8191)
+            x = word_at(own + 32768 + at * 8)
+        }
+    }
+    if text_valid(from, count) >= 0 { return 0 }
+    if used == 4096 || count > 128 {
+        spans_for_ids(s, row)
+        put_word(word_at(s + 8) + 32 + row * 8, span_of(from - word_at(work), count, doubled))
+        return after
+    }
+    put_word(own + used * 8, span_of(from - word_at(work), count, doubled))
+    if hash != 0 { slot_fill(own + 32768, hash, used) }
+    put_word(s + 40, used + 1)
+    put_pair(out, 32768 + used)
+    return after
+}
+// ที่ของข้อความในก้อน ความยาว และมีเครื่องหมายคำพูดซ้อนหรือไม่
+fn span_of(at: Int, count: Int, doubled: Int) -> Int = shift_left(at, 32) + count * 2 + doubled
+fn span_count(span: Int) -> Int = shift_right(bit_and(span, 0xffffffff), 1)
+// เลขสองไบต์ที่ 40 กลายเป็นที่ของข้อความแปดไบต์ที่ 32 จากท้ายมาต้น: -1 ไม่มีค่า -2 ลงไปคือคำเดิม
+fn spans_for_ids(s: Int, count: Int) {
+    list = word_at(s + 8)
+    own = word_at(s + 32)
+    put_word(s + 48, 1)
+    var next = pair_at(list + 40 + count * 2 - 2)
+    for k in 0..count {
+        i = count - 1 - k
+        id = next
+        // ช่องที่ 1 เขียนทับเลขของช่องที่ 0
+        if i > 0 { next = pair_at(list + 38 + i * 2) }
+        if id == 65535 { put_word(list + 32 + i * 8, 0 - 1) } else if id < 32768 { put_word(list + 32 + i * 8, 0 - 2 - id) } else { put_word(list + 32 + i * 8, word_at(own + (id - 32768) * 8)) }
+    }
+}
+// ทุกแถวของส่วนหนึ่ง จนพบแถวที่ไม่ปกติหรือเต็ม
+fn cells_part(work: Int, part: Int) -> Int {
+    width = word_at(work + 8)
+    room = word_at(work + 16)
+    first = word_at(work + 40) + part * width * 64
+    last = first + (width - 1) * 64
+    place = word_at(work + 48) + part * 32
+    end = word_at(place + 8)
+    var p = word_at(place)
+    var row = 0
+    var going = p < end
+    while going {
+        from = p
+        var s = first
+        while s <= last {
+            kind = word_at(s)
+            var q = 0
+            if kind == 4 || kind == 6 { q = cell_real(work, s, p, row, end) } else if kind == 2 || kind == 3 || kind == 5 { q = cell_whole(work, s, p, row, end) } else { q = cell_text(work, s, p, row, end) }
+            var c = 0
+            if q != 0 { c = byte_at(q) }
+            if s != last && c == 44 {
+                p = q + 1
+                s = s + 64
+            } else if s == last && c == 10 {
+                p = q + 1
+                s = s + 64
+            } else if s == last && c == 13 && byte_at(q + 1) == 10 {
+                p = q + 2
+                s = s + 64
+            } else {
+                p = from
+                going = false
+                s = last + 128
+            }
+        }
+        if going {
+            row = row + 1
+            going = p < end && row < room
+        }
+    }
+    put_word(place + 16, p)
+    put_word(place + 24, row)
+    return 0
+}
+
+// ---- ก้อน ----
+
+fn quotes_in(from: Int, end: Int) -> Int {
+    var count = 0
+    var at = from
+    while at + 8 <= end {
+        a = bit_xor(word_at(at), 0x2222222222222222)
+        // ไบต์ที่เป็นศูนย์พอดีเท่านั้น
+        some = bit_or(bit_and(a, 0x7f7f7f7f7f7f7f7f) + 0x7f7f7f7f7f7f7f7f, a)
+        none = bit_and(shift_right(bit_xor(some, 0 - 1), 7), 0x0101010101010101)
+        count = count + shift_right(none * 0x0101010101010101, 56)
+        at = at + 8
+    }
+    while at < end {
+        if byte_at(at) == 34 { count = count + 1 }
+        at = at + 1
+    }
+    return count
+}
+fn quotes_part(work: Int, part: Int) -> Int {
+    place = word_at(work + 48) + part * 32
+    put_word(place + 24, quotes_in(word_at(place), word_at(place + 8)))
+    return 0
+}
+// แถวที่ปกติจากไม่เกิน window ไบต์: [จำนวนแถว, ใช้หมดหรือไม่, ชนิดหลังจากนั้น, ส่วน...] แต่ละส่วนคือคอลัมน์
+fn low_block(tag: Int, r: Int, kinds: Int, window: Int) -> Int {
+    width = size_of(kinds)
+    if word_at(r + 40) - word_at(r + 32) < least(window, word_at(r + 24) / 2) && word_at(r + 64) == 0 {
+        why = rows_more(r)
+        if why != 0 { return wrong_with(21, system_reason(why)) }
+    }
+    base = word_at(r + 16) + word_at(r + 32)
+    size = least(window, word_at(r + 40) - word_at(r + 32))
+    var parts = 1
+    if size >= 131072 { parts = least(worker_count(), size / 65536) }
+    work = allocate(56)
+    places = allocate(parts * 32)
+    put_word(work, base)
+    put_word(work + 8, width)
+    put_word(work + 48, places)
+    quoted = size > 0 && find_byte(base, 34, size) != 0
+    end = block_split(work, base, size, parts, quoted)
+    var out = list_new(0, parts + 3)
+    if end == base {
+        give_back(places, parts * 32)
+        give_back(work, 56)
+        value_keep(5, kinds)
+        return give(5, list_push(list_push(list_push(out, 2, 0), 1, 0), 5, kinds))
+    }
+    // แถวที่ผ่านมาบอกความยาวของแถว
+    line = find_byte(base, 10, size) + 1 - base
+    var room = size / parts / line * 9 / 8 + 16
+    if word_at(r + 48) > 64 { room = f64_room(size / parts, word_at(r + 48), word_at(r + 88)) }
+    put_word(work + 16, room)
+    tens = allocate(632)
+    var ten = 1.0
+    for i in 0..23 {
+        put_word(tens + i * 8, memory_bits(ten))
+        ten = ten * 10.0
+    }
+    for i in 0..28 { copy_bytes(tens + 184 + i * 16, power_of_ten(0 - i), 16) }
+    put_word(work + 24, tens)
+    put_word(work + 32, words_seed())
+    states = allocate(parts * width * 64)
+    put_word(work + 40, states)
+    var texts = 0
+    for c in 0..width { if list_item(kinds, c) == 7 || list_item(kinds, c) == 8 { texts = texts + 1 } }
+    // คำใหม่ของแต่ละส่วน 32768 ไบต์ แล้วตาราง 65536 ไบต์
+    fresh = allocate(parts * texts * 98304 + 8)
+    var next = fresh
+    for part in 0..parts { for c in 0..width {
+        s = states + (part * width + c) * 64
+        var kind = list_item(kinds, c)
+        if kind == 10 { kind = 5 }
+        if kind == 11 { kind = 4 }
+        put_word(s, kind)
+        put_word(s + 8, 0)
+        if kind != 0 { put_word(s + 8, list_new(2, room)) }
+        put_word(s + 16, 0)
+        put_word(s + 40, 0)
+        put_word(s + 48, 0)
+        if kind >= 7 {
+            put_word(s + 24, words_of(r, width, c))
+            put_word(s + 32, next)
+            put_word(s + 48, word_at(words_of(r, width, c) + 16))
+            next = next + 98304
+        }
+    } }
+    if parts == 1 { cells_part(work, 0) } else { each_part(parts, work, code_here("@cells_part")) }
+    // รับส่วนตามลำดับ จนถึงส่วนแรกที่หยุดกลางทาง
+    var after = list_copy(kinds, 2, width)
+    var rows = 0
+    var stop = base
+    var going = true
+    out = list_push(list_push(list_push(out, 2, 0), 1, 0), 2, 0)
+    for part in 0..parts {
+        place = places + part * 32
+        first = states + part * width * 64
+        // คอลัมน์ที่เป็นทศนิยมแล้วมี -0 ซึ่งจำนวนเต็มไม่มี อ่านส่วนนี้ใหม่
+        for c in 0..width { if list_item(after, c) == 4 && word_at(first + c * 64) == 2 && word_at(first + c * 64 + 16) != 0 { going = false } }
+        count = word_at(place + 24)
+        if going && count > 0 {
+            var columns = list_new(0, width)
+            for c in 0..width {
+                s = first + c * 64
+                columns = list_push(columns, 5, cells_done(work, s, count))
+                if word_at(s) == 4 && list_item(after, c) == 2 { after = list_put(after, c, 2, 4) }
+            }
+            out = list_push(out, 5, columns)
+            rows = rows + count
+            stop = word_at(place + 16)
+        } else { for c in 0..width { if word_at(first + c * 64 + 8) != 0 { value_drop(5, word_at(first + c * 64 + 8)) } } }
+        if word_at(place + 16) != word_at(place + 8) { going = false }
+    }
+    give_back(fresh, parts * texts * 98304 + 8)
+    give_back(states, parts * width * 64)
+    give_back(tens, 632)
+    give_back(places, parts * 32)
+    give_back(work, 56)
+    put_word(r + 32, word_at(r + 32) + stop - base)
+    put_word(r + 48, word_at(r + 48) + rows)
+    put_word(r + 88, word_at(r + 88) + stop - base)
+    out = list_put(list_put(out, 0, 2, rows), 1, 1, memory_truth(stop == end))
+    return give(5, list_put(out, 2, 5, after))
+}
+fn f64_room(size: Int, rows: Int, used: Int) -> Int = int(f64(size) * f64(rows) / f64(used) * 1.25) + 64
+// แบ่งหลังท้ายบรรทัดที่อยู่นอกเครื่องหมายคำพูด ให้ท้ายของแถวสุดท้ายที่จบ
+fn block_split(work: Int, base: Int, size: Int, parts: Int, quoted: Bool) -> Int {
+    places = word_at(work + 48)
+    for i in 0..parts {
+        put_word(places + i * 32, base + size * i / parts)
+        put_word(places + i * 32 + 8, base + size * (i + 1) / parts)
+        put_word(places + i * 32 + 24, 0)
+    }
+    if quoted { if parts == 1 { quotes_part(work, 0) } else { each_part(parts, work, code_here("@quotes_part")) } }
+    var open = 0
+    for i in 0..parts { open = open + word_at(places + i * 32 + 24) }
+    open = bit_and(open, 1)
+    var end = base + size
+    var going = true
+    while going {
+        if end == base { going = false } else {
+            c = byte_at(end - 1)
+            if c == 10 && open == 0 { going = false } else {
+                if c == 34 { open = 1 - open }
+                end = end - 1
+            }
+        }
+    }
+    var seen = 0
+    var from = base
+    for i in 0..parts {
+        place = places + i * 32
+        seen = seen + word_at(place + 24)
+        put_word(place, from)
+        var at = greatest(word_at(place + 8), from)
+        if at > word_at(place + 8) {
+            // แถวก่อนยาวเลยส่วนนี้ไป นับต่อจากท้ายแถวนั้นซึ่งอยู่นอกเครื่องหมายคำพูด
+            put_word(place + 8, from)
+        } else {
+            open = bit_and(seen, 1)
+            while at < end && !(open == 0 && byte_at(at - 1) == 10) {
+                if byte_at(at) == 34 { open = 1 - open }
+                at = at + 1
+            }
+            from = least(at, end)
+            put_word(place + 8, from)
+        }
+        if i == parts - 1 { put_word(place + 8, end) }
+    }
+    return end
+}
+// Array ของคอลัมน์หนึ่งในส่วนหนึ่ง ข้อความใหม่ของส่วนได้เลขของทุกส่วน
+fn cells_done(work: Int, s: Int, count: Int) -> Int {
+    kind = word_at(s)
+    if kind == 0 { return list_new(2, 0) }
+    list = word_at(s + 8)
+    set_size(list, count)
+    if kind < 7 && kind != 1 {
+        if kind == 4 { put_word(list + 24, 3) }
+        if kind > 4 { put_word(list + 24, kind + 16) }
+        return list
+    }
+    if kind == 1 { return as_words(list) }
+    w = word_at(s + 24)
+    seed = word_at(work + 32)
+    if word_at(s + 48) == 0 && word_at(s + 40) > 0 && word_at(w + 16) == 0 {
+        map = allocate(word_at(s + 40) * 8)
+        var fine = true
+        for i in 0..word_at(s + 40) { if fine {
+            span = word_at(word_at(s + 32) + i * 8)
+            t = span_text(work, span)
+            id = word_added(w, seed, t + 32, size_of(t))
+            text_drop(t)
+            put_word(map + i * 8, id)
+            if id < 0 { fine = false }
+        } }
+        if fine { for i in 0..count {
+            id = pair_at(list + 40 + i * 2)
+            if id >= 32768 && id != 65535 { put_pair(list + 40 + i * 2, word_at(map + id * 8 - 262144)) }
+        } } else { spans_for_ids(s, count) }
+        give_back(map, word_at(s + 40) * 8)
+    } else if word_at(s + 48) == 0 && word_at(w + 16) != 0 { spans_for_ids(s, count) }
+    if word_at(s + 48) == 0 { return as_words(list) }
+    put_word(w + 16, 1)
+    // ข้อความต่างกันมาก: แต่ละแถวได้ข้อความของตัวเอง
+    var out = list
+    if kind == 8 { for i in 0..count { if out == list && word_at(list + 32 + i * 8) == 0 - 1 { out = list_new(0, count) } } }
+    for i in 0..count {
+        span = word_at(list + 32 + i * 8)
+        var t = 0
+        if span < 0 - 1 {
+            t = list_item(word_at(w + 8), 0 - 2 - span)
+            value_keep(4, t)
+        } else if span != 0 - 1 {
+            if bit_and(span, 1) == 1 || word_at(w) == 4096 { t = span_text(work, span) } else { t = word_text(w, seed, word_at(work) + shift_right(span, 32), span_count(span)) }
+        }
+        if out == list { put_word(list + 32 + i * 8, t) } else if t == 0 { list_write(out, i, 8, 0) } else { list_write(out, i, 4, t) }
+    }
+    if out == list { put_word(list + 24, 4) } else {
+        set_size(out, count)
+        value_drop(5, list)
+    }
+    return out
+}
+// ก้อนขนาดเดิมที่เก็บเลขของคำ ข้อความอยู่ใน r จนกว่าจะต่อกันเสร็จ
+fn as_words(list: Int) -> Int {
+    put_word(list + 16, word_at(list + 16) * 4 - 4)
+    put_word(list + 24, 23)
+    put_word(list + 32, list_new(4, 0))
+    return list
+}
+fn span_text(work: Int, span: Int) -> Int {
+    from = word_at(work) + shift_right(span, 32)
+    count = span_count(span)
+    if bit_and(span, 1) == 0 { return text_from(from, from + count) }
+    t = text_new(count + 8)
+    var to = t + 32
+    var i = 0
+    while i < count {
+        put_byte_at(to, byte_at(from + i))
+        to = to + 1
+        // ตัวที่สองของคู่
+        if byte_at(from + i) == 34 { i = i + 1 }
+        i = i + 1
+    }
+    return text_until(t, to)
+}
+
+// ---- ทีละแถว ----
+
+fn at_record(start: Int, count: Int) -> Int = text_add_whole(text_append(text_start(start), " at record "), count)
+// ท้ายของแถวถัดไป 0 เมื่อหมด หรือ -1 เมื่อผิด ซึ่งข้อความอยู่ใน 592 และ 584 บอกว่ามีเครื่องหมายคำพูด
+fn record_end(r: Int) -> Int {
+    number = word_at(r + 48) + 1
+    var seen = 0
+    var quotes = 0
+    while true {
+        from = word_at(r + 16) + word_at(r + 32)
+        have = word_at(r + 40) - word_at(r + 32)
+        last = word_at(r + 64) != 0
+        var hit = 0
+        if have > seen { hit = find_byte(from + seen, 10, have - seen) }
+        if hit != 0 || last {
+            var end = from + have
+            if hit != 0 { end = hit + 1 }
+            if end == from { return 0 }
+            if end > from + seen && text_valid(from + seen, end - from - seen) >= 0 {
+                put_cell(592, text_append(text_add_whole(text_start("CSV record "), number), " is not UTF-8 text, save the file as CSV UTF-8"))
+                return 0 - 1
+            }
+            quotes = quotes + quotes_in(from + seen, end)
+            if bit_and(quotes, 1) == 0 {
+                put_cell(584, quotes)
+                return end
+            }
+            if hit == 0 {
+                put_cell(592, at_record("unclosed quote", number))
+                return 0 - 1
+            }
+            seen = end - from
+        } else {
+            why = rows_more(r)
+            if why != 0 {
+                put_cell(592, system_reason(why))
+                return 0 - 1
+            }
+        }
+    }
+    return 0
+}
+// ไม่เกิน most แถวเป็นข้อความ: [คอลัมน์, ข้อความผิดหรือว่าง, แถวที่จำนวนช่องผิด] แถวแรกของไฟล์ (width -1) อยู่ในช่องที่สาม
+fn low_records(tag: Int, r: Int, most: Int, width: Int) -> Int {
+    count = greatest(width, 0)
+    at = allocate(count * 8 + 8)
+    for c in 0..count { put_word(at + c * 8, list_new(4, least(most, 256))) }
+    var wrong = 0
+    var odd = 0
+    var rows = 0
+    while rows < most && wrong == 0 && odd == 0 {
+        end = record_end(r)
+        number = word_at(r + 48) + 1
+        if end == 0 {
+            // เครื่องหมาย UTF-8 อย่างเดียวคือหนึ่งแถวว่าง
+            if number == 1 && word_at(r + 88) == 3 { odd = list_push(list_new(4, 1), 4, text_new(0)) }
+            rows = most
+        } else if end < 0 { wrong = cell_at(592) } else {
+            var from = word_at(r + 16) + word_at(r + 32)
+            quoted = cell_at(584) > 0
+            if quoted && end - from >= 3 { if byte_at(from) == 239 && byte_at(from + 1) == 187 && byte_at(from + 2) == 191 { from = from + 3 } }
+            row = csv_record(from, end, greatest(width, 4), false)
+            if row == 0 { wrong = text_append(text_append(text_add_whole(text_start("record "), number), ": CSV record 1: "), cell_at(592)) } else if cell_at(584) < end {
+                wrong = at_record("unexpected CR", number)
+                value_drop(5, row)
+            } else {
+                put_word(r + 88, word_at(r + 88) + end - word_at(r + 16) - word_at(r + 32))
+                put_word(r + 32, end - word_at(r + 16))
+                put_word(r + 48, number)
+                got = size_of(row)
+                if got != width {
+                    odd = row
+                    if width >= 0 {
+                        wrong = at_record("missing field", number)
+                        if got > width {
+                            text_drop(wrong)
+                            wrong = at_record("extra field", number)
+                        }
+                        wrong = text_append(text_add_whole(text_append(wrong, ": it has "), got), ", the header has ")
+                        wrong = text_add_whole(wrong, width)
+                    }
+                } else {
+                    for c in 0..width {
+                        value_keep(4, list_item(row, c))
+                        put_word(at + c * 8, list_push(word_at(at + c * 8), 4, list_item(row, c)))
+                    }
+                    value_drop(5, row)
+                }
+                rows = rows + 1
+            }
+        }
+    }
+    var columns = list_new(0, count)
+    for c in 0..count { columns = list_push(columns, 5, word_at(at + c * 8)) }
+    give_back(at, count * 8 + 8)
+    if wrong == 0 { wrong = text_new(0) }
+    if odd == 0 { odd = list_new(4, 0) }
+    return give(5, list_push(list_push(list_push(list_new(0, 3), 5, columns), 4, wrong), 5, odd))
+}
+// Int ถ้าเป็นจำนวนเต็มได้และ whole ไม่เป็น 0 ไม่อย่างนั้น Float64 หรือไม่มีค่าเมื่อไม่ใช่ตัวเลข
+fn low_number(s: Int, whole: Int) -> Int {
+    if whole != 0 { if text_parse_int(s) == 0 { return 0 } }
+    if text_parse_float(s) == 0 { return 0 }
+    return give(8, 0)
+}
+// ข้อความของคอลัมน์ c เป็นเลขของคำ หรือเป็นข้อความเมื่อต่างกันมากเกินไปแล้ว
+fn low_words(tag: Int, r: Int, width: Int, c: Int, cells: Int, maybe: Int) -> Int {
+    w = words_of(r, width, c)
+    seed = words_seed()
+    count = size_of(cells)
+    if word_at(w + 16) == 0 {
+        list = list_new(2, count + 1)
+        set_size(list, count)
+        for i in 0..count { if word_at(w + 16) == 0 {
+            t = list_item(cells, i)
+            var id = 65535
+            if maybe == 0 || !is_gap(t + 32, size_of(t)) {
+                copy = text_from(t + 32, t + 32 + size_of(t))
+                id = word_added(w, seed, copy + 32, size_of(copy))
+                text_drop(copy)
+            }
+            if id < 0 { put_word(w + 16, 1) } else { put_pair(list + 40 + i * 2, id) }
+        } }
+        if word_at(w + 16) == 0 { return give(5, as_words(list)) }
+        value_drop(5, list)
+    }
+    var out = list_new(4, count)
+    for i in 0..count {
+        t = list_item(cells, i)
+        if maybe != 0 && is_gap(t + 32, size_of(t)) { out = list_push(out, 8, 0) } else {
+            value_keep(4, t)
+            out = list_push(out, 4, t)
+        }
+    }
+    return give(5, out)
+}
+
+// ---- ต่อกัน ----
+
+// ต่อทุกส่วนเข้าในส่วนแรก คอลัมน์ c เป็น Array แบบ kinds[c]: 2, 3, 21, 22, 0 คือ Int ที่มีทุกค่าและไม่มี หรือ 23 คือข้อความ
+// ส่วนอื่นว่างเปล่าหลังจากนี้ ผู้อ่านทำทุกก้อนของไฟล์ จึงไม่มีข้อมูลสองชุดพร้อมกัน เลขของคำยังอยู่ใน r จนถึง low_column
+fn low_gathered(tag: Int, r: Int, parts: Int, kinds: Int) -> Int {
+    many = size_of(parts)
+    width = size_of(kinds)
+    // งานละ 40 ไบต์: จาก ไปที่ จำนวน วิธี (0 ทำแล้ว 1 แปดไบต์ 2 สองไบต์ 3 Int เป็น Float64 4 เหมือนกันแต่มีค่าที่หายไป 5 หายไปทั้งหมด) ตัวเลขที่แทนค่าที่หายไป
+    jobs = allocate(many * width * 40)
+    outs = allocate(width * 8)
+    var most = 0
+    for c in 0..width {
+        kind = list_item(kinds, c)
+        var count = 0
+        for i in 0..many { count = count + size_of(list_item(list_item(parts, i), c)) }
+        most = greatest(most, count - size_of(list_item(list_item(parts, 0), c)))
+        var words = 0
+        var to = kind
+        if kind == 23 && count > 0 {
+            words = word_at(word_at(r + 72) + c * 8)
+            if word_at(words + 16) != 0 { to = 4 }
+            // แบบ 0 มีเฉพาะเมื่อมีค่าที่หายไป จึงไม่ต้องดูทุกแถวซ้ำ
+            for i in 0..many { if to == 4 {
+                a = list_item(list_item(parts, i), c)
+                if has_gaps(a) { to = 0 }
+            } }
+        }
+        old = list_item(list_item(parts, 0), c)
+        var out = old
+        var done = 1
+        if word_at(old + 24) != to || word_at(old) != 1 {
+            done = 0
+            out = list_new(to, count)
+            if to == 23 { put_word(out + 32, list_new(4, 0)) }
+        } else if word_at(old + 16) < count {
+            size = list_size(to)
+            room = count + count / 2
+            out = grown(old, word_at(old + 16) * size + list_head(to), room * size + list_head(to), size_of(old) * size + list_head(to))
+            put_word(out + 16, room)
+            list_write(list_item(parts, 0), c, 5, out)
+        }
+        put_word(outs + c * 8, out)
+        var row = 0
+        for i in 0..many {
+            a = list_item(list_item(parts, i), c)
+            from = word_at(a + 24)
+            size = size_of(a)
+            var way = 0
+            if to == 23 { way = 2 } else if to == 2 || to == 3 || to > 20 {
+                if from == to || to == 21 && from == 2 || to == 22 && from == 3 { way = 1 }
+                if (to == 3 || to == 22) && from == 2 { way = 3 }
+                if to == 22 && from == 21 { way = 4 }
+                if from == 23 { way = 5 }
+            }
+            here = i < done
+            job = jobs + (i * width + c) * 40
+            put_word(job, a + list_head(from))
+            put_word(job + 8, out + list_head(to) + row * list_size(to))
+            put_word(job + 16, size)
+            put_word(job + 24, way)
+            put_word(job + 32, no_number_of(to - 19))
+            if here { put_word(job + 24, 0) }
+            if way == 0 && !here { for k in 0..size {
+                var t = 8
+                var x = 0
+                if from == 23 {
+                    // เลขของคำอยู่ใน r ข้อความใน a เองว่าง คอลัมน์ที่กลายเป็นตัวเลขยังไม่มีค่าตรงนี้
+                    id = pair_at(a + 40 + k * 2)
+                    if kind == 23 && id != 65535 {
+                        t = 4
+                        x = list_item(word_at(words + 8), id)
+                    }
+                } else {
+                    t = list_tag(a, k)
+                    x = list_item(a, k)
+                }
+                if t == 2 && (to == 3 || to == 22) { x = memory_bits(f64(x)) }
+                value_keep(t, x)
+                list_write(out, row + k, t, x)
+            } }
+            row = row + size
+        }
+        set_size(out, count)
+    }
+    if most * width < 131072 { for i in 0..many * width { joined_part(jobs, i) } } else { each_part(many * width, jobs, code_here("@joined_part")) }
+    give_back(jobs, many * width * 40)
+    for c in 0..width {
+        out = word_at(outs + c * 8)
+        for i in 0..many {
+            part = list_item(parts, i)
+            old = list_item(part, c)
+            if i == 0 { if old != out {
+                value_drop(5, old)
+                list_write(part, c, 5, out)
+            } } else {
+                value_drop(5, old)
+                list_write(part, c, 5, list_new(2, 0))
+            }
+        }
+    }
+    give_back(outs, width * 8)
+    return give(0, 0)
+}
+fn has_gaps(a: Int) -> Bool {
+    kind = word_at(a + 24)
+    if kind == 0 { return true }
+    if kind == 23 { for i in 0..size_of(a) { if pair_at(a + 40 + i * 2) == 65535 { return true } } }
+    return false
+}
+fn joined_part(jobs: Int, i: Int) -> Int {
+    job = jobs + i * 40
+    from = word_at(job)
+    to = word_at(job + 8)
+    count = word_at(job + 16)
+    way = word_at(job + 24)
+    missing = word_at(job + 32)
+    if way == 1 { copy_bytes(to, from, count * 8) }
+    if way == 2 { copy_bytes(to, from, count * 2) }
+    if way == 3 { for k in 0..count { put_word(to + k * 8, memory_bits(f64(word_at(from + k * 8)))) } }
+    if way == 4 { for k in 0..count {
+        x = word_at(from + k * 8)
+        if x == no_number_of(2) { put_word(to + k * 8, no_real()) } else { put_word(to + k * 8, memory_bits(f64(x))) }
+    } }
+    if way == 5 { for k in 0..count { put_word(to + k * 8, missing) } }
+    return 0
+}
+// คอลัมน์ c ของส่วนที่ต่อแล้ว คอลัมน์ของคำได้ข้อความจาก r
+fn low_column(tag: Int, r: Int, part: Int, c: Int) -> Int {
+    a = list_item(part, c)
+    if size_of(a) == 0 { return give(5, list_new(4, 0)) }
+    if word_at(a + 24) == 23 {
+        list = word_at(word_at(word_at(r + 72) + c * 8) + 8)
+        value_keep(5, list)
+        value_drop(5, word_at(a + 32))
+        put_word(a + 32, list)
+    }
+    list_write(part, c, 5, list_new(2, 0))
+    return give(5, a)
+}

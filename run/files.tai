@@ -5,6 +5,7 @@
 
 fn system_wrong() -> Int = memory_get(2, system_call("__error"))
 // ผลของฟังก์ชันระบบที่ให้สี่ไบต์
+fn file_seek(file: Int, to: Int, from: Int) -> Int = system_call("lseek", file, to, from)
 fn close(file: Int) { system_call("close", file) }
 fn is_minus(x: Int) -> Bool = bit_and(x, 0x80000000) != 0
 fn system_done(x: Int) -> Int {
@@ -31,6 +32,7 @@ fn reason(why: Int) -> Int {
     if why == 0 - 3 { return text_start("is inside the folder being moved") }
     if why == 0 - 4 { return text_start("not a regular file") }
     if why == 0 - 7 { return text_start("expected regular file") }
+    if why == 0 - 6 { return text_start("CSV requires finite scalar values") }
     if why == 0 - 5 { return text_start("contains a name that is not UTF-8") }
     if why == 2 { return text_start("no such file or folder") }
     if why == 17 { return text_start("already exists") }
@@ -241,11 +243,13 @@ fn file_read_bytes(path: Int) -> Int {
 // ---- เขียน ----
 
 // ไฟล์ใหม่ที่มี body ห้ามมีชื่อนี้อยู่แล้ว mode คือสิทธิ์ หรือ -1 คือตามปกติของระบบ
+// body ที่เป็นลบคืองานเขียนตารางใน cells_out.tai ซึ่งเขียนทีละส่วน
 fn new_file(path: Int, body: Int, mode: Int, safe: Bool) -> Int {
     file = system_call("fopen", path + 32, bytes_of("wxe"))
     if file == 0 { return system_wrong() }
     number = system_call("fileno", file)
-    var why = write_all(number, body + 32, size_of(body))
+    var why = 0
+    if body < 0 { why = table_out(number, 0 - body) } else { why = write_all(number, body + 32, size_of(body)) }
     if why == 0 && mode >= 0 { why = system_done(system_call("fchmod", number, bit_and(mode, 4095))) }
     // ข้อความใหม่ต้องถึงดิสก์ก่อนได้ชื่อของไฟล์เดิม บางดิสก์รับได้เฉพาะแบบที่สอง
     if why == 0 && safe && is_minus(system_call("fcntl", number, 85)) { why = system_done(system_call("fsync", number)) }

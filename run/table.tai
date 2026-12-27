@@ -169,7 +169,10 @@ fn low_matching(a: Int, rows: Int, wanted: Int, tag: Int, x: Int) -> Int {
         if wanted == 2 { high = x }
         if wanted == 1 { if x == no_number_of(2) { how = 6 } else { high = x - 1 } }
         if wanted == 4 { if x == 0x7fffffffffffffff { how = 6 } else { low = x + 1 } }
-        if wanted == 5 { how = 2 }
+        if wanted == 5 {
+            how = 2
+            low = x
+        }
     }
     if (kind == 3 || kind == 22) && (tag == 2 || tag == 3) {
         var k = memory_as_real(x)
@@ -190,7 +193,7 @@ fn low_matching(a: Int, rows: Int, wanted: Int, tag: Int, x: Int) -> Int {
             if kind == 22 { none = no_real() }
         }
     }
-    if kind == 23 && tag == 4 {
+    if kind == 23 && tag == 4 && count > 0 {
         how = 5
         words = word_at(a + 32)
         known = allocate(65536)
@@ -239,7 +242,7 @@ fn rows_short(rows: Int) -> Int {
 fn low_present(a: Int, rows: Int) -> Int {
     kind = word_at(a + 24)
     var out = 0
-    if kind == 21 { out = rows_chosen(2, a + 32, rows, 0, 0, no_number_of(2), 0) }
+    if kind == 21 { out = rows_chosen(2, a + 32, rows, no_number_of(2), 0, no_number_of(2), 0) }
     if kind == 22 { out = rows_chosen(7, a + 32, rows, 0, 0, no_real(), 0) }
     if kind == 23 {
         known = allocate(65536)

@@ -7,3 +7,19 @@ fn low_present(a: Array, rows: Array) -> Array = rows
 fn low_filled(a: Array, x) -> Array = a
 fn low_comparable(a: Array, rows: Array) = 0
 fn low_ordered(a: Array, rows: Array, thai: Int, down: Int) -> Array = rows
+
+// ---- run/cells.tai ----
+
+fn low_open(path: String) = 0
+fn low_tag(x) -> Int = 0
+fn low_block(r, kinds: Array, window: Int) -> Array = kinds
+fn low_records(r, most: Int, width: Int) -> Array = []
+fn low_number(s: String, whole: Int) = 0
+fn low_words(r, width: Int, c: Int, cells: Array, maybe: Int) -> Array = cells
+fn low_gathered(r, parts: Array, kinds: Array) { }
+fn low_column(r, part: Array, c: Int) -> Array = part
+
+// ---- run/cells_out.tai ----
+
+fn low_write_csv(path: String, new: Int, names: Array, columns: Array, rows: Array) { }
+fn low_may_read(path: String) { }

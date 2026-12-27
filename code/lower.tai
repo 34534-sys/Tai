@@ -2592,6 +2592,8 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
     if n == "bit_and" { return made(y.b, 9, 3, x.v, y.v, -1, 0) }
     if n == "bit_or" { return made(y.b, 10, 3, x.v, y.v, -1, 0) }
     if n == "bit_xor" { return made(y.b, 11, 3, x.v, y.v, -1, 0) }
+    // 64 บิตบนของผลคูณแบบมีเครื่องหมาย
+    if n == "memory_upper" { return made(y.b, 6, 3, x.v, y.v, -1, 0) }
     if n == "memory_rest" { return from_system(y.b, "fmod", [x.v, y.v], 4) }
     if n == "memory_set_real" { return plain(act(y.b, 19, 4, -1, y.v, x.v, -1, 0, -1), -1, "Unit") }
     return no_value(b, n)

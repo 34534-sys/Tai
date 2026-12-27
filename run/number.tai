@@ -143,14 +143,45 @@ fn write_real(start: Int, x: Float64) -> Int {
     var at = start
     if bits < 0 { at = put_byte(at, 45) }
     if power == 2047 { return put_byte(put_byte(put_byte(at, 105), 110), 102) }
-    if power == 0 && part == 0 { return put_byte(at, 48) }
-    size = abs(x)
-    if size >= 0.0001 && size < 1000000000000000.0 {
-        done = write_usual(at, size)
-        if done != 0 { return done }
-    }
+    done = write_easy(at, abs(x))
+    if done != 0 { return done }
     if power == 0 { return write_parts(at, part, 0 - 1074, false) }
     return write_parts(at, part + 4503599627370496, power - 1075, part == 0 && power > 1)
+}
+// ศูนย์และตัวเลขที่ไม่ต้องใช้กำลังสิบ หรือ 0
+fn write_easy(at: Int, size: Float64) -> Int {
+    if size == 0.0 { return put_byte(at, 48) }
+    if size >= 0.0001 && size < 1000000000000000.0 { return write_usual(at, size) }
+    return 0
+}
+// แบบที่อ่านกลับเป็นทศนิยมเสมอ: 2.0 และ 1.5e300 ของ JSON และ CSV x ไม่เป็นอนันต์หรือ NaN
+fn code_real(from: Int, x: Float64) -> Int {
+    end = write_real(from, x)
+    size = abs(x)
+    if size < 10000000000000000.0 && (size >= 0.0001 || size == 0.0) {
+        for p in from..end { if byte_at(p) == 46 { return end } }
+        return put_byte(put_byte(end, 46), 48)
+    }
+    // แบบมีเลขยกกำลัง: ตัวเลขแรก จุด แล้วตัวเลขที่เหลือโดยไม่มีศูนย์ท้าย
+    var to = from
+    if x < 0.0 { to = from + 1 }
+    var first = to
+    var last = end
+    var power = end - first - 1
+    if size < 1.0 {
+        zeros = first + 2
+        first = zeros
+        while byte_at(first) == 48 { first = first + 1 }
+        power = zeros - first - 1
+    } else { while byte_at(last - 1) == 48 { last = last - 1 } }
+    put_byte(to, byte_at(first))
+    to = to + 1
+    if last - first > 1 {
+        move_bytes(to + 1, first + 1, last - first - 1)
+        put_byte(to, 46)
+        to = to + last - first
+    }
+    return write_whole(put_byte(to, 101), power)
 }
 // ไม่เกิน 15 หลัก: ข้อความแบบนี้ต่างกันเมื่อค่าต่างกัน จึงมีได้ข้อความเดียว ให้ 0 เมื่อค่าต้องการมากกว่านั้น
 fn write_usual(at: Int, size: Float64) -> Int {
@@ -247,16 +278,7 @@ fn write_at_point(at: Int, n: Int, k: Int) -> Int {
     return end
 }
 // 64 บิตบนของ x คูณ y แบบไม่มีเครื่องหมาย
-fn upper_half(x: Int, y: Int) -> Int {
-    a = bit_and(x, 0xffffffff)
-    b = bit_and(shift_right(x, 32), 0xffffffff)
-    c = bit_and(y, 0xffffffff)
-    d = bit_and(shift_right(y, 32), 0xffffffff)
-    p = b * c
-    q = a * d
-    more = bit_and(shift_right(a * c, 32), 0xffffffff) + bit_and(p, 0xffffffff) + bit_and(q, 0xffffffff)
-    return b * d + bit_and(shift_right(p, 32), 0xffffffff) + bit_and(shift_right(q, 32), 0xffffffff) + shift_right(more, 32)
-}
+fn upper_half(x: Int, y: Int) -> Int = memory_upper(x, y) + bit_and(shift_right(x, 63), y) + bit_and(shift_right(y, 63), x)
 // x คูณ (high, low) หารด้วย 2 ยกกำลัง 128 เศษที่เหลือทำให้ผลเป็นเลขคี่
 fn lifted(high: Int, low: Int, x: Int) -> Int {
     part = upper_half(low, x)
@@ -267,6 +289,8 @@ fn lifted(high: Int, low: Int, x: Int) -> Int {
     if rest != 0 && rest != 1 { return bit_or(out, 1) }
     return out
 }
+// ทุกกำลังที่ใช้ได้ ก่อนให้แกนอื่นเขียนตัวเลข
+fn powers_ready() { for e in 0 - 292..325 { power_of_ten(e) } }
 // 128 บิตบนของ 10 ยกกำลัง e ปัดขึ้น คำนวณเมื่อใช้ครั้งแรก
 fn power_of_ten(e: Int) -> Int {
     at = scratch() + 4096 + (e + 292) * 16
@@ -303,4 +327,25 @@ fn power_of_ten(e: Int) -> Int {
     put_word(at, high)
     put_word(at + 8, low)
     return at
+}
+// n หารด้วย 10 ยกกำลัง scale ปัดถูกครั้งเดียว เป็นบิตของ Float64 หรือ -1 เมื่อใกล้กึ่งกลางเกินกว่าจะรู้
+// n มากกว่า 0 และ scale ไม่เกิน 27 tenths คือ 128 บิตบนของ 1 หาร 10 ยกกำลัง 0 ถึง 27 ปัดขึ้น จึงคลาดไม่ถึงหนึ่งหน่วย
+fn divided_by_ten(n: Int, scale: Int, tenths: Int) -> Int {
+    // จำนวนบิตที่ว่างข้างหน้า f64 อาจปัดขึ้นไปอีกบิต
+    var empty = 1086 - shift_right(memory_bits(f64(n)), 52)
+    if shift_right(n, 63 - empty) == 0 { empty = empty + 1 }
+    m = shift_left(n, empty)
+    more = upper_half(word_at(tenths + scale * 16 + 8), m)
+    part = word_at(tenths + scale * 16) * m
+    low = part + more
+    var high = upper_half(word_at(tenths + scale * 16), m)
+    if bit_xor(low, shift_left(1, 63)) < bit_xor(part, shift_left(1, 63)) { high = high + 1 }
+    var by = 10
+    if high < 0 { by = 11 }
+    rest = bit_and(high, shift_left(1, by) - 1)
+    half = shift_left(1, by - 1)
+    if rest == half && (low == 0 || low == 1) || rest == half - 1 && low == 0 - 1 { return 0 - 1 }
+    var out = bit_and(shift_right(high, by), 0x1fffffffffffff)
+    if rest >= half { out = out + 1 }
+    return shift_left(by + 1076 - empty + shift_right(0 - scale * 1741647, 19), 52) + out - 0x10000000000000
 }

@@ -662,11 +662,11 @@ fn records(
                 }
                 cols.push((s.to_owned(), Builder::Empty));
             } else {
-                let (name, col) = cols
-                    .get_mut(count)
-                    .ok_or_else(|| format!("extra field at record {rec}"))?;
-                col.push(s)
-                    .map_err(|e| format!("CSV record {rec}, column '{name}': {e}"))?;
+                // One too many is counted, to say how many there are.
+                if let Some((name, col)) = cols.get_mut(count) {
+                    col.push(s)
+                        .map_err(|e| format!("CSV record {rec}, column '{name}': {e}"))?
+                }
             }
             count += 1;
             Ok(())
@@ -716,7 +716,12 @@ fn records(
             }
         }
         if count != cols.len() {
-            return Err(uneven("missing", rec, count, cols.len()));
+            let what = if count < cols.len() {
+                "missing"
+            } else {
+                "extra"
+            };
+            return Err(uneven(what, rec, count, cols.len()));
         }
         careful = careful.saturating_sub(line.len());
         if rec == 1

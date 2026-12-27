@@ -2,7 +2,7 @@
 """Readers of data in the runner written in Tai, given text that was changed at random.
 
 Use: scripts/fuzz_run.py TAI MAKER TARGET SECONDS [SEED]
-TARGET is json, csv, numbers, text or source; all takes them in turn.
+TARGET is json, csv, numbers, text, frame (CSV files as tables) or source; all takes them in turn.
 MAKER is a maker without Rust inside (KEEP=file scripts/check_self.sh TAI).
 
 Every answer must be the one of `tai run`, and one round in ten also runs in the mode with guards,
@@ -26,12 +26,21 @@ PROGRAMS = {
     "csv": "print(attempt(csv_decode(one)))",
     "numbers": 'print(attempt(parse_int(one)), attempt(parse_float(one)), attempt(parse_hex(one)))',
     "text": 'print(len(one), upper(one), lower(one), trim(one), split(one, "a"), replace(one, "ก", "xy"), codes(one), to_bytes(one), sort(split(one, " ")), attempt(slice(one, 1, 3)))',
+    "frame": """t = attempt(read_csv(one))
+    if t.ok { print(t.value) } else { print(t.error) }
+    var n = "a"
+    if t.ok { n = names(t.value)[0] }
+    types = ["Int", "Float64", "String", "Int?", "Float64?", "String?"]
+    u = attempt(read_csv_as(one, put({}, n, types[len(one) * len(n) % 6])))
+    if u.ok { print(u.value == t.value, u.value) } else { print(u.error) }""",
 }
 SEEDS = {
     "json": ['{"a": [1, 2.5, -3e10, true, null], "ข": {"x": "\\u0e01\\ud83d\\ude00\\n"}}', "[[[[]]]]", '"\\\\\\""', "[1e308, 5e-324, -0.0, 9223372036854775807]", '{"a":1,"a":2}', " \t\n[ ]\r ", "-", "0123", "1.", "1e", "tru", "[1,]"],
     "csv": ['a,b\n1,2\n"x ""y""",3\n', "a\r\n1\r\n", '"open\n', "a,a\n1,2\n", "ก,ข\nค,\n", "a,b\n1\n", "\n\n", ",,\n,,\n"],
     "numbers": ["0", "-9223372036854775808", "9223372036854775808", "1.7976931348623157e308", "4.9e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "0x1f", "7.", ".5", "1e400", "nan", "inf", " 12", "1_000", "123456789012345678901234567890e-20", "9007199254740993", "0.1", "ff", "-7fffffffffffffff"],
     "text": ["กำลังทดสอบ ภาษาไทย", "ÀÉß ǆ İ ı ς", "a b  c", "", "e\u0301 \U0001f600\u200d", "เกาะ แก้ว ไก่ ใจ"],
+    "frame": ["a,b\n1,x\n2,y\n" + "3,z\n" * 60, "a,b,c\r\n1.5,,\"q\"\r\n,NA,\"a\"\"b\"\r\n", "a\n" + "1\n" * 30 + "\n2.5\nNA\n", "ชื่อ,b\n" + "ก,-0\nข,0.25\n" * 20,
+              "a,b\n\"x\ny\",1e5\n\"\",7\n", "a,b\n" + "".join(f"t{i},{i}\n" for i in range(99)), "a\n-9223372036854775808\n12345678901234567890\n"],
 }
 BITS = ["\\", '"', ",", "[", "]", "{", "}", ":", "\n", "\r", "\t", " ", "0", "9", "-", "+", ".", "e", "E", "\\u", "d800", "dc00", "ก", "ำ", "\u0301", "\U0001f600", "\u00df", "\u0000", "\u2028", "true", "null", "1e", "999999999999999999", "a", "ff"]
 
@@ -88,7 +97,16 @@ def readers(tai, maker, target, until, seed):
             number = r.randrange(1 << 40)
             guarded = rounds % 10 == 9
             one = random.Random(number)
-            all_of = [changed(one, SEEDS[target]) for _ in range(20 if guarded else 2000)]
+            all_of = [changed(one, SEEDS[target]) for _ in range(20 if guarded else 300 if target == "frame" else 2000)]
+            if target == "frame":
+                for i, x in enumerate(all_of):
+                    data = x.encode()
+                    if one.random() < 0.05:
+                        at = one.randrange(len(data) + 1)
+                        data = data[:at] + bytes([one.randrange(128, 256)]) + data[at:]
+                    with open(f"{d}/{i}.csv", "wb") as f:
+                        f.write(data)
+                all_of = [f"{i}.csv" for i in range(len(all_of))]
             with open(f"{d}/cases.txt", "w", encoding="utf-8", newline="") as f:
                 f.write(CUT.join(all_of))
             known = run([tai, "run", "main.tai"], d)
@@ -97,7 +115,7 @@ def readers(tai, maker, target, until, seed):
                 wrong += 1
                 a, b = known[1].split(b"\n"), own[1].split(b"\n")
                 print(next(((x, y) for x, y in zip(a, b) if x != y), (known[::2], own[::2])), flush=True)
-                keep(target, number, CUT.join(all_of))
+                keep(target, number, CUT.join(open(f"{d}/{x}", "rb").read().decode(errors="replace") for x in all_of) if target == "frame" else CUT.join(all_of))
                 if wrong > 5:
                     break
             cases += len(all_of)

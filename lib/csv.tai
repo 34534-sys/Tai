@@ -1,0 +1,210 @@
+// อ่านและเขียนไฟล์ CSV ของตาราง กติกาอยู่ที่นี่ วงในที่อ่านก้อนใหญ่อยู่ใน run/cells.tai
+//
+// ชนิดของคอลัมน์ระหว่างอ่าน: 0 ข้าม 1 ยังไม่มีค่า 2 ตัวเลขที่ยังเป็นจำนวนเต็ม 3 Int 4 ตัวเลขที่มีทศนิยม 5 Int?
+// 6 Float64? 7 ข้อความ 8 String? 9 ยังไม่มีแถว 10 จำนวนเต็มที่หายไปบ้าง 11 Float64
+import low
+import frame
+
+// ค่าของคอลัมน์หนึ่งในบางแถว แถวแรกที่ผิดหรือ -1 และเคยพบจำนวนที่น้อยที่สุดหรือไม่
+struct Taken { cells: Array, kind: Int, least: Bool, row: Int, why: String }
+
+fn own_read_csv(path: String) -> OwnDataFrame = read_table(path, {})
+fn own_read_csv_as(path: String, schema: Dict) -> OwnDataFrame = read_table(path, schema)
+fn is_gap(s: String) -> Bool = s == "" || s == "NA"
+
+fn read_table(path: String, schema: Dict) -> OwnDataFrame {
+    r = low_open(path)
+    names = header_of(r)
+    width = len(names)
+    var kinds = kinds_for(names, schema)
+    var least: Array<Bool> = []
+    for n in names { least = push(least, false) }
+    var parts: Array = []
+    var row = 1
+    var most = 1
+    var window = 2097152
+    var going = true
+    while going {
+        var some = 0
+        if !contains(kinds, 9) {
+            got = low_block(r, kinds, window)
+            some = got[0]
+            kinds = got[2]
+            for i in 3..len(got) { parts = push(parts, got[i]) }
+            row += some
+            // ส่วนเล็กเสียเวลาน้อยเมื่อแถวที่ไม่ปกติอยู่ถี่ แล้วโตกลับเมื่อผ่านไปได้
+            if got[1] { window = min(window * 4, 2097152) } else { window = 65536 }
+            if some >= 32 { most = 1 }
+        }
+        // แถวที่ทางเร็วไม่รับ หรือแถวสุดท้ายที่ไม่มีท้ายบรรทัด
+        slow = low_records(r, most, width)
+        columns: Array = slow[0]
+        wrong: String = slow[1]
+        odd: Array = slow[2]
+        count = len(columns[0])
+        var bad = -1
+        var why = ""
+        var part: Array = []
+        for c in 0..width {
+            var cells: Array = columns[c]
+            if c < len(odd) { cells = push(cells, odd[c]) }
+            var piece: Array = []
+            if len(cells) > 0 && kinds[c] != 0 {
+                was = kinds[c]
+                taken = taken_cells(cells, was, least[c])
+                kinds[c] = taken.kind
+                least[c] = taken.least
+                piece = taken.cells
+                if taken.row >= 0 && (bad < 0 || taken.row < bad) {
+                    bad = taken.row
+                    why = f"CSV record {row + taken.row + 1}, column '{names[c]}': {taken.why}"
+                }
+                if bad < 0 && (taken.kind == 1 || taken.kind == 7 || taken.kind == 8) {
+                    // เลข 0 และ 1 คือว่างกับ NA ในทางเร็วของคอลัมน์ที่ยังไม่มีค่า
+                    if was == 9 && taken.kind == 1 { low_words(r, width, c, ["", "NA"], 0) }
+                    var maybe = 0
+                    if taken.kind == 8 { maybe = 1 }
+                    piece = low_words(r, width, c, cells, maybe)
+                }
+            }
+            part = push(part, piece)
+        }
+        if bad >= 0 { fail(why) }
+        if wrong != "" { fail(wrong) }
+        if count > 0 { parts = push(parts, part) }
+        row += count
+        if some < 32 { most = min(most * 2, 4096) }
+        going = some > 0 || count > 0
+        // ต่อทันที ผู้อ่านจึงไม่ถือข้อมูลสองชุด
+        if some > 0 && len(parts) > 1 || len(parts) > 64 {
+            low_gathered(r, parts, stored_as(kinds, least))
+            parts = [parts[0]]
+        }
+    }
+    var columns: Array<Array> = []
+    if len(parts) > 0 { low_gathered(r, parts, stored_as(kinds, least)) }
+    for c in 0..width { if len(parts) > 0 && kinds[c] != 9 { columns = push(columns, low_column(r, parts[0], c)) } else { columns = push(columns, []) } }
+    return new_table(names, columns)
+}
+fn header_of(r) -> Array<String> {
+    first = low_records(r, 1, -1)
+    wrong: String = first[1]
+    if wrong != "" { fail(wrong) }
+    names: Array<String> = first[2]
+    if len(names) == 0 { fail("expected a CSV header, the file is empty") }
+    var seen: Dict<Bool> = {}
+    for n in names {
+        if n == "" || has(seen, n) { fail(f"empty or duplicate header '{n}'") }
+        seen[n] = true
+    }
+    return names
+}
+fn kinds_for(names: Array<String>, schema: Dict) -> Array<Int> {
+    codes: Dict<Int> = { "Int?": 5, "Float64?": 6, "String?": 8, "Int": 3, "Float64": 11, "String": 7 }
+    var kinds: Array<Int> = []
+    for n in names { kinds = push(kinds, 9) }
+    for n in keys(schema) {
+        var at = -1
+        for i, x in names { if x == n { at = i } }
+        if at < 0 { fail(f"missing column '{n}'") }
+        type = column_name(schema[n])
+        if !has(codes, type) { fail(f"unknown CSV type for '{n}', expected Int, Float64 or String") }
+        kinds[at] = codes[type]
+    }
+    return kinds
+}
+// ชนิดที่ค่าแรกบอก
+fn kind_of(s: String) -> Int {
+    t = codes(trim(s))
+    var digits = true
+    for x in t { if x < 48 || x > 57 { digits = false } }
+    // 007 คือรหัส ไม่ใช่จำนวน
+    if digits && len(t) > 1 { if t[0] == 48 { return 7 } }
+    tag = low_tag(low_number(s, 1))
+    if tag == 2 { return 2 }
+    if tag == 3 { return 4 }
+    return 7
+}
+fn taken_cells(cells: Array, start: Int, before: Bool) -> Taken {
+    var kind = start
+    var least = before
+    var out: Array = []
+    for i, s in cells {
+        gap = is_gap(s)
+        if kind == 9 {
+            kind = 1
+            if !gap { kind = kind_of(s) }
+        } else if kind == 1 && !gap {
+            kind = kind_of(s)
+            if kind == 2 { kind = 10 }
+            if kind == 4 { kind = 6 }
+        }
+        // ถ้าต่อมาเป็นตัวเลข แถวเหล่านี้คือค่าที่หายไป
+        if kind == 1 { out = push(out, na()) }
+        if kind != 1 && kind != 7 && kind != 8 {
+            if gap {
+                if kind == 3 || kind == 11 { return Taken(out, kind, least, i, no_number()) }
+                if kind == 2 { kind = 10 }
+                if kind == 4 { kind = 6 }
+            }
+            // -0 มีเฉพาะในทศนิยม
+            var whole = 1
+            if kind == 4 || kind == 6 || kind == 11 { whole = 0 }
+            // ช่องว่างกับ NA ไม่ใช่ตัวเลข จึงได้ค่าที่หายไป
+            x = low_number(s, whole)
+            tag = low_tag(x)
+            if !gap {
+                if tag == 8 || tag == 3 && (kind == 3 || kind == 5 || kind == 10 && least) { return Taken(out, kind, least, i, refused(s, kind, least)) }
+                if tag == 3 && kind == 2 { kind = 4 }
+                if tag == 3 && kind == 10 { kind = 6 }
+                if tag == 2 { if x == -9223372036854775807 - 1 { least = true } }
+            }
+            out = push(out, x)
+        }
+    }
+    return Taken(out, kind, least, -1, "")
+}
+fn no_number() -> String = "missing number, use read_csv_as or scan_csv_as with \"Int?\" or \"Float64?\""
+fn refused(s: String, kind: Int, least: Bool) -> String {
+    t = trim(s)
+    if kind == 5 || kind == 10 && least { return "expected Int or NA" }
+    if kind == 6 { return "expected finite number or NA" }
+    if is_gap(t) && (kind == 3 || kind == 11) { return no_number() }
+    if kind == 3 { return "expected Int, use scan_csv_as with Float64 for decimals" }
+    if kind == 11 { return "expected finite number" }
+    var shown = t
+    all = codes(t)
+    if len(all) > 24 { shown = from_codes(slice(all, 0, 24)) }
+    return "expected a number, got '" + shown + "', use read_csv_as with \"String\" for text"
+}
+// แบบของ Array ที่เก็บคอลัมน์ ตามที่รู้ถึงตอนนี้
+fn stored_as(kinds: Array<Int>, least: Array<Bool>) -> Array<Int> {
+    var out: Array<Int> = []
+    for c in 0..len(kinds) {
+        kind = kinds[c]
+        var to = 23
+        if kind == 2 || kind == 3 { to = 2 }
+        if kind == 4 || kind == 11 { to = 3 }
+        if kind == 5 || kind == 10 { to = 21 }
+        if to == 21 && least[c] { to = 0 }
+        if kind == 6 { to = 22 }
+        out = push(out, to)
+    }
+    return out
+}
+
+fn own_write_csv(t, path: String) {
+    d = table_of(t, "write_csv")
+    low_write_csv(path, 1, d.names, d.columns, d.rows)
+}
+fn own_overwrite_csv(t, path: String) {
+    d = table_of(t, "overwrite_csv")
+    low_write_csv(path, 0, d.names, d.columns, d.rows)
+}
+
+// อ่านทีละส่วนเมื่อสรุปผล ก่อนนั้นเก็บเพียงขั้นตอน
+fn own_scan_csv(path: String) -> OwnCsvScan = own_scan_csv_as(path, {})
+fn own_scan_csv_as(path: String, schema: Dict) -> OwnCsvScan {
+    low_may_read(path)
+    return OwnCsvScan(path, schema, [])
+}

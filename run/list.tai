@@ -18,10 +18,10 @@ fn list_head(kind: Int) -> Int {
 fn list_new(kind: Int, room: Int) -> Int {
     // การคูณล้นไม่ได้ เพราะผู้เรียกมีสมาชิกเท่านั้นอยู่แล้วหรือตรวจก่อน
     at = allocate(room * list_size(kind) + list_head(kind))
-    memory_set(3, at, 1)
-    memory_set(3, at + 8, 0)
-    memory_set(3, at + 16, room)
-    memory_set(3, at + 24, kind)
+    put_word(at, 1)
+    set_size(at, 0)
+    put_word(at + 16, room)
+    put_word(at + 24, kind)
     return at
 }
 fn list_tag(a: Int, i: Int) -> Int {
