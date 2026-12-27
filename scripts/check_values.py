@@ -11,6 +11,7 @@ HEAD = """struct P { x: Int, y: Float64, ok: Bool }
 struct Q { name: String, p: P, all: Array }
 enum E { A, B(v: Int), C(t: String, more: Array<Int>) }
 fn same(v) { return v }
+fn loose(v, n: Int) { return [v, 1, "a", [2]][n] }
 fn add(a, b) { return a + b }
 fn total(all) {
     var s = 0
@@ -83,6 +84,9 @@ class Program:
             kind = r.choice(KINDS)
         if deep < 4 and r.random() < self.fails:
             return f"must({self.value(kind, deep + 1)}, {r.randrange(5)})"
+        if deep < 4 and r.random() < self.fails * 2:
+            # Of a kind that only shows when it runs, and now and then the wrong one.
+            return f"loose({self.value(kind, deep + 1)}, {r.choice([0, 0, 0, 0, 0, 0, 0, 1, 2, 3])})"
         if r.random() < 0.45 and self.known(kind):
             return r.choice(self.known(kind))
         if deep > 2:

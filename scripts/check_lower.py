@@ -20,6 +20,13 @@ REALS = ["0.0", "0.5", "1.0", "1.5", "2.0", "0.1", "3.14159", "1000000.0", "1234
 
 WORDS = ['""', '"a"', '"ab"', '"สวัสดี"', '"12345678"', '"a longer text than eight"']
 CPU = os.environ.get("TAI_CPU", "arm64")
+# The maker as a program of its own (scripts/check_self.sh with KEEP) is ten times as fast.
+MAKER = os.environ.get("TAI_MAKER")
+
+
+def MAKE(tai):
+    return [os.path.abspath(MAKER)] if MAKER else [tai, "run", "maker/build_with_tai.tai"]
+
 
 
 class Program:
@@ -225,7 +232,7 @@ def some(tai, where, load, seeds):
         todo.append((seed, known))
     names = [x for seed, _ in todo for x in (f"p{seed}.tai", f"p{seed}")]
     quiet = dict(os.environ, TAI_JIT="off")
-    made = subprocess.run([tai, "run", "maker/build_with_tai.tai", str(HERE / "run"), CPU + ("-guard" if os.environ.get("TAI_GUARD") else "")] + names, cwd=where, capture_output=True, env=quiet)
+    made = subprocess.run(MAKE(tai) + [str(HERE / "run"), CPU + ("-guard" if os.environ.get("TAI_GUARD") else "")] + names, cwd=where, capture_output=True, env=quiet)
     for seed, known in todo:
         if not (where / f"p{seed}").exists():
             out.append((seed, "open", made.stderr.decode() + made.stdout.decode()))

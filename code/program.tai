@@ -232,6 +232,9 @@ fn line_helps(words: Array<String>) -> Array {
         out = push(out, Help(0, expected(0, 4), "Make a number of text with parse_int(\"12\") or parse_float(\"1.5\")"))
     }
     if contains(words, "+") { for tag in 0..10 { out = push(out, Help(0, expected(4, tag), "Join text with str(value), or calculate with parse_int(text)")) } }
+    if contains(words, "map") || contains(words, "filter") || contains(words, "reduce") || contains(words, "sort_by") {
+        out = push(out, Help(0, expected(5, 4), "Write split(text, \"\") for a list of the characters"))
+    }
     if in_words(words[1], " = += -= *= /= ") {
         out = push(out, Help(0, expected(2, 3), f"Start with a decimal, e.g. var {words[0]} = 0.0, or keep whole numbers with int(x)"))
     }

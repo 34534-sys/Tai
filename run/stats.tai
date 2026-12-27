@@ -2,10 +2,8 @@
 
 fn is_finite(x: Float64) -> Bool = x - x == 0.0
 // ส่วนที่หายไปเมื่อปัด a + b เป็น sum
-fn lost(a: Float64, b: Float64, sum: Float64) -> Float64 {
-    added = sum - a
-    return (a - (sum - added)) + (b - added)
-}
+fn lost(a: Float64, b: Float64, sum: Float64) -> Float64 = (a - (sum - (sum - a))) + (b - (sum - a))
+fn real_at(a: Int, i: Int) -> Float64 = memory_as_real(word_at(a + 32 + i * 8))
 fn not_finite() -> Int = wrong_with(20, text_start("expected finite number"))
 fn misused_by(name: Int) -> Int = wrong_with(21, text_append(text_start("invalid arguments to "), name))
 fn at_index(before: Int, i: Int, after: Int) -> Int {
@@ -30,6 +28,12 @@ fn number_in(a: Int, i: Int) -> Float64 {
     return memory_as_real(list_item(a, i))
 }
 fn numbers_fault(a: Int) -> Int {
+    if word_at(a + 24) == 2 { return 0 }
+    if word_at(a + 24) == 3 {
+        var fine = true
+        for i in 0..size_of(a) { if !is_finite(real_at(a, i)) { fine = false } }
+        if fine { return 0 }
+    }
     for i in 0..size_of(a) {
         wrong = number_fault(a, i)
         if wrong != 0 { return wrong }
@@ -39,17 +43,31 @@ fn numbers_fault(a: Int) -> Int {
 // วางค่าเฉลี่ยไว้ในช่องของผล
 fn average(a: Int) -> Int {
     if size_of(a) == 0 { return wrong_with(20, text_start("expected non-empty numeric array")) }
-    wrong = numbers_fault(a)
-    if wrong != 0 { return wrong }
     var all = 0.0
     var rest = 0.0
-    for i in 0..size_of(a) {
-        x = number_in(a, i)
-        sum = all + x
-        rest = rest + lost(all, x, sum)
-        all = sum
+    if word_at(a + 24) == 3 {
+        for i in 0..size_of(a) {
+            x = real_at(a, i)
+            sum = all + x
+            rest = rest + lost(all, x, sum)
+            all = sum
+        }
+    } else {
+        wrong = numbers_fault(a)
+        if wrong != 0 { return wrong }
+        for i in 0..size_of(a) {
+            x = number_in(a, i)
+            sum = all + x
+            rest = rest + lost(all, x, sum)
+            all = sum
+        }
     }
-    if !is_finite(all + rest) { return not_finite() }
+    if !is_finite(all + rest) {
+        // ค่าที่ไม่ใช่ตัวเลขหรือใหญ่ไม่จำกัดตัวเดียวก็ทำให้ผลรวมเป็นแบบนั้น จึงหาว่าตัวไหนเมื่อถึงตรงนี้ก็พอ
+        wrong = numbers_fault(a)
+        if wrong != 0 { return wrong }
+        return not_finite()
+    }
     return give(3, memory_bits((all + rest) / f64(size_of(a))))
 }
 fn given_real() -> Float64 = memory_as_real(given_item())
@@ -66,8 +84,10 @@ fn spread(a: Int) -> Int {
     var rest = 0.0
     var off = 0.0
     var off_rest = 0.0
+    real = word_at(a + 24) == 3
     for i in 0..size_of(a) {
-        d = number_in(a, i) - m
+        var d = 0.0
+        if real { d = real_at(a, i) - m } else { d = number_in(a, i) - m }
         sum = all + d * d
         rest = rest + lost(all, d * d, sum)
         all = sum
@@ -122,13 +142,14 @@ fn ordered_bits(x: Int) -> Int {
     if x < 0 { return bit_xor(x, 9223372036854775807) }
     return x
 }
-fn ordered_numbers(a: Int) -> Int {
+fn numbers_as_bits(a: Int) -> Int {
     count = size_of(a)
     out = list_new(2, count)
-    for i in 0..count { list_write(out, i, 2, ordered_bits(memory_bits(number_in(a, i)))) }
+    if word_at(a + 24) == 3 { for i in 0..count { put_word(out + 32 + i * 8, ordered_bits(word_at(a + 32 + i * 8))) } } else { for i in 0..count { put_word(out + 32 + i * 8, ordered_bits(memory_bits(number_in(a, i)))) } }
     set_size(out, count)
-    return whole_sorted(out)
+    return out
 }
+fn ordered_numbers(a: Int) -> Int = whole_sorted(numbers_as_bits(a))
 fn quantile_of(all: Int, p: Float64) -> Int {
     h = p * f64(size_of(all) - 1)
     low = int(h)
@@ -141,7 +162,10 @@ fn quantile_from(a: Int, p: Float64) -> Int {
     if !(p >= 0.0 && p <= 1.0) { return wrong_with(21, text_start("probability must be between 0 and 1")) }
     wrong = numbers_fault(a)
     if wrong != 0 { return wrong }
-    all = ordered_numbers(a)
+    all = numbers_as_bits(a)
+    low = int(p * f64(size_of(all) - 1))
+    settle_at(all, low)
+    if low + 1 < size_of(all) { put_least_first(all, low + 1) }
     x = quantile_of(all, p)
     value_drop(5, all)
     return give(3, x)

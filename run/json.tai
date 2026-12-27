@@ -92,6 +92,18 @@ fn json_quote(start: Int, s: Int) -> Int {
 // ที่ของคำพูด แบ็กสแลช หรืออักขระควบคุมตัวถัดไป หรือท้าย
 fn json_plain(from: Int, end: Int) -> Int {
     var at = from
+    // ทีละแปดไบต์: บิตบนของไบต์ใดติดเมื่อไบต์นั้นน้อยกว่า 32 หรือเป็น " หรือ \
+    top = 0 - 0x7f7f7f7f7f7f7f80
+    ones = 0x0101010101010101
+    var plain = true
+    while plain && at + 8 <= end {
+        x = word_at(at)
+        quote = bit_xor(x, ones * 34)
+        slash = bit_xor(x, ones * 92)
+        found = bit_or(bit_and(x - ones * 32, bit_xor(x, 0 - 1)), bit_or(bit_and(quote - ones, bit_xor(quote, 0 - 1)), bit_and(slash - ones, bit_xor(slash, 0 - 1))))
+        plain = bit_and(found, top) == 0
+        if plain { at = at + 8 }
+    }
     while at < end {
         c = byte_at(at)
         if c < 32 || c == 34 || c == 92 { return at }
@@ -140,20 +152,29 @@ fn json_here(s: Int) -> Int = word_at(s)
 fn json_to(s: Int, p: Int) { put_word(s, p) }
 fn json_end(s: Int) -> Int = word_at(s + 8)
 fn json_byte(s: Int) -> Int {
-    if json_here(s) >= json_end(s) { return 0 - 1 }
-    return byte_at(json_here(s))
+    p = json_here(s)
+    if p >= json_end(s) { return 0 - 1 }
+    return byte_at(p)
 }
 fn json_take(s: Int, c: Int) -> Bool {
-    if json_byte(s) != c { return false }
-    json_to(s, json_here(s) + 1)
+    p = json_here(s)
+    if p >= json_end(s) { return false }
+    if byte_at(p) != c { return false }
+    json_to(s, p + 1)
     return true
 }
 fn json_space(s: Int) {
-    var c = json_byte(s)
-    while c == 32 || c == 10 || c == 13 || c == 9 {
-        json_to(s, json_here(s) + 1)
-        c = json_byte(s)
+    var p = json_here(s)
+    end = json_end(s)
+    var going = p < end
+    while going {
+        c = byte_at(p)
+        if c == 32 || c == 10 || c == 13 || c == 9 {
+            p = p + 1
+            going = p < end
+        } else { going = false }
     }
+    json_to(s, p)
 }
 // ตัวอักษรถัดไป หรือ -1
 fn json_next(s: Int) -> Int {
@@ -202,6 +223,10 @@ fn json_string(s: Int) -> Int {
     if !json_take(s, 34) { return json_expected("expected quoted string") }
     from = json_here(s)
     at = json_plain(from, json_end(s))
+    if at < json_end(s) { if byte_at(at) == 34 {
+        json_to(s, at + 1)
+        return give(4, text_from(from, at))
+    } }
     var t = text_new(at - from)
     while true {
         start = json_here(s)
@@ -231,8 +256,25 @@ fn json_digits(s: Int) -> Bool {
     json_to(s, end)
     return good
 }
+fn is_digit_at(p: Int) -> Bool = byte_at(p) >= 48 && byte_at(p) <= 57
 fn json_number(s: Int) -> Int {
     from = json_here(s)
+    // จำนวนเต็มไม่เกิน 18 หลักคิดได้เลย รูปอื่นและที่ผิดไปทางด้านล่าง
+    end = json_end(s)
+    var at = from
+    if at < end { if byte_at(at) == 45 { at = at + 1 } }
+    first = at
+    var n = 0
+    while at < end && is_digit_at(at) && at - first < 19 {
+        n = n * 10 + byte_at(at) - 48
+        at = at + 1
+    }
+    count = at - first
+    if count > 0 && count < 19 && at < end { if (count == 1 || byte_at(first) != 48) && byte_at(at) != 46 && bit_or(byte_at(at), 32) != 101 {
+        json_to(s, at)
+        if first > from { n = 0 - n }
+        return give(2, n)
+    } }
     json_take(s, 45)
     if !json_take(s, 48) { if !json_digits(s) { return json_expected("expected digits") } }
     var real = false
@@ -268,9 +310,11 @@ fn json_value(s: Int, depth: Int) -> Int {
     if c == 91 { return json_items(s, depth) }
     if c == 123 { return json_fields(s, depth) }
     if c == 34 { return json_string(s) }
-    if json_word(s, "true") { return give(1, 1) }
-    if json_word(s, "false") { return give(1, 0) }
-    if json_word(s, "null") { return give(0, 0) }
+    if c > 57 {
+        if json_word(s, "true") { return give(1, 1) }
+        if json_word(s, "false") { return give(1, 0) }
+        if json_word(s, "null") { return give(0, 0) }
+    }
     return json_number(s)
 }
 // ทิ้งส่วนที่อ่านแล้วโดยไม่ทิ้งข้อผิดพลาด
@@ -310,7 +354,7 @@ fn json_fields(s: Int, depth: Int) -> Int {
             value_drop(given_tag(), given_item())
             code = json_wrong("duplicate key")
         }
-        if code == 0 { d = dict_put(d, key, given_tag(), given_item()) }
+        if code == 0 { d = dict_add(d, key, given_tag(), given_item()) }
         text_drop(key)
         if code != 0 { return json_left(6, d, code) }
         json_space(s)

@@ -1649,3 +1649,120 @@ print(both(1, 2), both(fn(x) = x + 100, 2), both(1, fn(x) = x * 50))
 print(attempt(both(1, fn(x) = x / 0)).error, attempt(both(fn(x) = "t", 1)).error)
 print(both(fn(x) = "text", fn(x) = x + "!"))
 print(n(4))
+----
+var s = 12345
+for n in [1, 2, 3, 5, 10, 100, 5000] {
+    var a: Array<Float64> = []
+    for i in 0..n {
+        s = (s * 1103515245 + 12345) % 2147483648
+        a = push(a, f64(s % (n * 2)) / 7.0 - 3.0)
+    }
+    print(n, median(a), quantile(a, 0.0), quantile(a, 0.3), quantile(a, 0.77), quantile(a, 1.0), mean(a))
+    if n > 1 { print(sd(a), summary(a)) }
+}
+----
+// อ่านสมาชิกของค่าที่ไม่รู้ชนิด
+var g: Array = [[1, 2], [2.5, 3.5], [true, false], ["a", "b"], [], "ข้อความ", {"k": 5}, [[7], 8]]
+for i in 0..len(g) {
+    for j in [0, 1, 5, -1] { print(i, j, attempt(g[i][j])) }
+}
+fn pick(a, i) = a[i]
+print(pick([1, 2], 1), pick([0.5], 0), pick("กข", 1), attempt(pick(5, 0)).error, attempt(pick([1], "x")).error)
+var s = 0
+for i in 0..2 { s += g[0][i] }
+print(s, g[7][0][0], g[7][1] + 1)
+print([[1, 2], [3]][0][1], [[1.5]][0][0])
+----
+// เรียงจำนวนมาก และจำนวนลบ
+var a: Array<Int> = []
+var x = 7
+for i in 0..5000 {
+    x = (x * 1103515245 + 12345) % 2147483648
+    a = push(a, (x - 1000000000) * (x % 5) * 1000000)
+}
+a = push(push(a, 9223372036854775807), -9223372036854775807 - 1)
+b = sort(a)
+var ok = true
+var all = 0
+for i in 0..len(b) - 1 { if b[i] > b[i + 1] { ok = false } }
+for i in 0..len(b) { all = bit_xor(all, bit_xor(a[i], b[i])) }
+print(ok, all, b[0], b[2500], b[5001], len(a))
+print(median(a), quantile(a, 0.25))
+----
+fn small(n: Int, x: Float64) -> Float64 {
+    if x < 1.5 { return x }
+    return small(n - 1, x / 2.0) + f64(n)
+}
+fn zero(a: Int, b: Int, c: Int) -> Int {
+    if b == 0 { return c }
+    return zero(c, b - 1, a) + 1
+}
+fn other(a: Int, b: String) -> Int {
+    if 10 > a { print(b) } else { return 7 }
+    return a * 2
+}
+print(small(5, 100.0), small(1, 0.0 / 1.0), zero(1, 5, 9), zero(3, 0, 4), other(3, "x"), other(30, "y"))
+nan = 1e999 - 1e999
+print(small(3, nan) == 0.0, attempt(mean([1.0, nan])).error, attempt(median([1.0, 1e999])).error, attempt(sd([1e308, 1e308, 1e308])).error)
+----
+// ทุกอาร์กิวเมนต์คำนวณก่อนตรวจชนิดของตัวใด
+fn work(a, b: Array<String>, c: Int) -> Int = len(b) + c
+fn no(x) { return fail(f"no {x}") }
+fn same(v) = [v, 1, "a"][0]
+struct P { x: Int, name: String }
+fn on(p: P, q: P, n: Int) -> String = p.name + q.name + str(n)
+print(attempt(work(1, sort([true, false]), no(2))).error)
+print(attempt(work(1, same([true]), 3)).error)
+print(attempt(on(same(5), P(1, no("p")), 2)).error, attempt(on(P(1, "a" + "b"), same(P(2, "c" + "d")), no(1))).error)
+print(on(same(P(1, "a" + "b")), same(P(2, "c" + "d")), same(3)), attempt(on(same(P(1, "a" + "b")), same("x" + "y"), 3)).error)
+print(work(same("a" + "b"), same(["c" + "d"]), same(4)))
+----
+fn no(x) { return fail(f"no {x}") }
+fn same(v) = [v, 1, "a"][0]
+struct P { x: Int, name: String }
+struct Q { p: P, n: Float64, all: Array<Int> }
+enum E { A(n: Int, s: String), B(p: P) }
+print(attempt(P(same("a"), no("P"))).error)
+print(attempt(P(same("a"), same(5))).error, attempt(P(same(2), same(5))).error)
+print(attempt(Q(same(5), no(1), [1])).error, attempt(Q(P(1, "a" + "b"), same("x" + "y"), same(3))).error)
+print(attempt(A(same("a"), no("A"))).error, attempt(A(same(1), same(2))).error, attempt(B(same("x" + "y"))).error)
+print(P(same(1), same("a" + "b")), Q(P(1, "a" + "b"), 2.5, same([1])), A(same(1), same("c" + "d")), B(same(P(3, "d" + "e"))))
+print(attempt(slice(same("x"), 1, no("slice"))).error)
+print(attempt(slice([1, 2], same("a"), no("s3"))).error)
+print(attempt(replace(same(5), "a", no("replace"))).error)
+print(attempt(split(same(5), no("split"))).error)
+print(attempt(pow(same("a"), no("pow"))).error)
+print(attempt(bit_and(same("a"), no("bits"))).error)
+print(attempt(set_at(same("a"), no("set"), 5)).error)
+print(attempt(put(same(5), "k", no("put"))).error)
+print(attempt(push(same(5), no("push"))).error)
+print(attempt(has(same(5), no("has"))).error)
+print(attempt(join(same(5), no("join"))).error)
+print(attempt(contains(same(5), no("contains"))).error)
+print(attempt(starts_with(same(5), no("starts"))).error)
+print(attempt(map(same(5), fn(x) = no(x))).error)
+print(attempt(reduce(same(5), fn(a, x) = a, no("reduce"))).error)
+print(attempt(quantile(same("a"), no("quantile"))).error)
+print(attempt(fixed(same("a"), no("fixed"))).error)
+print(attempt(min(same("a"), no("min"))).error)
+print(attempt(same("a") + no("plus")).error)
+print(attempt(same("a") && no("and")).error)
+print(attempt(same("a")[no("at")]).error)
+print(attempt([1, 2][no("at")]).error)
+fn loop(a, b) { for i in a..b { print(i) } }
+print(attempt(loop("a", same(3))).error, attempt(loop(1, "b")).error)
+fn loop2(a) { for i in a..no("end") { print(i) } }
+print(attempt(loop2("a")).error)
+----
+// ข้อความใน JSON ทุกความยาวรอบแปดไบต์
+var s = ""
+for i in 0..20 {
+    s += "a"
+    for c in ["\"", "\\", "\n", "ก", " ", "~"] {
+        t = s + c + s
+        print(json_encode(t), json_decode(json_encode(t)) == t)
+    }
+}
+for t in ["12", "-0", "007", "-", "123456789012345678", "1234567890123456789", "-9223372036854775808", "9223372036854775808", "1.5", "1e2", "[1,-2]", "tru", "x", "{\"a\":1,\"b\":2,\"a\":3}"] {
+    print(t, attempt(json_decode(t)))
+}

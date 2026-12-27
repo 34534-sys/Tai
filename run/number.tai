@@ -5,12 +5,13 @@ fn put_byte(at: Int, x: Int) -> Int {
     memory_set(0, at, x)
     return at + 1
 }
-// ที่ทด: ข้อความ 512 ไบต์ แล้วจำนวนใหญ่ห้าจำนวน
+// ที่ทด: ข้อความ 512 ไบต์ จำนวนใหญ่ แล้วกำลังสิบ 617 ตัวที่ 4096
 fn scratch() -> Int {
     var at = memory_get(3, memory_here(24))
     if at == 0 {
-        at = system_call("malloc", 4096)
+        at = system_call("malloc", 13968)
         if at == 0 { no_memory() }
+        for i in 0..617 { put_word(at + 4096 + i * 16, 0) }
         memory_set(3, memory_here(24), at)
     }
     return at
@@ -182,90 +183,124 @@ fn write_parts(at: Int, m: Int, e: Int, edge: Bool) -> Int {
     if e <= 0 && e > 0 - 53 && bit_and(m, shift_left(1, 0 - e) - 1) == 0 { return write_digits(at, shift_right(m, 0 - e)) }
     return write_shortest(at, m, e, edge)
 }
-// ค่าคือ r / s ช่องว่างไปหาค่าข้างเคียงครึ่งหนึ่งคือ up / s และ down / s
-fn write_shortest(start: Int, m: Int, e: Int, edge: Bool) -> Int {
-    var out = start
-    r = big(0)
-    s = big(1)
-    up = big(2)
-    down = big(3)
-    none = big(4)
-    put_word(none, 0)
-    var more = 1
-    if edge { more = 2 }
-    var above = 0
-    var below = 0
-    if e >= 0 { above = e } else { below = 0 - e }
-    big_set(r, m * 2 * more, above)
-    big_set(s, 2 * more, below)
-    big_set(up, more, above)
-    big_set(down, 1, above)
-    even = bit_and(m, 1) == 0
-    // ประมาณจำนวนหลักหน้าจุดจากจำนวนบิต แล้วแก้ให้ตรง
-    var places = 0
-    var top = m
-    var size = e
-    while top > 1 {
-        top = shift_right(top, 1)
-        size = size + 1
+// วิธีของ Schubfach (Raffaello Giulietti, The Schubfach way to render doubles)
+// ค่าคูณ 4 และขอบทั้งสองข้างถูกคูณด้วยกำลังสิบ จนตัวเลขที่สั้นที่สุดอยู่ที่หลักหน่วยหรือหลักสิบ
+fn write_shortest(at: Int, m: Int, e: Int, edge: Bool) -> Int {
+    var near = 2
+    var shift = 0
+    if edge {
+        near = 1
+        shift = 524031
     }
-    places = size * 30103 / 100000
-    if places > 0 { for i in 0..places { big_times(s, 10) } }
-    if places < 0 { for i in places..0 {
-        big_times(r, 10)
-        big_times(up, 10)
-        big_times(down, 10)
-    } }
-    while reaches(r, up, s, even) {
-        big_times(s, 10)
-        places = places + 1
+    var k = shift_right(e * 1262611 - shift, 22)
+    by = e + shift_right((0 - k) * 1741647, 19) + 1
+    g = power_of_ten(0 - k)
+    high = word_at(g)
+    low = word_at(g + 8)
+    value = lifted(high, low, shift_left(m * 4, by))
+    var under = lifted(high, low, shift_left(m * 4 - near, by))
+    var over = lifted(high, low, shift_left(m * 4 + 2, by))
+    if bit_and(m, 1) == 1 {
+        // ข้อความที่อยู่บนขอบพอดีอ่านกลับได้ค่าคู่ข้างเคียง
+        under = under + 1
+        over = over - 1
     }
-    var low = true
-    while low {
-        big_times(r, 10)
-        big_times(up, 10)
-        big_times(down, 10)
-        low = !reaches(r, up, s, even)
-        if low { places = places - 1 }
+    var n = shift_right(value, 2)
+    ten = n / 10
+    below = under <= ten * 40
+    above = ten * 40 + 40 <= over
+    if n >= 10 && below != above {
+        n = ten
+        if above { n = ten + 1 }
+        k = k + 1
+    } else {
+        inside = under <= n * 4
+        outside = n * 4 + 4 <= over
+        // เลือกตัวที่ใกล้กว่าเมื่อได้ทั้งสองหรือไม่ได้ทั้งสอง ใกล้เท่ากันปัดขึ้น
+        var up = value >= n * 4 + 2
+        if inside != outside { up = outside }
+        if up { n = n + 1 }
     }
-    // ตัวเลขแรกอยู่ตำแหน่ง places นับจากหลังจุด
-    var at = places
-    if at <= 0 {
-        out = put_byte(out, 48)
-        out = put_byte(out, 46)
-        for i in at..0 { out = put_byte(out, 48) }
+    while n % 10 == 0 {
+        n = n / 10
+        k = k + 1
     }
-    var going = true
-    while going {
-        var digit = 0
-        while big_test(r, none, s) >= 0 {
-            big_less(r, s)
-            digit = digit + 1
-        }
-        // เหลือน้อยกว่าช่องว่างข้างล่าง หรือปัดขึ้นแล้วยังอยู่ในช่องว่างข้างบน
-        test = big_test(r, none, down)
-        small = test < 0 || even && test == 0
-        large = reaches(r, up, s, even)
-        if small || large {
-            going = false
-            if small && large {
-                // ใกล้เท่ากันทั้งสองทาง ปัดขึ้น
-                if big_test(r, r, s) >= 0 { digit = digit + 1 }
-            } else if large { digit = digit + 1 }
-        }
-        if at == 0 && places > 0 { out = put_byte(out, 46) }
-        out = put_byte(out, 48 + digit)
-        at = at - 1
-        if going {
-            big_times(r, 10)
-            big_times(up, 10)
-            big_times(down, 10)
-        }
+    return write_at_point(at, n, k)
+}
+// n คูณ 10 ยกกำลัง k โดยไม่ใช้ e
+fn write_at_point(at: Int, n: Int, k: Int) -> Int {
+    if k >= 0 {
+        var end = write_digits(at, n)
+        for i in 0..k { end = put_byte(end, 48) }
+        return end
     }
-    if places > 0 { for i in 0..at { out = put_byte(out, 48) } }
+    before = digits_of(n) + k
+    if before <= 0 {
+        var end = put_byte(put_byte(at, 48), 46)
+        for i in before..0 { end = put_byte(end, 48) }
+        return write_digits(end, n)
+    }
+    // เขียนทั้งหมดเลื่อนไปหนึ่งที่ แล้วเลื่อนส่วนหน้าจุดกลับ
+    end = write_digits(at + 1, n)
+    for i in 0..before { put_byte(at + i, byte_at(at + 1 + i)) }
+    put_byte(at + before, 46)
+    return end
+}
+// 64 บิตบนของ x คูณ y แบบไม่มีเครื่องหมาย
+fn upper_half(x: Int, y: Int) -> Int {
+    a = bit_and(x, 0xffffffff)
+    b = bit_and(shift_right(x, 32), 0xffffffff)
+    c = bit_and(y, 0xffffffff)
+    d = bit_and(shift_right(y, 32), 0xffffffff)
+    p = b * c
+    q = a * d
+    more = bit_and(shift_right(a * c, 32), 0xffffffff) + bit_and(p, 0xffffffff) + bit_and(q, 0xffffffff)
+    return b * d + bit_and(shift_right(p, 32), 0xffffffff) + bit_and(shift_right(q, 32), 0xffffffff) + shift_right(more, 32)
+}
+// x คูณ (high, low) หารด้วย 2 ยกกำลัง 128 เศษที่เหลือทำให้ผลเป็นเลขคี่
+fn lifted(high: Int, low: Int, x: Int) -> Int {
+    part = upper_half(low, x)
+    rest = high * x + part
+    var out = upper_half(high, x)
+    // เทียบแบบไม่มีเครื่องหมาย: น้อยกว่าตัวที่บวกคือล้น
+    if bit_xor(rest, shift_left(1, 63)) < bit_xor(part, shift_left(1, 63)) { out = out + 1 }
+    if rest != 0 && rest != 1 { return bit_or(out, 1) }
     return out
 }
-fn reaches(r: Int, up: Int, s: Int, even: Bool) -> Bool {
-    test = big_test(r, up, s)
-    return test > 0 || even && test == 0
+// 128 บิตบนของ 10 ยกกำลัง e ปัดขึ้น คำนวณเมื่อใช้ครั้งแรก
+fn power_of_ten(e: Int) -> Int {
+    at = scratch() + 4096 + (e + 292) * 16
+    if word_at(at) != 0 { return at }
+    a = big(0)
+    b = big(1)
+    none = big(2)
+    put_word(none, 0)
+    bits = shift_right(e * 1741647, 19)
+    if e >= 0 {
+        big_set(a, 1, 0)
+        for i in 0..e { big_times(a, 10) }
+        big_set(b, 1, bits)
+    } else {
+        big_set(a, 1, 0 - bits)
+        big_set(b, 1, 0)
+        for i in e..0 { big_times(b, 10) }
+    }
+    var high = 0
+    var low = 0
+    for i in 0..128 {
+        high = bit_or(shift_left(high, 1), bit_and(shift_right(low, 63), 1))
+        low = shift_left(low, 1)
+        if big_test(a, none, b) >= 0 {
+            big_less(a, b)
+            low = low + 1
+        }
+        big_times(a, 2)
+    }
+    if word_at(a) > 0 {
+        low = low + 1
+        if low == 0 { high = high + 1 }
+    }
+    put_word(at, high)
+    put_word(at + 8, low)
+    return at
 }

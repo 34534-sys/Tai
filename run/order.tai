@@ -100,6 +100,7 @@ fn places_of(keys: Int) -> Int {
 // Array ของ Int รับไปเป็นของตัวเอง ให้ตัวที่เรียงแล้ว
 fn whole_sorted(items: Int) -> Int {
     count = size_of(items)
+    if count > 2000 { return whole_sorted_by_digits(items) }
     var a = list_own(items)
     var b = list_new(2, count)
     set_size(b, count)
@@ -119,6 +120,106 @@ fn whole_sorted(items: Int) -> Int {
     }
     value_drop(5, b)
     return a
+}
+// เรียงทีละหลักของฐาน 2,048 จากหลักท้าย หลักที่ทุกตัวเหมือนกันข้ามได้
+fn whole_sorted_by_digits(items: Int) -> Int {
+    count = size_of(items)
+    var a = list_own(items)
+    var b = list_new(2, count)
+    set_size(b, count)
+    // จำนวนของแต่ละหลัก หกหลัก นับในรอบเดียว
+    seen = list_new(2, 12288)
+    for i in 0..12288 { put_word(seen + i * 8 + 32, 0) }
+    for i in 0..count {
+        x = bit_xor(word_at(a + 32 + i * 8), shift_left(1, 63))
+        count_digit(seen + 32, bit_and(x, 2047))
+        count_digit(seen + 16416, bit_and(shift_right(x, 11), 2047))
+        count_digit(seen + 32800, bit_and(shift_right(x, 22), 2047))
+        count_digit(seen + 49184, bit_and(shift_right(x, 33), 2047))
+        count_digit(seen + 65568, bit_and(shift_right(x, 44), 2047))
+        count_digit(seen + 81952, bit_and(shift_right(x, 55), 511))
+    }
+    for k in 0..6 {
+        places = seen + 32 + k * 16384
+        by = k * 11
+        var all = 2047
+        if k == 5 { all = 511 }
+        one = bit_and(shift_right(bit_xor(word_at(a + 32), shift_left(1, 63)), by), all)
+        if word_at(places + one * 8) != count {
+            // จำนวนกลายเป็นที่แรกของแต่ละหลัก
+            var at = b + 32
+            for i in 0..2048 {
+                many = word_at(places + i * 8)
+                put_word(places + i * 8, at)
+                at = at + many * 8
+            }
+            for i in 0..count {
+                x = word_at(a + 32 + i * 8)
+                place = places + bit_and(shift_right(bit_xor(x, shift_left(1, 63)), by), all) * 8
+                to = word_at(place)
+                put_word(to, x)
+                put_word(place, to + 8)
+            }
+            old = a
+            a = b
+            b = old
+        }
+    }
+    value_drop(5, seen)
+    value_drop(5, b)
+    return a
+}
+fn count_digit(places: Int, digit: Int) { put_word(places + digit * 8, word_at(places + digit * 8) + 1) }
+// ให้ตัวที่ n จากน้อยไปมากอยู่ที่ n ตัวก่อนหน้าไม่มากกว่า ตัวหลังไม่น้อยกว่า (quickselect ของ Hoare)
+fn settle_at(a: Int, n: Int) {
+    base = a + 32
+    want = base + n * 8
+    var low = base
+    var high = base + size_of(a) * 8 - 8
+    var tries = 0
+    while low < high {
+        tries = tries + 1
+        // ข้อมูลที่ทำให้แบ่งไม่ได้ดีซ้ำ ๆ เรียงทั้งหมดแทน ผลที่ช่องนั้นเหมือนกัน
+        if tries > 100 {
+            sorted = whole_sorted(list_copy(a, 2, size_of(a)))
+            copy_bytes(base, sorted + 32, size_of(a) * 8)
+            value_drop(5, sorted)
+            high = low
+        }
+        x = middle_of(word_at(low), word_at(low + shift_right(high - low, 4) * 8), word_at(high))
+        var i = low
+        var j = high
+        while i <= j {
+            while word_at(i) < x { i = i + 8 }
+            while word_at(j) > x { j = j - 8 }
+            if i <= j {
+                old = word_at(i)
+                put_word(i, word_at(j))
+                put_word(j, old)
+                i = i + 8
+                j = j - 8
+            }
+        }
+        if want <= j { high = j } else if want >= i { low = i } else { low = high }
+    }
+}
+fn middle_of(a: Int, b: Int, c: Int) -> Int {
+    if a < b {
+        if b < c { return b }
+        if a < c { return c }
+        return a
+    }
+    if a < c { return a }
+    if b < c { return c }
+    return b
+}
+// ให้ตัวที่น้อยที่สุดตั้งแต่ n อยู่ที่ n
+fn put_least_first(a: Int, n: Int) {
+    var best = n
+    for i in n..size_of(a) { if word_at(a + 32 + i * 8) < word_at(a + 32 + best * 8) { best = i } }
+    old = word_at(a + 32 + n * 8)
+    put_word(a + 32 + n * 8, word_at(a + 32 + best * 8))
+    put_word(a + 32 + best * 8, old)
 }
 fn merge_wholes(to: Int, from: Int, middle: Int, end: Int) {
     var i = from

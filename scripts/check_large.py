@@ -49,6 +49,7 @@ def mixed(n):
 def main():
     uses = ["x# % (a + 9)", "x# % 3", "x# / 5", "f64(x#)", "x# > -500"]
     programs = [(f"{n} whole numbers, {u}", whole(n, u)) for n in (60, 4500) for u in uses]
+    programs.append(("8000 whole numbers", whole(8000, uses[1])))
     programs += [(f"{n} mixed", mixed(n)) for n in (100, 330, 340, 700, 1500)]
     wrong = 0
     with tempfile.TemporaryDirectory() as d:

@@ -161,6 +161,8 @@ fn mistakes_say_the_same() {
             "print(round(1e999))\n",
             "print(int(sqrt(-1.0)))\n",
             "print(shift_left(1, 64))\n",
+            "fn any(v) = [v, 1][0]\nprint(map(any(\"ab\"), fn(x) = x))\n",
+            "struct P { x: Int, name: String }\nfn any(v) = [v, 1, \"a\"][0]\nprint(P(any(\"a\"), any(5)))\n",
             "n = -1\nprint(shift_right(1, n))\n",
             "fn f(x: Int) -> Int {\n    if x == 0 { return 0 }\n    return f(x - 1) + 1\n}\nprint(f(9999))\nprint(f(10000))\n",
             "fn even(x: Int) -> Bool {\n    if x == 0 { return true }\n    return odd(x - 1)\n}\nfn odd(x: Int) -> Bool = x != 0 && even(x - 1)\nprint(even(9001))\nprint(even(20000))\n",

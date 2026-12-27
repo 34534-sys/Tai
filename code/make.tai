@@ -434,7 +434,72 @@ fn too_large(op: Int) -> Int {
     return 6
 }
 
+// ฟังก์ชันที่ขึ้นต้นด้วยการเทียบแล้วคืนค่าที่มีอยู่แล้ว เช่น if n < 2 { return n } ออกได้ก่อนเก็บรีจิสเตอร์ของผู้เรียก
+// ว่างเมื่อทำไม่ได้ ที่ของค่าคือที่ที่ผู้เรียกส่งมา เพราะยังไม่มีอะไรถูกย้าย
+fn early_exit(w: Where, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, makers: Array<Int>, way: Array<Int>, given: Array<Int>, arrive: Array<Int>) -> Array<Int> {
+    last = blocks[1] - 1
+    if last < blocks[0] { return [] }
+    if insts[last * 8] != 39 { return [] }
+    for i in blocks[0]..last { if way[i] != 1 && way[i] != 2 { return [] } }
+    d = makers[insts[last * 8 + 3]]
+    if d < 0 { return [] }
+    if way[d] != 1 || insts[d * 8] != 15 && insts[d * 8] != 16 { return [] }
+    var homes = filled(len(w.types), -1)
+    for k in 0..len(given) {
+        if arrive[k] >= 64 { return [] }
+        homes[given[k]] = arrive[k]
+    }
+    for side in 3..5 {
+        x = insts[d * 8 + side]
+        if w.fixed[x] == 0 && homes[x] < 0 || w.fixed[x] == 3 { return [] }
+    }
+    first = insts[last * 8 + 7]
+    for no in 0..2 {
+        var at = first
+        if no == 1 { at = first + 2 + pool[first + 1] }
+        b = pool[at] * 5
+        end = blocks[b + 1] - 1
+        var plain = end >= blocks[b]
+        if plain { plain = insts[end * 8] == 40 }
+        for i in blocks[b]..end { if way[i] != 2 { plain = false } }
+        if plain {
+            more = insts[end * 8 + 7]
+            var answers: Array<Int> = []
+            for k in 0..pool[more] {
+                var v = pool[more + 1 + k]
+                // ค่าที่ช่องนั้นได้รับคือค่าที่ส่งไป
+                place = v - blocks[b + 2]
+                if place >= 0 && place < blocks[b + 3] { v = pool[at + 2 + place] }
+                if w.fixed[v] == 0 && homes[v] < 0 || w.fixed[v] == 3 { plain = false }
+                answers = push(answers, v)
+            }
+            targets = passing(0, w.types, answers)
+            for t in targets { if t >= 64 { plain = false } }
+            if plain {
+                here = Where(homes, w.fixed, w.numbers, w.types, 0, 0)
+                test = compared(here, insts, makers, way, d)
+                exit = push(pass(here, answers, targets), a_ret())
+                // ข้ามไปเมื่อไม่ใช่ทางนี้
+                condition = bit_xor(test[len(test) - 1], 1 - no)
+                return joined(push(slice(test, 0, len(test) - 1), a_b_if(condition, len(exit) + 1)), exit)
+            }
+        }
+    }
+    return []
+}
+
+// เงื่อนไขตรงข้ามของคำสั่งกระโดด
+fn other_way(jump: Int) -> Int {
+    if jump < 0x40000000 || jump >= 0x80000000 { return bit_xor(jump, 0x1000000) }
+    return bit_xor(jump, 1)
+}
 fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int>, all_pool: Array<Int>, room: Int) -> Code {
+    code = code_in(all_types, all_blocks, all_insts, all_pool, room, false)
+    // การกระโดดตามเงื่อนไขไปได้ 262,143 คำสั่ง ฟังก์ชันที่ยาวกว่านั้นทำใหม่ให้ข้ามการกระโดดธรรมดาแทน
+    if code.error != "the function is too long" { return code }
+    return code_in(all_types, all_blocks, all_insts, all_pool, room, true)
+}
+fn code_in(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int>, all_pool: Array<Int>, room: Int, long: Bool) -> Code {
     order = walk(all_blocks, all_insts, all_pool)
     slim = slimmed(all_types, all_blocks, all_insts, all_pool, order)
     types = slim.types
@@ -496,7 +561,11 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
     if frame > 16000000 { return Code([], [], 0, "the frame is too large") }
     w = Where(places.homes, fixed, numbers, types, spill, used)
 
+    var given: Array<Int> = []
+    for k in 0..blocks[3] { given = push(given, blocks[2] + k) }
+    arrive = passing(0, types, given)
     var out: Array<Int> = []
+    if frame + top > 0 { out = early_exit(w, blocks, insts, pool, makers, way, given, arrive) }
     var calls: Array<Int> = []
     var i = 0
     while i < len(kept_whole) {
@@ -525,11 +594,8 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
     }
     goodbye = push(goodbye, a_ret())
 
-    var given: Array<Int> = []
-    for k in 0..blocks[3] { given = push(given, blocks[2] + k) }
     var from: Array<Int> = []
     var to: Array<Int> = []
-    arrive = passing(0, types, given)
     for k in 0..len(given) {
         if places.homes[given[k]] >= 0 {
             var s = arrive[k]
@@ -665,9 +731,17 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
                         near_moves = yes_moves
                         far = no
                         far_moves = no_moves
-                        if jump < 0x40000000 || jump >= 0x80000000 { jump = bit_xor(jump, 0x1000000) } else { jump = bit_xor(jump, 1) }
+                        jump = other_way(jump)
                     }
-                    if len(far_moves) > 0 { stubs = push(push(stubs, len(out)), far) } else { jumps = push(push(push(jumps, len(out)), pool[far]), 0) }
+                    if long {
+                        out = push(out, other_way(jump) + 2 * 32)
+                        jump = a_b(0)
+                    }
+                    if len(far_moves) > 0 { stubs = push(push(stubs, len(out)), far) } else {
+                        var kind = 0
+                        if long { kind = 1 }
+                        jumps = push(push(push(jumps, len(out)), pool[far]), kind)
+                    }
                     out = push(out, jump)
                     for word in near_moves { out = push(out, word) }
                     if pool[near] != next {
@@ -700,14 +774,13 @@ fn make_code(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int
     var s = 0
     while s < len(stubs) {
         far = len(out) - stubs[s]
-        out[stubs[s]] = out[stubs[s]] + far * 32
+        if long { out[stubs[s]] = a_b(far) } else { out[stubs[s]] = out[stubs[s]] + far * 32 }
         for word in edge(w, blocks, pool, stubs[s + 1]) { out = push(out, word) }
         jumps = push(push(push(jumps, len(out)), pool[stubs[s + 1]]), 1)
         out = push(out, a_b(0))
         s += 2
     }
-    // การกระโดดตามเงื่อนไขไปได้ 262,143 คำสั่ง
-    if len(out) > 250000 { return Code([], [], 0, "the function is too long") }
+    if len(out) > 30000000 || len(out) > 250000 && !long { return Code([], [], 0, "the function is too long") }
     var j = 0
     while j < len(jumps) {
         far = starts[jumps[j + 1]] - jumps[j]

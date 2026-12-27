@@ -111,6 +111,11 @@ fn dict_put(d: Int, key: Int, tag: Int, x: Int) -> Int {
         value_drop(old, item)
         return out
     }
+    return dict_add(out, key, tag, x)
+}
+// เพิ่มชื่อที่ยังไม่มีใน Dict ที่มีเจ้าของคนเดียว
+fn dict_add(d: Int, key: Int, tag: Int, x: Int) -> Int {
+    var out = d
     count = size_of(out)
     room = memory_get(3, out + 16)
     if count == room {

@@ -10,10 +10,19 @@ import lower
 import program
 fn runner_of(folder: String) -> Array {
     var runner: Array = []
+    var known: Dict<String> = {}
     for name in ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json", "files", "process", "csv", "allow", "parallel", "secret"] {
         part = read_file(read_text(f"{folder}/{name}.tai"), 0)
         if part.error != "" { fail(f"{name}: {part.error}") }
-        for x in part.steps { runner = push(runner, x) }
+        for x in part.steps {
+            // สองไฟล์ที่มีชื่อเดียวกัน ตัวหลังจะแทนตัวแรกเงียบ ๆ
+            n = defines(x.step)
+            if n != "" {
+                if has(known, n) { fail(f"{name}: {n} is already in {known[n]}") }
+                known[n] = name
+            }
+            runner = push(runner, x)
+        }
     }
     return runner
 }
