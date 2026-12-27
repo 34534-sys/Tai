@@ -1,12 +1,14 @@
 // สิ่งที่โปรแกรมทำนอกตัวเองได้ คือ [permissions] ใน tai.toml กติกาเดียวกับ src/allow.rs
 //
 // 440 ในต้นข้อมูลคือรายการข้อ หรือ 0 เมื่อไม่จำกัด แต่ละข้อขึ้นต้นด้วยอักษรบอกชนิด:
-// r อ่าน w เขียน x โปรแกรมอื่น a โฟลเดอร์ของแอป e ตัวแปรของระบบที่เป็นความลับ ที่ของ r และ w เป็นที่อยู่เต็ม
+// ! กำแพงของ --sandbox ดู wall.tai ซึ่งอยู่ข้อแรก r อ่าน w เขียน x โปรแกรมอื่น a โฟลเดอร์ของแอป e ตัวแปรของระบบที่เป็นความลับ ที่ของ r และ w เป็นที่อยู่เต็ม
 // ทุกฟังก์ชันที่ใช้ไฟล์หรือโปรแกรมอื่นต้องถามที่นี่ก่อน
 
 // all คือทุกข้อ แต่ละข้อจบด้วยไบต์ศูนย์ โปรแกรมไม่เริ่มเมื่อใช้ข้อใดไม่ได้
 fn rules_from(all: Int) -> Int {
     var rules = list_new(0, 8)
+    var written = list_new(0, 8)
+    var wall = false
     var from = 0
     for i in 0..size_of(all) { if byte_of(all, i) == 0 {
         kind = byte_of(all, from)
@@ -20,11 +22,14 @@ fn rules_from(all: Int) -> Int {
             }
             rules = list_push(rules, 4, rule_text(kind, full))
             text_drop(full)
-        } else { rules = list_push(rules, 4, rule_text(kind, name)) }
+            written = list_push(written, 4, text_append(text_start(""), name))
+        } else if kind == 33 { wall = true } else { rules = list_push(rules, 4, rule_text(kind, name)) }
         text_drop(name)
         from = i + 1
     } }
     put_cell(440, rules)
+    if wall { build_wall(written) }
+    value_drop(5, written)
     return 0
 }
 fn rule_text(kind: Int, name: Int) -> Int {
@@ -92,17 +97,26 @@ fn covers(kind: Int, path: Int) -> Bool {
 fn may_read(name: Int) -> Int {
     if cell_at(440) == 0 { return 0 }
     path = real_place(name)
-    if path < 0 { return no_place(name, path) }
+    if path < 0 { return not_found(name, path, "read this", "read") }
     fine = covers(114, path)
     text_drop(path)
     if fine { return 0 }
     return refused(name, "read this", "read")
 }
 fn no_place(name: Int, path: Int) -> Int = wrong_with(21, text_add_own(text_append(text_start(name), ": "), place_reason(path)))
+// หลังกำแพง แม้แต่ที่ของไฟล์ข้างนอกก็หาไม่ได้
+fn not_found(name: Int, path: Int, what: Int, key: Int) -> Int {
+    here = walled_from()
+    if here != 0 {
+        text_drop(here)
+        if path == 0 - 1 || path == 0 - 13 { return refused(name, what, key) }
+    }
+    return no_place(name, path)
+}
 fn may_write(name: Int) -> Int {
     if cell_at(440) == 0 { return 0 }
     path = real_place(name)
-    if path < 0 { return no_place(name, path) }
+    if path < 0 { return not_found(name, path, "write this", "write") }
     code = may_change(name, path)
     text_drop(path)
     return code

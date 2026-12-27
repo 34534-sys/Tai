@@ -107,18 +107,37 @@ fn rules_at(rules: String, root: String) -> String {
     } }
     return out
 }
+// ข้อ ! บอกให้โปรแกรมกั้นตัวเองก่อนเริ่ม ดู run/wall.tai โปรแกรมที่ไม่มี [permissions] ทำอะไรไม่ได้เลย
+fn with_wall(p: Whole_program, walled: Bool) -> Whole_program {
+    if !walled { return p }
+    return Whole_program(p.steps, p.files, p.paths, p.graph, true, "!" + from_codes([0]) + p.rules, p.notes)
+}
+fn wall_possible(p: Whole_program) {
+    if starts_with(p.rules, "x") || contains(p.rules, from_codes([0]) + "x") { fail("--sandbox cannot start other programs, remove run from [permissions]") }
+    if uses_any(p, ["window", "window_test"]) { fail("--sandbox cannot open windows yet, run it without --sandbox") }
+}
+// โปรแกรมเรียกฟังก์ชันของภาษาตัวใดตัวหนึ่ง
+fn uses_any(p: Whole_program, names: Array<String>) -> Bool {
+    var own: Dict<Bool> = {}
+    for one in p.steps { own[defines(one.step)] = true }
+    for c in calls_in(p.steps, []) { if contains(names, c.name) && !has(own, c.name) { return true } }
+    return false
+}
 // ที่ของโปรแกรมที่โหลดได้เลย หรือว่างเมื่อเพิ่งสร้าง
 struct Ready { file: String, fresh: Bool }
 fn ready_program(path: String) -> Ready {
-    return ready_from(path, read_at(path))
+    return ready_from(path, read_at(path), false)
 }
-fn ready_from(path: String, p: Read_program) -> Ready {
+fn ready_from(path: String, p: Read_program, walled: Bool) -> Ready {
     folder = cache_folder()
-    file = f"{folder}/{fingerprint(p)}"
+    var file = f"{folder}/{fingerprint(p)}"
+    if walled { file = file + ".walled" }
     fresh = !exists(file)
     if fresh {
         checked = checked_at(path, p)
-        made = made_program(path, with_files(checked, checked.files.names, rules_at(checked.rules, checked.graph.root)))
+        if walled { wall_possible(checked) }
+        ready = with_files(checked, checked.files.names, rules_at(checked.rules, checked.graph.root))
+        made = made_program(path, with_wall(ready, walled))
         old = list_dir(folder)
         if len(old) > 400 { for x in old { low_forget(f"{folder}/{x}") } }
         overwrite_text(file + ".notes", notes_text(path, checked.notes))
@@ -158,18 +177,21 @@ fn without(all: Array<String>, from: Int, end: Int) -> Array<String> {
 }
 fn run_program(given: Array<String>, l: Limits) {
     path = l.rest[1]
-    ready = ready_program(path)
+    ready = ready_from(path, read_at(path), l.sandbox)
     if ready.fresh { low_again(joined(["tai"], given)) }
     if low_is_screen(2) { low_say(read_text(ready.file + ".notes")) }
-    if l.sandbox { fail("--sandbox does not work in the runner written in Tai yet") }
+    var told: Array<String> = []
+    var pipe = 0
+    if is_thai_reader() {
+        told = ["tai", "--in-thai"]
+        if l.sandbox { pipe = low_apart(told) }
+    }
     if l.time > 0.0 || l.memory > 0.0 {
         var end = 0
         if l.time > 0.0 { end = int(l.time * 1000.0) + 1 }
         low_watch(end, int(l.memory * 1000000.0), limit_text(f"stopped after {l.time} s, see --max-time"), limit_text(f"needs more than {l.memory} MB of memory, see --max-memory"))
     }
-    var told: Array<String> = []
-    if is_thai_reader() { told = ["tai", "--in-thai"] }
-    low_load(ready.file, slice(l.rest, 1, len(l.rest)), told, false)
+    low_load(ready.file, slice(l.rest, 1, len(l.rest)), told, pipe)
 }
 fn limit_text(e: String) -> String {
     if is_thai_reader() { return "ข้อผิดพลาด: " + in_thai(sources()["speak"], e) + "\n" }
@@ -214,9 +236,9 @@ fn test_one(path: String, given: Array<String>) {
     if !read.ok { say_failed(path, with_place(path, read.error)) }
     checked = attempt(checked_program(read.value))
     if !checked.ok { say_failed(path, with_module(path, checked.error)) }
-    ready = ready_from(path, read.value)
+    ready = ready_from(path, read.value, false)
     if ready.fresh { low_again(joined(["tai"], given)) }
-    low_load(ready.file, [path], ["tai", "--tested", path], false)
+    low_load(ready.file, [path], ["tai", "--tested", path], 0)
 }
 // ข้อผิดพลาดที่โปรแกรมพิมพ์ โดยไม่มีชื่อไฟล์ คำแนะนำ และบรรทัดของโค้ด
 fn bare_error(path: String, said: String) -> String {
@@ -254,7 +276,7 @@ fn bench_file(path: String) {
 // งานที่คำสั่งนี้ส่งให้ตัวเอง
 fn own_work(all: Array<String>) {
     if all[0] == "--test-one" { test_one(all[1], all) }
-    if all[0] == "--bench-one" { low_load(ready_program(all[1]).file, [all[1]], ["tai", "--benched", all[1], all[2]], true) }
+    if all[0] == "--bench-one" { low_load(ready_program(all[1]).file, [all[1]], ["tai", "--benched", all[1], all[2]], 1) }
     if all[0] == "--tested" { say_failed(all[1], bare_error(all[1], all[2])) }
     if all[0] == "--benched" {
         if all[3] != "" {
@@ -272,9 +294,7 @@ fn compare_files(all: Array<String>) {
     // พบทุกข้อผิดพลาดก่อนเริ่มรัน
     for x in o.files {
         p = checked_at(x, read_at(x))
-        var own: Dict<Bool> = {}
-        for one in p.steps { own[defines(one.step)] = true }
-        for c in calls_in(p.steps, []) { if contains(["run", "run_live"], c.name) && !has(own, c.name) { external = true } }
+        if uses_any(p, ["run", "run_live"]) { external = true }
         file = real_path(x)
         if contains(paths, file) { fail(x + " is listed twice") }
         paths = push(paths, file)
@@ -331,6 +351,8 @@ fn build_file(all: Array<String>, project: Bool) {
     path = all[1]
     var out = path
     if file_ext(path) != "" { out = slice(path, 0, len(path) - len(file_ext(path))) }
+    var walled = false
+    var native = false
     var i = 2
     while i < len(all) {
         x = all[i]
@@ -338,20 +360,24 @@ fn build_file(all: Array<String>, project: Bool) {
             i += 1
             if i == len(all) { fail("missing output path") }
             out = all[i]
-        } else if x == "--app" || x == "--sandbox" { fail(x + " does not work in the runner written in Tai yet") } else if !contains(["--native", "--release", "--no-jit"], x) { fail("unknown option " + x) }
+        } else if x == "--sandbox" { walled = true } else if x == "--native" { native = true } else if x == "--app" { fail(x + " does not work in the runner written in Tai yet") } else if !contains(["--release", "--no-jit"], x) { fail("unknown option " + x) }
         i += 1
     }
+    if native && walled { fail("--sandbox and --native do not work together, build it without --native") }
     read = read_at(path)
     p = checked_at(path, read)
+    if walled { wall_possible(p) }
     var stamp = Stamp("", "", "", false)
     if project {
-        stamp = stamp_of(out, fingerprint(read))
+        var key = fingerprint(read)
+        if walled { key = key + "-walled" }
+        stamp = stamp_of(out, key)
         if stamp.fresh {
             print("fresh " + out)
             return_now()
         }
     } else if is_there(out) { fail(out + " already exists, delete it first or choose a new -o path") }
-    made = made_program(path, with_files(p, set_at(p.files.names, 0, file_name(path)), p.rules))
+    made = made_program(path, with_wall(with_files(p, set_at(p.files.names, 0, file_name(path)), p.rules), walled))
     bytes = mac_program(made, file_name(path))
     put_program(bytes, out, stamp.before != "")
     if project { overwrite_safely(stamp.file, f"tai-build-v1 {stamp.key} {digest(bytes)}\n") }
@@ -432,7 +458,8 @@ fn command(given: Array<String>) {
         format_file(all)
         return_now()
     }
-    var l = limits_of(all)
+    var l = Limits(all, false, 0.0, 0.0)
+    if all[0] == "run" { l = limits_of(all) }
     all = l.rest
     if len(all) > 2 && all[0] == "run" && !starts_with(all[1], "-") { if all[2] == "--" { all = without(all, 2, 3) } }
     if !starts_with(all[0], "-") && ends_with(all[0], ".tai") { all = joined(["run"], all) }

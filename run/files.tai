@@ -173,8 +173,11 @@ fn give_truth(x: Bool) -> Int {
 }
 // ที่อยู่เต็มโดยไม่มีลิงก์ หรือลบเลขข้อผิดพลาด
 fn real_path(path: Int) -> Int {
-    at = system_call("realpath", path + 32, 0)
-    if at == 0 { return 0 - system_wrong() }
+    p = place_here(path)
+    at = system_call("realpath", p + 32, 0)
+    why = system_wrong()
+    text_drop(p)
+    if at == 0 { return 0 - why }
     t = with_zero(text_until_zero(at))
     system_free(at)
     return t

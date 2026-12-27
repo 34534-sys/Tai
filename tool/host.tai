@@ -1,7 +1,8 @@
 // สิ่งที่คำสั่ง tai ขอจากระบบ เขียนด้วยภาษาใกล้เครื่องแบบเดียวกับโฟลเดอร์ run โปรแกรมของผู้ใช้ไม่มีไฟล์นี้อยู่ข้างใน
 
 // โหลดโปรแกรมที่ code/image.tai อธิบาย แล้วรันแทนโปรแกรมนี้ words คือชื่อกับอาร์กิวเมนต์ กลับมาเฉพาะเมื่อโหลดไม่ได้
-// told ที่ไม่ว่างคืออาร์กิวเมนต์ของ tai ที่รับข้อผิดพลาดของโปรแกรมไปต่อ always คือไปต่อเสมอ แม้ไม่ผิด
+// told ที่ไม่ว่างคืออาร์กิวเมนต์ของ tai ที่รับข้อผิดพลาดของโปรแกรมไปต่อ
+// always: 0 ไปต่อเมื่อผิด 1 ไปต่อเสมอ มากกว่านั้นคือท่อจาก low_apart ที่รับข้อผิดพลาดแทน
 fn low_load(path: Int, words: Int, told: Int, always: Int) -> Int {
     all = whole_file(path)
     if all < 0 { return file_wrong("run", path, why_of(all)) }
@@ -65,6 +66,34 @@ fn low_again(words: Int) -> Int {
     send()
     system_call("execv", own_path() + 16, words_for_system(words))
     return wrong_with(21, text_add_own(text_start("tai: "), reason(system_wrong())))
+}
+// หลังกำแพงของ --sandbox เริ่มโปรแกรมอื่นไม่ได้ จึงแยกโปรเซสไว้ก่อน มันรอข้อผิดพลาดจากท่อที่ได้กลับมา
+// แล้วกลายเป็น tai words ที่แปล เมื่อไม่มีข้อผิดพลาดมันจบเงียบ ๆ
+fn low_apart(words: Int) -> Int {
+    send()
+    at = allocate(16)
+    var why = system_done(system_call("pipe", at))
+    if why == 0 {
+        id = four(system_call("fork"))
+        if id < 0 { why = system_wrong() }
+        if id == 0 {
+            close(half_at(at + 4))
+            var t = text_new(65536)
+            var got = 1
+            while got > 0 {
+                t = text_room(t, 65536)
+                got = read_some(half_at(at), t + 32 + size_of(t), 65536)
+                if got > 0 { set_size(t, size_of(t) + got) }
+                if got < 0 { if system_wrong() == 4 { got = 1 } }
+            }
+            value_keep(5, words)
+            if size_of(t) > 0 { low_again(list_push(list_push(words, 4, t), 4, text_start("0"))) }
+            system_call("_exit", 0)
+        }
+        close(half_at(at))
+    }
+    if why != 0 { return wrong_with(21, reason(why)) }
+    return give(2, half_at(at + 4))
 }
 fn low_say(t: Int) -> Int {
     send()
@@ -160,7 +189,12 @@ fn exit_told(code: Int) -> Int {
     all = cell_at(408)
     count = word_at(all)
     time = nanoseconds() - word_at(all + 65568)
-    if count > 0 || word_at(all + 65560) != 0 {
+    always = word_at(all + 65560)
+    if always > 1 {
+        write_all(always, all + 8, count)
+        close(always)
+        waited(0 - 1)
+    } else if count > 0 || always != 0 {
         put_byte(all + 8 + count, 0)
         list = list_push(word_at(all + 65552), 4, text_from(all + 8, all + 8 + count))
         low_again(list_push(list, 4, text_of_whole(time)))

@@ -1,0 +1,156 @@
+// กำแพงของระบบสำหรับ --sandbox: ระบบปฏิเสธสิ่งที่ [permissions] ไม่ได้บอก แม้ allow.tai จะลืมถาม ไม่มีทางออก
+// กติกาเดียวกับ src/sandbox.rs ข้อ ! ในรายการของ allow.tai คือกำแพงนี้ ตามด้วยโฟลเดอร์ที่โปรแกรมเริ่ม
+// เพราะหลังกำแพงไม่มีใครถามระบบได้ว่าอยู่ที่ไหน
+
+// โฟลเดอร์ที่โปรแกรมเริ่ม หรือ 0 เมื่อไม่มีกำแพง ผู้รับคืนข้อความนี้
+fn walled_from() -> Int {
+    rules = cell_at(440)
+    if rules == 0 { return 0 }
+    if size_of(rules) == 0 { return 0 }
+    rule = list_item(rules, 0)
+    if byte_of(rule, 0) != 33 { return 0 }
+    return text_part(rule, 1, size_of(rule))
+}
+// ที่อยู่ที่ระบบใช้ได้หลังกำแพง เป็นข้อความใหม่ที่จบด้วยศูนย์
+fn place_here(name: Int) -> Int {
+    here = walled_from()
+    if here == 0 { return for_system(name) }
+    if text_starts(name, "/") || size_of(name) == 0 {
+        text_drop(here)
+        return for_system(name)
+    }
+    full = with_zero(below(here, name))
+    text_drop(here)
+    return full
+}
+fn no_wall(why: Int) {
+    t = text_append(text_add_own(text_start("error: "), why), "\n")
+    say_and_end(t + 32, size_of(t), 1)
+}
+// written คือชื่อของ r และ w ตามที่เขียนไว้
+fn build_wall(written: Int) {
+    dot = with_zero(text_start("."))
+    here = real_path(dot)
+    text_drop(dot)
+    if here < 0 { no_wall(system_reason(0 - here)) }
+    rules = cell_at(440)
+    count = size_of(rules)
+    var above = above_of(text_start(""), here)
+    // โฟลเดอร์ของแอปต้องมีก่อน เพราะหลังกำแพงสร้างไม่ได้
+    for i in 0..count { if byte_of(list_item(rules, i), 0) == 97 {
+        rule = list_item(cell_at(440), i)
+        name = text_part(rule, 1, size_of(rule))
+        if app_folder(name) != 0 { no_wall(text_append(text_start(""), cell_at(48))) }
+        text_drop(name)
+        folder = given_item()
+        above = above_written(above, here, folder)
+        text_drop(folder)
+    } }
+    for i in 0..size_of(written) { above = above_written(above, here, list_item(written, i)) }
+    var t = text_start("(version 1)(deny default)(allow sysctl-read)(allow file-read* (literal \"/dev/null\")(literal \"/dev/urandom\"))")
+    var serve = false
+    all = cell_at(440)
+    for i in 0..size_of(all) {
+        rule = list_item(all, i)
+        kind = byte_of(rule, 0)
+        if kind == 115 { serve = true }
+        if kind == 114 || kind == 119 {
+            path = text_part(rule, 1, size_of(rule))
+            above = above_of(above, path)
+            t = place_allowed(t, kind, path)
+            text_drop(path)
+        }
+    }
+    t = text_add_own(t, above)
+    // ไฟล์ที่บอกว่าการรันครั้งต่อไปทำอะไรได้ ข้อสุดท้ายที่ตรงคือข้อที่ใช้
+    t = text_append(t, "(deny file-write* (regex #\"\\.([tT][aA][iI]|[nN][oO][rR][aA])$\")(regex #\"/[tT][aA][iI]\\.([tT][oO][mM][lL]|[lL][oO][cC][kK])$\"))")
+    if serve { t = text_append(t, "(allow network-bind network-inbound (local ip \"localhost:*\"))") }
+    t = with_zero(t)
+    wrong = allocate(8)
+    put_word(wrong, 0)
+    if bit_and(system_call("sandbox_init", t + 32, 0, wrong), 0xffffffff) != 0 {
+        var why = text_start("no reason given")
+        if word_at(wrong) != 0 { why = text_lossy(text_until_zero(word_at(wrong))) }
+        no_wall(text_add_own(text_start("the system refused --sandbox: "), text_trim(why)))
+    }
+    give_back(wrong, 8)
+    text_drop(t)
+    // โฟลเดอร์ของแอปใช้ได้เมื่อโปรแกรมขอ เหมือนตอนไม่มีกำแพง
+    var kept = list_push(list_new(0, count + 1), 4, rule_text(33, here))
+    for i in 0..count {
+        rule = list_item(cell_at(440), i)
+        kept = list_push(kept, 4, text_part(rule, 0, size_of(rule)))
+    }
+    text_drop(here)
+    value_drop(5, cell_at(440))
+    put_cell(440, kept)
+}
+// ชื่อในภาษาของกำแพง
+fn wall_quoted(start: Int, path: Int) -> Int {
+    var t = text_append(start, "\"")
+    var from = 0
+    for i in 0..size_of(path) {
+        c = byte_of(path, i)
+        if c == 34 || c == 92 {
+            t = text_append(text_add_own(t, text_part(path, from, i)), "\\")
+            from = i
+        }
+    }
+    return text_append(text_add_own(t, text_part(path, from, size_of(path))), "\"")
+}
+fn place_allowed(start: Int, kind: Int, path: Int) -> Int {
+    if kind == 114 { return text_append(wall_quoted(text_append(start, "(allow file-read* (subpath "), path), "))") }
+    var t = text_append(wall_quoted(text_append(start, "(allow file-write* (subpath "), path), "))")
+    p = for_system(path)
+    if !is_folder(mode_of(p, false)) {
+        // SQLite เก็บไฟล์เหล่านี้ไว้ข้างฐานข้อมูลขณะแก้
+        t = beside_allowed(beside_allowed(beside_allowed(t, path, "-journal"), path, "-wal"), path, "-shm")
+    }
+    text_drop(p)
+    return t
+}
+fn beside_allowed(start: Int, path: Int, end: Int) -> Int {
+    name = text_append(text_append(text_start(""), path), end)
+    t = text_append(wall_quoted(text_append(start, "(allow file-read* file-write* (literal "), name), "))")
+    text_drop(name)
+    return t
+}
+fn may_look(start: Int, path: Int) -> Int = text_append(wall_quoted(text_append(start, "(allow file-read-metadata (literal "), path), "))")
+// เพื่อหาว่าไฟล์อยู่ที่ไหน ระบบดูทุกโฟลเดอร์และลิงก์ระหว่างทาง
+fn above_of(start: Int, path: Int) -> Int {
+    var t = may_look(start, path)
+    for i in 0..size_of(path) { if is_slash(path, i) {
+        var end = i
+        if i == 0 { end = 1 }
+        part = text_part(path, 0, end)
+        t = may_look(t, part)
+        text_drop(part)
+    } }
+    return t
+}
+// ชื่อตามที่เขียน และชื่อที่ระบบเรียกลิงก์ระหว่างทาง คือโฟลเดอร์จริงที่ลิงก์อยู่
+fn above_written(start: Int, here: Int, name: Int) -> Int {
+    var full = 0
+    if text_starts(name, "/") { full = text_append(text_start(""), name) } else { full = below(here, name) }
+    var t = above_of(start, full)
+    for i in 1..size_of(full) + 1 {
+        var ends = i == size_of(full)
+        if !ends { ends = is_slash(full, i) }
+        from = name_start(full, i)
+        if ends && from < i {
+            folder = with_zero(text_part(full, 0, from))
+            home = real_path(folder)
+            text_drop(folder)
+            if home >= 0 {
+                last = text_part(full, from, i)
+                link = below(home, last)
+                t = may_look(t, link)
+                text_drop(home)
+                text_drop(last)
+                text_drop(link)
+            }
+        }
+    }
+    text_drop(full)
+    return t
+}

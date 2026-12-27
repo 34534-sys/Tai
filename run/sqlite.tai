@@ -41,7 +41,9 @@ fn low_db_open(path: Int) -> Int {
     clear_lane(h, 43)
     put_word(h, 1)
     put_word(h + 24, 27)
-    p = for_system(path)
+    here = walled_from()
+    var p = 0
+    if here != 0 && limited { p = place_here(path) } else { p = for_system(path) }
     code = system_call("sqlite3_open", p + 32, h + 32)
     text_drop(p)
     if word_at(h + 32) == 0 {
@@ -52,6 +54,11 @@ fn low_db_open(path: Int) -> Int {
     put_cell(120, h)
     var why = sqlite_checked(h, code)
     if why == 0 { why = sqlite_command(h, "PRAGMA foreign_keys = ON") }
+    if here != 0 {
+        text_drop(here)
+        // โฟลเดอร์ของไฟล์ชั่วคราวอยู่อีกฝั่งของกำแพง
+        if why == 0 && limited { why = sqlite_command(h, "PRAGMA temp_store = MEMORY") }
+    }
     if why == 0 && cell_at(440) != 0 { why = sqlite_checked(h, system_call("sqlite3_set_authorizer", word_at(h + 32), code_here("@database_stays"), 0)) }
     if why != 0 {
         value_drop(5, h)

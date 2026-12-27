@@ -1,6 +1,7 @@
 // ฟังก์ชันใน tool/host.tai ที่คำสั่ง tai เรียกได้ เนื้อที่นี่ไม่ถูกเรียก บอกแค่ชนิด
-fn low_load(path: String, words: Array<String>, told: Array<String>, always: Bool) { }
+fn low_load(path: String, words: Array<String>, told: Array<String>, always: Int) { }
 fn low_again(words: Array<String>) { }
+fn low_apart(words: Array<String>) -> Int = 0
 fn low_say(text: String) { }
 fn low_show(text: String) { }
 fn low_exit(code: Int) { }
