@@ -426,7 +426,7 @@ fn prepared(steps: Array, library: Array, runner: Array, files: Files, start: Us
     var all = routines(routines(routines({}, runner, "@"), steps, ""), library, "")
     if len(library) > 0 { all["?takes"] = signatures() }
     // โปรแกรมที่ไม่มีตารางหรือ Tensor ไม่มีโค้ดของมัน ชิ้นถัดไปอาจมี
-    if !piece { for owner, all_of_it in {"%DataFrame": ["@table_get", "@table_same", "@table_text", "@scan_text"], "%Tensor": ["@tensor_same", "@tensor_text"], "%Database": ["@database_free", "@databases_close"]} { if !has(all, owner) {
+    if !piece { for owner, all_of_it in { "%DataFrame": ["@table_get", "@table_same", "@table_text", "@scan_text"], "%Tensor": ["@tensor_same", "@tensor_text"], "%Database": ["@database_free", "@databases_close"] } { if !has(all, owner) {
         for n in all_of_it {
             f: Routine = all[n]
             var none = Whole(0)
@@ -626,7 +626,7 @@ fn system_names(cpu: Int, system: Int, all: Array<String>) -> Array<String> {
         return out
     }
     for n in all {
-        if starts_with(n, "sqlite3_") { out = push(out, "/usr/lib/libsqlite3.dylib:" + n) } else if starts_with(n, "objc_") || starts_with(n, "class_") || starts_with(n, "object_") || starts_with(n, "sel_") { out = push(out, "/usr/lib/libobjc.A.dylib:" + n) } else if cpu == 0 { out = push(out, n) } else if in_words(n, " stat lstat opendir readdir ") { out = push(out, n + "$INODE64") } else if n == "realpath" { out = push(out, "realpath$DARWIN_EXTSN") } else { out = push(out, n) }
+        if starts_with(n, "sqlite3_") { out = push(out, "/usr/lib/libsqlite3.dylib:" + n) } else if starts_with(n, "objc_") || starts_with(n, "class_") || starts_with(n, "object_") || starts_with(n, "sel_") { out = push(out, "/usr/lib/libobjc.A.dylib:" + n) } else if n == "realpath" { out = push(out, "realpath$DARWIN_EXTSN") } else if cpu == 0 { out = push(out, n) } else if in_words(n, " stat lstat opendir readdir ") { out = push(out, n + "$INODE64") } else { out = push(out, n) }
     }
     return out
 }

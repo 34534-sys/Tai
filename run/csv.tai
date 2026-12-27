@@ -139,12 +139,14 @@ fn rows_start(path: Int, block: Int) -> Int {
     text_drop(p)
     if is_minus(file) { return text_wrong(path, system_wrong()) }
     var room = block
+    var size = 0
     if room == 0 {
         size = file_seek(file, 0, 2)
         file_seek(file, 0, 0)
         room = greatest(65536, least(size + 1, least(greatest(size / 16, 524288), 2097152)))
     }
-    r = allocate(96)
+    r = allocate(104)
+    put_word(r + 96, size)
     put_word(r, 1)
     put_word(r + 8, file)
     put_word(r + 16, allocate(room + 16))
@@ -175,7 +177,7 @@ fn rows_free(r: Int) {
     close(word_at(r + 8))
     give_back(word_at(r + 16), word_at(r + 24) + 16)
     words_free(r)
-    give_back(r, 96)
+    give_back(r, 104)
 }
 // อ่านเพิ่ม โดยเลื่อนส่วนที่ยังไม่ได้ใช้ไปหน้าสุด หรือขยายที่พักเมื่อแถวยาวกว่าที่พัก คืนเลขข้อผิดพลาด
 fn rows_more(r: Int) -> Int {

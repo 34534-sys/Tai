@@ -470,11 +470,6 @@ fn low_comparable(a: Int, rows: Int) -> Int {
 fn low_ordered(a: Int, rows: Int, thai: Int, down: Int) -> Int {
     count = size_of(rows)
     kind = word_at(a + 24)
-    // คู่ของเลขที่เรียงแล้วได้ลำดับเดียวกัน กับแถว
-    pairs = allocate(count * 16 + 16)
-    ends = list_new(2, 8)
-    var last = ends
-    var used = 0
     var ranks = 0
     if kind == 23 { ranks = value_ranks(word_at(a + 32), thai) } else if kind == 0 || kind == 1 || kind == 4 {
         if kind != 1 { ranks = few_ranks(a, rows, thai) }
@@ -485,41 +480,102 @@ fn low_ordered(a: Int, rows: Int, thai: Int, down: Int) -> Int {
         }
     }
     top = shift_left(1, 63)
-    for i in 0..count {
-        row = row_at(rows, i)
-        var key = 0
-        var there = true
-        if kind == 2 || kind == 21 {
-            key = bit_xor(word_at(a + 32 + row * 8), top)
-            there = kind == 2 || key != 0
-        } else if kind == 3 || kind == 22 {
-            x = memory_as_real(word_at(a + 32 + row * 8))
-            there = x == x
-            key = real_key(x)
-        } else if kind == 23 {
-            id = pair_at(a + 40 + row * 2)
-            there = id != 65535
-            if there { key = word_at(ranks + 32 + id * 8) }
-        } else {
-            key = word_at(ranks + 32 + i * 8)
-            there = key >= 0
+    ends = list_new(2, 8)
+    var last = ends
+    var used = 0
+    // รอบแรกหาช่วงของเลข รอบสองเขียน เลขในช่วงแคบอยู่กับแถวในแปดไบต์ (at) ไม่เช่นนั้นเป็นคู่ (pairs)
+    var low = 0
+    var high = 0
+    var at = 0
+    var pairs = 0
+    for step in 0..2 {
+        if step == 1 {
+            // แถวไม่ถึง 2^32 เพราะแถวหนึ่งใช้อย่างน้อยหนึ่งไบต์
+            if high - low >= 0 && high - low < 0x100000000 && size_of(a) < 0x100000000 { at = list_new(2, count) } else { pairs = allocate(count * 16 + 16) }
+            used = 0
         }
-        if there {
-            if down != 0 { key = bit_xor(key, 0 - 1) }
-            put_word(pairs + used * 16, key)
-            put_word(pairs + used * 16 + 8, row)
-            used = used + 1
-        } else { last = list_push(last, 2, row) }
+        base = bit_xor(low, top)
+        for i in 0..count {
+            row = row_at(rows, i)
+            var key = 0
+            var there = true
+            if kind == 2 || kind == 21 {
+                key = bit_xor(word_at(a + 32 + row * 8), top)
+                there = kind == 2 || key != 0
+            } else if kind == 3 || kind == 22 {
+                x = memory_as_real(word_at(a + 32 + row * 8))
+                there = x == x
+                key = real_key(x)
+            } else if kind == 23 {
+                id = pair_at(a + 40 + row * 2)
+                there = id != 65535
+                if there { key = word_at(ranks + 32 + id * 8) }
+            } else {
+                key = word_at(ranks + 32 + i * 8)
+                there = key >= 0
+            }
+            if there {
+                if down != 0 { key = bit_xor(key, 0 - 1) }
+                if step == 0 {
+                    x = bit_xor(key, top)
+                    if used == 0 || x < low { low = x }
+                    if used == 0 || x > high { high = x }
+                } else if at != 0 { put_word(at + 32 + used * 8, bit_or(shift_left(key - base, 32), row)) } else {
+                    put_word(pairs + used * 16, key)
+                    put_word(pairs + used * 16 + 8, row)
+                }
+                used = used + 1
+            } else if step == 1 { last = list_push(last, 2, row) }
+        }
     }
     if ranks != 0 { value_drop(5, ranks) }
-    sorted = pairs_sorted(pairs, used, count * 16 + 16)
-    out = list_new(2, count)
-    for i in 0..used { put_word(out + 32 + i * 8, word_at(sorted + i * 16 + 8)) }
+    var out = 0
+    if at != 0 { out = words_sorted(at, used, high - low) } else {
+        sorted = pairs_sorted(pairs, used, count * 16 + 16)
+        out = list_new(2, count)
+        for i in 0..used { put_word(out + 32 + i * 8, word_at(sorted + i * 16 + 8)) }
+        give_back(sorted, count * 16 + 16)
+    }
     for i in 0..size_of(last) { put_word(out + 32 + (used + i) * 8, word_at(last + 32 + i * 8)) }
     set_size(out, count)
-    give_back(sorted, count * 16 + 16)
     value_drop(5, last)
     return give(5, out)
+}
+// เรียงตาม 32 บิตบนซึ่งไม่เกิน most แล้วเหลือแต่ 32 บิตล่าง รับ Array ไป ให้ Array ที่เรียงแล้ว
+fn words_sorted(from: Int, count: Int, most: Int) -> Int {
+    var a = from
+    var left = most
+    var shift = 32
+    if left != 0 {
+        var b = list_new(2, word_at(from + 16))
+        seen = allocate(16384)
+        while left != 0 {
+            clear_lane(seen, 2048)
+            for i in 0..count { count_digit(seen, bit_and(shift_right(word_at(a + 32 + i * 8), shift), 2047)) }
+            var sum = 0
+            for i in 0..2048 {
+                n = word_at(seen + i * 8)
+                put_word(seen + i * 8, sum)
+                sum = sum + n
+            }
+            for i in 0..count {
+                x = word_at(a + 32 + i * 8)
+                digit = seen + bit_and(shift_right(x, shift), 2047) * 8
+                n = word_at(digit)
+                put_word(digit, n + 1)
+                put_word(b + 32 + n * 8, x)
+            }
+            old = a
+            a = b
+            b = old
+            shift = shift + 11
+            left = shift_right(left, 11)
+        }
+        give_back(seen, 16384)
+        value_drop(5, b)
+    }
+    for i in 0..count { put_word(a + 32 + i * 8, bit_and(word_at(a + 32 + i * 8), 0xffffffff)) }
+    return a
 }
 // ศูนย์มีที่เดียว ลำดับแบบไม่มีเครื่องหมาย
 fn real_key(x: Float64) -> Int {

@@ -886,7 +886,7 @@ fn low_gathered(tag: Int, r: Int, parts: Int, kinds: Int) -> Int {
             if to == 23 { put_word(out + 32, list_new(4, 0)) }
         } else if word_at(old + 16) < count {
             size = list_size(to)
-            room = count + count / 2
+            room = greatest(count + count / 8, least(count * 16, rows_in_all(r)))
             out = grown(old, word_at(old + 16) * size + list_head(to), room * size + list_head(to), size_of(old) * size + list_head(to))
             put_word(out + 16, room)
             list_write(list_item(parts, 0), c, 5, out)
@@ -952,6 +952,11 @@ fn low_gathered(tag: Int, r: Int, parts: Int, kinds: Int) -> Int {
     }
     give_back(outs, width * 8)
     return give(0, 0)
+}
+// จำนวนแถวของทั้งไฟล์ เดาจากแถวที่อ่านแล้ว ที่ที่จองเกินไม่กินหน่วยความจำจนกว่าจะเขียน 0 คือไม่รู้
+fn rows_in_all(r: Int) -> Int {
+    if word_at(r + 48) < 64 { return 0 }
+    return f64_room(word_at(r + 96), word_at(r + 48), word_at(r + 88))
 }
 fn has_gaps(a: Int) -> Bool {
     kind = word_at(a + 24)

@@ -1,0 +1,22 @@
+// ช่วงของค่าที่พอดี 32 บิต เกินไปหนึ่ง และกว้างสุด แถวที่ค่าเท่ากันอยู่ตามเดิม
+fn show(top: Int) -> Unit {
+    t = dataframe({ "k": [top, 0, 7, top, 0, top - 1], "i": [0, 1, 2, 3, 4, 5] })
+    up = t |> arrange(k)
+    down = t |> arrange(desc(k))
+    print(up.i, down.i)
+}
+show(4294967294)
+show(4294967295)
+show(4294967296)
+show(9223372036854775807)
+w = dataframe({ "k": [9223372036854775807, -9223372036854775807, 0, -1], "i": [0, 1, 2, 3] })
+a = w |> arrange(k)
+b = w |> arrange(desc(k))
+print(a.i, b.i)
+g = dataframe({ "k": [2.5, na(), -0.0, 0.0, na(), -2.5], "i": [0, 1, 2, 3, 4, 5] })
+c = g |> arrange(k)
+d = g |> arrange(desc(k))
+print(c.i, d.i)
+s = dataframe({ "k": [5, 5, 5], "i": [0, 1, 2] })
+e = s |> arrange(k)
+print(e.i)
