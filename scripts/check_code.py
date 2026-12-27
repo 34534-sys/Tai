@@ -129,7 +129,9 @@ def arm64(pick):
         D = [f"d{i}" for i in (d, n, m)]
         for name in ("fadd", "fsub", "fmul", "fdiv"):
             add(f"a_{name}({d}, {n}, {m})", f"{name} {', '.join(D)}")
-        for name in ("fmov", "fabs", "fneg", "fsqrt"):
+        # The whole register is copied, which costs nothing on the CPUs of Apple.
+        add(f"a_fmov({d}, {n})", f"mov v{d}.16b, v{n}.16b")
+        for name in ("fabs", "fneg", "fsqrt"):
             add(f"a_{name}({d}, {n})", f"{name} {D[0]}, {D[1]}")
         add(f"a_fcmp({n}, {m})", f"fcmp {D[1]}, {D[2]}")
         add(f"a_fcmp_zero({n})", f"fcmp {D[1]}, #0.0")

@@ -1472,7 +1472,11 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         return plain(dropped(w, test.b, got), test.v, "Bool")
     }
     if starts_with(n, "$") { return question(w, b, n, args) }
-    if n == "push" || n == "put" || n == "set_at" || n == "[]=" { return replaced(w, b, n, args, -1) }
+    if n == "push" || n == "put" || n == "set_at" || n == "[]=" {
+        got = replaced(w, b, n, args, -1)
+        if w.moved < 0 || !is_slot(w, args[0], w.moved) { return got }
+        return Got(gone(got.b, b.now[w.moved]), got.v, got.type, got.own, got.tag, got.parts)
+    }
     if n == "print" { return printed(w, b, args) }
     if n == "fail" && len(args) == 1 { return never(failed(w, b, args[0])) }
     if n == "assert" && len(args) == 1 {
@@ -1561,7 +1565,7 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
                     code = low_call(w, c, "@value_real", [x.tag, x.v])
                     real = from_cells(fault_code(code.b, code.v), false)
                     got = opened(real.b, real, "Float64")
-                } else { 
+                } else {
                     if start.type != "" { return no_value(c, f"{n} of {start.type}") }
                     return no_value(c, f"{n} of a value whose type is known when it runs")
                 }
@@ -2963,12 +2967,36 @@ fn changed_slot(w: Around, b: Body, slot: Int, x: Expr) -> Body {
         }
         else {}
     }
-    var value = evaluate(w, b, x)
+    // a = push(push(a, x), y): ก้อนเดิมให้ชั้นในไปได้เลย ไม่เช่นนั้นคัดลอกทั้งก้อนทุกครั้ง
+    given = is_chain(w, b, x, slot)
+    var here = w
+    if given { here = Around(w.all, w.names, w.result, w.end, w.next, w.base, slot) }
+    var value = evaluate(here, b, x)
     key = watched(w, b, slot, Variable(name_at(w, slot), 0, 0))
     if key != "" { value = seen_in(value, key, x, value.type) }
     var got = kept(w, as_type(w, value, kind))
     if kind == "" && b.line > 0 { got = followed(w, in_slot(got.b, slot, false), got) }
+    if given { return into_slot(got.b, slot, got) }
     return into_slot(dropped(w, got.b, in_slot(got.b, slot, true)), slot, got)
+}
+// push put หรือ set_at ซ้อนกันรอบตัวแปรที่จะได้ผล ซึ่งใช้ตัวแปรนั้นที่เดียว ตัวแปรของชิ้นมีเจ้าของอีกที่จึงไม่นับ
+fn is_chain(w: Around, b: Body, x: Expr, slot: Int) -> Bool {
+    if !in_words(base_of(b.kinds[slot]), " Array Dict ") || has(w.all, "?outer") && is_held(b, slot) { return false }
+    return used_times(w, x, slot) == 1 && chain_starts(w, x, slot)
+}
+fn chain_starts(w: Around, x: Expr, slot: Int) -> Bool {
+    match x {
+        Invoke(n, args) { return in_words(n, " push put set_at ") && !has(w.all, n) && (is_slot(w, args[0], slot) || chain_starts(w, args[0], slot)) }
+        else { return false }
+    }
+}
+fn used_times(w: Around, x: Expr, slot: Int) -> Int {
+    var uses = 0
+    for one in outside(x, 9223372036854775807, []) { match one {
+        Variable(n, _, _) { if w.names[n] == slot { uses += 1 } }
+        else {}
+    } }
+    return uses
 }
 // ---- ชิ้นของโปรแกรมที่ยังมีต่อ ดู code/session.tai ----
 //
@@ -3089,12 +3117,7 @@ fn is_slot(w: Around, x: Expr, slot: Int) -> Bool {
 }
 // s = s + ... ที่ไม่ใช้ s อีก: ต่อที่เดิมได้
 fn grows(w: Around, x: Expr, slot: Int) -> Bool {
-    var uses = 0
-    for one in outside(x, 9223372036854775807, []) { match one {
-        Variable(n, _, _) { if w.names[n] == slot { uses += 1 } }
-        else {}
-    } }
-    return uses == 1 && first_is(w, x, slot, false)
+    return used_times(w, x, slot) == 1 && first_is(w, x, slot, false)
 }
 fn first_is(w: Around, x: Expr, slot: Int, joins: Bool) -> Bool {
     match x {

@@ -132,6 +132,31 @@ fn uses(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<In
     return Uses(makers, counts, inside)
 }
 
+// ลำดับของบิตที่ตั้งอยู่ใน x บวก start
+fn set_bits(x: Int, start: Int) -> Array<Int> {
+    var out: Array<Int> = []
+    var rest = x
+    var at = start
+    while rest != 0 {
+        while bit_and(rest, 255) == 0 {
+            rest = shift_right(rest, 8)
+            at += 8
+        }
+        if bit_and(rest, 1) == 1 { out = push(out, at) }
+        rest = shift_right(rest, 1)
+        at += 1
+    }
+    return out
+}
+// ค่าที่ต้องยังอยู่เมื่อออกจากช่อง ช่องละ wide จำนวนใน bits จำนวนละ 62 ค่า
+fn going_on(bits: Array<Int>, wide: Int, to: Array<Int>) -> Array<Int> {
+    if len(to) == 0 { return filled(wide, 0) }
+    var out = slice(bits, to[0] * wide, to[0] * wide + wide)
+    for k in 1..len(to) { for w in 0..wide { out[w] = bit_or(out[w], bits[to[k] * wide + w]) } }
+    return out
+}
+fn has_bit(bits: Array<Int>, k: Int) -> Bool = k >= 0 && bit_and(bits[max(k, 0) / 62], shift_left(1, max(k, 0) % 62)) != 0
+
 fn place_all(cpu: Int, types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, order: Array<Int>, makers: Array<Int>, counts: Array<Int>, inside: Array<Int>, way: Array<Int>) -> Places {
     values = len(types)
     many = len(blocks) / 5
@@ -182,11 +207,9 @@ fn place_all(cpu: Int, types: Array<Int>, blocks: Array<Int>, insts: Array<Int>,
     }
 
     // ค่าที่ต้องยังอยู่เมื่อเข้าแต่ละช่อง และน้ำหนักของค่า
-    wide = values / 62 + 1
-    var bits = filled(wide * many, 0)
-    var in_first = filled(many, -1)
-    var in_next: Array<Int> = []
-    var in_value: Array<Int> = []
+    // เฉพาะค่าที่ใช้นอกช่องที่เกิดมีลำดับในชุดบิต
+    var column = filled(values, -1)
+    var crossers: Array<Int> = []
     var weight = filled(values, 0)
     // ค่าที่คำสั่งใช้ คำสั่ง i ใช้ตั้งแต่ need_from[i] ถึงก่อน need_from[i + 1] คำสั่งในช่องที่ไปไม่ถึงไม่ใช้อะไร
     var need_from = filled(len(insts) / 8 + 1, 0)
@@ -201,25 +224,9 @@ fn place_all(cpu: Int, types: Array<Int>, blocks: Array<Int>, insts: Array<Int>,
                 for v in needs(insts, pool, makers, way, i) {
                     need = push(need, v)
                     weight[v] += worth
-                    if born[v] != b {
-                        var open = [b]
-                        while len(open) > 0 {
-                            at = open[len(open) - 1]
-                            open = slice(open, 0, len(open) - 1)
-                            cell = at * wide + v / 62
-                            bit = shift_left(1, v % 62)
-                            if at != born[v] && bit_and(bits[cell], bit) == 0 {
-                                bits[cell] = bit_or(bits[cell], bit)
-                                in_next = push(in_next, in_first[at])
-                                in_first[at] = len(in_value)
-                                in_value = push(in_value, v)
-                                var e = from_first[at]
-                                while e >= 0 {
-                                    open = push(open, from[e])
-                                    e = from_next[e]
-                                }
-                            }
-                        }
+                    if born[v] != b && column[v] < 0 {
+                        column[v] = len(crossers)
+                        crossers = push(crossers, v)
                     }
                 }
             }
@@ -227,29 +234,50 @@ fn place_all(cpu: Int, types: Array<Int>, blocks: Array<Int>, insts: Array<Int>,
         }
     }
 
+    // ค่าที่ช่องถัดไปต้องใช้และไม่ได้เกิดในช่องนี้ ต้องอยู่ตั้งแต่เข้าช่องนี้ ไล่จากท้ายไปต้น ลูปทำให้ต้องไล่ซ้ำ
+    wide = len(crossers) / 62 + 1
+    var bits = filled(wide * many, 0)
+    for b in order { for i in blocks[b * 5]..blocks[b * 5 + 1] { for k in need_from[i]..need_to[i] {
+        v = need[k]
+        if born[v] != b { bits[b * wide + column[v] / 62] = bit_or(bits[b * wide + column[v] / 62], shift_left(1, column[v] % 62)) }
+    } } }
+    var born_first = filled(many, -1)
+    var born_next = filled(len(crossers), -1)
+    for k, v in crossers { if born[v] >= 0 {
+        born_next[k] = born_first[born[v]]
+        born_first[born[v]] = k
+    } }
+    var changed = true
+    while changed {
+        changed = false
+        for n in 0..len(order) {
+            b = order[len(order) - 1 - n]
+            var row = going_on(bits, wide, next_blocks(insts, pool, blocks[b * 5 + 1] - 1))
+            var k = born_first[b]
+            while k >= 0 {
+                row[k / 62] = bit_and(row[k / 62], bit_not(shift_left(1, k % 62)))
+                k = born_next[k]
+            }
+            for w in 0..wide {
+                had = bits[b * wide + w]
+                if bit_or(had, row[w]) != had {
+                    bits[b * wide + w] = bit_or(had, row[w])
+                    changed = true
+                }
+            }
+        }
+    }
+
     // ค่าที่อยู่ข้ามการเรียกฟังก์ชันในทางที่รันบ่อย
     var crosses = filled(values, 0)
-    var stays = filled(values, -1)
-    var last = filled(values, -1)
+    var crossing = filled(wide, 0)
     for b in order {
         if blocks[b * 5 + 4] == 0 {
             var call = -1
             for i in blocks[b * 5]..blocks[b * 5 + 1] { if insts[i * 8] == 36 || insts[i * 8] == 37 { call = i } }
             if call >= 0 {
-                for to in next_blocks(insts, pool, blocks[b * 5 + 1] - 1) {
-                    var e = in_first[to]
-                    while e >= 0 {
-                        stays[in_value[e]] = b
-                        e = in_next[e]
-                    }
-                }
-                var e = in_first[b]
-                while e >= 0 {
-                    v = in_value[e]
-                    if stays[v] == b { crosses[v] = 1 }
-                    last[v] = blocks[b * 5]
-                    e = in_next[e]
-                }
+                stays = going_on(bits, wide, next_blocks(insts, pool, blocks[b * 5 + 1] - 1))
+                for w in 0..wide { crossing[w] = bit_or(crossing[w], bit_and(bits[b * wide + w], stays[w])) }
                 // ลำดับของการเรียกครั้งล่าสุดก่อนคำสั่งที่ใช้ เทียบกับที่ค่าเกิด
                 var before = -1
                 for i in blocks[b * 5]..blocks[b * 5 + 1] {
@@ -261,15 +289,16 @@ fn place_all(cpu: Int, types: Array<Int>, blocks: Array<Int>, insts: Array<Int>,
                     }
                     v = insts[i * 8 + 2]
                     if insts[i * 8] == 36 || insts[i * 8] == 37 { before = i }
-                    if v >= 0 { if stays[v] == b && call > i { crosses[v] = 1 } }
+                    if v >= 0 { if has_bit(stays, column[v]) && call > i { crosses[v] = 1 } }
                 }
                 for k in 0..blocks[b * 5 + 3] {
                     v = blocks[b * 5 + 2] + k
-                    if stays[v] == b { crosses[v] = 1 }
+                    if has_bit(stays, column[v]) { crosses[v] = 1 }
                 }
             }
         }
     }
+    for w in 0..wide { for k in set_bits(crossing[w], w * 62) { crosses[crossers[k]] = 1 } }
 
     var homes = filled(values, -1)
     // ที่ที่อยากได้ เพราะไม่ต้องย้าย
@@ -295,23 +324,17 @@ fn place_all(cpu: Int, types: Array<Int>, blocks: Array<Int>, insts: Array<Int>,
     var saved_first = filled(len(insts) / 8, -1)
     var saved_next: Array<Int> = []
     var saved: Array<Int> = []
-    stays = filled(values, -1)
-    last = filled(values, -1)
+    var last = filled(values, -1)
+    // ค่าที่อยู่ในรีจิสเตอร์ตอนนี้ ค่าที่ต้องยังอยู่มีหลายพันค่าได้ แต่ในจำนวนนั้นอยู่ในรีจิสเตอร์ไม่เกิน 64
+    var housed = filled(wide, 0)
     for b in order {
         var owner = filled(64, -1)
-        var e = in_first[b]
-        while e >= 0 {
-            home = homes[in_value[e]]
-            if home >= 0 && home < 64 { owner[home] = in_value[e] }
-            e = in_next[e]
+        for w in 0..wide {
+            here = bit_and(bits[b * wide + w], housed[w])
+            if here != 0 { for k in set_bits(here, w * 62) { owner[homes[crossers[k]]] = crossers[k] } }
         }
-        for to in next_blocks(insts, pool, blocks[b * 5 + 1] - 1) {
-            e = in_first[to]
-            while e >= 0 {
-                stays[in_value[e]] = b
-                e = in_next[e]
-            }
-        }
+        stays = going_on(bits, wide, next_blocks(insts, pool, blocks[b * 5 + 1] - 1))
+        var e = -1
         for i in blocks[b * 5]..blocks[b * 5 + 1] { for k in need_from[i]..need_to[i] { last[need[k]] = i } }
         // ค่าที่ช่องรับ แล้วค่าที่แต่ละคำสั่งให้
         for i in blocks[b * 5] - 1..blocks[b * 5 + 1] {
@@ -339,7 +362,7 @@ fn place_all(cpu: Int, types: Array<Int>, blocks: Array<Int>, insts: Array<Int>,
                 for k in need_from[i]..need_to[i] {
                     v = need[k]
                     home = homes[v]
-                    if last[v] == i && stays[v] != b && home >= 0 && home < 64 { if owner[home] == v { owner[home] = -1 } }
+                    if last[v] == i && !has_bit(stays, column[v]) && home >= 0 && home < 64 { if owner[home] == v { owner[home] = -1 } }
                 }
                 op = insts[i * 8]
                 v = insts[i * 8 + 2]
@@ -373,10 +396,12 @@ fn place_all(cpu: Int, types: Array<Int>, blocks: Array<Int>, insts: Array<Int>,
                     for r in free_order(cpu, types[v] == 4, false) { if weight[owner[r]] < weight[least] { least = owner[r] } }
                     if least != v { best = homes[least] }
                     homes[least] = 64 + slots
+                    if column[least] >= 0 { housed[column[least] / 62] = bit_and(housed[column[least] / 62], bit_not(shift_left(1, column[least] % 62))) }
                     slots += 1
                 }
                 if best >= 0 {
                     homes[v] = best
+                    if column[v] >= 0 { housed[column[v] / 62] = bit_or(housed[column[v] / 62], shift_left(1, column[v] % 62)) }
                     owner[best] = v
                     // ค่าที่ส่งกลับมาที่ช่องนี้อยากอยู่ที่เดียวกัน
                     if i < blocks[b * 5] {
@@ -399,7 +424,7 @@ fn place_all(cpu: Int, types: Array<Int>, blocks: Array<Int>, insts: Array<Int>,
             // ค่าที่ไม่มีใครใช้ต่อในช่องนี้และไม่ออกไปไหน
             for v in new {
                 home = homes[v]
-                if home >= 0 && home < 64 && last[v] < i && stays[v] != b { if owner[home] == v { owner[home] = -1 } }
+                if home >= 0 && home < 64 && last[v] < i && !has_bit(stays, column[v]) { if owner[home] == v { owner[home] = -1 } }
             }
         }
     }

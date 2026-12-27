@@ -72,7 +72,7 @@ try:
     assert run("[x, y]") == [("value", {"text/plain": "[20, 5]"})]
     # It waits outside of Tai, where nothing can stop it.
     begin = time.monotonic()
-    (kind, text), = run("fn page(r) = text_response(\"\")\nserve(0, page)", stop=1)[-1:]
+    (kind, text), = run("fn page(r) = text_response(200, \"\")\nserve(0, page)", stop=1)[-1:]
     assert kind == "error" and ("ended" in text), text
     assert time.monotonic() - begin < 20
     assert run("1 + 1") == [("value", {"text/plain": "2"})]
