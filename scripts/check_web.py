@@ -1,6 +1,7 @@
 """Exercise real loopback requests against the interpreter and a native executable."""
 import http.client as http
 import json
+import os
 import pathlib
 import select
 import socket
@@ -84,6 +85,12 @@ with tempfile.TemporaryDirectory() as d:
     verify([tai,"run",src])
     sp.run([tai,"build",src,"--native", "--release","-o",exe],check=True)
     verify([exe])
+    if "TAI_MAKER" in os.environ:
+        for cpu in ("arm64", "arm64-guard", "x86_64"):
+            made = pathlib.Path(d)/cpu
+            sp.run([os.environ["TAI_MAKER"],pathlib.Path(__file__).resolve().parents[1]/"run",cpu,src,made],check=True)
+            made.chmod(0o755)
+            verify([made])
     for expr in ("serve(0, missing)", "serve(0, 42)", "fn bad(a: Int) -> Int { return a }\nserve(0, bad)"):
         src.write_text(expr)
         for action in ("check","run"):

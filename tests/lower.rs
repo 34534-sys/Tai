@@ -272,6 +272,9 @@ fn rules_of(src: &str) -> Option<String> {
         let list = found.map_or("[]", |(_, x)| &x[..=x.find(']').unwrap()]);
         toml += &format!("{key} = {list}\n")
     }
+    if rules.contains("\"serve\": true") {
+        toml += "serve = true\n"
+    }
     Some(toml)
 }
 /// Files, other programs, the keyboard and `[permissions]`, which a program gives in its first
@@ -300,6 +303,107 @@ fn tables() {
 #[test]
 fn pages() {
     on_both_cpus("pages", include_str!("lower_pages.txt"))
+}
+/// `serve`: the same requests, right and wrong, to both. scripts/check_serve.py makes more of them.
+#[test]
+fn serving() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let d = dir("serving");
+    let modules = "fn inner(x) { return 100 / x }\n";
+    let src = r#"import two
+fn api(req) {
+    if req.path == "/echo" { return json_response(200, req) }
+    if req.path == "/code" { return text_response(parse_int(req.query), "ผล") }
+    if req.path == "/page" { return html_response(200, html_page("ก", [element("p", {}, req.body)])) }
+    if req.path == "/css" { return css_response(200, "p {}") }
+    if req.path == "/none" { return {"status": 200} }
+    if req.path == "/module" { return json_response(200, inner(0)) }
+    if req.path == "/deep" { return api(req) }
+    return json_response(200, 1 / len(req.query))
+}
+print(attempt(serve_n(70000, 1, api)).error, attempt(serve_n(1, 0, api)).error)
+serve_n(0, COUNT, api)
+print("end")
+"#;
+    let get = |x: &str| format!("GET {x} HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\n\r\n");
+    let post = |head: &str, body: &str| {
+        format!("POST /echo HTTP/1.1\r\nHost: localhost:PORT\r\n{head}\r\n\r\n{body}")
+    };
+    let asked = [
+        get("/echo?a=1"),
+        get("/code?204"),
+        get("/code?205"),
+        get("/code?304"),
+        get("/code?599"),
+        get("/code?600"),
+        get("/page"),
+        get("/css"),
+        get("/none"),
+        get("/module"),
+        get("/deep"),
+        get("/a'b\"c"),
+        get("/echo").replace("GET", "HEAD"),
+        get("/echo").replace("GET", "TRACE"),
+        get("/echo").replace("PORT", "1"),
+        get("/echo").replace("\r\n\r\n", "\r\nOrigin: http://example.org\r\n\r\n"),
+        get("/ก"),
+        post("Content-Length: 9", "ไทย"),
+        post("Content-Length: 9", "ไท"),
+        post("content-length: 1048577", ""),
+        post("Transfer-Encoding: chunked", ""),
+        post("Expect: 100-continue", ""),
+        post("X: 1", ""),
+        post(&format!("X: {}", "a".repeat(16400)), ""),
+        "nothing".into(),
+    ];
+    fs::write(d.0.join("two.tai"), modules).unwrap();
+    let mut c = Command::new("arch");
+    let other = c.args(["-x86_64", "/usr/bin/true"]).status().unwrap();
+    let mut known: Option<(String, String, Vec<String>)> = None;
+    for cpu in ["", "arm64", "arm64-guard", "x86_64"] {
+        if cpu == "x86_64" && !other.success() {
+            continue;
+        }
+        let src = src.replace("COUNT", &asked.len().to_string());
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
+        c.args(["run", "0.tai"]);
+        fs::write(d.0.join("0.tai"), &src).unwrap();
+        if !cpu.is_empty() {
+            let o = build(&d, cpu, &[&src]);
+            assert!(o.status.success(), "{}", text(&o));
+            let own = d.0.join("0");
+            Command::new("chmod").arg("+x").arg(&own).status().unwrap();
+            c = Command::new(own);
+        }
+        c.current_dir(&d.0);
+        c.stdout(std::process::Stdio::piped());
+        let mut p = c.stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let mut told = BufReader::new(p.stderr.take().unwrap());
+        let mut first = String::new();
+        told.read_line(&mut first).unwrap();
+        let port = first.trim_end().rsplit(':').next().unwrap().to_owned();
+        let answers = asked.iter().map(|x| {
+            let place = format!("127.0.0.1:{port}");
+            let mut s = std::net::TcpStream::connect(place).unwrap();
+            s.write_all(x.replace("PORT", &port).as_bytes()).unwrap();
+            let _ = s.shutdown(std::net::Shutdown::Write);
+            let mut out = Vec::new();
+            // The server may close with bytes it did not read.
+            let _ = s.read_to_end(&mut out);
+            String::from_utf8(out).unwrap().replace(&port, "PORT")
+        });
+        let answers: Vec<_> = answers.collect();
+        let (mut said, mut printed) = (String::new(), String::new());
+        told.read_to_string(&mut said).unwrap();
+        let mut out = p.stdout.take().unwrap();
+        out.read_to_string(&mut printed).unwrap();
+        assert!(p.wait().unwrap().success(), "{cpu}: {said}");
+        let all = (said, printed, answers);
+        match &known {
+            None => known = Some(all),
+            Some(x) => assert_eq!(*x, all, "{cpu}"),
+        }
+    }
 }
 /// Tensor, Matrix and Float32.
 #[test]
@@ -923,18 +1027,6 @@ fn what_does_not_work_yet_is_said() {
     let wanted = "0.tai: line 2: metal_available does not work in the runner written in Tai yet";
     assert!(text(&o).contains(wanted), "{}", text(&o));
     assert!(!d.0.join("0").exists());
-    // A function given by name to something of the language that is not there yet.
-    let o = build(
-        &d,
-        "arm64",
-        &["fn api(req: Dict) -> Dict { return json_response(200, req) }\nserve(8080, api)\n"],
-    );
-    assert_eq!(o.status.code(), Some(1));
-    assert!(
-        text(&o).contains("line 2: the function that takes api does not work in the runner"),
-        "{}",
-        text(&o)
-    )
 }
 /// Text that waits goes out within a moment, although the program goes on without printing, and
 /// a reader that is gone is a mistake with a place, not a signal.

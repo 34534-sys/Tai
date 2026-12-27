@@ -165,3 +165,17 @@ fn low_db_many(h: Array, sql: String, rows: Array) -> Int = 0
 fn low_db_write(h: Array, create: String, sql: String, columns: Array<Array>, rows: Array) -> Int = 0
 fn low_db_kind(a: Array, rows: Array) -> Int = 0
 fn low_db_query(h: Array, sql: String, values: Array, table: Int) -> Array = values
+
+// ---- run/net.tai ----
+
+// เหมือน attempt แต่ข้อความผิดบอกบรรทัดด้วย
+fn low_attempt(x) -> Dict = {}
+fn low_may_serve(name: String) { }
+fn low_listen(port: Int) -> Array<Int> = []
+fn low_accept(server: Int) -> Int = 0
+fn low_hang_up(line: Int) { }
+fn low_head(line: Int, until: Int) -> Array = []
+fn low_body(line: Int, until: Int, start: String, count: Int) -> Array = []
+fn low_soon() -> Int = 0
+fn low_answer(line: Int, text: String) { }
+fn low_tell(text: String) { }

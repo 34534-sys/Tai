@@ -6,6 +6,10 @@
 fn system_wrong() -> Int = memory_get(2, system_call("__error"))
 // ผลของฟังก์ชันระบบที่ให้สี่ไบต์
 fn file_seek(file: Int, to: Int, from: Int) -> Int = system_call("lseek", file, to, from)
+// 0x1000000 ปิดไฟล์นี้เองเมื่อเริ่มโปรแกรมอื่น
+fn open_file(path: Int) -> Int = system_call("open", path, 0x1000000)
+fn read_some(file: Int, to: Int, count: Int) -> Int = system_call("read", file, to, count)
+fn new_folder(path: Int) -> Int = system_done(system_call("mkdir", path, 511))
 fn close(file: Int) { system_call("close", file) }
 fn is_minus(x: Int) -> Bool = bit_and(x, 0x80000000) != 0
 fn system_done(x: Int) -> Int {
@@ -172,7 +176,7 @@ fn real_path(path: Int) -> Int {
     at = system_call("realpath", path + 32, 0)
     if at == 0 { return 0 - system_wrong() }
     t = with_zero(text_until_zero(at))
-    system_call("free", at)
+    system_free(at)
     return t
 }
 
@@ -182,13 +186,13 @@ fn real_path(path: Int) -> Int {
 fn whole_file(path: Int) -> Int {
     if has_zero(path) { return 0 - 1 - 1000 }
     p = for_system(path)
-    file = system_call("open", p + 32, 0x1000000)
+    file = open_file(p + 32)
     text_drop(p)
     if is_minus(file) { return 0 - system_wrong() }
     var t = text_new(65536)
     var room = 65536
     while true {
-        got = system_call("read", file, t + 32 + size_of(t), room)
+        got = read_some(file, t + 32 + size_of(t), room)
         if got < 0 {
             why = system_wrong()
             if why != 4 {
@@ -283,7 +287,7 @@ fn new_scratch(target: Int) -> Int {
         var t = text_append(text_start(home), "/.tai-")
         t = text_add_whole(text_append(text_add_whole(t, system_call("getpid")), "-"), next)
         t = with_zero(t)
-        why = system_done(system_call("mkdir", t + 32, 511))
+        why = new_folder(t + 32)
         if why != 17 {
             text_drop(home)
             if why == 0 { return t }
@@ -358,12 +362,12 @@ fn file_overwrite_bytes(path: Int, a: Int) -> Int {
 
 // path เป็นชื่อสำหรับระบบ
 fn new_folders(path: Int) -> Int {
-    var why = system_done(system_call("mkdir", path + 32, 511))
+    var why = new_folder(path + 32)
     if why == 2 && size_of(path) > 0 {
         home = parent_of(path)
         why = new_folders(home)
         text_drop(home)
-        if why == 0 { why = system_done(system_call("mkdir", path + 32, 511)) }
+        if why == 0 { why = new_folder(path + 32) }
     }
     if why != 0 && is_folder(mode_of(path, false)) { return 0 }
     return why
@@ -460,7 +464,7 @@ fn vacant(to: Int) -> Int {
 // ได้ชื่อโดยไม่ทับของเดิม: จองชื่อก่อน ซึ่งทำได้โปรแกรมเดียว
 fn rename_new(from: Int, to: Int, folder: Bool) -> Int {
     var why = 0
-    if folder { why = system_done(system_call("mkdir", to + 32, 511)) } else { why = new_file(to, "", 0 - 1, false) }
+    if folder { why = new_folder(to + 32) } else { why = new_file(to, "", 0 - 1, false) }
     if why != 0 { return why }
     why = system_done(system_call("rename", from + 32, to + 32))
     if why != 0 { if folder { system_call("rmdir", to + 32) } else { system_call("unlink", to + 32) } }

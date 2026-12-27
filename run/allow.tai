@@ -167,6 +167,10 @@ fn may_know(name: Int) -> Int {
     if is_listed(101, name) { return 0 }
     return refused(name, "read this environment variable", "secrets")
 }
+fn may_serve(name: Int) -> Int {
+    if is_listed(115, "") { return 0 }
+    return refused(name, "open a server or a window", "serve")
+}
 // โปรแกรมได้โฟลเดอร์นี้แล้ว จึงใช้สิ่งที่อยู่ข้างในได้
 fn now_own(folder: Int) -> Int {
     rules = cell_at(440)

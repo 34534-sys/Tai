@@ -1,0 +1,181 @@
+// เซิร์ฟเวอร์ HTTP/1.1 บนเครื่องนี้ กติกาและข้อความผิดเดียวกับ src/web.rs การรับส่งไบต์อยู่ใน run/net.tai
+import low
+
+fn own_serve(port: Int, handler: fn) { served(port, -1, handler) }
+fn own_serve_n(port: Int, count: Int, handler: fn) {
+    if port >= 0 && port <= 65535 && count < 1 { fail("expected positive connection count") }
+    served(port, count, handler)
+}
+fn served(port: Int, count: Int, handler: fn) {
+    if port < 0 || port > 65535 { fail("expected port 0..65535") }
+    low_may_serve("serve")
+    server = low_listen(port)
+    low_tell(f"Tai listening http://127.0.0.1:{server[1]}")
+    var left = count
+    while left != 0 {
+        line = low_accept(server[0])
+        respond(line, server[1], handler)
+        low_hang_up(line)
+        if left > 0 { left -= 1 }
+    }
+    low_hang_up(server[0])
+}
+
+fn right_status(code: Int) { if code < 200 || code > 599 { fail("HTTP status must be 200..599") } }
+fn own_json_response(code: Int, body) -> Dict {
+    right_status(code)
+    return {"status": code, "body": json_encode(body), "json": true}
+}
+fn own_text_response(code: Int, body) -> Dict {
+    right_status(code)
+    text: String = body
+    return {"status": code, "body": text, "json": false}
+}
+
+// ---- คำขอ ----
+
+// code เป็น 0 เมื่ออ่านได้ size คือความยาวของ body
+struct Request { code: Int, method: String, path: String, query: String, headers: Dict, size: Int }
+fn refused(code: Int) -> Request = Request(code, "", "", "", {}, 0)
+fn known_method(m: String) -> Bool = m == "GET" || m == "HEAD" || m == "POST" || m == "PUT" || m == "PATCH" || m == "DELETE" || m == "OPTIONS"
+fn is_blank(c: Int) -> Bool = c == 32 || c == 9
+fn without_blanks(x: String) -> String {
+    if !(starts_with(x, " ") || starts_with(x, "\t") || ends_with(x, " ") || ends_with(x, "\t")) { return x }
+    all = codes(x)
+    var from = 0
+    var end = len(all)
+    while from < end && is_blank(all[from]) { from += 1 }
+    while from < end && is_blank(all[end - 1]) { end -= 1 }
+    return slice(x, from, end)
+}
+fn good_name(n: String) -> Bool {
+    for c in codes(n) { if !(c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 45 || c == 95) { return false } }
+    return n != ""
+}
+fn good_value(x: String) -> Bool {
+    for c in codes(x) { if c < 32 && c != 9 || c == 127 { return false } }
+    return true
+}
+// -1 เมื่อไม่ใช่ตัวเลข
+fn length_in(x: String) -> Int {
+    var n = 0
+    for c in codes(x) {
+        if c < 48 || c > 57 { return -1 }
+        if n < 1000000000 { n = n * 10 + c - 48 }
+    }
+    if x == "" { return -1 }
+    return n
+}
+// limit คือขนาดสูงสุดของ body และ bad_host คือรหัสเมื่อ Host ไม่ใช่เซิร์ฟเวอร์นี้
+fn request_in(head: String, port: Int, limit: Int, bad_host: Int) -> Request {
+    lines = split(head, "\r\n")
+    first = split(lines[0], " ")
+    if len(first) != 3 { return refused(400) }
+    if first[2] != "HTTP/1.1" { return refused(400) }
+    method = first[0]
+    target = first[1]
+    if !known_method(method) { return refused(405) }
+    if !starts_with(target, "/") || contains(target, "#") { return refused(400) }
+    for c in codes(target) { if c < 33 || c > 126 { return refused(400) } }
+    var headers: Dict = {}
+    var size = -1
+    var here = false
+    for line in slice(lines, 1, len(lines)) {
+        parts = split(line, ":")
+        if len(parts) < 2 { return refused(400) }
+        rest = slice(line, len(parts[0]) + 1, len(line))
+        if !good_name(parts[0]) || !good_value(rest) { return refused(400) }
+        name = lower(parts[0])
+        value = without_blanks(rest)
+        if name == "host" {
+            here = value == f"127.0.0.1:{port}" || lower(value) == f"localhost:{port}" || port == 80 && (value == "localhost" || value == "127.0.0.1")
+        } else if name == "origin" {
+            if value != f"http://localhost:{port}" && value != f"http://127.0.0.1:{port}" { return refused(403) }
+        } else if name == "transfer-encoding" { return refused(400) } else if name == "expect" { return refused(417) } else if name == "content-length" {
+            size = length_in(value)
+            if size < 0 { return refused(400) }
+            if size > limit { return refused(413) }
+        }
+        if has(headers, name) || len(headers) == 100 { return refused(400) }
+        headers[name] = value
+    }
+    if !here { return refused(bad_host) }
+    if size < 0 && (method == "POST" || method == "PUT" || method == "PATCH") { return refused(411) }
+    path = split(target, "?")[0]
+    var query = ""
+    if len(path) < len(target) { query = slice(target, len(path) + 1, len(target)) }
+    return Request(0, method, path, query, headers, max(size, 0))
+}
+// คำขอหนึ่งครั้งเป็น Dict ที่มี method path query headers และ body หรือมีแค่ code เมื่อผิด
+fn heard(line: Int, port: Int, limit: Int, bad_host: Int) -> Dict {
+    until = low_soon()
+    head = low_head(line, until)
+    if head[0] != 200 { return {"code": head[0]} }
+    r = request_in(head[1], port, limit, bad_host)
+    if r.code != 0 { return {"code": r.code} }
+    body = low_body(line, until, head[2], r.size)
+    if body[0] != 200 { return {"code": body[0]} }
+    return {"method": r.method, "path": r.path, "query": r.query, "headers": r.headers, "body": body[1]}
+}
+
+// ---- คำตอบ ----
+
+struct Answer { code: Int, mime: String, body: String }
+fn code_answer(code: Int) -> Answer = Answer(code, "application/json", f"{{\"error\":{code}}}")
+// extra คือบรรทัดอื่นของส่วนหัว แต่ละบรรทัดจบด้วย \r\n
+fn reply(line: Int, code: Int, mime: String, extra: String, body: String) {
+    low_answer(line, f"HTTP/1.1 {code} \r\nContent-Type: {mime}; charset=utf-8\r\n{extra}Connection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n{body}")
+}
+fn is_answer(x) -> Bool {
+    if low_tag(x) != 6 && low_tag(x) != 7 { return false }
+    names = low_names(x)
+    if low_type(names) != "Array" { return false }
+    if !contains(names, "status") || !contains(names, "json") || !contains(names, "body") { return false }
+    code = low_part(x, "status")
+    if low_type(code) != "Int" || low_type(low_part(x, "json")) != "Bool" || low_type(low_part(x, "body")) != "String" { return false }
+    return code >= 200 && code <= 599
+}
+fn mime_of(x) -> String {
+    if contains(low_names(x), "format") {
+        format = low_part(x, "format")
+        if low_type(format) == "String" {
+            if format == "html" { return "text/html" }
+            if format == "css" { return "text/css" }
+        }
+    }
+    if low_part(x, "json") { return "application/json" }
+    return "text/plain"
+}
+fn marked(x: String) -> String = replace(replace(replace(x, "\\", "\\\\"), "'", "\\'"), "\"", "\\\"")
+// ผู้เยี่ยมชมรู้แค่ว่าผิด เจ้าของโปรแกรมรู้ว่าเพราะอะไร
+fn made(req: Dict, handler: fn) -> Answer {
+    place = req["method"] + " " + marked(req["path"])
+    got = low_attempt(handler(req))
+    if !got["ok"] {
+        low_tell(f"{place}: " + got["error"])
+        return code_answer(500)
+    }
+    x = got["value"]
+    if !is_answer(x) {
+        low_tell(f"{place}: the function must give json_response, text_response, html_response or css_response")
+        return code_answer(500)
+    }
+    return Answer(low_part(x, "status"), mime_of(x), low_part(x, "body"))
+}
+fn respond(line: Int, port: Int, handler: fn) {
+    req = heard(line, port, 1048576, 400)
+    var a = code_answer(500)
+    var head = false
+    if has(req, "code") { a = code_answer(req["code"]) } else {
+        head = req["method"] == "HEAD"
+        a = made(req, handler)
+    }
+    empty = a.code == 204 || a.code == 205 || a.code == 304
+    var extra = ""
+    if a.code == 205 { extra = "Content-Length: 0\r\n" } else if !empty { extra = f"Content-Length: {low_bytes(a.body)}\r\n" }
+    if a.code == 405 { extra = extra + "Allow: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS\r\n" }
+    if a.mime == "text/html" { extra = extra + "Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'\r\n" }
+    var body = a.body
+    if head || empty { body = "" }
+    reply(line, a.code, a.mime, extra, body)
+}

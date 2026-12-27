@@ -9,8 +9,7 @@ fn put_byte(at: Int, x: Int) -> Int {
 fn scratch() -> Int {
     var at = memory_get(3, memory_here(24))
     if at == 0 {
-        at = system_call("malloc", 13968)
-        if at == 0 { no_memory() }
+        at = system_memory(13968)
         for i in 0..617 { put_word(at + 4096 + i * 16, 0) }
         memory_set(3, memory_here(24), at)
     }

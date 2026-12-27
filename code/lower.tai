@@ -1447,6 +1447,7 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         text = evaluate(w, b, args[0])
         return of_words(w, text.b, n, "@rules_from ?Unit String", [Kept(text.v, text.type, text.own, text.tag, text.parts)])
     }
+    if n == "&low_attempt" { return attempted(w, b, args[0], "@attempt_told") }
     if starts_with(n, "&low_") { return low_of_library(w, b, n, args) }
     if has(w.all, n) { return own_call_of(w, b, n, args) }
     if has(w.all, "%" + n) { return shape_made(w, b, n, args) }
@@ -1470,12 +1471,7 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     if starts_with(n, "$") { return question(w, b, n, args) }
     if n == "push" || n == "put" || n == "set_at" || n == "[]=" { return replaced(w, b, n, args, -1) }
     if n == "print" { return printed(w, b, args) }
-    if n == "fail" && len(args) == 1 {
-        got = kept(w, as_type(w, evaluate(w, b, args[0]), "String"))
-        place = made(got.b, 42, 3, -1, -1, -1, 48)
-        to = fault_label(act(place.b, 19, 3, -1, got.v, place.v, -1, 0, -1), 11)
-        return plain(jump(to.b, To(to.v, [])), -1, "Unit")
-    }
+    if n == "fail" && len(args) == 1 { return never(failed(w, b, args[0])) }
     if n == "assert" && len(args) == 1 {
         got = as_type(w, evaluate(w, b, args[0]), "Bool")
         none = made(got.b, 1, 0, -1, -1, -1, 0)
@@ -1502,7 +1498,7 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         cells = from_cells(fault_code(code.b, code.v), true)
         return opened(cells.b, cells, "Array<Int>")
     }
-    if n == "attempt" && len(args) == 1 { return attempted(w, b, args[0]) }
+    if n == "attempt" && len(args) == 1 { return attempted(w, b, args[0], "@attempt_wrong") }
     if n == "str" && len(args) == 1 { return shown(w, evaluate(w, b, args[0])) }
     var c = b
     var all: Array = []
@@ -1740,7 +1736,9 @@ fn of_library(w: Around, b: Body, n: String, own: String, args: Array) -> Got {
     table = w.all["?takes"]
     var key = f"{n}/*"
     if has(table, f"{n}/{len(args)}") { key = f"{n}/{len(args)}" }
-    var takes: Takes = table[key]
+    var takes = Takes(["", ""], "")
+    // serve และ window ไม่อยู่ในตาราง ชนิดตรวจใน lib/
+    if n == "serve_n" || n == "window_test" { takes = Takes(["", "", ""], "") } else if n != "serve" && n != "window" { takes = table[key] }
     // โมเดลหรือเส้นตรงของ lm
     if own == "predict" { takes = Takes(["", ""], "") }
     if own == "filter_by" { takes = Takes(["DataFrame", "Array"], "") }
@@ -1750,7 +1748,12 @@ fn of_library(w: Around, b: Body, n: String, own: String, args: Array) -> Got {
     var c = b
     var all: Array = []
     for x in args {
-        got = evaluate(w, c, x)
+        var got = evaluate(w, c, x)
+        // () หรือที่ที่ผิดไปแล้ว เช่น fail(...)
+        if got.type == "Unit" && got.b.error == "" {
+            unit = boxed(w, got)
+            got = Got(unit.b, unit.v, "", false, unit.tag, [])
+        }
         if !has_value(got.type) { return no_value(got.b, f"{n} of {got.type}") }
         c = wait(got.b, got)
         all = push(all, Kept(got.v, got.type, got.own, got.tag, got.parts))
@@ -2110,6 +2113,28 @@ fn shape_made(w: Around, b: Body, n: String, args: Array) -> Got {
     for i, x in values { c = act(act(c, 19, 3, -1, x.tag, new.v, -1, 16 + i * 16, -1), 19, 3, -1, x.v, new.v, -1, 24 + i * 16, -1) }
     return Got(c, new.v, n, true, -1, [])
 }
+// โปรแกรมหยุดด้วยข้อความ x ต่อจากนี้ไปไม่ถึง
+fn failed(w: Around, b: Body, x: Expr) -> Body {
+    got = kept(w, as_type(w, evaluate(w, b, x), "String"))
+    if got.b.at < 0 || got.b.error != "" { return got.b }
+    place = made(got.b, 42, 3, -1, -1, -1, 48)
+    to = fault_label(act(place.b, 19, 3, -1, got.v, place.v, -1, 0, -1), 11)
+    return jump(to.b, To(to.v, []))
+}
+// fail(...) ที่เป็นทั้งคำสั่ง ไม่ใช่ส่วนของค่าอื่น
+fn is_failing(w: Around, x: Expr) -> Bool {
+    match x {
+        Invoke(n, args) { return n == "fail" && len(args) == 1 && !has(w.all, n) }
+        else { return false }
+    }
+}
+// ผู้เรียกยังใช้ค่าของ fail(...) ที่ต่อจากนี้จึงเป็นช่องที่ไม่มีใครไปถึง b จบช่องไปแล้ว
+fn never(b: Body) -> Got {
+    if b.at >= 0 || b.error != "" { return plain(b, -1, "Unit") }
+    next = next_label(b)
+    none = whole(start(label(b, [], 1), To(next, [])), 0)
+    return Got(none.b, none.v, "", false, none.v, [])
+}
 // คำถามที่ส่วนหน้าเขียนแทน match และ for a, b in x
 fn question(w: Around, b: Body, n: String, args: Array) -> Got {
     if n == "$missed" { return plain(b, -1, "Unit") }
@@ -2119,10 +2144,7 @@ fn question(w: Around, b: Body, n: String, args: Array) -> Got {
             shown_text = constant_text(b, text)
             place = made(shown_text.b, 42, 3, -1, -1, -1, 48)
             to = fault_label(act(place.b, 19, 3, -1, shown_text.v, place.v, -1, 0, -1), 20)
-            // ผู้เรียกยังใช้ค่าของมัน ที่ต่อจากนี้จึงเป็นช่องที่ไม่มีใครไปถึง
-            never = next_label(to.b)
-            none = whole(start(jump(label(to.b, [], 1), To(to.v, [])), To(never, [])), 0)
-            return Got(none.b, none.v, "", false, none.v, [])
+            return never(jump(to.b, To(to.v, [])))
         }
         else {}
     } }
@@ -2499,7 +2521,7 @@ fn ordered(w: Around, b: Body, n: String, given: Got) -> Got {
     got = from_cells(fault_code(code.b, code.v), true)
     return opened(dropped(w, got.b, all), got, inner_of(given.type))
 }
-fn attempted(w: Around, b: Body, x: Expr) -> Got {
+fn attempted(w: Around, b: Body, x: Expr, told: String) -> Got {
     slot = len(b.now)
     k = b.care
     wrong = next_label(b)
@@ -2522,7 +2544,7 @@ fn attempted(w: Around, b: Body, x: Expr) -> Got {
     }
     c = with_care(c, Care(k.held, c.care.gone, c.care.paths, k.catch, k.from))
     c = with_now(start(c, To(wrong, [])), now, kinds)
-    bad = low_call(w, c, "@attempt_wrong", [])
+    bad = low_call(w, c, told, [])
     c = start(jump(set_slot(bad.b, slot, bad.v), after), after)
     return Got(c, c.now[slot], "Dict", true, -1, [])
 }
@@ -2949,11 +2971,19 @@ fn step_of(w: Around, b: Body, step: Step) -> Body {
     match step {
         Change(n, x) { return change(w, b, w.names[n], x) }
         Do(x) {
+            if is_failing(w, x) { match x {
+                Invoke(_, args) { return failed(w, b, args[0]) }
+                else {}
+            } }
             got = evaluate(w, b, x)
             if got.b.at < 0 { return got.b }
             return dropped(w, got.b, got)
         }
         Give(x) {
+            if is_failing(w, x) { match x {
+                Invoke(_, args) { return failed(w, b, args[0]) }
+                else {}
+            } }
             given = evaluate(w, b, x)
             // return fail(...) ไม่มีค่า
             if given.b.at < 0 { return given.b }

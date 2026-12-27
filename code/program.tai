@@ -61,6 +61,36 @@ fn no_lines(body: Array) -> Array {
     return out
 }
 // ฟังก์ชันที่ใช้เป็นค่า taken คือจำนวนค่าที่มันรับจากรอบนอก counts คือจำนวนค่าที่มีการเรียกแบบนั้น
+// serve และ window รับชื่อของฟังก์ชัน ซึ่งตรงนี้เป็นค่าเหมือนฟังก์ชันอื่น
+fn with_handlers(body: Array) -> Array {
+    if !contains(str(body), "serve") && !contains(str(body), "window") { return body }
+    var out: Array = []
+    for one in body {
+        var values: Array = []
+        for x in step_values(one.step) { values = push(values, with_handler(x)) }
+        var blocks: Array = []
+        for x in step_blocks(one.step) { blocks = push(blocks, with_handlers(x)) }
+        out = push(out, Line(one.line, with_step(one.step, values, blocks)))
+    }
+    return out
+}
+fn with_handler(x: Expr) -> Expr {
+    var all: Array = []
+    for y in parts(x) { all = push(all, with_handler(y)) }
+    match x {
+        Invoke(n, args) {
+            if knows_by_name(n) && n != "parallel_map" && len(args) > 0 {
+                last: Expr = args[len(args) - 1]
+                match last {
+                    Variable(f, _, _) { all[len(all) - 1] = Global(f) }
+                    else {}
+                }
+            }
+        }
+        else {}
+    }
+    return with_parts(x, all)
+}
 struct Used { taken: Dict<Int>, counts: Dict<Int> }
 fn used_in(start: Used, body: Array) -> Used {
     var out = start
@@ -354,7 +384,8 @@ fn machine_code(cpu: Int, body: Body, done: Ordered) -> Machine {
 }
 // steps คือโปรแกรมที่ตรวจแล้ว runner คือคำสั่งของทุกไฟล์ในโฟลเดอร์ run guard เป็น 1 คือโหมดเฝ้า
 // library คือคำสั่งของ lib/ ที่โปรแกรมใช้ limited คือโปรแกรมมี [permissions] ซึ่ง rules บอกทุกข้อตามที่ run/allow.tai อธิบาย
-fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, library: Array, runner: Array, files: Files) -> Built {
+fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, written: Array, library: Array, runner: Array, files: Files) -> Built {
+    steps = with_handlers(written)
     var all = routines(routines(routines({}, runner, "@"), steps, ""), library, "")
     if len(library) > 0 { all["?takes"] = signatures() }
     // โปรแกรมที่ไม่มีตารางหรือ Tensor ไม่มีโค้ดของมัน

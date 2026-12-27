@@ -318,7 +318,10 @@ fn rules_in(item: Toml) -> Rules {
         mark = position_of(["read", "write", "run", "app_data", "secrets"], key)
         if key == "serve" {
             match all[key] {
-                Flag(on) { if on { own += kind_bit(key) } }
+                Flag(on) { if on {
+                    own += kind_bit(key)
+                    out = out + "s" + from_codes([0])
+                } }
                 else { fail("serve under [permissions] must be true or false") }
             }
         } else if mark < 0 { fail(f"unknown permission {json_encode(key)}, Tai {tai_version()} knows read, write, run, app_data, serve and secrets") } else {

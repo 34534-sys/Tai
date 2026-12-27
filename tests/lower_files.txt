@@ -463,3 +463,18 @@ print(xs[0-1+0])
 xs = [1]
 i = -1
 if i < 0 { fail("bounds") } else { print(xs[-1]) }
+----
+//rules { "read": ["data"] }
+fn api(req: Dict) -> Dict { return json_response(200, req) }
+print(attempt(serve_n(0, 1, api)))
+print(attempt(serve_n(0, 0, api)))
+print(attempt(serve_n(-1, 1, api)))
+serve(1, api)
+----
+//rules { "serve": true }
+fn api(req) { return json_response(200, req) }
+print(attempt(serve_n(65536, 1, api)))
+print(attempt(serve_n(80, 1, api)))
+fn asks(port) { serve_n(port, port, api) }
+print(attempt(asks("a")))
+serve_n(80, 1, api)

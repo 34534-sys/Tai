@@ -33,7 +33,7 @@ fn next_byte() -> Int {
     place = memory_here(432)
     if half_at(place) == half_at(place + 4) {
         if at == 0 { put_cell(424, system_memory(65536)) }
-        got = system_call("read", 0, cell_at(424), 65536)
+        got = read_some(0, cell_at(424), 65536)
         if got < 0 {
             why = system_wrong()
             if why == 4 { return next_byte() }
@@ -46,11 +46,6 @@ fn next_byte() -> Int {
     i = half_at(place)
     put_half(place, i + 1)
     return byte_at(cell_at(424) + i)
-}
-fn system_memory(size: Int) -> Int {
-    at = system_call("malloc", size)
-    if at == 0 { no_memory() }
-    return at
 }
 fn ask_nothing() -> Int = ask_for("")
 fn ask_for(question: Int) -> Int {
@@ -227,7 +222,7 @@ fn both_texts(at: Int, id: Int) -> Int {
                 var t = one
                 if side == 1 { t = two }
                 t = text_room(t, 65536)
-                got = system_call("read", half_at(place), t + 32 + size_of(t), 65536)
+                got = read_some(half_at(place), t + 32 + size_of(t), 65536)
                 if got > 0 { set_size(t, size_of(t) + got) }
                 if side == 1 { two = t } else { one = t }
                 if got < 0 && system_wrong() != 4 { wrong = system_wrong() }

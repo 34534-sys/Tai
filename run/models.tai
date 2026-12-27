@@ -8,7 +8,7 @@ fn model_wrong(before: Int, path: Int, why: Int) -> Int = wrong_with(21, text_ad
 fn open_to_read(path: Int) -> Int {
     if has_zero(path) { return 0 - 1 - 1000 }
     p = for_system(path)
-    file = system_call("open", p + 32, 0x1000000)
+    file = open_file(p + 32)
     text_drop(p)
     if is_minus(file) { return 0 - system_wrong() }
     return file
@@ -23,7 +23,7 @@ fn path_is_file(path: Int) -> Bool {
 fn read_into(file: Int, to: Int, count: Int) -> Int {
     var done = 0
     while done < count {
-        got = system_call("read", file, to + done, least(count - done, 0x40000000))
+        got = read_some(file, to + done, least(count - done, 0x40000000))
         if got == 0 { return done }
         if got < 0 {
             why = system_wrong()

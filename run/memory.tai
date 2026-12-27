@@ -16,8 +16,7 @@ fn allocate(size: Int) -> Int {
     var fresh = memory_get(3, memory_here(64))
     if fresh + whole > memory_get(3, memory_here(72)) {
         // ส่วนที่เหลือของก้อนก่อนน้อยกว่า 512 ไบต์ ปล่อยไว้
-        fresh = system_call("malloc", 65536)
-        if fresh == 0 { no_memory() }
+        fresh = system_memory(65536)
         memory_set(3, memory_here(72), fresh + 65536)
     }
     memory_set(3, memory_here(64), fresh + whole)
@@ -43,13 +42,17 @@ fn larger(size: Int) -> Int {
             return at
         }
     }
+    return system_memory(size)
+}
+fn system_memory(size: Int) -> Int {
     at = system_call("malloc", size)
     if at == 0 { no_memory() }
     return at
 }
+fn system_free(at: Int) { system_call("free", at) }
 fn larger_back(at: Int, size: Int) {
     if size > 32768 {
-        system_call("free", at)
+        system_free(at)
         return 0
     }
     if cell_at(632) == 0 {
@@ -63,14 +66,14 @@ fn larger_back(at: Int, size: Int) {
         while next != 0 {
             old = next
             next = word_at(old)
-            system_call("free", old)
+            system_free(old)
         }
         put_word(slot, size)
         put_word(slot + 8, 0)
         put_word(slot + 16, 0)
     }
     if word_at(slot + 16) + size > 65536 {
-        system_call("free", at)
+        system_free(at)
         return 0
     }
     put_word(at, word_at(slot + 8))

@@ -105,10 +105,10 @@ fn read_work(at: Int) -> Int {
     var why = system_done(system_call("stat", path, about))
     group = byte_at(about + 5) / 16
     size = word_at(about + 96)
-    system_call("free", about)
+    system_free(about)
     if why != 0 { return read_failed(at, why) }
     if group != 8 { return read_failed(at, 0 - 7) }
-    file = system_call("open", path, 0x1000000)
+    file = open_file(path)
     if is_minus(file) { return read_failed(at, system_wrong()) }
     // หนึ่งไบต์ที่เกินบอกว่าไฟล์จบแล้ว
     var room = size + 1
@@ -117,7 +117,7 @@ fn read_work(at: Int) -> Int {
     var going = to != 0
     if !going { why = 12 }
     while going {
-        got = system_call("read", file, to + count, least(room - count, 0x40000000))
+        got = read_some(file, to + count, least(room - count, 0x40000000))
         if got > 0 { count = count + got } else if got == 0 { going = false } else {
             why = system_wrong()
             if why == 4 { why = 0 } else { going = false }
@@ -160,7 +160,7 @@ fn read_awaited(tag: Int, at: Int) -> Int {
     return code
 }
 fn read_forget(at: Int) {
-    if word_at(at + 32) != 0 { system_call("free", word_at(at + 32)) }
+    if word_at(at + 32) != 0 { system_free(word_at(at + 32)) }
     put_word(at + 32, 0)
 }
 // งานที่ไม่มีใครรับผล รอให้จบก่อน จึงไม่มีเธรดที่ใช้ก้อนที่คืนแล้ว

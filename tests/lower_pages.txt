@@ -154,3 +154,28 @@ print(form_decode("msg=Tai+%26+%E0%B9%84%E0%B8%97%E0%B8%A2&eq=a%3Db"), html_resp
 print(attempt(html_page("t", element("my", {"id": 1}, "x"))), html_page("a", "/a.css", component("my-card", "/b.css", [1, 2.5, true])))
 f = element
 print(f("p", {"id": "x"}, "y"))
+----
+fn f(x) = x
+fn g(n: Int) -> Int = 1 + n
+fn h(x: String) -> String { return x + fail("q" + x) }
+fn k(x) { if x == 1 { fail("k") } else { return fail("m") } }
+fn wide(n: Int) -> Int {
+    var s = "ab"
+    for i in 0..n { s = s + str(fail(s)) }
+    return 1
+}
+print(attempt(1 + fail("a")), attempt(str(fail("a"))), attempt([1, fail("a")]), attempt(f(fail("a"))), attempt(g(fail("a"))))
+print(attempt({"a": fail("a")}), attempt(json_encode(fail("a"))), attempt(len(fail("a"))), attempt(fail(fail("in"))))
+print(attempt(h("z")), attempt(k(1)), attempt(k(2)), attempt(wide(0)), attempt(wide(2)))
+if attempt(1).ok && attempt(if_so()).ok { print(1) }
+fn if_so() { if fail("t") { return 1 } }
+xs = [1, 2]
+print(attempt(xs[fail("i")]), attempt(fail("a") && true), attempt(push(xs, fail("p"))), attempt(max(1, fail("b"))))
+print(attempt(json_response(200, fail("a"))), attempt(db_open(fail("a"))))
+print(1.5 * fail("last" + str(2)))
+----
+print(attempt(json_response(200, fail("a"))))
+print(attempt(text_response(100, "a")), attempt(text_response(200, 5)))
+f = json_response
+x = attempt(f(200)).error
+print(x, f(201, {"a": f(200, "x")}))

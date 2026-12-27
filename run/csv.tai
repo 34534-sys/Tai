@@ -135,7 +135,7 @@ fn rows_start(path: Int, block: Int) -> Int {
     if no != 0 { return no }
     if has_zero(path) { return text_wrong(path, 0 - 1) }
     p = for_system(path)
-    file = system_call("open", p + 32, 0x1000000)
+    file = open_file(p + 32)
     text_drop(p)
     if is_minus(file) { return text_wrong(path, system_wrong()) }
     var room = block
@@ -194,7 +194,7 @@ fn rows_more(r: Int) -> Int {
     put_word(r + 32, 0)
     put_word(r + 40, count)
     while true {
-        got = system_call("read", word_at(r + 8), to + count, least(word_at(r + 24) - count, 0x40000000))
+        got = read_some(word_at(r + 8), to + count, least(word_at(r + 24) - count, 0x40000000))
         if got >= 0 {
             put_word(r + 40, count + got)
             if got == 0 { put_word(r + 64, 1) }
