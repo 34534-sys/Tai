@@ -2,6 +2,10 @@
 
 เลขรุ่นใช้แบบ MAJOR.MINOR.PATCH ส่วนที่รับรองว่าจะไม่เปลี่ยนใน 1.x อยู่ใน [docs/STABILITY-TH.md](docs/STABILITY-TH.md) วิธีย้ายโปรแกรมและข้อมูลอยู่ใน [MIGRATION.md](MIGRATION.md)
 
+## ยังไม่ออกรุ่น
+
+- Tai ใช้ใบอนุญาต Mozilla Public License 2.0 ดู [LICENSE](LICENSE)
+
 ## 1.0.0-rc.5
 
 ### แก้แล้ว

@@ -87,4 +87,13 @@ The full guides are in Thai: [start](START-TH.md), [language](LANGUAGE-TH.md), [
 
 Open an [issue](https://github.com/34534-sys/Tai/issues) with the output of `tai --version` and the shortest code that shows the problem. Issues are public, so leave out personal data and real work data.
 
+## Licence
+
+Copyright 2026 34534-sys. Tai is under the [Mozilla Public License 2.0](LICENSE). In short, and the licence itself decides:
+
+- You may use, change, share and sell Tai.
+- If you pass on Tai files that you changed, their source stays under the same licence.
+- Programs that you write in Tai are yours, under any licence you like.
+- A program made with `tai build` contains Tai. When you pass it on, say that it contains Tai and that the source of Tai is at https://github.com/34534-sys/Tai, and pass on THIRD-PARTY.txt too.
+
 The licences of the libraries inside Tai are in [THIRD-PARTY.txt](THIRD-PARTY.txt).

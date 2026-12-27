@@ -19,6 +19,9 @@ HEAD = """Third-party software in Tai
 Tai is built with the libraries below. A program made with `tai build` contains Tai itself,
 and so these libraries too: pass this file on with such a program.
 
+Tai itself is under the Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/
+Its source is at https://github.com/34534-sys/Tai
+
 SQLite, in Tai for Linux and Windows, is in the public domain: https://sqlite.org/copyright.html
 """
 
