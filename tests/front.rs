@@ -16,7 +16,8 @@ fn same(args: &[&str]) -> Output {
     let (rust, ours) = (tai("", args), tai("tai", args));
     let shown = |x: &Output| {
         let text = |x: &[u8]| String::from_utf8_lossy(x).into_owned();
-        (x.status.code(), text(&x.stdout), text(&x.stderr))
+        // The whole status, as it names the signal that stopped a program.
+        (x.status.to_string(), text(&x.stdout), text(&x.stderr))
     };
     assert_eq!(shown(&ours), shown(&rust), "{args:?}");
     ours

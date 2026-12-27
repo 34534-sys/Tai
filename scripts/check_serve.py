@@ -192,8 +192,10 @@ with tempfile.TemporaryDirectory() as folder:
             kinds[code] = kinds.get(code, 0) + 1
             if b"<reset>" in x or b"<reset>" in y:
                 resets += 1
+                # The system may throw away what came just before the reset, so the start is compared.
+                cut = [z.endswith(b"<reset>") for z in (x, y)]
                 x, y = (z.replace(b"<reset>", b"") for z in (x, y))
-                if x == b"" or y == b"" or x == y:
+                if x == y or cut[0] and y.startswith(x) or cut[1] and x.startswith(y):
                     continue
             if x != y:
                 bad = True
