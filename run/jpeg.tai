@@ -457,13 +457,15 @@ fn jpeg_block(g: Int, c: Int, dc: Int, ac: Int, qt: Int) -> Int {
     if size > 0 { put_word(c + 48, word_at(c + 48) + jpeg_value(jpeg_take(g, size), size)) }
     block = g + 27104
     order = g + 26464
-    put_word(block, word_at(c + 48) * word_at(qt))
+    // ค่าแรกสะสมจนเกิน 32 บิตได้ในไฟล์ที่เสีย
+    put_word(block, wrapped(word_at(c + 48) * word_at(qt), 32))
     end = word_at(g + 8) - 4
     var p = word_at(g)
     var held = word_at(g + 232)
     var at = word_at(g + 240)
     var have = word_at(g + 248)
     var quiet = word_at(g + 256) == 0 && word_at(g + 280) == 0 && word_at(g + 272) == 0
+    fasts = ac + 1576
     var pos = 1
     var out = 64
     while pos < 64 {
@@ -486,14 +488,15 @@ fn jpeg_block(g: Int, c: Int, dc: Int, ac: Int, qt: Int) -> Int {
                 quiet = word_at(g + 256) == 0 && word_at(g + 280) == 0 && word_at(g + 272) == 0
             }
         }
-        seen = bit_and(shift_right(at, 55), 511) * 2
-        fast = pair_at(ac + 1576 + seen)
+        seen = bit_and(shift_right(at, 54), 1022)
+        fast = pair_at(fasts + seen)
         if fast != 0 {
             pos = pos + bit_and(shift_right(fast, 4), 15)
             to = word_at(order + pos * 8)
             put_word(block + to, shift_right(shift_left(fast, 48), 56) * word_at(qt + to))
-            at = shift_left(at, bit_and(fast, 15))
-            have = have - bit_and(fast, 15)
+            used = bit_and(fast, 15)
+            at = shift_left(at, used)
+            have = have - used
             if have < 0 { have = 0 }
             pos = pos + 1
         } else {
@@ -531,7 +534,7 @@ fn jpeg_block(g: Int, c: Int, dc: Int, ac: Int, qt: Int) -> Int {
     put_word(g + 248, have)
     return out
 }
-fn wrapped(x: Int, by: Int) -> Int = shift_right(shift_left(x, 32), 32 + by)
+fn wrapped(x: Int, by: Int) -> Int = shift_right(shift_left(x, 32), by)
 fn to_byte(x: Int) -> Int {
     if bit_and(x, 0 - 256) == 0 { return x }
     if x < 0 { return 0 }
@@ -542,14 +545,116 @@ fn jpeg_points(g: Int, count: Int, to: Int, line: Int) {
     if count < 2 { jpeg_flat(g + 27104, to, line) } else { jpeg_waved(g + 27104, g + 27616, to, line) }
 }
 fn jpeg_flat(block: Int, to: Int, line: Int) {
-    x = to_byte(wrapped(word_at(block) + 1028, 3)) * 0x01010101
+    x = to_byte(wrapped(word_at(block) + 1028, 35)) * 0x01010101
     put_word(block, 0)
     for r in 0..8 {
         put_half(to + r * line, x)
         put_half(to + r * line + 4, x)
     }
 }
+// สองแถวหรือสองคอลัมน์ในคำเดียว ครึ่งล่างและครึ่งบนครึ่งละ 32 บิต บวก ลบ และคูณค่าคงที่ได้พร้อมกัน
+// ครึ่งล่างที่ติดลบยืมจากครึ่งบน จึงบวก 2 ** 31 ก่อนอ่านครึ่งบน
+fn two(low: Int, high: Int) -> Int = low + shift_left(high, 32)
+fn low_half(x: Int, by: Int) -> Int = shift_right(shift_left(x, 32), by)
+fn high_half(x: Int, by: Int) -> Int = shift_right(x + 2147483648, by)
 fn jpeg_waved(block: Int, work: Int, to: Int, line: Int) {
+    if !jpeg_waved_near(block, work, to, line, 0x0000080000000800) { jpeg_waved_far(block, work, to, line) }
+}
+// ผลไม่เกิน 32 บิตแน่เมื่อทุกค่าอยู่ใน -2048..2047: รอบหนึ่งโตได้ไม่เกิน 30600 เท่า หารด้วย 1024 แล้วโตอีกไม่เกิน 30600 เท่า
+// false เมื่อมีค่าที่ไกลกว่านั้น โดยยังไม่ได้เปลี่ยนอะไรนอกจาก work
+fn jpeg_waved_near(block: Int, work: Int, to: Int, line: Int, near: Int) -> Bool {
+    var far = 0
+    for k in 0..4 {
+        q = block + k * 16
+        a0 = two(word_at(q), word_at(q + 8))
+        a1 = two(word_at(q + 64), word_at(q + 72))
+        a2 = two(word_at(q + 128), word_at(q + 136))
+        a3 = two(word_at(q + 192), word_at(q + 200))
+        a4 = two(word_at(q + 256), word_at(q + 264))
+        a5 = two(word_at(q + 320), word_at(q + 328))
+        a6 = two(word_at(q + 384), word_at(q + 392))
+        a7 = two(word_at(q + 448), word_at(q + 456))
+        o = work + k * 16
+        far = bit_or(far, a0 + near)
+        if bit_or(bit_or(bit_or(a1, a2), bit_or(a3, a4)), bit_or(bit_or(a5, a6), a7)) == 0 {
+            x = a0 * 4096 + 0x0000020000000200
+            low = low_half(x, 42)
+            high = high_half(x, 42)
+            for i in 0..4 {
+                put_word(o + i * 64, two(low, low))
+                put_word(o + i * 64 + 8, two(high, high))
+            }
+        } else {
+            far = bit_or(far, bit_or(bit_or(a1 + near, a2 + near), bit_or(a3 + near, a4 + near)))
+            far = bit_or(far, bit_or(bit_or(a5 + near, a6 + near), a7 + near))
+            p1 = (a2 + a6) * 2217
+            t2 = p1 - a6 * 7567
+            t3 = p1 + a2 * 3135
+            t0 = (a0 + a4) * 4096 + 0x0000020000000200
+            t1 = (a0 - a4) * 4096 + 0x0000020000000200
+            p5 = (a7 + a3 + a5 + a1) * 4816
+            q1 = p5 - (a7 + a1) * 3685
+            q2 = p5 - (a5 + a3) * 10497
+            q3 = (a7 + a3) * 8034
+            q4 = (a5 + a1) * 1597
+            u3 = a1 * 6149 + q1 - q4
+            u2 = a3 * 12586 + q2 - q3
+            u1 = a5 * 8410 + q2 - q4
+            u0 = a7 * 1223 + q1 - q3
+            put_two(o, t0 + t3 + u3, t1 + t2 + u2)
+            put_two(o + 64, t1 - t2 + u1, t0 - t3 + u0)
+            put_two(o + 128, t0 - t3 - u0, t1 - t2 - u1)
+            put_two(o + 192, t1 + t2 - u2, t0 + t3 - u3)
+        }
+    }
+    if bit_and(far, 0 - 0x00000fff00001000) != 0 { return false }
+    clear_lane(block, 64)
+    for k in 0..4 {
+        q = work + k * 64
+        a0 = word_at(q)
+        a1 = word_at(q + 8)
+        a2 = word_at(q + 16)
+        a3 = word_at(q + 24)
+        a4 = word_at(q + 32)
+        a5 = word_at(q + 40)
+        a6 = word_at(q + 48)
+        a7 = word_at(q + 56)
+        p1 = (a2 + a6) * 2217
+        t2 = p1 - a6 * 7567
+        t3 = p1 + a2 * 3135
+        t0 = (a0 + a4) * 4096 + 0x0101020001010200
+        t1 = (a0 - a4) * 4096 + 0x0101020001010200
+        p5 = (a7 + a3 + a5 + a1) * 4816
+        q1 = p5 - (a7 + a1) * 3685
+        q2 = p5 - (a5 + a3) * 10497
+        q3 = (a7 + a3) * 8034
+        q4 = (a5 + a1) * 1597
+        u3 = a1 * 6149 + q1 - q4
+        u2 = a3 * 12586 + q2 - q3
+        u1 = a5 * 8410 + q2 - q4
+        u0 = a7 * 1223 + q1 - q3
+        o = to + k * 2 * line
+        put_points(o, line, t0 + t3 + u3)
+        put_points(o + 1, line, t1 + t2 + u2)
+        put_points(o + 2, line, t1 - t2 + u1)
+        put_points(o + 3, line, t0 - t3 + u0)
+        put_points(o + 4, line, t0 - t3 - u0)
+        put_points(o + 5, line, t1 - t2 - u1)
+        put_points(o + 6, line, t1 + t2 - u2)
+        put_points(o + 7, line, t0 + t3 - u3)
+    }
+    return true
+}
+// แถว i ใน x และแถว i + 1 ใน y ของสองคอลัมน์ เป็นคอลัมน์ละคำ
+fn put_two(at: Int, x: Int, y: Int) {
+    put_word(at, two(low_half(x, 42), low_half(y, 42)))
+    put_word(at + 8, two(high_half(x, 42), high_half(y, 42)))
+}
+fn put_points(at: Int, line: Int, x: Int) {
+    put_byte_at(at, to_byte(low_half(x, 49)))
+    put_byte_at(at + line, to_byte(high_half(x, 49)))
+}
+fn jpeg_waved_far(block: Int, work: Int, to: Int, line: Int) {
     for k in 0..8 {
         q = block + k * 8
         a1 = word_at(q + 64)
@@ -561,7 +666,7 @@ fn jpeg_waved(block: Int, work: Int, to: Int, line: Int) {
         a7 = word_at(q + 448)
         o = work + k * 64
         if bit_or(bit_or(bit_or(a1, a2), bit_or(a3, a4)), bit_or(bit_or(a5, a6), a7)) == 0 {
-            x = wrapped(word_at(q) * 4096 + 512, 10)
+            x = wrapped(word_at(q) * 4096 + 512, 42)
             for i in 0..8 { put_word(o + i * 8, x) }
         } else {
             a0 = word_at(q)
@@ -579,14 +684,14 @@ fn jpeg_waved(block: Int, work: Int, to: Int, line: Int) {
             u2 = a3 * 12586 + q2 - q3
             u1 = a5 * 8410 + q2 - q4
             u0 = a7 * 1223 + q1 - q3
-            put_word(o, wrapped(t0 + t3 + u3, 10))
-            put_word(o + 8, wrapped(t1 + t2 + u2, 10))
-            put_word(o + 16, wrapped(t1 - t2 + u1, 10))
-            put_word(o + 24, wrapped(t0 - t3 + u0, 10))
-            put_word(o + 32, wrapped(t0 - t3 - u0, 10))
-            put_word(o + 40, wrapped(t1 - t2 - u1, 10))
-            put_word(o + 48, wrapped(t1 + t2 - u2, 10))
-            put_word(o + 56, wrapped(t0 + t3 - u3, 10))
+            put_word(o, wrapped(t0 + t3 + u3, 42))
+            put_word(o + 8, wrapped(t1 + t2 + u2, 42))
+            put_word(o + 16, wrapped(t1 - t2 + u1, 42))
+            put_word(o + 24, wrapped(t0 - t3 + u0, 42))
+            put_word(o + 32, wrapped(t0 - t3 - u0, 42))
+            put_word(o + 40, wrapped(t1 - t2 - u1, 42))
+            put_word(o + 48, wrapped(t1 + t2 - u2, 42))
+            put_word(o + 56, wrapped(t0 + t3 - u3, 42))
         }
     }
     clear_lane(block, 64)
@@ -616,14 +721,14 @@ fn jpeg_waved(block: Int, work: Int, to: Int, line: Int) {
         u2 = a3 * 12586 + q2 - q3
         u1 = a5 * 8410 + q2 - q4
         u0 = a7 * 1223 + q1 - q3
-        put_byte_at(o, to_byte(wrapped(t0 + t3 + u3, 17)))
-        put_byte_at(o + 1, to_byte(wrapped(t1 + t2 + u2, 17)))
-        put_byte_at(o + 2, to_byte(wrapped(t1 - t2 + u1, 17)))
-        put_byte_at(o + 3, to_byte(wrapped(t0 - t3 + u0, 17)))
-        put_byte_at(o + 4, to_byte(wrapped(t0 - t3 - u0, 17)))
-        put_byte_at(o + 5, to_byte(wrapped(t1 - t2 - u1, 17)))
-        put_byte_at(o + 6, to_byte(wrapped(t1 + t2 - u2, 17)))
-        put_byte_at(o + 7, to_byte(wrapped(t0 + t3 - u3, 17)))
+        put_byte_at(o, to_byte(wrapped(t0 + t3 + u3, 49)))
+        put_byte_at(o + 1, to_byte(wrapped(t1 + t2 + u2, 49)))
+        put_byte_at(o + 2, to_byte(wrapped(t1 - t2 + u1, 49)))
+        put_byte_at(o + 3, to_byte(wrapped(t0 - t3 + u0, 49)))
+        put_byte_at(o + 4, to_byte(wrapped(t0 - t3 - u0, 49)))
+        put_byte_at(o + 5, to_byte(wrapped(t1 - t2 - u1, 49)))
+        put_byte_at(o + 6, to_byte(wrapped(t1 + t2 - u2, 49)))
+        put_byte_at(o + 7, to_byte(wrapped(t0 + t3 - u3, 49)))
         o = o + line
     }
 }
