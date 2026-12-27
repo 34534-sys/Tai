@@ -17,6 +17,8 @@ import sys
 import tempfile
 import time
 
+import limited
+
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CUT = "\x01"
 PROGRAMS = {
@@ -58,10 +60,12 @@ def changed(r, seeds):
 
 def run(command, where):
     try:
-        o = subprocess.run(command, cwd=where, capture_output=True, timeout=600)
+        o = limited.run(command, 600, cwd=where)
         return o.returncode, o.stdout, o.stderr
     except subprocess.TimeoutExpired:
         return "too long", b"", b""
+    except limited.TooLarge:
+        return "too large", b"", b""
 
 
 def keep(target, seed, text):

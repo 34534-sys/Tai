@@ -14,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 
+import limited
+
 HERE = pathlib.Path(__file__).resolve().parent.parent
 INTS = [0, 1, 2, 3, 7, 10, 63, 64, 255, 4096, 65535, 2147483647, 4294967296, 4611686018427387904, 9223372036854775807]
 REALS = ["0.0", "0.5", "1.0", "1.5", "2.0", "0.1", "3.14159", "1000000.0", "123456789.125", "1.0e19", "9.3e18", "1e-300", "1e300"]
@@ -217,9 +219,12 @@ def some(tai, where, load, seeds):
         name = f"p{seed}.tai"
         (where / name).write_text(Program(seed).text)
         try:
-            known = subprocess.run([tai, "run", name], cwd=where, capture_output=True, timeout=3)
+            known = limited.run([tai, "run", name], 3, cwd=where)
         except subprocess.TimeoutExpired:
             out.append((seed, "too long", ""))
+            continue
+        except limited.TooLarge:
+            out.append((seed, "too large", ""))
             continue
         text = known.stderr.decode()
         if Program.any_mistake:
@@ -238,10 +243,13 @@ def some(tai, where, load, seeds):
             out.append((seed, "open", made.stderr.decode() + made.stdout.decode()))
             break
         try:
-            own = subprocess.run([load, f"p{seed}"], cwd=where, capture_output=True, timeout=30)
+            own = limited.run([load, f"p{seed}"], 30, cwd=where)
         except subprocess.TimeoutExpired:
             # Asking the system for every block takes a hundred times as long.
             out.append((seed, "too long" if os.environ.get("TAI_GUARD") else "wrong", "runs too long"))
+            continue
+        except limited.TooLarge:
+            out.append((seed, "wrong", "takes too much memory"))
             continue
         (where / f"p{seed}").unlink()
         same = [(x.returncode, x.stdout, x.stderr) for x in (known, own)]
@@ -274,7 +282,7 @@ def main():
             for job in concurrent.futures.as_completed(jobs):
                 for seed, how, text in job.result():
                     seen[how] = seen.get(how, 0) + 1
-                    if how not in ("right", "error", "refused", "too long") and seen[how] <= 4:
+                    if how not in ("right", "error", "refused", "too long", "too large") and seen[how] <= 4:
                         print(f"seed {seed}: {how}\n{text}")
     print(", ".join(f"{n} {how}" for how, n in sorted(seen.items())))
     sys.exit(any(how in seen for how in ("wrong", "open", "bad")))
