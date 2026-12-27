@@ -1,0 +1,180 @@
+// ผลคูณของ Tensor บน GPU ด้วย Metal กติกาเดียวกับ src/metal.rs และ src/metal.m
+//
+// ค่า Float32 ก้อนใหญ่อยู่ในหน่วยความจำที่ GPU อ่านและเขียนได้โดยไม่คัดลอก ก้อนเล็กคัดลอกไปที่ของ GPU
+// ค่าที่ to_metal ให้หรือมาจาก GPU มี 1 ที่ไบต์ 32 โหมด auto จึงใช้ GPU กับมันง่ายขึ้น
+// ที่ 616 ในต้นข้อมูล: บิต 0-1 ดู processor_fuses 2-3 งานล่าสุด (0 ไม่มี 1 cpu 2 metal) 4-5 โหมด (0 auto 1 cpu 2 metal)
+// 6 ผลคูณของอนุพันธ์ใช้ GPU ไม่สำเร็จ
+
+fn is_on_gpu(x: Int) -> Bool = word_at(x + 32) == 1
+fn state_part(low: Int, count: Int) -> Int = bit_and(cell_at(616) / low, count - 1)
+fn put_state(low: Int, count: Int, x: Int) { put_cell(616, cell_at(616) + (x - state_part(low, count)) * low) }
+fn low_gpu_state(low: Int) -> Int = give(2, state_part(low, 4))
+fn low_gpu_mode(x: Int) -> Int {
+    put_state(16, 4, x)
+    return give(0, 0)
+}
+fn low_gpu() -> Int = give(1, memory_truth(gpu_ready()))
+fn low_on_gpu(x: Int) -> Int = give(1, memory_truth(is_on_gpu(x)))
+// ค่าเดิมในก้อนใหม่ ซึ่งบอกว่าอยู่บน GPU หรือไม่
+fn low_moved(x: Int, there: Bool) -> Int {
+    out = singles_new(size_of(x))
+    copy_bytes(singles_at(out), singles_at(x), size_of(x) * 4)
+    put_word(out + 32, memory_truth(there))
+    return give(5, out)
+}
+
+// ---- อุปกรณ์ ----
+
+// ฟังก์ชันของไลบรารีที่รู้เฉพาะที่อยู่ และรับค่าเดียว
+fn call_there(place: Int, x: Int) -> Int {
+    at = allocate(16)
+    put_word(at + 8, 0)
+    if four(system_call("pthread_create", at, 0, place, x)) == 0 { system_call("pthread_join", word_at(at), at + 8) }
+    out = word_at(at + 8)
+    give_back(at, 16)
+    return out
+}
+fn library_of(path: Int) -> Int = system_call("dlopen", bytes_of(path), 5)
+fn from_library(path: Int, name: Int) -> Int {
+    library = library_of(path)
+    if library == 0 { return 0 }
+    return system_call("dlsym", library, bytes_of(name))
+}
+fn gpu_ready() -> Bool {
+    at = tools()
+    if word_at(at + 8) == 0 {
+        put_word(at + 8, 1)
+        put_word(at + 16, 0)
+        off = environment("TAI_DISABLE_METAL")
+        if off == 0 || byte_at(off) != 49 || byte_at(off + 1) != 0 {
+            pool = new_pool()
+            gpu_find(at)
+            end_pool(pool)
+        }
+    }
+    return word_at(at + 16) != 0
+}
+// 16 คิวของงาน หรือ 0 เมื่อไม่มี GPU ที่ใช้ได้ 24 อุปกรณ์
+fn gpu_find(at: Int) {
+    make = from_library("/System/Library/Frameworks/Metal.framework/Metal", "MTLCreateSystemDefaultDevice")
+    knows = from_library("/System/Library/Frameworks/MetalPerformanceShaders.framework/MetalPerformanceShaders", "MPSSupportsMTLDevice")
+    if make == 0 || knows == 0 { return 0 }
+    device = call_there(make, 0)
+    if device == 0 || !is_yes(call_there(knows, device)) { return 0 }
+    if native_class("MPSMatrixDescriptor") == 0 || native_class("MPSMatrix") == 0 || native_class("MPSMatrixMultiplication") == 0 { return 0 }
+    put_word(at + 24, device)
+    put_word(at + 16, of_object(device, "newCommandQueue"))
+}
+
+// ---- ผลคูณ ----
+
+// ก้อนของ GPU สำหรับค่าใน x: 0 ก้อน 8 ค่าแรกอยู่ที่ใดในก้อน 16 เป็นหน่วยความจำของ x เองหรือไม่
+// ก้อนที่เริ่มที่ต้นหน้ามาจากระบบทั้งหน้า ไม่มีใครใช้หน้าเดียวกัน
+fn gpu_room(w: Int, device: Int, x: Int, given: Bool) -> Bool {
+    bytes = size_of(x) * 4
+    page = system_call("sysconf", 29)
+    most = of_object(device, "maxBufferLength")
+    if bytes == 0 || bytes > most { return false }
+    whole = (bytes + 128 + page - 1) / page * page
+    var buffer = 0
+    if bytes >= 65536 && x % page == 0 && whole <= most && is_yes(of_object(device, "hasUnifiedMemory")) { buffer = ask(device, "newBufferWithBytesNoCopy:length:options:deallocator:", x, whole, 0, 0) }
+    put_word(w, buffer)
+    put_word(w + 8, 128)
+    put_word(w + 16, 1)
+    if buffer != 0 { return true }
+    buffer = ask(device, "newBufferWithLength:options:", bytes, 0, 0, 0)
+    if buffer == 0 { return false }
+    put_word(w, buffer)
+    put_word(w + 8, 0)
+    put_word(w + 16, 0)
+    if given { copy_bytes(of_object(buffer, "contents"), singles_at(x), bytes) }
+    return true
+}
+// เมทริกซ์ที่ first ของก้อน และอีก count - 1 ตัวที่ต่อกัน
+fn gpu_matrix(w: Int, first: Int, m: Int, n: Int, count: Int) -> Int {
+    shape = system_call("objc_msgSend", native_class("MPSMatrixDescriptor"), selector("matrixDescriptorWithRows:columns:matrices:rowBytes:matrixBytes:dataType:"), m, n, count, n * 4, m * n * 4, 0x10000020)
+    return of_object(ask(of_object(native_class("MPSMatrix"), "alloc"), "initWithBuffer:offset:descriptor:", word_at(w), word_at(w + 8) + first * m * n * 4, shape, 0), "autorelease")
+}
+// งานหนึ่งชุด ผลที่ start ถึงก่อน end
+fn gpu_batch(tool: Int, w: Int, start: Int, end: Int, left: Int, right: Int, batch: Int, m: Int, k: Int, n: Int, turned: Int) -> Bool {
+    work = of_object(word_at(tool + 16), "commandBuffer")
+    op = of_object(system_call("objc_msgSend", of_object(native_class("MPSMatrixMultiplication"), "alloc"), selector("initWithDevice:transposeLeft:transposeRight:resultRows:resultColumns:interiorColumns:alpha:beta:"), word_at(tool + 24), memory_truth(turned == 1), memory_truth(turned == 2), m, n, k, 1.0, 0.0), "autorelease")
+    if work == 0 || op == 0 { return false }
+    var width = end - start
+    if left != 0 { width = 1 }
+    tell(op, "setBatchSize:", width)
+    var i = start
+    while i < end {
+        var from = i
+        var other = i
+        if left != 0 {
+            from = spread_place(i, left, batch)
+            other = spread_place(i, right, batch)
+        }
+        var x = 0
+        var y = 0
+        if turned == 1 { x = gpu_matrix(w, from, k, m, width) } else { x = gpu_matrix(w, from, m, k, width) }
+        if turned == 2 { y = gpu_matrix(w + 24, other, n, k, width) } else { y = gpu_matrix(w + 24, other, k, n, width) }
+        z = gpu_matrix(w + 48, i, m, n, width)
+        if x == 0 || y == 0 || z == 0 { return false }
+        ask(op, "encodeToCommandBuffer:leftMatrix:rightMatrix:resultMatrix:", work, x, y, z)
+        i = i + width
+    }
+    of_object(work, "commit")
+    of_object(work, "waitUntilCompleted")
+    return of_object(work, "status") == 4
+}
+fn gpu_product(out: Int, a: Int, b: Int, left: Int, right: Int, batch: Int, m: Int, k: Int, n: Int, turned: Int) -> Bool {
+    if !gpu_ready() { return false }
+    tool = tools()
+    w = allocate(72)
+    for i in 0..9 { put_word(w + i * 8, 0) }
+    pool = new_pool()
+    var fine = gpu_room(w, word_at(tool + 24), a, true) && gpu_room(w + 24, word_at(tool + 24), b, true) && gpu_room(w + 48, word_at(tool + 24), out, false)
+    end_pool(pool)
+    count = size_of(out) / (m * n)
+    // ด้านที่ใช้ซ้ำส่งทีละคู่
+    var repeats = left
+    if left != 0 { if same_shape(left, batch) && same_shape(right, batch) { repeats = 0 } }
+    var size = 1024
+    if repeats != 0 { size = 128 }
+    var start = 0
+    while fine && start < count {
+        inner = new_pool()
+        fine = gpu_batch(tool, w, start, least(start + size, count), repeats, right, batch, m, k, n, turned)
+        end_pool(inner)
+        start = start + size
+    }
+    if fine && word_at(w + 64) == 0 { copy_bytes(singles_at(out), of_object(word_at(w + 48), "contents"), size_of(out) * 4) }
+    for i in 0..3 { if word_at(w + i * 24) != 0 { of_object(word_at(w + i * 24), "release") } }
+    give_back(w, 72)
+    return fine
+}
+fn same_shape(a: Int, b: Int) -> Bool {
+    if size_of(a) != size_of(b) { return false }
+    for i in 0..size_of(a) { if word_at(a + 32 + i * 8) != word_at(b + 32 + i * 8) { return false } }
+    return true
+}
+// งานที่คุ้มกับการเริ่ม GPU ต้องใหญ่กว่าเมื่อค่ายังไม่เคยอยู่บน GPU
+fn worth_gpu(a: Int, b: Int, m: Int, k: Int, n: Int) -> Bool {
+    if least(m, least(k, n)) < 1024 || cell_at(560) != 0 { return false }
+    var edge = 2048
+    if is_on_gpu(a) && is_on_gpu(b) { edge = 1536 }
+    if !is_on_gpu(a) && !is_on_gpu(b) { edge = 4096 }
+    return m * k * n >= edge * edge * edge
+}
+fn wants_gpu(a: Int, b: Int, m: Int, k: Int, n: Int) -> Bool = state_part(16, 4) == 2 || state_part(16, 4) == 0 && worth_gpu(a, b, m, k, n)
+// 1 เมื่อผลอยู่ใน out แล้ว 0 เมื่อ CPU ต้องทำ -1 เมื่อโปรแกรมบังคับ GPU แต่ใช้ไม่ได้ left เป็น 0 เมื่อมีผลคูณเดียว
+fn tried_gpu(out: Int, a: Int, b: Int, left: Int, right: Int, batch: Int, m: Int, k: Int, n: Int, turned: Int) -> Int {
+    var last = 1
+    if wants_gpu(a, b, m, k, n) { if gpu_product(out, a, b, left, right, batch, m, k, n, turned) { last = 2 } else if state_part(16, 4) == 2 { last = 0 } }
+    put_state(4, 4, last)
+    return last - 1
+}
+fn gpu_wrong() -> Int = wrong_with(21, text_start("Metal product failed"))
+// ผลคูณในอนุพันธ์ ซึ่งบอกว่าผิดเมื่อทำครบแล้ว
+fn tried_slope(out: Int, a: Int, b: Int, m: Int, k: Int, n: Int, turned: Int) -> Bool {
+    done = tried_gpu(out, a, b, 0, 0, 0, m, k, n, turned)
+    if done < 0 { put_state(64, 2, 1) }
+    return done != 0
+}

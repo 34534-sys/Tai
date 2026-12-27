@@ -5,7 +5,11 @@ fn single_in(at: Int, i: Int) -> Float64 = memory_single(half_at(at + i * 4))
 fn put_single(at: Int, i: Int, x: Float64) { put_half(at + i * 4, memory_single_bits(x)) }
 // ก้อนที่ใหญ่กว่า 1,008 ไบต์ของระบบเริ่มที่ผลคูณของ 512 ค่าที่ 128 จึงลงตัวกับ cache line ซึ่งหน่วยคำนวณเมทริกซ์ของแมคทำเร็วกว่าหลายเท่า
 fn singles_at(x: Int) -> Int = x + 128
-fn singles_new(count: Int) -> Int = list_made(25, count, count * 4 + 128)
+fn singles_new(count: Int) -> Int {
+    out = list_made(25, count, count * 4 + 128)
+    put_word(out + 32, 0)
+    return out
+}
 fn low_unset(count: Int) -> Int = give(5, singles_new(count))
 fn low_singles(count: Int, x: Float64) -> Int {
     out = singles_new(count)

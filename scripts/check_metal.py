@@ -60,7 +60,14 @@ with tempfile.TemporaryDirectory() as tmp:
     script.write_text('\n'.join(code)+'\n')
     app=script.with_suffix('')
     subprocess.run([cli,'build',script,'--native', '--release','-o',app],check=True)
-    for cmd in [[cli,'run',script],[app]]:
+    ways=[[cli,'run',script],[app]]
+    # A program without Rust inside, made by the maker written in Tai, for each processor of TAI_CPU.
+    for i,cpu in enumerate(os.environ.get("TAI_CPU","arm64").split() if "TAI_MAKER" in os.environ else []):
+        own=Path(tmp)/f"own{i}"
+        subprocess.run([os.environ["TAI_MAKER"],Path(__file__).resolve().parents[1]/"run",cpu,script,own],check=True)
+        own.chmod(0o755)
+        ways.append([own])
+    for cmd in ways:
         assert subprocess.check_output(cmd,text=True,env=dict(os.environ,TAI_DISABLE_METAL="1")).strip()=="disabled"
         out=subprocess.check_output(cmd,text=True).splitlines()
         if out==["disabled"]:

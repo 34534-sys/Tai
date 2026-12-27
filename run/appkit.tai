@@ -160,7 +160,7 @@ fn low_ui_open(title: Int, label: Int, placeholder: Int, buttons: Int, headers: 
     if four(system_call("pthread_main_np")) == 0 { return give(2, 0 - 2) }
     class = controller_class()
     if system_call("objc_getAssociatedObject", class, selector("clicked:")) != 0 { return give(2, 0 - 2) }
-    if system_call("dlopen", bytes_of("/System/Library/Frameworks/AppKit.framework/AppKit"), 6) == 0 { return give(2, 0 - 1) }
+    if library_of("/System/Library/Frameworks/AppKit.framework/AppKit") == 0 { return give(2, 0 - 1) }
     pool = new_pool()
     app = of_object(native_class("NSApplication"), "sharedApplication")
     var policy = 0

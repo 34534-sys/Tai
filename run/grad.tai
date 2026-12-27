@@ -255,9 +255,12 @@ fn low_slopes(root: Int, what: Int, rate: Float64) -> Int {
         }
     } }
     value_drop(5, order)
-    if fine { return give(5, out) }
+    failed = state_part(64, 2) == 1
+    if fine && !failed { return give(5, out) }
     value_drop(5, out)
-    return bad_training()
+    if !failed { return bad_training() }
+    put_state(64, 2, 0)
+    return gpu_wrong()
 }
 // รับ slope ไป
 fn go_back(node: Int, op: Int, slope: Int) {
@@ -366,7 +369,7 @@ fn product_slope(side: Int, slope: Int, shape: Int, a: Int, first: Int, b: Int, 
     if rank == 2 && far == 2 {
         if side == 1 { return left_slope(a, slope, m, k, n) }
         whole = singles_new(m * k)
-        product(singles_at(whole), singles_at(slope), singles_at(b), m, n, k, 2, 0)
+        if !tried_slope(whole, slope, b, m, n, k, 2) { product(singles_at(whole), singles_at(slope), singles_at(b), m, n, k, 2, 0) }
         return whole
     }
     // กลับด้านก่อนคูณ อย่างที่เขียนไว้ในสูตร
@@ -389,7 +392,20 @@ fn product_slope(side: Int, slope: Int, shape: Int, a: Int, first: Int, b: Int, 
     mine = shape_batch(first, greatest(rank - 2, 0))
     others = shape_batch(second, greatest(far - 2, 0))
     many = size_of(slope) / (m * n)
-    for i in 0..many {
+    // ทั้งชุดบน GPU แล้วบวกกลับเหมือนกัน
+    var whole = 0
+    var done = 0
+    if !wants_gpu(slope, turned, m, k, n) { put_state(4, 4, 1) } else {
+        whole = singles_new(many * size)
+        if side == 0 { done = tried_gpu(whole, slope, turned, batch, others, batch, m, n, k, 0) } else { done = tried_gpu(whole, turned, slope, mine, batch, batch, k, m, n, 0) }
+        if done < 0 { put_state(64, 2, 1) }
+    }
+    for i in 0..many { if done > 0 {
+        var place = mine
+        if side == 1 { place = others }
+        to = singles_at(out) + spread_place(i, place, batch) * size * 4
+        lanes_add(to, to, singles_at(whole) + i * size * 4, size)
+    } else {
         g = singles_at(slope) + i * m * n * 4
         if side == 0 {
             product(singles_at(some), g, singles_at(turned) + spread_place(i, others, batch) * k * n * 4, m, n, k, 0, 0)
@@ -400,7 +416,8 @@ fn product_slope(side: Int, slope: Int, shape: Int, a: Int, first: Int, b: Int, 
             to = singles_at(out) + spread_place(i, others, batch) * size * 4
             lanes_add(to, to, singles_at(some), size)
         }
-    }
+    } }
+    if whole != 0 { value_drop(5, whole) }
     value_drop(5, batch)
     value_drop(5, mine)
     value_drop(5, others)
@@ -591,6 +608,7 @@ fn low_square_gap(x: Int, y: Int) -> Int {
 // อนุพันธ์ของด้านขวาของ matmul: x กลับด้านคูณ g x มี rows แถว แถวละ m ค่า g แถวละ n ค่า
 fn left_slope(x: Int, g: Int, rows: Int, m: Int, n: Int) -> Int {
     out = singles_new(m * n)
+    if tried_slope(out, x, g, m, rows, n, 1) { return out }
     work = rows * m * n
     // ชั้นที่ผลน้อยบวกทีละตัวอย่างเร็วกว่า และปัดสองครั้งเหมือนกันทุกเครื่อง
     if n >= 16 || cell_at(560) == 0 && work >= 16384 {

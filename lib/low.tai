@@ -75,6 +75,13 @@ fn low_positive(data: Array) -> Array = data
 fn low_turned(data: Array, m: Int, n: Int) -> Array = data
 fn low_products(out: Array, a: Array, left: Array<Int>, b: Array, right: Array<Int>, shape: Array<Int>, size: Array<Int>) { }
 fn low_product(out: Array, to: Int, a: Array, left: Int, b: Array, right: Int, size: Array<Int>, alone: Int) { }
+fn low_multiplied(out: Array, a: Array, b: Array, m: Int, k: Int, n: Int) { }
+// งานล่าสุดเมื่อ low เป็น 4 โหมดเมื่อเป็น 16
+fn low_gpu_state(low: Int) -> Int = 0
+fn low_gpu_mode(x: Int) { }
+fn low_gpu() -> Bool = true
+fn low_on_gpu(data: Array) -> Bool = true
+fn low_moved(data: Array, there: Bool) -> Array = data
 fn low_reals(a: Array) -> Array<Float64> = []
 fn low_dot(a: Array<Float64>, b: Array<Float64>) -> Float64 = 0.0
 fn low_vadd(a: Array<Float64>, b: Array<Float64>) -> Array<Float64> = a

@@ -512,6 +512,12 @@ fn tensors() {
     same_with_files("products-arm64", "arm64", &[all]);
     on_both_cpus("products", &ours)
 }
+/// Products on the GPU, where there is one, and what happens without it. scripts/check_tensors.py and
+/// check_training.py with TAI_METAL=1 make more, and check_metal.py knows the numbers.
+#[test]
+fn products_on_the_gpu() {
+    on_both_cpus("gpu", include_str!("lower_gpu.txt"))
+}
 /// Gradients and networks. Some of the programs come from scripts/check_training.py.
 #[test]
 fn training() {
@@ -1112,16 +1118,6 @@ fn a_function_with_thousands_of_values() {
         "fn many(a: Int, b: Float64) {{\n{all}{shown}    var s = 0\n    for k in 0..2 {{\n{sums}    }}\n    print(s)\n}}\nmany(-7, 0.5)\n"
     );
     same("large", &[&src])
-}
-/// A program that needs more than there is gets a reason and no file.
-#[test]
-fn what_does_not_work_yet_is_said() {
-    let d = dir("refused");
-    let o = build(&d, "arm64", &["x = 1\nd = metal_available()\n"]);
-    assert_eq!(o.status.code(), Some(1));
-    let wanted = "0.tai: line 2: metal_available does not work in the runner written in Tai yet";
-    assert!(text(&o).contains(wanted), "{}", text(&o));
-    assert!(!d.0.join("0").exists());
 }
 /// Text that waits goes out within a moment, although the program goes on without printing, and
 /// a reader that is gone is a mistake with a place, not a signal.

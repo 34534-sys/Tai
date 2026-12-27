@@ -9,7 +9,7 @@ fn arguments() -> Int {
 }
 // มิลลิวินาทีนับจากการเรียกครั้งแรก
 fn clock_now() -> Float64 {
-    now = system_call("clock_gettime_nsec_np", 8)
+    now = nanoseconds()
     start = memory_here(416)
     if word_at(start) == 0 { put_word(start, now) }
     return f64(now - word_at(start)) / 1000000.0
@@ -29,6 +29,7 @@ fn environment(name: Int) -> Int {
     text_drop(p)
     return from
 }
+fn nanoseconds() -> Int = system_call("clock_gettime_nsec_np", 8)
 fn sleep_for(thousandths: Int) { system_call("usleep", thousandths * 1000) }
 // ไบต์ที่เดาไม่ได้
 fn random_bytes(at: Int, count: Int) { system_call("arc4random_buf", at, count) }

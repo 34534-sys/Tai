@@ -20,6 +20,8 @@ HERE = pathlib.Path(__file__).resolve().parent.parent
 INTS = [0, 1, 2, 3, 7, 10, 63, 64, 255, 4096, 65535, 2147483647, 4294967296, 4611686018427387904, 9223372036854775807]
 REALS = ["0.0", "0.5", "1.0", "1.5", "2.0", "0.1", "3.14159", "1000000.0", "123456789.125", "1.0e19", "9.3e18", "1e-300", "1e300"]
 
+# With TAI_METAL=1 the GPU does every product of tensors. Both use the same library for it.
+BEFORE, AFTER = ("set_device(\"metal\"); ", "print(last_backend())\n") if os.environ.get("TAI_METAL") else ("", "")
 WORDS = ['""', '"a"', '"ab"', '"สวัสดี"', '"12345678"', '"a longer text than eight"']
 CPU = os.environ.get("TAI_CPU", "arm64")
 # The maker as a program of its own (scripts/check_self.sh with KEEP) is ten times as fast.
@@ -217,7 +219,7 @@ def some(tai, where, load, seeds):
     todo = []
     for seed in seeds:
         name = f"p{seed}.tai"
-        (where / name).write_text(Program(seed).text)
+        (where / name).write_text(BEFORE + Program(seed).text + AFTER)
         try:
             known = limited.run([tai, "run", name], 3, cwd=where)
         except subprocess.TimeoutExpired:

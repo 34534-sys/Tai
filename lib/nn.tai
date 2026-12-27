@@ -327,7 +327,15 @@ fn batch_of(s: Samples, order: Array<Int>, from: Int, count: Int) -> OwnTensor {
     return OwnTensor(shape, low_some_rows(s.data, order, from, count, s.wide))
 }
 fn own_train_3(m, x, y) -> Float64 = trained(m, x, y, {})
-fn own_train(m, x, y, options: Dict) -> Float64 = trained(m, x, y, options)
+// device ใช้ระหว่างการฝึกเท่านั้น แม้ฝึกไม่สำเร็จ
+fn own_train(m, x, y, options: Dict) -> Float64 {
+    if !has(options, "device") { return trained(m, x, y, options) }
+    before = low_gpu_state(16)
+    got = low_attempt(trained(m, x, y, options))
+    low_gpu_mode(before)
+    if !got["ok"] { low_raise(got["value"]) }
+    return got["value"]
+}
 fn trained(given, features, labels, options: Dict) -> Float64 {
     if low_type(given) != "Model" { fail("invalid arguments for train") }
     m: OwnModel = given
@@ -345,7 +353,7 @@ fn trained(given, features, labels, options: Dict) -> Float64 {
         value = options[name]
         t = low_type(value)
         var good = true
-        if name == "epochs" && t == "Int" && value > 0 { epochs = whole_in(value) } else if name == "batch_size" && t == "Int" && value > 0 { width = whole_in(value) } else if name == "lr" { lr = f64(f32(value)) } else if name == "optimizer" && (value == "adam" || value == "sgd") { adam = value == "adam" } else if name == "shuffle" && t == "Bool" { shuffle = value == true } else if name == "device" && t == "String" { check_device(str(value)) } else { good = false }
+        if name == "epochs" && t == "Int" && value > 0 { epochs = whole_in(value) } else if name == "batch_size" && t == "Int" && value > 0 { width = whole_in(value) } else if name == "lr" { lr = f64(f32(value)) } else if name == "optimizer" && (value == "adam" || value == "sgd") { adam = value == "adam" } else if name == "shuffle" && t == "Bool" { shuffle = value == true } else if name == "device" && t == "String" { own_set_device(value) } else { good = false }
         if !good { fail(f"invalid training option '{name}'") }
     }
     if lr - lr != 0.0 || lr <= 0.0 { fail("lr must be finite and positive") }
@@ -386,7 +394,6 @@ fn whole_in(x) -> Int {
     n: Int = x
     return n
 }
-fn check_device(mode: String) { if !contains(["auto", "cpu"], mode) { fail("this program has no Metal yet") } }
 // ค่าสะสมของพารามิเตอร์แต่ละตัว ในลำดับที่พบ ซึ่งเหมือนเดิมทุกก้าวเพราะโมเดลไม่เปลี่ยนรูป
 fn adam_step(root: Array, moments: Array, steps: Int, lr: Float64) -> Array {
     changes = low_slopes(root, 2, 0.0)

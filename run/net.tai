@@ -76,7 +76,7 @@ fn low_accept_until(server: Int, until: Int) -> Int {
         var left = 1
         var came = 0
         while left > 0 && came == 0 {
-            left = (until - system_call("clock_gettime_nsec_np", 8) + 999999) / 1000000
+            left = (until - nanoseconds() + 999999) / 1000000
             if left > 0 { came = four(system_call("poll", at, 1, left)) }
             // ถูกขัดจังหวะ
             if came > 1 { came = 0 }
@@ -103,7 +103,7 @@ fn low_drain(line: Int) -> Int {
     system_free(at)
     return give(0, 0)
 }
-fn low_now() -> Int = give(2, system_call("clock_gettime_nsec_np", 8))
+fn low_now() -> Int = give(2, nanoseconds())
 // 16 ไบต์ที่เดาไม่ได้ เขียนด้วยเลขฐานสิบหก
 fn low_token() -> Int {
     at = allocate(16)
@@ -135,10 +135,10 @@ fn low_hang_up(line: Int) -> Int {
     close(line)
     return give(0, 0)
 }
-fn low_soon() -> Int = give(2, system_call("clock_gettime_nsec_np", 8) + 3000000000)
+fn low_soon() -> Int = give(2, nanoseconds() + 3000000000)
 // จำนวนไบต์ที่ได้ หรือรหัสของ HTTP ที่ติดลบ
 fn heard(line: Int, until: Int, to: Int, count: Int) -> Int {
-    left = (until - system_call("clock_gettime_nsec_np", 8)) / 1000
+    left = (until - nanoseconds()) / 1000
     if left <= 0 { return 0 - 408 }
     set_line(line, 0x1006, 16, left / 1000000, left % 1000000)
     got = read_some(line, to, count)

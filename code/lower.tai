@@ -1679,6 +1679,10 @@ fn word_call(n: String) -> String {
     if n == "seed" { return "@random_from Unit !Int" }
     return ""
 }
+fn invalid_words(n: String) -> String {
+    if n == "set_device" { return "invalid arguments for set_device" }
+    return "invalid arguments to " + n
+}
 // ค่าของชนิดอื่นผิดด้วยข้อความเดียวของฟังก์ชัน n
 fn must_be(w: Around, start_with: Got, wanted: String, n: String) -> Got {
     if base_of(start_with.type) == wanted { return start_with }
@@ -1688,7 +1692,7 @@ fn must_be(w: Around, start_with: Got, wanted: String, n: String) -> Got {
     fine = next_label(test.b)
     var c = label(label(test.b, [], 0), [], 1)
     c = start(branch(c, test.v, To(fine, []), To(fine + 1, [])), To(fine + 1, []))
-    text = constant_text(c, "invalid arguments to " + n)
+    text = constant_text(c, invalid_words(n))
     what = whole(text.b, 21)
     code = low_call(w, what.b, "@wrong_with", [what.v, text.v])
     c = start(jump(fault_code(code.b, code.v), To(fine, [])), To(fine, []))
