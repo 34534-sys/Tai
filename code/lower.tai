@@ -2874,7 +2874,7 @@ fn is_fixed(w: Around, b: Body, x: Expr) -> Bool {
             return has(b.shared.known, name) && b.shared.known[name] == -2
         }
         Invoke(n, _) {
-            if !has(w.all, n) { return in_words(n, " args split csv_decode ") }
+            if !has(w.all, n) { return in_words(n, " args split csv_decode parallel_map ") }
             f: Routine = w.all[n]
             return contains(f.result, "<")
         }

@@ -1,7 +1,8 @@
 // สิ่งที่คำสั่ง tai ขอจากระบบ เขียนด้วยภาษาใกล้เครื่องแบบเดียวกับโฟลเดอร์ run โปรแกรมของผู้ใช้ไม่มีไฟล์นี้อยู่ข้างใน
 
 // โหลดโปรแกรมที่ code/image.tai อธิบาย แล้วรันแทนโปรแกรมนี้ words คือชื่อกับอาร์กิวเมนต์ กลับมาเฉพาะเมื่อโหลดไม่ได้
-fn low_load(path: Int, words: Int, thai: Int) -> Int {
+// told ที่ไม่ว่างคืออาร์กิวเมนต์ของ tai ที่รับข้อผิดพลาดของโปรแกรมไปต่อ always คือไปต่อเสมอ แม้ไม่ผิด
+fn low_load(path: Int, words: Int, told: Int, always: Int) -> Int {
     all = whole_file(path)
     if all < 0 { return file_wrong("run", path, why_of(all)) }
     from = all + 32
@@ -20,15 +21,18 @@ fn low_load(path: Int, words: Int, thai: Int) -> Int {
         if byte_at(owner) != 0 { library = system_call("dlopen", owner, 5) }
         put_word(at + code + i * 8, system_call("dlsym", library, name))
         if word_at(at + code + i * 8) == 0 { return wrong_with(21, text_add_own(text_start("this system has no "), text_until_zero(name))) }
-        if thai != 0 {
+        if size_of(told) > 0 {
             if same_name(name, "write") { put_word(at + code + i * 8, code_here("@write_told")) }
             if same_name(name, "exit") || same_name(name, "_exit") { put_word(at + code + i * 8, code_here("@exit_told")) }
         }
         name = name + system_call("strlen", name) + 1
     }
-    told = allocate(65552)
-    put_word(told, 0)
-    put_cell(408, told)
+    kept = allocate(65600)
+    put_word(kept, 0)
+    value_keep(5, told)
+    put_word(kept + 65552, told)
+    put_word(kept + 65560, always)
+    put_cell(408, kept)
     system_call("mprotect", at, code, 5)
     system_call("sys_icache_invalidate", at, code)
     list = words_for_system(words)
@@ -38,6 +42,7 @@ fn low_load(path: Int, words: Int, thai: Int) -> Int {
     // โปรแกรมถามอาร์กิวเมนต์ของตัวเองจากระบบ
     system_call("memcpy", system_call("_NSGetArgc"), number_here(count), 4)
     put_word(system_call("_NSGetArgv"), list)
+    put_word(kept + 65568, nanoseconds())
     // main(count, list) บนเธรดหลัก: bsearch เรียกฟังก์ชันที่ได้มาด้วยสองค่าแรก
     system_call("bsearch", count, list, 1, 1, start)
     return wrong_with(21, text_start("the program came back"))
@@ -58,11 +63,7 @@ fn number_here(x: Int) -> Int {
 // เริ่มโปรแกรมนี้ใหม่ทั้งตัว ความจำของการสร้างจึงไม่อยู่กับโปรแกรมที่จะรัน
 fn low_again(words: Int) -> Int {
     send()
-    at = allocate(4112)
-    put_word(at, 4096)
-    system_call("_NSGetExecutablePath", at + 16, at)
-    list = words_for_system(words)
-    system_call("execv", at + 16, list)
+    system_call("execv", own_path() + 16, words_for_system(words))
     return wrong_with(21, text_add_own(text_start("tai: "), reason(system_wrong())))
 }
 fn low_say(t: Int) -> Int {
@@ -102,9 +103,10 @@ fn low_own_folder(path: Int) -> Int {
     return give_truth(mine)
 }
 fn low_user() -> Int = give(2, four(system_call("getuid")))
+// ไฟล์ ลิงก์ หรือโฟลเดอร์ว่าง
 fn low_forget(path: Int) -> Int {
     p = for_system(path)
-    system_call("unlink", p + 32)
+    system_call("remove", p + 32)
     text_drop(p)
     return 0
 }
@@ -113,6 +115,16 @@ fn low_mode(path: Int, mode: Int) -> Int {
     why = system_done(system_call("chmod", p + 32, mode))
     text_drop(p)
     if why != 0 { return wrong_with(21, text_append(text_append(text_start(""), path), text_append(text_start(": "), reason(why)))) }
+    return 0
+}
+// แทนไฟล์เดิมในครั้งเดียว
+fn low_rename(from: Int, to: Int) -> Int {
+    p = for_system(from)
+    q = for_system(to)
+    why = system_done(system_call("rename", p + 32, q + 32))
+    text_drop(p)
+    text_drop(q)
+    if why != 0 { return wrong_with(21, text_append(text_append(text_start(""), to), text_append(text_start(": "), reason(why)))) }
     return 0
 }
 // ว่างเมื่อไม่มี
@@ -147,10 +159,11 @@ fn write_told(file: Int, from: Int, count: Int) -> Int {
 fn exit_told(code: Int) -> Int {
     all = cell_at(408)
     count = word_at(all)
-    if count > 0 {
+    time = nanoseconds() - word_at(all + 65568)
+    if count > 0 || word_at(all + 65560) != 0 {
         put_byte(all + 8 + count, 0)
-        list = list_push(list_push(list_new(0, 2), 4, text_start("tai")), 4, text_start("--in-thai"))
-        low_again(list_push(list, 4, text_from(all + 8, all + 8 + count)))
+        list = list_push(word_at(all + 65552), 4, text_from(all + 8, all + 8 + count))
+        low_again(list_push(list, 4, text_of_whole(time)))
     }
     system_call("exit", code)
     return 0
@@ -192,4 +205,117 @@ fn stopped_with(t: Int) {
     system_call("usleep", 50000)
     system_call("write", 2, t + 32, size_of(t))
     system_call("_exit", 1)
+}
+
+// ---- โปรแกรมอื่น ----
+
+fn low_own_path() -> Int {
+    at = own_path()
+    t = text_lossy(text_until_zero(at + 16))
+    give_back(at, 4112)
+    return give(4, t)
+}
+fn own_path() -> Int {
+    at = allocate(4112)
+    put_word(at, 4096)
+    system_call("_NSGetExecutablePath", at + 16, at)
+    return at
+}
+fn low_own_number() -> Int = give(2, four(system_call("getpid")))
+fn low_make_dir(path: Int) -> Int {
+    p = for_system(path)
+    why = new_folder(p + 32)
+    text_drop(p)
+    if why != 0 { return wrong_with(21, text_append(text_append(text_start(""), path), text_append(text_start(": "), reason(why)))) }
+    return 0
+}
+fn low_set_variable(name: Int, value: Int) -> Int {
+    system_call("setenv", for_system(name) + 32, for_system(value) + 32, 1)
+    return 0
+}
+// รันโปรแกรมจนจบโดยไม่มีอะไรให้อ่าน แล้วบอก code, time และ cpu เป็นส่วนพันล้านวินาที, memory เป็นไบต์
+// score คือบรรทัดสุดท้ายที่ขึ้นต้นด้วย score: ซึ่ง cut เมื่อยาวเกินไป และ error คือท้ายของสิ่งที่เขียนลงไฟล์ 2
+fn low_measured(words: Int) -> Int {
+    send()
+    var keep = list_new(0, size_of(words))
+    for i in 0..size_of(words) { keep = list_push(keep, 4, for_system(list_item(words, i))) }
+    // ท่อที่ 0 และ 8, poll ที่ 24, ผลของ wait4 ที่ 48 และ rusage ที่ 64
+    at = allocate(256)
+    start = nanoseconds()
+    id = started_with_pipes(keep, at)
+    value_drop(5, keep)
+    if id < 0 { return wrong_with(21, reason(0 - id)) }
+    put_half(at + 24, half_at(at))
+    put_half(at + 32, half_at(at + 8))
+    bytes = text_new(65536)
+    var tail = text_new(65536)
+    var line = text_new(1100)
+    var score = text_start("")
+    var cut = false
+    var score_cut = false
+    var open = 2
+    while open > 0 {
+        put_half(at + 28, 1)
+        put_half(at + 36, 1)
+        system_call("poll", at + 24, 2, 0 - 1)
+        for side in 0..2 {
+            place = at + 24 + side * 8
+            if !is_minus(half_at(place)) && half_at(place + 4) > 65535 {
+                got = read_some(half_at(place), bytes + 32, 65536)
+                if got == 0 || got < 0 && system_wrong() != 4 {
+                    put_half(place, 0 - 1)
+                    open = open - 1
+                }
+                if got > 0 && side == 1 {
+                    tail = text_add_bytes(tail, bytes + 32, got)
+                    if size_of(tail) > 131072 {
+                        system_call("memmove", tail + 32, tail + 32 + size_of(tail) - 65536, 65536)
+                        set_size(tail, 65536)
+                    }
+                }
+                if got > 0 && side == 0 { for i in 0..got {
+                    c = byte_at(bytes + 32 + i)
+                    if c == 10 {
+                        if is_score(line) {
+                            text_drop(score)
+                            score = text_start(line)
+                            score_cut = cut
+                        }
+                        set_size(line, 0)
+                        cut = false
+                    } else if size_of(line) < 1024 {
+                        put_byte(line + 32 + size_of(line), c)
+                        set_size(line, size_of(line) + 1)
+                    } else { cut = true }
+                } }
+            }
+        }
+    }
+    if is_score(line) {
+        score = text_start(line)
+        score_cut = cut
+    }
+    while is_minus(system_call("wait4", id, at + 48, 0, at + 64)) && system_wrong() == 4 { }
+    time = nanoseconds() - start
+    status = half_at(at + 48)
+    var code = bit_and(shift_right(status, 8), 255)
+    if bit_and(status, 127) != 0 { code = 128 + bit_and(status, 127) }
+    cpu = (word_at(at + 64) + word_at(at + 80)) * 1000000000 + (half_at(at + 72) + half_at(at + 88)) * 1000
+    var out = dict_put(dict_put(dict_put(dict_new(7), "code", 2, code), "time", 2, time), "cpu", 2, cpu)
+    out = dict_put(dict_put(out, "memory", 2, word_at(at + 96)), "score", 4, text_lossy(score))
+    var is_cut = 0
+    if score_cut { is_cut = 1 }
+    out = dict_put(dict_put(out, "cut", 1, is_cut), "error", 4, text_lossy(tail))
+    close(half_at(at))
+    close(half_at(at + 8))
+    text_drop(bytes)
+    text_drop(line)
+    give_back(at, 256)
+    return give(6, out)
+}
+// ช่องว่างข้างหน้าไม่นับ
+fn is_score(line: Int) -> Bool {
+    var i = 0
+    while i < size_of(line) && byte_of(line, i) <= 32 { i = i + 1 }
+    return i + 6 <= size_of(line) && system_call("memcmp", line + 32 + i, bytes_of("score:"), 6) == 0
 }

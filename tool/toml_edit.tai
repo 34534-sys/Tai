@@ -1,0 +1,172 @@
+// แก้ tai.toml โดยไม่แตะส่วนอื่นของไฟล์: เพิ่ม เอาออก และเปลี่ยนที่อยู่ของแพ็กเกจใน [dependencies]
+import package
+
+// ชื่อเต็มของแต่ละข้อ ที่ที่มันเริ่ม ค่าของมัน และที่ที่จบ head คือตำแหน่งของชื่อในไฟล์
+// ข้อที่เป็นหัวตารางมี header เป็นจริงและไม่มีค่า
+struct Entry { names: Array<String>, start: Int, value: Int, end: Int, header: Bool, inside: Array<String> }
+fn entries_of(all: Array<Int>) -> Array {
+    var out: Array = []
+    var section: Array<String> = []
+    var at = after_lines(all, 0)
+    while at < len(all) {
+        start = at
+        if all[at] == 91 {
+            key = toml_key(all, at + 1)
+            section = key.names
+            at = key.next + 1
+            out = push(out, Entry(section, start, at, at, true, []))
+        } else {
+            key = toml_key(all, at)
+            value = after_blanks(all, key.next + 1)
+            at = toml_value(all, value).next
+            out = push(out, Entry(both_lists(section, key.names), start, value, at, false, section))
+        }
+        at = after_lines(all, at)
+    }
+    return out
+}
+// ข้อใน { } ที่เริ่มที่ start
+fn inline_entries(all: Array<Int>, start: Int) -> Array {
+    var out: Array = []
+    var at = after_blanks(all, start + 1)
+    while code_at(all, at) != 125 {
+        key = toml_key(all, at)
+        value = after_blanks(all, key.next + 1)
+        end = toml_value(all, value).next
+        out = push(out, Entry(key.names, at, value, end, false, []))
+        at = after_blanks(all, end)
+        if code_at(all, at) == 44 { at = after_blanks(all, at + 1) }
+    }
+    return out
+}
+fn both_lists(a: Array<String>, b: Array<String>) -> Array<String> {
+    var out = a
+    for x in b { out = push(out, x) }
+    return out
+}
+fn piece(all: Array<Int>, from: Int, end: Int) -> String = from_codes(slice(all, from, end))
+fn changed_at(all: Array<Int>, from: Int, end: Int, text: String) -> String = piece(all, 0, from) + text + piece(all, end, len(all))
+// หลังขึ้นบรรทัดใหม่ของข้อที่จบที่ at
+fn next_line(all: Array<Int>, at: Int) -> Int = min(after_comment(all, at) + 1, len(all))
+fn inline_text(items: Array<String>) -> String {
+    if len(items) == 0 { return "{}" }
+    return "{ " + join(items, ", ") + " }"
+}
+fn inline_items(all: Array<Int>, start: Int) -> Array<String> {
+    var out: Array<String> = []
+    for x in inline_entries(all, start) { out = push(out, piece(all, x.start, x.end)) }
+    return out
+}
+
+// value เป็นข้อความของ TOML แล้ว
+fn with_dependency(text: String, name: String, value: String) -> String {
+    all = codes(text)
+    var place = -1
+    var line = name + " = " + value + "\n"
+    var table = -1
+    for x in entries_of(all) {
+        if x.header && x.names == ["dependencies"] { place = next_line(all, x.end) }
+        if !x.header && x.inside == ["dependencies"] { place = next_line(all, x.end) }
+        if !x.header && len(x.inside) == 0 && x.names[0] == "dependencies" {
+            place = next_line(all, x.end)
+            if len(x.names) == 1 { return changed_at(all, x.value, x.end, inline_text(push(inline_items(all, x.value), name + " = " + value))) }
+            line = "dependencies." + name + " = " + value + "\n"
+        }
+        if x.header && len(x.names) > 1 && x.names[0] == "dependencies" && table < 0 { table = x.start }
+    }
+    if place >= 0 { return changed_at(all, place, place, line) }
+    if table >= 0 { return changed_at(all, table, table, "\n[dependencies]\n" + line) }
+    return text + "\n[dependencies]\n" + line
+}
+// หมายเหตุเหนือข้อที่เอาออกไปด้วยกันกับมัน
+fn without_dependency(text: String, name: String) -> String {
+    all = codes(text)
+    var out = ""
+    var from = 0
+    var last = 0
+    for x in entries_of(all) {
+        end = next_line(all, x.end)
+        if x.names == ["dependencies"] && !x.header {
+            var kept: Array<String> = []
+            for y in inline_entries(all, x.value) { if y.names[0] != name { kept = push(kept, piece(all, y.start, y.end)) } }
+            return changed_at(all, x.value, x.end, inline_text(kept))
+        }
+        if len(x.names) > 1 && x.names[0] == "dependencies" && x.names[1] == name {
+            out = out + piece(all, from, last)
+            from = end
+        }
+        last = end
+    }
+    return out + piece(all, from, len(all))
+}
+// แพ็กเกจนี้อยู่ในโฟลเดอร์ path แล้ว แพ็กเกจจาก Git ที่ไม่ได้บอกสิทธิ์ยังไม่ได้สิทธิ์ใด
+fn moved_dependency(text: String, name: String, path: String) -> String {
+    all = codes(text)
+    here = "\"" + path + "\""
+    var out = ""
+    var from = 0
+    var last = 0
+    var git = false
+    var given = false
+    var done = false
+    var before = ""
+    for x in entries_of(all) {
+        end = next_line(all, x.end)
+        mine = len(x.names) > 1 && x.names[0] == "dependencies" && x.names[1] == name
+        whole = !x.header && (mine && len(x.names) == 2 || x.names == ["dependencies"])
+        if whole {
+            if mine { return changed_at(all, x.value, x.end, moved_value(all, x.value, here)) }
+            var items: Array<String> = []
+            for y in inline_entries(all, x.value) {
+                if y.names == [name] { items = push(items, piece(all, y.start, y.value) + moved_value(all, y.value, here)) } else { items = push(items, piece(all, y.start, y.end)) }
+            }
+            return changed_at(all, x.value, x.end, inline_text(items))
+        }
+        if mine && !x.header {
+            key = x.names[len(x.names) - 1]
+            if len(x.inside) < 2 { before = piece(all, x.start, x.value - 0) } else { before = "" }
+            if key == "permissions" { given = true }
+            if key == "git" { git = true }
+            if key == "git" || key == "tag" {
+                out = out + piece(all, from, x.start)
+                from = end
+            }
+            if key == "path" {
+                out = out + piece(all, from, x.value) + here
+                from = x.end
+                done = true
+            }
+        }
+        if mine { last = end }
+    }
+    out = out + piece(all, from, max(last, from))
+    from = max(last, from)
+    // dependencies.x.path = ... เขียนชื่อเต็มทุกบรรทัด
+    var start = ""
+    if before != "" {
+        parts = split(split(before, "=")[0], ".")
+        start = join(slice(parts, 0, len(parts) - 1), ".") + "."
+    }
+    if git && !given { out = out + start + "permissions = []\n" }
+    if !done { out = out + start + "path = " + here + "\n" }
+    return out + piece(all, from, len(all))
+}
+fn moved_value(all: Array<Int>, start: Int, here: String) -> String {
+    if code_at(all, start) != 123 { return here }
+    var items: Array<String> = []
+    var git = false
+    var given = false
+    var done = false
+    for x in inline_entries(all, start) {
+        key = x.names[0]
+        if key == "git" { git = true }
+        if key == "permissions" { given = true }
+        if key == "path" {
+            items = push(items, "path = " + here)
+            done = true
+        } else if key != "git" && key != "tag" { items = push(items, piece(all, x.start, x.end)) }
+    }
+    if git && !given { items = push(items, "permissions = []") }
+    if !done { items = push(items, "path = " + here) }
+    return inline_text(items)
+}

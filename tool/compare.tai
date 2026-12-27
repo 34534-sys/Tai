@@ -1,0 +1,305 @@
+// tai compare: รันหลายโปรแกรมสลับกัน วัดแต่ละตัว แล้วบอกว่าตัวใดควรเก็บ กติกาเดียวกับ src/compare.rs
+import low
+
+fn compare_usage() -> String = "usage: tai compare FILE.tai FILE.tai... [--min-score N] [--runs N] [-- ARGS...]"
+struct Contest { files: Array<String>, has_least: Bool, least: Float64, runs: Int, words: Array<String> }
+fn contest_of(all: Array<String>) -> Contest {
+    var files: Array<String> = []
+    var words: Array<String> = []
+    var has_least = false
+    var least = 0.0
+    var runs = 5
+    var i = 0
+    while i < len(all) {
+        x = all[i]
+        var next = ""
+        if i + 1 < len(all) { next = all[i + 1] }
+        if x == "--" {
+            words = slice(all, i + 1, len(all))
+            i = len(all)
+        } else if x == "--min-score" {
+            got = attempt(parse_float(next))
+            if !got.ok { fail("--min-score needs a number") }
+            least = got.value
+            if !is_finite(least) { fail("--min-score needs a number") }
+            has_least = true
+            i += 1
+        } else if x == "--runs" {
+            got = attempt(parse_int(next))
+            if !got.ok { fail("--runs needs a whole number from 1") }
+            runs = got.value
+            if runs < 1 { fail("--runs needs a whole number from 1") }
+            i += 1
+        } else if starts_with(x, "-") { fail(f"unknown option {x}\n" + compare_usage()) } else { files = push(files, x) }
+        i += 1
+    }
+    if len(files) < 2 { fail("compare needs at least 2 files\n" + compare_usage()) }
+    return Contest(files, has_least, least, runs, words)
+}
+fn is_finite(x: Float64) -> Bool = x - x == 0.0
+// ความต่างที่น้อยกว่านี้หรือไม่เกิน 5% ไม่นับ
+fn time_noise() -> Float64 = 5.0
+fn cpu_noise() -> Float64 = 20.0
+fn memory_noise() -> Float64 = 1e6
+// ผลแต่ละรอบ time และ cpu เป็นมิลลิวินาที memory เป็นไบต์ why ที่ไม่ว่างคือเหตุที่ตกรอบ และ said คือสิ่งที่โปรแกรมบอก
+struct Runner { name: String, times: Array<Float64>, cpus: Array<Float64>, memories: Array<Float64>, scores: Array<Float64>, why: String, said: String }
+fn out_with(r: Runner, why: String, said: String) -> Runner = Runner(r.name, r.times, r.cpus, r.memories, r.scores, why, said)
+struct Lap { runner: Runner, scored: Bool }
+fn lap_of(r: Runner, words: Array<String>, warmup: Bool) -> Lap {
+    var all = [low_own_path(), "run", r.name, "--"]
+    for x in words { all = push(all, x) }
+    got = attempt(low_measured(all))
+    if !got.ok { fail(r.name + ": " + got.error) }
+    done = got.value
+    code: Int = done["code"]
+    if code != 0 {
+        said = without_end_blanks(done["error"])
+        if code > 128 { return Lap(out_with(r, f"stopped by signal {code - 128}", said), false) }
+        return Lap(out_with(r, f"failed with exit code {code}", said), false)
+    }
+    line = trim(done["score"])
+    var scores = r.scores
+    if line != "" {
+        n = attempt(parse_float(trim(slice(line, 6, len(line)))))
+        var fine = n.ok && !done["cut"]
+        if fine { fine = is_finite(n.value) }
+        if !fine { return Lap(out_with(r, "not a score: " + from_codes(slice(codes(line), 0, min(80, len(codes(line))))), ""), false) }
+        scores = push(scores, n.value)
+    }
+    if warmup { return Lap(r, line != "") }
+    return Lap(Runner(r.name, push(r.times, f64(done["time"]) / 1e6), push(r.cpus, f64(done["cpu"]) / 1e6), push(r.memories, f64(done["memory"])), scores, "", ""), line != "")
+}
+fn without_end_blanks(x: String) -> String {
+    all = codes(x)
+    var end = len(all)
+    while end > 0 && all[max(end - 1, 0)] <= 32 { end -= 1 }
+    return from_codes(slice(all, 0, end))
+}
+
+// ---- เลือก ----
+
+struct Row { name: String, time: Float64, cpu: Float64, memory: Float64, scored: Bool, low: Float64, high: Float64, spread: Float64 }
+fn row_of(r: Runner) -> Row {
+    times = sort(r.times)
+    n = len(times)
+    var low = 0.0
+    var high = 0.0
+    if len(r.scores) > 0 {
+        low = min(r.scores)
+        high = max(r.scores)
+    }
+    return Row(r.name, median(times), median(r.cpus), max(r.memories), len(r.scores) > 0, low, high, times[min(3 * n / 4, n - 1)] - times[n / 4])
+}
+fn is_same(a: Float64, b: Float64, noise: Float64) -> Bool = abs(a - b) < noise || max(a, b) <= min(a, b) * 1.05
+fn weight_of(r: Row) -> Float64 = max(r.time, time_noise()) * max(r.memory, memory_noise()) * max(r.cpu, cpu_noise())
+fn beats(a: Row, b: Row) -> Bool {
+    var better = a.low > b.low
+    mine = [a.time, a.memory, a.cpu]
+    other = [b.time, b.memory, b.cpu]
+    for i, noise in [time_noise(), memory_noise(), cpu_noise()] {
+        if !is_same(mine[i], other[i], noise) {
+            if mine[i] > other[i] { return false }
+            better = true
+        }
+    }
+    return better && a.low >= b.low
+}
+struct Verdict { text: String, by: Int }
+// แต่ละแถวตามลำดับที่ให้มา by คือแถวที่ชนะมัน หรือ -1 เทียบเฉพาะกับแถวที่เก็บแล้ว จึงไม่วนจนไม่เหลือใคร
+fn verdicts_of(rows: Array<Row>) -> Array<Verdict> {
+    var out: Array<Verdict> = []
+    for _r in rows { out = push(out, Verdict("", -1)) }
+    var kept: Array<Int> = []
+    for i in in_order(rows) {
+        var by = -1
+        for k in kept { if by < 0 && beats(rows[k], rows[i]) { by = k } }
+        if by < 0 { kept = push(kept, i) } else { out = set_at(out, i, Verdict("", by)) }
+    }
+    if len(kept) == 1 { return set_at(out, kept[0], Verdict("best", -1)) }
+    var time = rows[kept[0]].time
+    var memory = rows[kept[0]].memory
+    var cpu = rows[kept[0]].cpu
+    var score = rows[kept[0]].low
+    for i in kept {
+        time = min(time, rows[i].time)
+        memory = min(memory, rows[i].memory)
+        cpu = min(cpu, rows[i].cpu)
+        score = max(score, rows[i].low)
+    }
+    var differ = false
+    for i in kept { if rows[i].low < score { differ = true } }
+    for i in kept {
+        r = rows[i]
+        var labels: Array<String> = []
+        if is_same(r.time, time, time_noise()) { labels = push(labels, "fastest") }
+        if is_same(r.memory, memory, memory_noise()) { labels = push(labels, "least memory") }
+        if differ && r.low == score { labels = push(labels, "highest score") }
+        // บอกเรื่อง cpu เฉพาะเมื่อไม่มีเหตุอื่น
+        if len(labels) == 0 && is_same(r.cpu, cpu, cpu_noise()) { labels = ["least cpu"] }
+        if len(labels) == 0 { labels = ["in between"] }
+        out = set_at(out, i, Verdict(join(labels, ", "), -1))
+    }
+    return out
+}
+fn in_order(rows: Array<Row>) -> Array<Int> {
+    var out: Array<Int> = []
+    for i in 0..len(rows) {
+        var at = len(out)
+        while at > 0 && is_before(rows[i], rows[out[max(at - 1, 0)]]) { at -= 1 }
+        out = inserted(out, at, i)
+    }
+    return out
+}
+fn is_before(a: Row, b: Row) -> Bool = weight_of(a) < weight_of(b) || weight_of(a) == weight_of(b) && is_earlier(a.name, b.name)
+fn is_earlier(a: String, b: String) -> Bool = a != b && sort([a, b])[0] == a
+fn inserted(all: Array<Int>, at: Int, x: Int) -> Array<Int> {
+    var out = push(slice(all, 0, at), x)
+    for i in at..len(all) { out = push(out, all[i]) }
+    return out
+}
+
+// ---- รายงาน ----
+
+fn duration(ms: Float64) -> String {
+    if ms < 1000.0 { return fixed(ms, 1) + " ms" }
+    return fixed(ms / 1000.0, 2) + " s"
+}
+fn short_number(x: Float64) -> String {
+    var out = fixed(x, 4)
+    while ends_with(out, "0") { out = slice(out, 0, len(out) - 1) }
+    if ends_with(out, ".") { out = slice(out, 0, len(out) - 1) }
+    return out
+}
+fn is_between(c: Int, pairs: Array<Int>) -> Bool {
+    for i in 0..len(pairs) / 2 { if c >= pairs[i * 2] && c <= pairs[i * 2 + 1] { return true } }
+    return false
+}
+// ความกว้างบนจอ สระบนล่างและวรรณยุกต์ไม่กินที่
+fn screen_width(x: String) -> Int {
+    var out = 0
+    for c in codes(x) {
+        if c < 0x300 { out += 1 } else if !is_between(c, [0x300, 0x36f, 0xe31, 0xe31, 0xe34, 0xe3a, 0xe47, 0xe4e, 0x200b, 0x200f, 0xfe00, 0xfe0f]) {
+            out += 1
+            if is_between(c, [0x1100, 0x115f, 0x2e80, 0x303e, 0x3041, 0xa4cf, 0xac00, 0xd7a3, 0xf900, 0xfaff, 0xfe30, 0xfe6f, 0xff00, 0xff60, 0xffe0, 0xffe6, 0x1f300, 0x1f64f, 0x1f680, 0x1f6ff, 0x1f900, 0x1f9ff, 0x20000, 0x3fffd]) { out += 1 }
+        }
+    }
+    return out
+}
+fn blanks(n: Int) -> String {
+    var out = ""
+    for _i in 0..n { out = out + " " }
+    return out
+}
+fn table_text(lines: Array) -> String {
+    var widths = [0, 0, 0, 0, 0, 0]
+    for line in lines { for i in 0..5 { widths = set_at(widths, i, max(widths[i], screen_width(line[i]))) } }
+    var out = ""
+    for line in lines {
+        var text = ""
+        for i in 0..6 {
+            cell: String = line[i]
+            pad = blanks(max(0, widths[i] - screen_width(cell)))
+            if i == 0 || i == 5 { text = text + cell + pad + "   " } else { text = text + pad + cell + "   " }
+        }
+        out = out + without_end_blanks(text) + "\n"
+    }
+    return out
+}
+fn cells_of(name: String, measured: Bool, r: Row, note: String) -> Array<String> {
+    if !measured { return [name, "-", "-", "-", "-", note] }
+    var score = "-"
+    if r.scored {
+        score = short_number(r.low)
+        if short_number(r.high) != score { score = score + " to " + short_number(r.high) }
+    }
+    return [name, duration(r.time), fixed(r.memory / 1e6, 1) + " MB", duration(r.cpu), score, note]
+}
+fn report_of(all: Array<Runner>, o: Contest, external: Bool) -> String {
+    var rows: Array<Row> = []
+    for r in all { if r.why == "" { rows = push(rows, row_of(r)) } }
+    verdicts = verdicts_or_none(rows)
+    // ที่เก็บก่อน แล้วตามเวลา
+    var order: Array<Int> = []
+    for i in 0..len(rows) {
+        var at = len(order)
+        while at > 0 && is_above(rows, verdicts, i, order[max(at - 1, 0)]) { at -= 1 }
+        order = inserted(order, at, i)
+    }
+    var lines: Array = [["pipeline", "time", "memory", "cpu", "score", ""]]
+    var kept: Array<Int> = []
+    for i in order {
+        var note = verdicts[i].text
+        if verdicts[i].by >= 0 { note = "beaten by " + rows[verdicts[i].by].name } else { kept = push(kept, i) }
+        lines = push(lines, cells_of(rows[i].name, true, rows[i], note))
+    }
+    none = Row("", 0.0, 0.0, 0.0, false, 0.0, 0.0, 0.0)
+    for r in all { if r.why != "" { if len(r.times) > 0 { lines = push(lines, cells_of(r.name, true, row_of(r), r.why)) } else { lines = push(lines, cells_of(r.name, false, none, r.why)) } } }
+    var s = "s"
+    if o.runs == 1 { s = "" }
+    var out = table_text(lines) + f"\n{o.runs} run{s} each after 1 warmup\n"
+    if len(kept) > 0 {
+        f = rows[kept[0]]
+        var m = f
+        for i in kept { if rows[i].memory < m.memory { m = rows[i] } }
+        if !is_same(f.time, m.time, time_noise()) && !is_same(f.memory, m.memory, memory_noise()) { out = out + f"{f.name} is {fixed(m.time / f.time, 1)}x as fast as {m.name} but uses {fixed(f.memory / m.memory, 1)}x the memory\n" }
+    }
+    var scored = len(rows) == 0
+    for r in rows { if r.scored { scored = true } }
+    if !scored { out = out + "note: no program printed a score, so quality was not compared\n" }
+    if o.runs < 3 { out = out + "note: fewer than 3 runs cannot show how much the time varies\n" }
+    for r in rows { if r.spread >= time_noise() && r.spread > r.time * 0.1 { out = out + f"note: the time of {r.name} varies, try more --runs\n" } }
+    if external { out = out + "note: memory is the largest single program, not the sum of programs started by run or run_live\n" }
+    return out
+}
+fn verdicts_or_none(rows: Array<Row>) -> Array<Verdict> {
+    if len(rows) == 0 { return [] }
+    return verdicts_of(rows)
+}
+fn is_above(rows: Array<Row>, verdicts: Array<Verdict>, a: Int, b: Int) -> Bool {
+    x = verdicts[a].by >= 0
+    y = verdicts[b].by >= 0
+    if x != y { return y }
+    if rows[a].time != rows[b].time { return rows[a].time < rows[b].time }
+    return is_earlier(rows[a].name, rows[b].name)
+}
+// external: มีโปรแกรมที่เริ่มโปรแกรมอื่น ผู้เรียกตรวจทุกไฟล์แล้ว
+fn run_contest(o: Contest, external: Bool) {
+    var all: Array<Runner> = []
+    for n in o.files { all = push(all, Runner(n, [], [], [], [], "", "")) }
+    count = len(all)
+    for round in 0..o.runs + 1 {
+        var scored: Array<Bool> = []
+        for _r in all { scored = push(scored, false) }
+        // แต่ละรอบเริ่มที่ไฟล์ต่างกัน จึงไม่มีตัวใดได้เริ่มก่อนเสมอ
+        for k in 0..count {
+            i = (k + round) % count
+            if all[i].why == "" {
+                if round == 0 { low_say(f"warmup: {all[i].name}\n") } else { low_say(f"run {round}/{o.runs}: {all[i].name}\n") }
+                lap = lap_of(all[i], o.words, round == 0)
+                all = set_at(all, i, lap.runner)
+                scored = set_at(scored, i, lap.scored)
+            }
+        }
+        var some = false
+        for x in scored { if x { some = true } }
+        for i in 0..count { if all[i].why == "" && !scored[i] {
+            if o.has_least { all = set_at(all, i, out_with(all[i], "no score", "")) } else if some { fail(all[i].name + " prints no score but others do: print(\"score:\", value) in every file or in none") }
+        } }
+    }
+    if o.has_least { for i in 0..count { if all[i].why == "" {
+        r = row_of(all[i])
+        if r.scored && r.low < o.least { all = set_at(all, i, out_with(all[i], f"score {plain_number(r.low)} is below {plain_number(o.least)}", "")) }
+    } } }
+    for r in all { if r.said != "" { low_say(f"\n{r.name}:\n{r.said}\n") } }
+    low_say("\n")
+    low_show(report_of(all, o, external))
+    var left = false
+    for r in all { if r.why == "" { left = true } }
+    if !left { fail("no program passed") }
+}
+// 2.0 เขียนเป็น 2
+fn plain_number(x: Float64) -> String {
+    out = str(x)
+    if ends_with(out, ".0") { return slice(out, 0, len(out) - 2) }
+    return out
+}

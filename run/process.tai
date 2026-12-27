@@ -169,6 +169,32 @@ fn run_shown(program: Int, list: Int) -> Int {
     if id < 0 { return run_wrong("run_live", program, 0 - id) }
     return give(2, waited(id))
 }
+// เริ่มโปรแกรมที่ไม่มีอะไรให้อ่าน สิ่งที่มันเขียนลงไฟล์ 1 และ 2 อ่านได้จากท่อที่ at และ at + 8 ซึ่งปิดแล้วเมื่อเริ่มไม่ได้
+fn started_with_pipes(keep: Int, at: Int) -> Int {
+    var why = system_done(system_call("pipe", at))
+    if why != 0 { return 0 - why }
+    why = system_done(system_call("pipe", at + 8))
+    if why != 0 {
+        close_pipe(at)
+        return 0 - why
+    }
+    actions = at + 16
+    system_call("posix_spawn_file_actions_init", actions)
+    // ท่อที่ได้เลข 0 ถึง 2 เกิดเมื่อโปรแกรมนี้เริ่มโดยไม่มีไฟล์เหล่านั้น
+    nothing_at(actions, 0)
+    system_call("posix_spawn_file_actions_adddup2", actions, half_at(at + 4), 1)
+    system_call("posix_spawn_file_actions_adddup2", actions, half_at(at + 12), 2)
+    for i in 0..4 { if half_at(at + i * 4) > 2 { system_call("posix_spawn_file_actions_addclose", actions, half_at(at + i * 4)) } }
+    id = started(keep, actions)
+    system_call("posix_spawn_file_actions_destroy", actions)
+    close(half_at(at + 4))
+    close(half_at(at + 12))
+    if id < 0 {
+        close(half_at(at))
+        close(half_at(at + 8))
+    }
+    return id
+}
 fn run_kept(program: Int, list: Int) -> Int {
     code = words_for("run", program, list)
     if code != 0 { return code }
@@ -181,29 +207,11 @@ fn run_kept(program: Int, list: Int) -> Int {
     }
     // ท่อสองเส้นที่ 0 และ 8 รายการของระบบที่ 16 และ poll ที่ 24
     at = allocate(48)
-    var why = system_done(system_call("pipe", at))
-    if why == 0 {
-        why = system_done(system_call("pipe", at + 8))
-        if why != 0 { close_pipe(at) }
-    }
-    var id = 0 - why
-    if why == 0 {
-        actions = at + 16
-        system_call("posix_spawn_file_actions_init", actions)
-        // ท่อที่ได้เลข 0 ถึง 2 เกิดเมื่อโปรแกรมนี้เริ่มโดยไม่มีไฟล์เหล่านั้น
-        nothing_at(actions, 0)
-        system_call("posix_spawn_file_actions_adddup2", actions, half_at(at + 4), 1)
-        system_call("posix_spawn_file_actions_adddup2", actions, half_at(at + 12), 2)
-        for i in 0..4 { if half_at(at + i * 4) > 2 { system_call("posix_spawn_file_actions_addclose", actions, half_at(at + i * 4)) } }
-        id = started(keep, actions)
-        system_call("posix_spawn_file_actions_destroy", actions)
-        close(half_at(at + 4))
-        close(half_at(at + 12))
-    }
+    id = started_with_pipes(keep, at)
     value_drop(5, keep)
     var out = 0
-    if id >= 0 { out = both_texts(at, id) }
-    if why == 0 {
+    if id >= 0 {
+        out = both_texts(at, id)
         close(half_at(at))
         close(half_at(at + 8))
     }

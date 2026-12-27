@@ -1,0 +1,3 @@
+line 4: expected Int, got Bool — help: Use a whole number, e.g. count: Int = 3 [T110]
+  4 | alias = set_at(alias, 1, json_decode("true"))
+    | ^

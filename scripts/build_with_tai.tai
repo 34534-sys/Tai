@@ -21,6 +21,8 @@ fn quoted_text(x: String) -> String = "\"" + replace(replace(replace(replace(rep
 fn packed_sources(folder: String, given: Dict<String>, cpu: Int) {
     var texts = given
     for n in ["names", "speak"] { texts[n] = read_text(f"{folder}/{n}.txt") }
+    // ไฟล์ของ tai new --studio
+    for n in list_dir(folder + "/studio") { texts["studio/" + n] = read_text(f"{folder}/studio/{n}") }
     var out = "// สร้างโดย scripts/build_with_tai.tai\nfn sources() -> Dict<String> {\n    return {"
     var all = ""
     for n in sort(keys(texts)) {

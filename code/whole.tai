@@ -107,6 +107,7 @@ struct Read_program { graph: Graph, got: Gathered }
 fn read_program(path: String, shown: String) -> Read_program {
     file = real_path(path)
     graph = graph_of(file)
+    for dir in keys(graph.apart) { fail(f"package {graph.packages[dir].name}: separate does not work in the runner written in Tai yet") }
     return Read_program(graph, gathered(graph, file, shown))
 }
 fn checked_program(p: Read_program) -> Whole_program {

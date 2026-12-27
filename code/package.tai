@@ -348,7 +348,10 @@ fn manifest_of(dir: String) -> Manifest {
     path = dir + "/tai.toml"
     source = read_text(path)
     got = attempt(manifest_from(dir, source))
-    if !got.ok { fail(path + ": " + got.error) }
+    if !got.ok {
+        if starts_with(got.error, "invalid package name ") { fail(got.error) }
+        fail(path + ": " + got.error)
+    }
     return got.value
 }
 fn manifest_from(dir: String, source: String) -> Manifest {
@@ -390,27 +393,58 @@ fn without_mark(source: String) -> String {
 
 // given: ใครให้สิทธิ์อะไรกับใคร sources: ที่อยู่ของไฟล์ → เนื้อหาที่ตรงกับ tai.lock
 struct Given { from: String, to: String, may: Int }
-struct Graph { root: String, packages: Dict, edges: Dict, pins: Dict<String>, given: Array, some: Bool, sources: Dict<String>, error: String }
-fn no_graph(error: String) -> Graph = Graph("", {}, {}, {}, [], false, {}, error)
-fn dependency_dir(g: Graph, m: Manifest, alias: String, item: Toml) -> String {
+// apart: แพ็กเกจที่ขอโปรเซสของตัวเอง
+struct Graph { root: String, packages: Dict, edges: Dict, pins: Dict<String>, given: Array, some: Bool, sources: Dict<String>, apart: Dict<Bool> }
+fn graph_at(root: String) -> Graph = Graph(root, {}, {}, {}, [], false, {}, {})
+// ที่อยู่กับ tag ของแพ็กเกจจาก Git หรือว่างเมื่อเป็นโฟลเดอร์
+fn git_source(root: String, m: Manifest, alias: String, item: Toml) -> Array<String> {
     package_name_ok(alias)
     all = toml_table(item)
-    fetched = g.root + "/.tai/packages"
+    var out: Array<String> = []
     if has(all, "git") {
         url = words_of(all["git"])
         tag = words_of(toml_at(item, ["tag"]))
         var fine = len(url) == 1 && len(tag) == 1
         for key in keys(all) { if !contains(["git", "tag", "permissions", "separate"], key) { fine = false } }
         if !fine { fail(alias + ": expected { git = \"https://...\", tag = \"v1.0.0\" }") }
-        if is_under(m.dir, fetched) && starts_with(url[0], "file:") { fail(f"package {m.name} is from Git, so what it needs must be too, but {alias} is a folder") }
-        label = f"{fetched}/{alias}.from"
-        var from: Array<String> = []
-        if exists(label) { from = split(read_text(label), " ") }
-        if len(from) < 3 || !is_dir(f"{fetched}/{alias}") { fail(f"package {alias} {tag[0]} is not here yet, run tai fetch") }
-        if from[1] != tag[0] || trim(from[2]) != url[0] { fail(f"package {alias} {tag[0]} is not here yet, run tai fetch") }
-        return real_path(f"{fetched}/{alias}")
+        why = address_wrong(url[0], tag[0])
+        if why != "" { fail(alias + ": " + why) }
+        out = [url[0], tag[0]]
     }
-    if is_under(m.dir, fetched) { fail(f"package {m.name} is from Git, so what it needs must be too, but {alias} is a folder") }
+    var near = len(out) == 0
+    if !near { near = starts_with(out[0], "file:") }
+    if near && is_under(m.dir, root + "/.tai/packages") { fail(f"package {m.name} is from Git, so what it needs must be too, but {alias} is a folder") }
+    return out
+}
+fn is_plain(x: String) -> Bool {
+    for c in codes(x) { if c <= 32 || c == 127 || c >= 128 && c <= 160 || c == 0x3000 || c >= 0x2000 && c <= 0x200a || c == 0x2028 || c == 0x2029 { return false } }
+    return x != "" && !starts_with(x, "-")
+}
+fn address_wrong(url: String, tag: String) -> String {
+    var known = false
+    for x in ["https://", "ssh://", "git@", "file://"] { if starts_with(url, x) { known = true } }
+    if !known || !is_plain(url) { return json_encode(url) + " is no address of a package, it starts with https://, ssh:// or git@" }
+    if !is_plain(tag) { return json_encode(tag) + " is no tag, write one such as v1.0.0" }
+    return ""
+}
+// ที่ของแพ็กเกจที่ดึงมาแล้วจากที่อยู่และ tag นี้ หรือว่าง
+fn fetched_package(root: String, alias: String, git: Array<String>) -> String {
+    folder = f"{root}/.tai/packages/{alias}"
+    if !exists(folder + ".from") || !is_dir(folder) { return "" }
+    from = split(trim(read_text(folder + ".from")), " ")
+    if len(from) < 3 { return "" }
+    if from[1] != git[1] || from[2] != git[0] { return "" }
+    return real_path(folder)
+}
+fn dependency_dir(g: Graph, m: Manifest, alias: String, item: Toml) -> String {
+    all = toml_table(item)
+    fetched = g.root + "/.tai/packages"
+    git = git_source(g.root, m, alias, item)
+    if len(git) > 0 {
+        there = fetched_package(g.root, alias, git)
+        if there == "" { fail(f"package {alias} {git[1]} is not here yet, run tai fetch") }
+        return there
+    }
     var dir = words_of(item)
     if is_table(item) {
         dir = words_of(toml_at(item, ["path"]))
@@ -420,12 +454,18 @@ fn dependency_dir(g: Graph, m: Manifest, alias: String, item: Toml) -> String {
     if starts_with(dir[0], "/") { return real_path(dir[0]) }
     return real_path(f"{m.dir}/{dir[0]}")
 }
+fn is_apart(item: Toml) -> Bool {
+    match toml_at(item, ["separate"]) {
+        Flag(on) { return on }
+        else { return false }
+    }
+}
 // สิทธิ์ที่ m ให้แพ็กเกจนี้ หรือ -1 ถ้าไม่ได้จำกัดอะไร
 fn given_to(m: Manifest, at_root: Bool, alias: String, item: Toml) -> Int {
     all = toml_table(item)
     if has(all, "separate") {
         match all["separate"] {
-            Flag(on) { if on { fail(f"{alias}: separate does not work in the runner written in Tai yet") } }
+            Flag {}
             else { fail(f"{alias}: separate must be true or false") }
         }
     }
@@ -445,14 +485,14 @@ fn given_to(m: Manifest, at_root: Bool, alias: String, item: Toml) -> Int {
         }
         return out
     }
-    if has(all, "git") { return 0 }
+    if has(all, "git") || is_apart(item) { return 0 }
     return -1
 }
 fn visited(start: Graph, m: Manifest, above: Array<String>) -> Graph {
     if len(above) >= 64 || contains(above, m.dir) { fail(m.dir + ": cyclic or too deep package dependency") }
     if has(start.edges, m.dir) { return start }
     at_root = m.dir == start.root
-    var g = Graph(start.root, put(start.packages, m.dir, m), start.edges, start.pins, start.given, start.some || m.limited, start.sources, "")
+    var g = Graph(start.root, put(start.packages, m.dir, m), start.edges, start.pins, start.given, start.some || m.limited, start.sources, start.apart)
     needs = toml_at(m.doc, ["dependencies"])
     if !is_absent(needs) && !is_table(needs) { fail("expected [dependencies] table") }
     listed = toml_table(needs)
@@ -460,7 +500,9 @@ fn visited(start: Graph, m: Manifest, above: Array<String>) -> Graph {
     for alias in sort(keys(listed)) { deps[alias] = dependency_dir(g, m, alias, listed[alias]) }
     var given = g.given
     var some = g.some
+    var apart = g.apart
     for alias in keys(deps) {
+        if is_apart(listed[alias]) { apart[deps[alias]] = true }
         var may = given_to(m, at_root, alias, listed[alias])
         if may >= 0 { some = true } else if at_root && m.limited { may = 0 } else { may = every_permission() }
         given = push(given, Given(m.dir, deps[alias], may))
@@ -491,7 +533,7 @@ fn visited(start: Graph, m: Manifest, above: Array<String>) -> Graph {
         if has(pins, m.name) { fail("multiple sources for package " + m.name) }
         pins[m.name] = pin
     }
-    g = Graph(g.root, g.packages, g.edges, pins, given, some, sources, "")
+    g = Graph(g.root, g.packages, g.edges, pins, given, some, sources, apart)
     for alias in keys(deps) {
         dir = deps[alias]
         if !has(g.edges, dir) {
@@ -500,7 +542,7 @@ fn visited(start: Graph, m: Manifest, above: Array<String>) -> Graph {
             g = visited(g, child, push(above, m.dir))
         } else if g.packages[dir].name != alias { fail(f"{dir}: expected package {alias}, found {g.packages[dir].name}") }
     }
-    return Graph(g.root, g.packages, put(g.edges, m.dir, deps), g.pins, g.given, g.some, g.sources, "")
+    return Graph(g.root, g.packages, put(g.edges, m.dir, deps), g.pins, g.given, g.some, g.sources, g.apart)
 }
 fn lock_text(pins: Dict<String>) -> String {
     var out = "# Generated by Tai. Run tai lock to update local dependency pins.\n"
@@ -510,11 +552,13 @@ fn lock_text(pins: Dict<String>) -> String {
 // ทุกแพ็กเกจของโปรแกรมในไฟล์นี้ ซึ่งต้องตรงกับ tai.lock
 fn graph_of(file: String) -> Graph {
     root = project_root(file)
-    if root == "" { return no_graph("") }
-    empty = no_graph("")
-    g = visited(Graph(root, empty.packages, empty.edges, empty.pins, empty.given, false, empty.sources, ""), manifest_of(root), [])
+    if root == "" { return graph_at("") }
+    return locked_graph(root, false)
+}
+fn locked_graph(root: String, strict: Bool) -> Graph {
+    g = visited(graph_at(root), manifest_of(root), [])
     lock = root + "/tai.lock"
-    if len(g.pins) > 0 || exists(lock) {
+    if strict || len(g.pins) > 0 || exists(lock) {
         got = attempt(read_text(lock))
         if !got.ok { fail(f"{lock}: No such file or directory (os error 2), inspect local sources then run tai lock") }
         if got.value != lock_text(g.pins) {

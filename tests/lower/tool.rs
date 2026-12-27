@@ -13,6 +13,13 @@ fn tool() -> &'static Path {
             fs::copy(f.path(), d.0.join(f.file_name())).unwrap();
         }
         fs::copy(home().join("src/speak.txt"), d.0.join("speak.txt")).unwrap();
+        fs::create_dir(d.0.join("studio")).unwrap();
+        for f in fs::read_dir(home().join("templates/studio")).unwrap() {
+            let f = f.unwrap();
+            fs::copy(f.path(), d.0.join("studio").join(f.file_name())).unwrap();
+        }
+        let points = home().join("examples/points.csv");
+        fs::copy(points, d.0.join("studio/points.csv")).unwrap();
         let mut c = Command::new(maker());
         c.arg(home().join("run")).arg("arm64-tool");
         let o = c.arg(d.0.join("tai.tai")).arg(d.0.join("made")).output();
@@ -149,4 +156,20 @@ fn places_of_the_command_that_touch_memory_are_counted() {
     let count = src.lines().filter(|x| x.contains("system_call(")).count();
     assert!((1..=40).contains(&count), "{count}");
     assert!(!src.contains("memory_get(") && !src.contains("memory_set("));
+}
+/// Projects, packages from folders and from Git, `tai test` and `tai vendor`. Everything in
+/// scripts/check_projects.py takes 20 seconds, these are the parts with the most in them.
+#[test]
+fn projects_and_packages_are_the_same() {
+    std::thread::scope(|s| {
+        for part in ["new", "tests", "graph", "git", "copy", "edit"] {
+            s.spawn(move || {
+                let mut c = Command::new("python3");
+                c.arg(home().join("scripts/check_projects.py"));
+                let o = c.arg(env!("CARGO_BIN_EXE_tai")).arg(tool()).arg(part);
+                let o = o.output().unwrap();
+                assert!(o.status.success(), "{}", text(&o));
+            });
+        }
+    });
 }

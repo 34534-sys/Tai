@@ -1,0 +1,4 @@
+fn inc(i) = i + 1
+source = parallel_map(0, 3, inc)
+var alias = source
+alias = set_at(alias, 1, json_decode("true"))

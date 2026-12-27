@@ -1,0 +1,528 @@
+// โครงการและแพ็กเกจ: new add remove lock list tree audit fetch vendor test กติกาเดียวกับ src/project.rs
+import low
+import package
+import sources
+import speak
+import toml_edit
+
+fn is_thai_reader() -> Bool {
+    var set = ""
+    for n in ["LC_ALL", "LC_MESSAGES", "LANG"] { if set == "" { set = low_variable(n) } }
+    return speaks_thai(low_variable("TAI_LANG"), set)
+}
+fn told_text(e: String) -> String {
+    if is_thai_reader() { return in_thai(sources()["speak"], e) }
+    return e
+}
+fn say_warning(e: String) { low_say("warning: " + told_text(e) + "\n") }
+fn no_project() -> String = "no tai.toml found, use tai new NAME or specify a source file"
+fn root_here() -> String {
+    root = project_root(real_path(".") + "/x")
+    if root == "" { fail(no_project()) }
+    return root
+}
+fn is_link(path: String) -> Bool = low_mode_of(path) / 4096 == 10
+fn is_plain_file(path: String) -> Bool = low_mode_of(path) / 4096 == 8
+fn is_real_dir(path: String) -> Bool = low_mode_of(path) / 4096 == 4
+fn is_there(path: String) -> Bool = low_mode_of(path) >= 0
+// ลบโฟลเดอร์ที่คำสั่งนี้สร้างเอง ไม่ตามลิงก์
+fn forget_all(path: String) {
+    if is_real_dir(path) { for x in list_dir(path) { forget_all(path + "/" + x) } }
+    low_forget(path)
+}
+// จบด้วยชื่อที่ไม่มี / ข้างหลัง
+fn last_name(path: String) -> String {
+    var all: Array<String> = []
+    for x in split(path, "/") { if x != "" && x != "." { all = push(all, x) } }
+    if len(all) == 0 { return "" }
+    if all[len(all) - 1] == ".." { return "" }
+    return all[len(all) - 1]
+}
+fn overwrite_safely(path: String, text: String) {
+    if is_link(path) { fail(path + ": refusing to replace symlink") }
+    if exists(path) { overwrite_text(path, text) } else { write_text(path, text) }
+}
+
+// ---- tai new ----
+
+fn new_project(all: Array<String>) {
+    usage = "usage: tai new NAME [--lib | --studio]"
+    var way = ""
+    if len(all) == 3 { way = all[2] }
+    if len(all) < 2 || len(all) > 3 || !contains(["", "--lib", "--studio"], way) || len(all) == 3 && way == "" { fail(usage) }
+    path = all[1]
+    if starts_with(path, "-") { fail(usage) }
+    if last_name(path) == "" { fail("expected a new directory") }
+    n = replace(last_name(path), "-", "_")
+    package_name_ok(n)
+    low_make_dir(path)
+    for d in ["src", "tests"] { low_make_dir(path + "/" + d) }
+    now = split(tai_version(), ".")
+    write_text(path + "/tai.toml", f"[package]\nname = \"{n}\"\nversion = \"0.1.0\"\ntai = \"{now[0]}.{now[1]}\"\n\n[dependencies]\n")
+    write_text(path + "/tai.lock", lock_text({}))
+    if way == "--studio" {
+        texts = sources()
+        for x in ["src/main.tai", "src/lib.tai", "tests/basic.tai", "README.md", "points.csv"] { write_text(path + "/" + x, texts["studio/" + last_name(x)]) }
+        write_text(path + "/.gitignore", "/build/\n/studio.sqlite\n/studio.sqlite-*\n")
+        print("created " + path)
+        print("Open the new folder, then run tai test and tai run")
+    } else {
+        write_text(path + "/.gitignore", "/build/\n")
+        write_text(path + "/src/lib.tai", f"fn {n}_double(x) = x * 2\n")
+        if way == "" { write_text(path + "/src/main.tai", f"import lib\n\nprint(\"Hello Tai\", {n}_double(21))\n") }
+        write_text(path + "/tests/basic.tai", f"import lib\n\nassert_eq({n}_double(21), 42)\n")
+        print("created " + path)
+    }
+}
+
+// ---- tai add, remove, lock ----
+
+fn kind_of_packages(g: Graph) -> String {
+    for n in keys(g.pins) { if contains(g.pins[n], " git ") { return "packages" } }
+    return "local packages"
+}
+fn is_address(x: String) -> Bool = contains(x, "://") || starts_with(x, "git@")
+// key คือที่อยู่ ชื่อ หรือว่างสำหรับ lock
+fn update_packages(cmd: String, key: String, tag: String) {
+    root = root_here()
+    m = manifest_of(root)
+    manifest = root + "/tai.toml"
+    lock = root + "/tai.lock"
+    if cmd != "lock" { locked_graph(root, false) }
+    if exists(lock) { if !starts_with(read_text(lock), lock_text({})) { fail(lock + ": unrecognized lock format") } }
+    if is_link(lock) || is_link(manifest) { fail("refusing to edit symlink") }
+    before = read_text(manifest)
+    var text = m.text
+    var added = ""
+    needs = toml_at(m.doc, ["dependencies"])
+    if key != "" && !is_absent(needs) && !is_table(needs) { fail("expected [dependencies] table") }
+    listed = toml_table(needs)
+    if cmd == "add" && is_address(key) {
+        if tag == "" { fail(f"which version? Write its tag, e.g. tai add {key} --tag v1.0.0") }
+        why = address_wrong(key, tag)
+        if why != "" { fail(why) }
+        for x in keys(listed) { if words_of(toml_at(listed[x], ["git"])) == [key] { fail(key + " already added") } }
+        var old = ""
+        if exists(lock) { old = read_text(lock) }
+        added = got_package(root, [key, tag], "", old, keys(listed), "")
+        text = with_dependency(text, added, "{ git = " + json_encode(key) + ", tag = " + json_encode(tag) + " }")
+    } else if cmd == "add" {
+        path = real_path(key)
+        dep = manifest_of(path)
+        if has(listed, dep.name) { fail(dep.name + " already added") }
+        var stored = key
+        if real_path(".") != root { stored = path }
+        text = with_dependency(text, dep.name, json_encode(stored))
+    } else if cmd == "remove" {
+        if !has(listed, key) { fail("unknown dependency " + key) }
+        text = without_dependency(text, key)
+    }
+    if added != "" { fetch_packages(root, manifest_from(root, text), false) }
+    g = visited(graph_at(root), manifest_from(root, text), [])
+    if key != "" { overwrite_safely(manifest, text) }
+    done = attempt(overwrite_safely(lock, lock_text(g.pins)))
+    if !done.ok {
+        if key != "" { overwrite_safely(manifest, before) }
+        fail(done.error)
+    }
+    if cmd == "remove" && !has(g.pins, key) { forget_package(root, key) }
+    print(f"locked {len(keys(g.pins))} {kind_of_packages(g)}")
+    if added != "" { low_show(audit_of(g, added, g.edges[root][added])) }
+}
+fn check_lock() {
+    g = locked_graph(root_here(), true)
+    print(f"verified {len(keys(g.pins))} {kind_of_packages(g)}")
+}
+fn list_packages() {
+    g = locked_graph(root_here(), false)
+    for n in sort(keys(g.pins)) { print(n + " " + g.pins[n]) }
+}
+
+// ---- แพ็กเกจจาก Git ----
+
+fn git_said(words: Array<String>, what: String) -> String {
+    low_set_variable("GIT_ALLOW_PROTOCOL", "https:ssh:file")
+    var all = ["-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false"]
+    for x in words { all = push(all, x) }
+    got = attempt(run("git", all))
+    if !got.ok {
+        if contains(got.error, "program not found") { fail("packages from the internet need git, get it from https://git-scm.com") }
+        fail(replace(got.error, "run: git: ", "git: "))
+    }
+    if got.value["code"] == 0 { return trim(got.value["output"]) }
+    var why = "no reason given"
+    var fatal = ""
+    said: String = got.value["error"]
+    for x in split(said, "\n") {
+        if x != "" { why = x }
+        if starts_with(x, "fatal:") { fatal = x }
+    }
+    if fatal != "" { why = fatal }
+    while starts_with(why, "fatal: ") { why = slice(why, 7, len(why)) }
+    fail(what + ": " + why)
+    return ""
+}
+fn short_commit(x: String) -> String = slice(x, 0, min(10, len(x)))
+fn package_folder(root: String) {
+    all = root + "/.tai/packages"
+    for x in [root + "/.tai", all] { if is_link(x) { fail(x + ": refusing to use a linked folder") } }
+    make_dir(all)
+    if !exists(root + "/.tai/.gitignore") { write_text(root + "/.tai/.gitignore", "*\n") }
+}
+fn forget_package(root: String, name: String) {
+    folder = f"{root}/.tai/packages/{name}"
+    if exists(folder + ".from") {
+        low_forget(folder + ".from")
+        forget_all(folder)
+    }
+}
+// commit ในกุญแจของ tai.lock สำหรับที่อยู่และ tag เดียวกัน หรือว่าง
+fn locked_commit(lock: String, name: String, git: Array<String>) -> String {
+    for line in split(lock, "\n") {
+        p = split(line, " ")
+        if len(p) == 7 || len(p) == 8 { if p[0] == name && p[3] == "git" && p[5] == git[1] && p[6] == git[0] { return p[4] } }
+    }
+    return ""
+}
+fn signer_before(root: String, lock: String, url: String) -> String {
+    for line in split(lock, "\n") {
+        p = split(line, " ")
+        if len(p) == 8 { if p[3] == "git" && p[6] == url { return p[7] } }
+    }
+    file = root + "/.tai/signers"
+    if exists(file) { for line in split(read_text(file), "\n") { if starts_with(line, url + " ") { return slice(line, len(url) + 1, len(line)) } } }
+    return ""
+}
+fn remember_signer(root: String, url: String, key: String) {
+    file = root + "/.tai/signers"
+    var text = ""
+    if exists(file) { for line in split(read_text(file), "\n") { if line != "" && split(line, " ")[0] != url { text = text + line + "\n" } } }
+    overwrite_safely(file, text + url + " " + key + "\n")
+}
+// กุญแจที่เซ็น tag นี้ หรือว่างเมื่อไม่มีลายเซ็น
+fn signer_of(clone: String, tag: String, commit: String, scrap: String) -> String {
+    got = attempt(run("git", ["-C", clone, "cat-file", "tag", "refs/tags/" + tag]))
+    if !got.ok { return "" }
+    if got.value["code"] != 0 { return "" }
+    object: String = got.value["output"]
+    mark = "\n-----BEGIN SSH SIGNATURE-----"
+    pieces = split(object, mark)
+    if len(pieces) < 2 { return "" }
+    text = join(slice(pieces, 0, len(pieces) - 1), mark) + "\n"
+    wrong = f"the signature of {tag} is wrong, do not use this package"
+    if !starts_with(text, f"object {commit}\ntype commit\ntag {tag}\n") { fail(wrong) }
+    write_text(scrap + "/signature", slice(object, len(text), len(object)))
+    write_text(scrap + "/signed", text)
+    // ssh-keygen อ่านข้อความที่เซ็นจากแป้นพิมพ์เท่านั้น
+    done = run("/bin/sh", ["-c", "exec ssh-keygen -Y check-novalidate -n git -s \"$1\" < \"$2\" 2>/dev/null", "sh", scrap + "/signature", scrap + "/signed"])
+    if done["code"] == 127 {
+        say_warning(tag + " has a signature, but this computer has no ssh-keygen to check it")
+        return ""
+    }
+    said: String = done["output"]
+    if done["code"] == 0 { for x in split(replace(said, "\n", " "), " ") { if starts_with(x, "SHA256:") { return x } } }
+    fail(wrong)
+    return ""
+}
+// ดึงแพ็กเกจมาไว้ใน .tai/packages ให้ชื่อของมัน commit ที่ไม่ว่างต้องตรง
+// taken คือชื่อที่มีแล้ว และ wanted ที่ไม่ว่างคือชื่อเดียวที่รับ
+fn got_package(root: String, git: Array<String>, commit: String, lock: String, taken: Array<String>, wanted: String) -> String {
+    package_folder(root)
+    scrap = f"{root}/.tai/new-{low_own_number()}"
+    low_make_dir(scrap)
+    got = attempt(package_into(root, scrap, git, commit, lock, taken, wanted))
+    forget_all(scrap)
+    if !got.ok { fail(got.error) }
+    return got.value
+}
+fn package_into(root: String, scrap: String, git: Array<String>, commit: String, lock: String, taken: Array<String>, wanted: String) -> String {
+    url = git[0]
+    tag = git[1]
+    clone = scrap + "/clone"
+    what = f"cannot get {url} {tag}"
+    git_said(["clone", "--quiet", "--depth=1", "--no-recurse-submodules", "--branch=" + tag, "--", url, clone], what)
+    seen = attempt(git_said(["-C", clone, "rev-parse", "--verify", "--quiet", "refs/tags/" + tag + "^{commit}"], what))
+    if !seen.ok { fail(f"{what}: '{tag}' is a branch, a package needs a tag") }
+    found: String = seen.value
+    if commit != "" && commit != found { fail(f"{what}: the tag was commit {short_commit(commit)} and is now {short_commit(found)}. Ask its author why, or choose another tag") }
+    m = manifest_of(clone)
+    if wanted == "" && contains(taken, m.name) { fail(m.name + " already added") }
+    if wanted != "" && m.name != wanted { fail(f"{m.name} is there instead of {wanted}") }
+    key = signer_of(clone, tag, found, scrap)
+    old = signer_before(root, lock, url)
+    if old != "" && key == "" { say_warning(f"{m.name} {tag} has no signature, and it had one with the key {old} before. Ask its author why") }
+    if old != "" && key != "" && old != key { say_warning(f"{m.name} {tag} is signed with the key {key}, and it was {old} before. Ask its author why") }
+    keep = scrap + "/package"
+    take_package(clone, keep)
+    dir = f"{root}/.tai/packages/{m.name}"
+    if exists(dir) {
+        low_forget(dir + ".from")
+        forget_all(dir)
+    }
+    move_file(keep, dir)
+    var label = f"{found} {tag} {url}"
+    if key != "" {
+        label = label + " " + key
+        remember_signer(root, url, key)
+    }
+    overwrite_safely(dir + ".from", label + "\n")
+    return m.name
+}
+// ชื่อ → ที่อยู่และ tag ที่พบแล้ว และโฟลเดอร์ที่ดูแล้ว
+struct Fetched { known: Dict, seen: Dict<Bool> }
+fn fetch_packages(root: String, m: Manifest, again: Bool) {
+    var lock = ""
+    if exists(root + "/tai.lock") { lock = read_text(root + "/tai.lock") }
+    fetched_below(root, lock, again, Fetched({}, {}), m)
+}
+fn fetched_below(root: String, lock: String, again: Bool, start: Fetched, m: Manifest) -> Fetched {
+    if has(start.seen, m.dir) { return start }
+    var f = Fetched(start.known, put(start.seen, m.dir, true))
+    needs = toml_at(m.doc, ["dependencies"])
+    if !is_absent(needs) && !is_table(needs) { fail("expected [dependencies] table") }
+    listed = toml_table(needs)
+    for name in keys(listed) {
+        git = git_source(root, m, name, listed[name])
+        var there = ""
+        if len(git) == 0 { there = attempted_dir(root, m, name, listed[name]) } else {
+            var here = false
+            if has(f.known, name) {
+                known: Array<String> = f.known[name]
+                if known != git { fail(f"two packages need {name}, one {known[0]} {known[1]} and one {git[0]} {git[1]}") }
+                here = true
+            } else { f = Fetched(put(f.known, name, git), f.seen) }
+            if here || !again { there = fetched_package(root, name, git) }
+            if there == "" {
+                got_package(root, git, locked_commit(lock, name, git), lock, [], name)
+                print(f"got {name} {git[1]}")
+                there = fetched_package(root, name, git)
+            }
+        }
+        if there != "" { f = fetched_below(root, lock, again, f, manifest_of(there)) }
+    }
+    return f
+}
+// ข้อที่เขียนผิดบอกภายหลังโดยผู้ที่อ่านทั้งโครงการ
+fn attempted_dir(root: String, m: Manifest, name: String, item: Toml) -> String {
+    got = attempt(dependency_dir(graph_at(root), m, name, item))
+    if got.ok { return got.value }
+    if contains(got.error, "expected local package directory") { return "" }
+    fail(got.error)
+    return ""
+}
+fn fetch_all() {
+    root = root_here()
+    var got = attempt(locked_graph(root, false))
+    if !got.ok {
+        fetch_packages(root, manifest_of(root), true)
+        got = attempt(locked_graph(root, false))
+        if !got.ok { fail(got.error) }
+    }
+    g: Graph = got.value
+    print(f"{len(keys(g.pins))} packages are here and as tai.lock says")
+}
+
+// ---- tai tree, audit ----
+
+// สิ่งที่แพ็กเกจทำได้ หรือว่างเมื่อไม่ได้จำกัดอะไร
+fn permission_words(g: Graph, dir: String) -> String {
+    if !g.some { return "" }
+    may = final_permissions(g)[dir]
+    var out: Array<String> = []
+    for x in permission_kinds() { if bit_and(may, kind_bit(x)) != 0 { out = push(out, x) } }
+    if len(out) == 0 { return "no permissions" }
+    return join(out, ", ")
+}
+struct Drawn { text: String, seen: Array<String> }
+fn drawn_below(g: Graph, dir: String, before: String, start: Drawn) -> Drawn {
+    var out = start
+    names = sort(keys(g.edges[dir]))
+    for i, n in names {
+        child = g.edges[dir][n]
+        var branch = "├──"
+        var indent = "│   "
+        if i + 1 == len(names) {
+            branch = "└──"
+            indent = "    "
+        }
+        first = !contains(out.seen, n)
+        var line = f"{before}{branch} {n} {g.packages[child].version}"
+        if first {
+            may = permission_words(g, child)
+            if may != "" { line = line + f" [{may}]" }
+            out = drawn_below(g, child, before + indent, Drawn(out.text + line + "\n", push(out.seen, n)))
+        } else { out = Drawn(out.text + line + " (*)\n", out.seen) }
+    }
+    return out
+}
+fn show_tree() {
+    g = locked_graph(root_here(), false)
+    m = g.packages[g.root]
+    low_show(m.name + " " + m.version + "\n" + drawn_below(g, g.root, "", Drawn("", [])).text)
+}
+// สิ่งที่แพ็กเกจในโฟลเดอร์นี้ใช้: ชนิดของสิทธิ์ → ชื่อฟังก์ชัน → ที่แรกที่ใช้
+fn used_by(g: Graph, dir: String) -> Dict {
+    var own: Dict<Bool> = {}
+    var out: Dict = {}
+    var called: Array = []
+    var places: Array<String> = []
+    for package in keys(all_imported(g, dir, {})) {
+        src = package + "/src"
+        for n in list_dir(src) { if contains([".tai", ".nora"], file_ext(n)) {
+            read = read_file(read_text(f"{src}/{n}"), 0)
+            if read.error != "" { fail(f"{src}/{n}: {read.error}") }
+            for x in read.steps { if defines(x.step) != "" { own[defines(x.step)] = true } }
+            if package == dir { for c in calls_in(read.steps, []) {
+                called = push(called, c)
+                places = push(places, n)
+            } }
+        } }
+    }
+    for i, c in called { if !has(own, c.name) { for kind in needed_permissions(c.name) {
+        var all: Dict<String> = {}
+        if has(out, kind) { all = out[kind] }
+        if !has(all, c.name) { all[c.name] = f"{places[i]}:{c.line}" }
+        out[kind] = all
+    } } }
+    return out
+}
+fn audit_of(g: Graph, name: String, dir: String) -> String {
+    pin = split(g.pins[name], " ")
+    var from = "a folder of this computer"
+    if len(pin) > 5 {
+        var signed = "not signed"
+        if len(pin) > 6 { signed = "signed by " + pin[6] }
+        from = f"{pin[5]} {pin[4]} ({short_commit(pin[3])}, {signed})"
+    }
+    var out = f"{name} {pin[0]} from {from}\n"
+    uses = used_by(g, dir)
+    if len(keys(uses)) == 0 { out = out + "  uses no files, programs or network\n" }
+    may = permission_words(g, dir)
+    var missing: Array<String> = []
+    for kind in sort(keys(uses)) {
+        var all: Array<String> = []
+        for n in sort(keys(uses[kind])) { all = push(all, f"{n} ({uses[kind][n]})") }
+        var not = ""
+        if may != "" && !contains(split(may, ", "), kind) {
+            not = ", which it may not"
+            missing = push(missing, "\"" + kind + "\"")
+        }
+        out = out + f"  uses {kind}: " + join(all, ", ") + not + "\n"
+    }
+    if may == "" { out = out + "  may use: everything, because tai.toml has no [permissions]\n" } else { out = out + f"  may use: {may}\n" }
+    if has(g.apart, dir) { out = out + "  runs in its own process\n" }
+    if len(missing) > 0 { out = out + "  to allow it, add permissions = [" + join(missing, ", ") + f"] to {name} in tai.toml\n" }
+    return out
+}
+fn audit_all() {
+    g = locked_graph(root_here(), false)
+    var out = ""
+    var dirs: Dict<String> = {}
+    for dir in keys(g.packages) { if dir != g.root { dirs[g.packages[dir].name] = dir } }
+    for n in sort(keys(dirs)) { out = out + audit_of(g, n, dirs[n]) }
+    if len(keys(g.pins)) == 0 { print("this project has no packages") } else { low_show(out) }
+}
+
+// ---- tai vendor ----
+
+fn copy_regular(from: String, to: String) {
+    if !is_plain_file(from) { fail(from + ": expected regular file, no symlinks") }
+    copy_file(from, to)
+}
+fn copy_sources(from: String, to: String, deep: Int) {
+    if deep >= 64 || is_link(from) { fail(from + ": linked or too deeply nested source directory") }
+    if !exists(from) { fail(from + ": no such file or folder") }
+    names = list_dir(from)
+    low_make_dir(to)
+    for n in names {
+        path = from + "/" + n
+        if is_link(path) { fail(path + ": source symlink not supported") }
+        if is_real_dir(path) { copy_sources(path, to + "/" + n, deep + 1) } else if contains([".tai", ".nora"], file_ext(n)) { copy_regular(path, to + "/" + n) }
+    }
+}
+fn copy_notices(from: String, to: String) {
+    for n in ["LICENSE", "LICENSE.md", "LICENSE.txt", "NOTICE", "NOTICE.md", "NOTICE.txt", "COPYING", "COPYING.txt", "README.md"] { if exists(from + "/" + n) { copy_regular(from + "/" + n, to + "/" + n) } }
+}
+// เฉพาะสิ่งที่แพ็กเกจต้องมี
+fn take_package(from: String, to: String) {
+    low_make_dir(to)
+    copy_regular(from + "/tai.toml", to + "/tai.toml")
+    copy_sources(from + "/src", to + "/src", 0)
+    copy_notices(from, to)
+}
+fn packages_below(g: Graph, dir: String, start: Dict<Bool>) -> Dict<Bool> {
+    var out = start
+    for n in keys(g.edges[dir]) { if !has(out, n) { out = packages_below(g, g.edges[dir][n], put(out, n, true)) } }
+    return out
+}
+fn write_portable(g: Graph, stage: String) {
+    vendor = stage + "/vendor"
+    low_make_dir(vendor)
+    copy_sources(g.root + "/src", stage + "/src", 0)
+    if is_there(g.root + "/tests") { copy_sources(g.root + "/tests", stage + "/tests", 0) }
+    write_text(stage + "/.gitignore", "/build/\n")
+    for dir in keys(g.packages) {
+        m: Manifest = g.packages[dir]
+        var to = stage
+        var before = "vendor/"
+        if dir != g.root {
+            to = vendor + "/" + m.name
+            before = "../"
+            low_make_dir(to)
+            low_make_dir(to + "/src")
+        }
+        var text = m.text
+        for n in keys(g.edges[dir]) { text = moved_dependency(text, n, before + n) }
+        write_text(to + "/tai.toml", text)
+        copy_notices(dir, to)
+    }
+    // เนื้อหาที่ตรวจกับ tai.lock แล้ว ไม่ใช่ที่อ่านใหม่
+    for file in keys(g.sources) { write_text(f"{vendor}/{g.packages[folder_of(folder_of(file))].name}/src/{file_name(file)}", g.sources[file]) }
+    moved = visited(graph_at(stage), manifest_of(stage), [])
+    write_text(stage + "/tai.lock", lock_text(moved.pins))
+    for dir in keys(moved.edges) { if dir != stage {
+        var pins: Dict<String> = {}
+        for n in keys(packages_below(moved, dir, {})) { pins[n] = moved.pins[n] }
+        write_text(dir + "/tai.lock", lock_text(pins))
+    } }
+}
+fn vendor_packages(asked: String) {
+    root = root_here()
+    g = locked_graph(root, true)
+    var to = asked
+    if to == "" { to = root + "/portable" }
+    if to == "/" { fail("expected a new output directory") }
+    if last_name(to) == "" { fail("invalid output directory") }
+    parent = real_path(folder_of(absolute_path(to)))
+    dest = without_slash(parent) + "/" + last_name(to)
+    if is_there(dest) { fail(dest + ": already exists, choose a new directory") }
+    var inside = is_under(parent, root + "/tests")
+    for dir in keys(g.edges) { if is_under(parent, dir + "/src") { inside = true } }
+    if inside { fail(dest + ": output must be outside source and test folders") }
+    stage = f"{without_slash(parent)}/.tai-vendor-{low_own_number()}"
+    low_make_dir(stage)
+    done = attempt(write_portable(g, stage))
+    if done.ok {
+        moved = attempt(move_file(stage, dest))
+        if moved.ok { print(f"exported {len(keys(g.pins))} {kind_of_packages(g)} to {dest}") } else {
+            forget_all(stage)
+            fail(replace(moved.error, "move_file: ", ""))
+        }
+    } else {
+        forget_all(stage)
+        fail(done.error)
+    }
+}
+fn without_slash(path: String) -> String {
+    if path == "/" { return "" }
+    return path
+}
+fn absolute_path(path: String) -> String {
+    if starts_with(path, "/") { return without_last_slash(path) }
+    return without_slash(real_path(".")) + "/" + without_last_slash(path)
+}
+fn without_last_slash(path: String) -> String {
+    var out = path
+    while len(out) > 1 && ends_with(out, "/") { out = slice(out, 0, len(out) - 1) }
+    return out
+}
