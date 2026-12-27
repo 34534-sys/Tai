@@ -32,13 +32,13 @@
 <section class="os" id="mac">
 <h2>[[Install on a Mac|ติดตั้งบน Mac]]</h2>
 <p class="need"><strong>[[Check first.|ตรวจก่อน]]</strong> [[Open the Apple menu and choose About This Mac. The chip should say Apple, such as Apple M1, and macOS should be 11 or later. There is no download for Intel Macs yet.|เปิดเมนู Apple แล้วเลือก About This Mac (เกี่ยวกับ Mac เครื่องนี้) ชิปต้องขึ้นต้นด้วยคำว่า Apple เช่น Apple M1 และเป็น macOS 11 ขึ้นไป ยังไม่มีไฟล์สำหรับ Mac ชิป Intel]]</p>
-<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-macos-arm64.zip">[[Download for Mac|ดาวน์โหลดสำหรับ Mac]]</a><span>ZIP, 2.7 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-macos-arm64.zip.sha256">SHA-256</a></span></p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-macos-arm64.zip">[[Download for Mac|ดาวน์โหลดสำหรับ Mac]]</a><span>ZIP, 2.7 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-macos-arm64.zip.sha256">SHA-256</a></span></p>
 <details class="zip"><summary>[[How to install from this file|วิธีติดตั้งจากไฟล์นี้]]</summary>
 <p>[[Download the file, but don't open it in Finder: the Mac blocks a Tai that was opened that way, because Tai has no Apple certificate yet. Open Terminal and paste this instead. It checks that the file is the one we published and unpacks it. Only then does it lift the Mac's block from Tai, with <code>xattr</code>, and install it.|โหลดไฟล์แล้วอย่าเปิดใน Finder เพราะ Mac จะบล็อก Tai ที่เปิดแบบนั้น เนื่องจาก Tai ยังไม่มีใบรับรองของ Apple ให้เปิด Terminal แล้ววางคำสั่งนี้แทน คำสั่งจะตรวจว่าเป็นไฟล์ที่เราเผยแพร่จริงและแตกไฟล์ ถ้าผ่านจึงปลดการบล็อกของ Mac เฉพาะตัว Tai ด้วย <code>xattr</code> แล้วติดตั้ง]]</p>
 {{cmd|cd ~/Downloads
-echo "ae57245a194f54e26b0178f2f61a8db87d975ba923bb7a08a553c1454759a41d  tai-1.0.0-rc.4-macos-arm64.zip" | shasum -a 256 -c && unzip -oq tai-1.0.0-rc.4-macos-arm64.zip && xattr -c tai-1.0.0-rc.4-macos-arm64/tai && bash tai-1.0.0-rc.4-macos-arm64/install.sh}}
-{{see|tai-1.0.0-rc.4-macos-arm64.zip: OK
-Installed Tai Core 1.0.0-rc.4 in /Users/you/.local/bin}}
+echo "66a751e176a2725124ab2a3893af5ed3e9ef207fc6e75efbc885d078ec9f8d9c  tai-1.0.0-rc.5-macos-arm64.zip" | shasum -a 256 -c && unzip -oq tai-1.0.0-rc.5-macos-arm64.zip && xattr -c tai-1.0.0-rc.5-macos-arm64/tai && bash tai-1.0.0-rc.5-macos-arm64/install.sh}}
+{{see|tai-1.0.0-rc.5-macos-arm64.zip: OK
+Installed Tai Core 1.0.0-rc.5 in /Users/you/.local/bin}}
 <p>[[If it says <code>No such file</code>, Safari has probably unpacked the ZIP and moved it to the Trash. Drag the ZIP from the Trash back to Downloads and paste the command again.|ถ้าขึ้น <code>No such file</code> แสดงว่า Safari อาจแตก ZIP ให้แล้วย้ายไฟล์ไปถังขยะ ให้ลาก ZIP จากถังขยะกลับมาที่ Downloads แล้ววางคำสั่งอีกครั้ง]]</p>
 <p>[[Then go on with <strong>Let Terminal find Tai</strong> in the steps below.|แล้วทำต่อที่ขั้น <strong>ให้ Terminal หา Tai เจอ</strong> ในรายการข้างล่าง]]</p>
 </details>
@@ -48,10 +48,10 @@ Installed Tai Core 1.0.0-rc.4 in /Users/you/.local/bin}}
 <p>[[Press Command and Space together, type <kbd>Terminal</kbd> and press Return. A window opens where you can type commands.|กด Command กับ Space พร้อมกัน พิมพ์ <kbd>Terminal</kbd> แล้วกด Return จะมีหน้าต่างสำหรับพิมพ์คำสั่งเปิดขึ้นมา]]</p></li>
 <li><h3>[[Paste the install command|วางคำสั่งติดตั้ง]]</h3>
 <p>[[Press Copy, click in the Terminal window, press Command and V, then Return.|กดปุ่มคัดลอก คลิกในหน้าต่าง Terminal กด Command กับ V แล้วกด Return]]</p>
-{{cmd|curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.4/install.sh | TAI_VERSION=1.0.0-rc.4 bash}}
+{{cmd|curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.sh | TAI_VERSION=1.0.0-rc.5 bash}}
 <p>[[It downloads about 3 MB. When it has worked, you see lines like these:|ดาวน์โหลดราว 3 MB เมื่อสำเร็จจะเห็นข้อความประมาณนี้]]</p>
-{{see|Downloading tai-1.0.0-rc.4-macos-arm64.zip
-Installed Tai Core 1.0.0-rc.4 in /Users/you/.local/bin
+{{see|Downloading tai-1.0.0-rc.5-macos-arm64.zip
+Installed Tai Core 1.0.0-rc.5 in /Users/you/.local/bin
 Run these two lines once, so that this terminal and new ones find it:}}</li>
 <li><h3>[[Let Terminal find Tai|ให้ Terminal หา Tai เจอ]]</h3>
 <p>[[Below that message the installer prints two lines. Copy them from your Terminal window, paste them and press Return. On most Macs they are:|ใต้ข้อความนั้น ตัวติดตั้งจะพิมพ์คำสั่งสองบรรทัด คัดลอกจากหน้าต่าง Terminal ของคุณมาวางแล้วกด Return บน Mac ส่วนใหญ่คือสองบรรทัดนี้]]</p>
@@ -60,7 +60,7 @@ export PATH="$HOME/.local/bin:$PATH"}}
 <p>[[Nothing is printed when this works. You do it only once. If the installer ended with <code>Try: tai --version</code>, skip this step.|เมื่อสำเร็จจะไม่มีข้อความขึ้น ทำครั้งเดียวพอ ถ้าตัวติดตั้งจบด้วย <code>Try: tai --version</code> ให้ข้ามขั้นนี้]]</p></li>
 <li><h3>[[Check that it works|ตรวจว่าใช้ได้]]</h3>
 {{cmd|tai --version}}
-{{see|Tai Core 1.0.0-rc.4}}</li>
+{{see|Tai Core 1.0.0-rc.5}}</li>
 <li><h3>[[Run your first program|รันโปรแกรมแรก]]</h3>
 <p>[[These lines make a folder called first-tai, put a small program in it and run it.|บรรทัดเหล่านี้สร้างโฟลเดอร์ชื่อ first-tai ใส่โปรแกรมเล็ก ๆ ลงไป แล้วรัน]]</p>
 {{cmd|mkdir -p ~/first-tai
@@ -76,12 +76,12 @@ tai hello.tai}}
 <section class="os" id="windows">
 <h2>[[Install on Windows|ติดตั้งบน Windows]]</h2>
 <p class="need"><strong>[[Check first.|ตรวจก่อน]]</strong> [[Open Settings, then System, then About. System type should say 64-bit operating system, x64-based processor, on Windows 10 or 11.|เปิด Settings แล้วเลือก System และ About ช่อง System type ต้องเขียนว่า 64-bit operating system, x64-based processor และเป็น Windows 10 หรือ 11]]</p>
-<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-windows-x86_64.zip">[[Download for Windows|ดาวน์โหลดสำหรับ Windows]]</a><span>ZIP, 4.4 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-windows-x86_64.zip.sha256">SHA-256</a></span></p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-windows-x86_64.zip">[[Download for Windows|ดาวน์โหลดสำหรับ Windows]]</a><span>ZIP, 4.4 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-windows-x86_64.zip.sha256">SHA-256</a></span></p>
 <details class="zip"><summary>[[How to install from this file|วิธีติดตั้งจากไฟล์นี้]]</summary>
 <p>[[Download the file, open PowerShell and paste this. It checks that the file is the one we published, unpacks it and installs it.|โหลดไฟล์ เปิด PowerShell แล้ววางคำสั่งนี้ คำสั่งจะตรวจว่าเป็นไฟล์ที่เราเผยแพร่จริง แตกไฟล์ แล้วติดตั้ง]]</p>
 {{cmd|cd ~\Downloads
-if ((Get-FileHash tai-1.0.0-rc.4-windows-x86_64.zip).Hash -eq 'fb6397f2421f3215a1b922497829298c7ff9bd23e2ef78512ab4aa01d794eea1') { Expand-Archive tai-1.0.0-rc.4-windows-x86_64.zip . -Force; powershell -ExecutionPolicy Bypass -File tai-1.0.0-rc.4-windows-x86_64\install.ps1 } else { 'This is not the published file. Download it again.' }}}
-{{see|Installed Tai Core 1.0.0-rc.4 in C:\Users\you\AppData\Local\Programs\Tai
+if ((Get-FileHash tai-1.0.0-rc.5-windows-x86_64.zip).Hash -eq '45a275aee7daae2b0b8150257601ab447fbdf123f2702389bbf16fdd3e40c4d7') { Expand-Archive tai-1.0.0-rc.5-windows-x86_64.zip . -Force; powershell -ExecutionPolicy Bypass -File tai-1.0.0-rc.5-windows-x86_64\install.ps1 } else { 'This is not the published file. Download it again.' }}}
+{{see|Installed Tai Core 1.0.0-rc.5 in C:\Users\you\AppData\Local\Programs\Tai
 Open a new terminal and try: tai --version}}
 <p>[[Then go on with <strong>Close PowerShell and open it again</strong> in the steps below.|แล้วทำต่อที่ขั้น <strong>ปิด PowerShell แล้วเปิดใหม่</strong> ในรายการข้างล่าง]]</p>
 </details>
@@ -91,16 +91,16 @@ Open a new terminal and try: tai --version}}
 <p>[[Press the Windows key, type <kbd>PowerShell</kbd> and press Enter. Open it the normal way, not as administrator.|กดปุ่ม Windows พิมพ์ <kbd>PowerShell</kbd> แล้วกด Enter เปิดแบบปกติ ไม่ต้องเลือก Run as administrator]]</p></li>
 <li><h3>[[Paste the install command|วางคำสั่งติดตั้ง]]</h3>
 <p>[[Press Copy, click in the PowerShell window, press Ctrl and V, then Enter.|กดปุ่มคัดลอก คลิกในหน้าต่าง PowerShell กด Ctrl กับ V แล้วกด Enter]]</p>
-{{cmd|$env:TAI_VERSION = '1.0.0-rc.4'; irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.4/install.ps1 | iex}}
+{{cmd|$env:TAI_VERSION = '1.0.0-rc.5'; irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.ps1 | iex}}
 <p>[[It downloads about 4 MB. When it has worked, you see lines like these:|ดาวน์โหลดราว 4 MB เมื่อสำเร็จจะเห็นข้อความประมาณนี้]]</p>
-{{see|Downloading tai-1.0.0-rc.4-windows-x86_64.zip
-Installed Tai Core 1.0.0-rc.4 in C:\Users\you\AppData\Local\Programs\Tai
+{{see|Downloading tai-1.0.0-rc.5-windows-x86_64.zip
+Installed Tai Core 1.0.0-rc.5 in C:\Users\you\AppData\Local\Programs\Tai
 Open a new terminal and try: tai --version}}</li>
 <li><h3>[[Close PowerShell and open it again|ปิด PowerShell แล้วเปิดใหม่]]</h3>
 <p>[[The new window knows where Tai is. You do this only once.|หน้าต่างใหม่จะรู้ว่า Tai อยู่ที่ไหน ทำครั้งเดียวพอ]]</p></li>
 <li><h3>[[Check that it works|ตรวจว่าใช้ได้]]</h3>
 {{cmd|tai --version}}
-{{see|Tai Core 1.0.0-rc.4}}</li>
+{{see|Tai Core 1.0.0-rc.5}}</li>
 <li><h3>[[Run your first program|รันโปรแกรมแรก]]</h3>
 <p>[[These lines make a folder called first-tai, put a small program in it and run it.|บรรทัดเหล่านี้สร้างโฟลเดอร์ชื่อ first-tai ใส่โปรแกรมเล็ก ๆ ลงไป แล้วรัน]]</p>
 {{cmd|mkdir ~\first-tai
@@ -113,22 +113,22 @@ tai hello.tai}}
 <details><summary>[[Update, go back or remove|อัปเดต ย้อนรุ่น หรือถอน]]</summary>
 <p>[[To update, run the install command of the new version. The version you had is kept. Your own files are never touched.|ถ้าจะอัปเดต ให้รันคำสั่งติดตั้งของรุ่นใหม่ ตัวติดตั้งจะเก็บรุ่นเดิมไว้ และไม่แตะไฟล์งานของคุณ]]</p>
 <p>[[Go back to the version you had:|ย้อนไปรุ่นเดิม]]</p>
-{{cmd|& ([scriptblock]::Create((irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.4/install.ps1))) -Rollback}}
+{{cmd|& ([scriptblock]::Create((irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.ps1))) -Rollback}}
 <p>[[Remove Tai:|ถอน Tai]]</p>
-{{cmd|& ([scriptblock]::Create((irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.4/install.ps1))) -Uninstall}}
+{{cmd|& ([scriptblock]::Create((irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.ps1))) -Uninstall}}
 </details>
 </section>
 
 <section class="os" id="linux">
 <h2>[[Install on Linux|ติดตั้งบน Linux]]</h2>
 <p class="need"><strong>[[Check first.|ตรวจก่อน]]</strong> [[In a terminal, <code>uname -m</code> should print <code>x86_64</code>, and <code>ldd --version</code> should show 2.35 or later. Ubuntu 22.04 and Debian 12 are new enough. You also need <code>curl</code>.|ใน terminal คำสั่ง <code>uname -m</code> ต้องได้ <code>x86_64</code> และ <code>ldd --version</code> ต้องแสดงเลข 2.35 ขึ้นไป Ubuntu 22.04 และ Debian 12 ใหม่พอ และต้องมี <code>curl</code>]]</p>
-<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-linux-x86_64.tar.gz">[[Download for Linux|ดาวน์โหลดสำหรับ Linux]]</a><span>tar.gz, 4.5 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-linux-x86_64.tar.gz.sha256">SHA-256</a></span></p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-linux-x86_64.tar.gz">[[Download for Linux|ดาวน์โหลดสำหรับ Linux]]</a><span>tar.gz, 4.5 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-linux-x86_64.tar.gz.sha256">SHA-256</a></span></p>
 <details class="zip"><summary>[[How to install from this file|วิธีติดตั้งจากไฟล์นี้]]</summary>
 <p>[[Download the file, open a terminal and paste this. It checks that the file is the one we published, unpacks it and installs it.|โหลดไฟล์ เปิด terminal แล้ววางคำสั่งนี้ คำสั่งจะตรวจว่าเป็นไฟล์ที่เราเผยแพร่จริง แตกไฟล์ แล้วติดตั้ง]]</p>
 {{cmd|cd ~/Downloads
-echo "c3eda90d7d0fcb48a710196709e708e6993c2c6b01aaac662ea9240716db334b  tai-1.0.0-rc.4-linux-x86_64.tar.gz" | sha256sum -c && tar -xzf tai-1.0.0-rc.4-linux-x86_64.tar.gz && bash tai-1.0.0-rc.4-linux-x86_64/install.sh}}
-{{see|tai-1.0.0-rc.4-linux-x86_64.tar.gz: OK
-Installed Tai Core 1.0.0-rc.4 in /home/you/.local/bin}}
+echo "49a9e95d0bb43df82683155bd636f26de32ae07a31a8f2bf36eda86e118b0c7d  tai-1.0.0-rc.5-linux-x86_64.tar.gz" | sha256sum -c && tar -xzf tai-1.0.0-rc.5-linux-x86_64.tar.gz && bash tai-1.0.0-rc.5-linux-x86_64/install.sh}}
+{{see|tai-1.0.0-rc.5-linux-x86_64.tar.gz: OK
+Installed Tai Core 1.0.0-rc.5 in /home/you/.local/bin}}
 <p>[[Then go on with <strong>Let the terminal find Tai</strong> in the steps below.|แล้วทำต่อที่ขั้น <strong>ให้ terminal หา Tai เจอ</strong> ในรายการข้างล่าง]]</p>
 </details>
 <h3 class="or">[[Or install with one command, without the file|หรือติดตั้งด้วยคำสั่งเดียว ไม่ต้องโหลดไฟล์เอง]]</h3>
@@ -137,10 +137,10 @@ Installed Tai Core 1.0.0-rc.4 in /home/you/.local/bin}}
 <p>[[On Ubuntu press Ctrl, Alt and T together. Elsewhere, look for Terminal in your list of apps.|บน Ubuntu กด Ctrl, Alt และ T พร้อมกัน ระบบอื่นให้หา Terminal ในรายการแอป]]</p></li>
 <li><h3>[[Paste the install command|วางคำสั่งติดตั้ง]]</h3>
 <p>[[Press Copy, click in the terminal, press Ctrl, Shift and V, then Enter. Don't add <code>sudo</code>.|กดปุ่มคัดลอก คลิกใน terminal กด Ctrl, Shift และ V แล้วกด Enter ไม่ต้องใส่ <code>sudo</code>]]</p>
-{{cmd|curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.4/install.sh | TAI_VERSION=1.0.0-rc.4 bash}}
+{{cmd|curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.sh | TAI_VERSION=1.0.0-rc.5 bash}}
 <p>[[It downloads about 4 MB. When it has worked, you see lines like these:|ดาวน์โหลดราว 4 MB เมื่อสำเร็จจะเห็นข้อความประมาณนี้]]</p>
-{{see|Downloading tai-1.0.0-rc.4-linux-x86_64.tar.gz
-Installed Tai Core 1.0.0-rc.4 in /home/you/.local/bin
+{{see|Downloading tai-1.0.0-rc.5-linux-x86_64.tar.gz
+Installed Tai Core 1.0.0-rc.5 in /home/you/.local/bin
 Run these two lines once, so that this terminal and new ones find it:}}</li>
 <li><h3>[[Let the terminal find Tai|ให้ terminal หา Tai เจอ]]</h3>
 <p>[[Below that message the installer prints two lines. Copy them from your terminal, paste them and press Enter. With bash they are:|ใต้ข้อความนั้น ตัวติดตั้งจะพิมพ์คำสั่งสองบรรทัด คัดลอกจาก terminal ของคุณมาวางแล้วกด Enter ถ้าใช้ bash คือสองบรรทัดนี้]]</p>
@@ -149,7 +149,7 @@ export PATH="$HOME/.local/bin:$PATH"}}
 <p>[[Nothing is printed when this works. You do it only once. If the installer ended with <code>Try: tai --version</code>, skip this step.|เมื่อสำเร็จจะไม่มีข้อความขึ้น ทำครั้งเดียวพอ ถ้าตัวติดตั้งจบด้วย <code>Try: tai --version</code> ให้ข้ามขั้นนี้]]</p></li>
 <li><h3>[[Check that it works|ตรวจว่าใช้ได้]]</h3>
 {{cmd|tai --version}}
-{{see|Tai Core 1.0.0-rc.4}}</li>
+{{see|Tai Core 1.0.0-rc.5}}</li>
 <li><h3>[[Run your first program|รันโปรแกรมแรก]]</h3>
 <p>[[These lines make a folder called first-tai, put a small program in it and run it.|บรรทัดเหล่านี้สร้างโฟลเดอร์ชื่อ first-tai ใส่โปรแกรมเล็ก ๆ ลงไป แล้วรัน]]</p>
 {{cmd|mkdir -p ~/first-tai
@@ -172,7 +172,7 @@ tai hello.tai}}
 <details><summary><code>there is no ready-made Tai</code></summary><p>[[Your computer is a kind we have no download for, such as an Intel Mac or an ARM Linux computer. People who have Rust can build Tai from the source.|เรายังไม่มีไฟล์สำหรับเครื่องแบบนี้ เช่น Mac ชิป Intel หรือ Linux บนชิป ARM คนที่มี Rust สร้าง Tai จากซอร์สโค้ดเองได้]]</p></details>
 <details><summary><code>is another program</code></summary><p>[[A different program called tai is already in that folder. The installer left it alone. To put Tai somewhere else, set <code>TAI_BIN_DIR</code> to another folder before you run the command.|มีโปรแกรมอื่นชื่อ tai อยู่ในโฟลเดอร์นั้นแล้ว ตัวติดตั้งไม่ได้แตะ ถ้าจะติดตั้งที่อื่น ให้ตั้ง <code>TAI_BIN_DIR</code> เป็นโฟลเดอร์อื่นก่อนรันคำสั่ง]]</p></details>
 <details><summary>[[The Mac says it can't open Tai|Mac บอกว่าเปิด Tai ไม่ได้]]</summary><p>[[This happens when the ZIP was opened in Finder, because Tai has no Apple certificate yet. Use the command under How to install from this file, or the one-command install.|เกิดเมื่อเปิด ZIP ใน Finder เพราะ Tai ยังไม่มีใบรับรองของ Apple ให้ใช้คำสั่งในหัวข้อ วิธีติดตั้งจากไฟล์นี้ หรือติดตั้งด้วยคำสั่งเดียว]]</p></details>
-<details><summary><code>line 1: expected identifier</code> [[in a file that looks right|ทั้งที่โค้ดดูถูกต้อง]]</summary><p>[[The file was probably saved in another text format. In Notepad choose Save as and set Encoding to UTF-8, not UTF-8 with BOM.|ไฟล์อาจถูกบันทึกเป็นรูปแบบข้อความอื่น ใน Notepad ให้เลือก Save as แล้วตั้ง Encoding เป็น UTF-8 ไม่ใช่ UTF-8 with BOM]]</p></details>
+<details><summary><code>not UTF-8 text</code></summary><p>[[The file was saved in another text format. In Notepad choose Save as and set Encoding to UTF-8.|ไฟล์ถูกบันทึกเป็นรูปแบบข้อความอื่น ใน Notepad ให้เลือก Save as แล้วตั้ง Encoding เป็น UTF-8]]</p></details>
 <p>[[Something else? <a href="https://github.com/34534-sys/Tai/issues">Report it on GitHub</a> with the message you saw. Everyone can read it, so leave out personal information.|เป็นอย่างอื่นหรือเปล่า <a href="https://github.com/34534-sys/Tai/issues">แจ้งบน GitHub</a> พร้อมข้อความที่เห็น ทุกคนอ่านได้ จึงอย่าใส่ข้อมูลส่วนตัว]]</p>
 </section>
 
@@ -195,10 +195,10 @@ for ราคา in ตะกร้า {
 }
 print(f"จ่าย {รวม} บาท")]]</pre></div>
 <pre class="see" data-out="basket" tabindex="0">[[Pay 405 baht|จ่าย 405 บาท]]</pre>
-<p>[[Next, read <a href="https://github.com/34534-sys/Tai/blob/v1.0.0-rc.4/README-EN.md">the guide</a>. It covers tables, making an app, and building one file that others can run without Tai.|อ่านต่อใน<a href="https://github.com/34534-sys/Tai/blob/v1.0.0-rc.4/START-TH.md">บทเรียนเต็ม</a> มีเรื่องตาราง การทำแอป และการสร้างไฟล์เดียวให้คนอื่นรันโดยไม่ต้องติดตั้ง Tai]]</p>
+<p>[[Next, read <a href="https://github.com/34534-sys/Tai/blob/v1.0.0-rc.5/README-EN.md">the guide</a>. It covers tables, making an app, and building one file that others can run without Tai.|อ่านต่อใน<a href="https://github.com/34534-sys/Tai/blob/v1.0.0-rc.5/START-TH.md">บทเรียนเต็ม</a> มีเรื่องตาราง การทำแอป และการสร้างไฟล์เดียวให้คนอื่นรันโดยไม่ต้องติดตั้ง Tai]]</p>
 <h3>[[Before you rely on it|ก่อนใช้กับงานจริง]]</h3>
 <ul>
-<li>[[This is a test version, 1.0.0-rc.4. Keep a backup of important data.|นี่เป็นรุ่นทดสอบ 1.0.0-rc.4 ให้สำรองข้อมูลสำคัญไว้]]</li>
+<li>[[This is a test version, 1.0.0-rc.5. Keep a backup of important data.|นี่เป็นรุ่นทดสอบ 1.0.0-rc.5 ให้สำรองข้อมูลสำคัญไว้]]</li>
 <li>[[A Tai program can reach the same files as you can. Run only code you trust.|โปรแกรม Tai เข้าถึงไฟล์ได้เท่ากับคุณ รันเฉพาะโค้ดที่ไว้ใจ]]</li>
 <li>[[Its web server works only on your own computer, not for public websites.|เซิร์ฟเวอร์เว็บใช้ได้เฉพาะในเครื่องตัวเอง ไม่ใช่สำหรับเว็บสาธารณะ]]</li>
 <li>[[Tai is free and open source, under the <a href="https://github.com/34534-sys/Tai/blob/release/1.0.0/LICENSE">Mozilla Public License 2.0</a>.|Tai ใช้ฟรีและเปิดซอร์ส ด้วยใบอนุญาต <a href="https://github.com/34534-sys/Tai/blob/release/1.0.0/LICENSE">Mozilla Public License 2.0</a>]]</li>
@@ -206,7 +206,7 @@ print(f"จ่าย {รวม} บาท")]]</pre></div>
 </section>
 
 <footer>
-<a href="https://github.com/34534-sys/Tai/releases/tag/v1.0.0-rc.4">[[All downloads and SHA-256|ไฟล์ทั้งหมดและ SHA-256]]</a><a href="https://github.com/34534-sys/Tai">[[Source code|ซอร์สโค้ด]]</a><a href="[[th.html|index.html]]" lang="[[th|en]]">[[ภาษาไทย|English]]</a>
+<a href="https://github.com/34534-sys/Tai/releases/tag/v1.0.0-rc.5">[[All downloads and SHA-256|ไฟล์ทั้งหมดและ SHA-256]]</a><a href="https://github.com/34534-sys/Tai">[[Source code|ซอร์สโค้ด]]</a><a href="[[th.html|index.html]]" lang="[[th|en]]">[[ภาษาไทย|English]]</a>
 </footer>
 <script src="page.js"></script>
 </body>
