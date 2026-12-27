@@ -26,6 +26,17 @@
 <section class="os" id="mac">
 <h2>ติดตั้งบน Mac</h2>
 <p class="need"><strong>ตรวจก่อน</strong> เปิดเมนู Apple แล้วเลือก About This Mac (เกี่ยวกับ Mac เครื่องนี้) ชิปต้องขึ้นต้นด้วยคำว่า Apple เช่น Apple M1 และเป็น macOS 11 ขึ้นไป ยังไม่มีไฟล์สำหรับ Mac ชิป Intel</p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-macos-arm64.zip">ดาวน์โหลดสำหรับ Mac</a><span>ZIP, 2.7 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-macos-arm64.zip.sha256">SHA-256</a></span></p>
+<details class="zip"><summary>วิธีติดตั้งจากไฟล์นี้</summary>
+<p>โหลดไฟล์แล้วอย่าเปิดใน Finder เพราะ Mac จะบล็อก Tai ที่เปิดแบบนั้น เนื่องจาก Tai ยังไม่มีใบรับรองของ Apple ให้เปิด Terminal แล้ววางคำสั่งนี้แทน คำสั่งจะตรวจว่าเป็นไฟล์ที่เราเผยแพร่จริงและแตกไฟล์ ถ้าผ่านจึงปลดการบล็อกของ Mac เฉพาะตัว Tai ด้วย <code>xattr</code> แล้วติดตั้ง</p>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">cd ~/Downloads
+echo "ae57245a194f54e26b0178f2f61a8db87d975ba923bb7a08a553c1454759a41d  tai-1.0.0-rc.4-macos-arm64.zip" | shasum -a 256 -c &amp;&amp; unzip -oq tai-1.0.0-rc.4-macos-arm64.zip &amp;&amp; xattr -c tai-1.0.0-rc.4-macos-arm64/tai &amp;&amp; bash tai-1.0.0-rc.4-macos-arm64/install.sh</pre></div>
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">tai-1.0.0-rc.4-macos-arm64.zip: OK
+Installed Tai Core 1.0.0-rc.4 in /Users/you/.local/bin</pre>
+<p>ถ้าขึ้น <code>No such file</code> แสดงว่า Safari อาจแตก ZIP ให้แล้วย้ายไฟล์ไปถังขยะ ให้ลาก ZIP จากถังขยะกลับมาที่ Downloads แล้ววางคำสั่งอีกครั้ง</p>
+<p>แล้วทำต่อที่ขั้น <strong>ให้ Terminal หา Tai เจอ</strong> ในรายการข้างล่าง</p>
+</details>
+<h3 class="or">หรือติดตั้งด้วยคำสั่งเดียว ไม่ต้องโหลดไฟล์เอง</h3>
 <ol>
 <li><h3>เปิด Terminal</h3>
 <p>กด Command กับ Space พร้อมกัน พิมพ์ <kbd>Terminal</kbd> แล้วกด Return จะมีหน้าต่างสำหรับพิมพ์คำสั่งเปิดขึ้นมา</p></li>
@@ -66,6 +77,16 @@ tai hello.tai</pre></div>
 <section class="os" id="windows">
 <h2>ติดตั้งบน Windows</h2>
 <p class="need"><strong>ตรวจก่อน</strong> เปิด Settings แล้วเลือก System และ About ช่อง System type ต้องเขียนว่า 64-bit operating system, x64-based processor และเป็น Windows 10 หรือ 11</p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-windows-x86_64.zip">ดาวน์โหลดสำหรับ Windows</a><span>ZIP, 4.4 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-windows-x86_64.zip.sha256">SHA-256</a></span></p>
+<details class="zip"><summary>วิธีติดตั้งจากไฟล์นี้</summary>
+<p>โหลดไฟล์ เปิด PowerShell แล้ววางคำสั่งนี้ คำสั่งจะตรวจว่าเป็นไฟล์ที่เราเผยแพร่จริง แตกไฟล์ แล้วติดตั้ง</p>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">cd ~\Downloads
+if ((Get-FileHash tai-1.0.0-rc.4-windows-x86_64.zip).Hash -eq 'fb6397f2421f3215a1b922497829298c7ff9bd23e2ef78512ab4aa01d794eea1') { Expand-Archive tai-1.0.0-rc.4-windows-x86_64.zip . -Force; powershell -ExecutionPolicy Bypass -File tai-1.0.0-rc.4-windows-x86_64\install.ps1 } else { 'This is not the published file. Download it again.' }</pre></div>
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Installed Tai Core 1.0.0-rc.4 in C:\Users\you\AppData\Local\Programs\Tai
+Open a new terminal and try: tai --version</pre>
+<p>แล้วทำต่อที่ขั้น <strong>ปิด PowerShell แล้วเปิดใหม่</strong> ในรายการข้างล่าง</p>
+</details>
+<h3 class="or">หรือติดตั้งด้วยคำสั่งเดียว ไม่ต้องโหลดไฟล์เอง</h3>
 <ol>
 <li><h3>เปิด PowerShell</h3>
 <p>กดปุ่ม Windows พิมพ์ <kbd>PowerShell</kbd> แล้วกด Enter เปิดแบบปกติ ไม่ต้องเลือก Run as administrator</p></li>
@@ -102,6 +123,16 @@ tai hello.tai</pre></div>
 <section class="os" id="linux">
 <h2>ติดตั้งบน Linux</h2>
 <p class="need"><strong>ตรวจก่อน</strong> ใน terminal คำสั่ง <code>uname -m</code> ต้องได้ <code>x86_64</code> และ <code>ldd --version</code> ต้องแสดงเลข 2.35 ขึ้นไป Ubuntu 22.04 และ Debian 12 ใหม่พอ และต้องมี <code>curl</code></p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-linux-x86_64.tar.gz">ดาวน์โหลดสำหรับ Linux</a><span>tar.gz, 4.5 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-linux-x86_64.tar.gz.sha256">SHA-256</a></span></p>
+<details class="zip"><summary>วิธีติดตั้งจากไฟล์นี้</summary>
+<p>โหลดไฟล์ เปิด terminal แล้ววางคำสั่งนี้ คำสั่งจะตรวจว่าเป็นไฟล์ที่เราเผยแพร่จริง แตกไฟล์ แล้วติดตั้ง</p>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">cd ~/Downloads
+echo "c3eda90d7d0fcb48a710196709e708e6993c2c6b01aaac662ea9240716db334b  tai-1.0.0-rc.4-linux-x86_64.tar.gz" | sha256sum -c &amp;&amp; tar -xzf tai-1.0.0-rc.4-linux-x86_64.tar.gz &amp;&amp; bash tai-1.0.0-rc.4-linux-x86_64/install.sh</pre></div>
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">tai-1.0.0-rc.4-linux-x86_64.tar.gz: OK
+Installed Tai Core 1.0.0-rc.4 in /home/you/.local/bin</pre>
+<p>แล้วทำต่อที่ขั้น <strong>ให้ terminal หา Tai เจอ</strong> ในรายการข้างล่าง</p>
+</details>
+<h3 class="or">หรือติดตั้งด้วยคำสั่งเดียว ไม่ต้องโหลดไฟล์เอง</h3>
 <ol>
 <li><h3>เปิด terminal</h3>
 <p>บน Ubuntu กด Ctrl, Alt และ T พร้อมกัน ระบบอื่นให้หา Terminal ในรายการแอป</p></li>
@@ -148,7 +179,7 @@ tai hello.tai</pre></div>
 <details><summary><code>does not match its SHA-256</code></summary><p>ไฟล์เสียหายระหว่างทาง ตัวติดตั้งจึงไม่ติดตั้งอะไร ให้รันคำสั่งอีกครั้ง ถ้ายังเป็นอยู่ให้แจ้งเรา</p></details>
 <details><summary><code>there is no ready-made Tai</code></summary><p>เรายังไม่มีไฟล์สำหรับเครื่องแบบนี้ เช่น Mac ชิป Intel หรือ Linux บนชิป ARM คนที่มี Rust สร้าง Tai จากซอร์สโค้ดเองได้</p></details>
 <details><summary><code>is another program</code></summary><p>มีโปรแกรมอื่นชื่อ tai อยู่ในโฟลเดอร์นั้นแล้ว ตัวติดตั้งไม่ได้แตะ ถ้าจะติดตั้งที่อื่น ให้ตั้ง <code>TAI_BIN_DIR</code> เป็นโฟลเดอร์อื่นก่อนรันคำสั่ง</p></details>
-<details><summary>Mac บอกว่าเปิด Tai ไม่ได้</summary><p>เกิดกับไฟล์ ZIP ที่ดาวน์โหลดผ่านเบราว์เซอร์ เพราะ Tai ยังไม่มีใบรับรองของ Apple ให้ใช้คำสั่งติดตั้งในหน้านี้แทน</p></details>
+<details><summary>Mac บอกว่าเปิด Tai ไม่ได้</summary><p>เกิดเมื่อเปิด ZIP ใน Finder เพราะ Tai ยังไม่มีใบรับรองของ Apple ให้ใช้คำสั่งในหัวข้อ วิธีติดตั้งจากไฟล์นี้ หรือติดตั้งด้วยคำสั่งเดียว</p></details>
 <details><summary><code>line 1: expected identifier</code> ทั้งที่โค้ดดูถูกต้อง</summary><p>ไฟล์อาจถูกบันทึกเป็นรูปแบบข้อความอื่น ใน Notepad ให้เลือก Save as แล้วตั้ง Encoding เป็น UTF-8 ไม่ใช่ UTF-8 with BOM</p></details>
 <p>เป็นอย่างอื่นหรือเปล่า <a href="https://github.com/34534-sys/Tai/issues">แจ้งบน GitHub</a> พร้อมข้อความที่เห็น ทุกคนอ่านได้ จึงอย่าใส่ข้อมูลส่วนตัว</p>
 </section>

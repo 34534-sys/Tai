@@ -26,6 +26,17 @@
 <section class="os" id="mac">
 <h2>Install on a Mac</h2>
 <p class="need"><strong>Check first.</strong> Open the Apple menu and choose About This Mac. The chip should say Apple, such as Apple M1, and macOS should be 11 or later. There is no download for Intel Macs yet.</p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-macos-arm64.zip">Download for Mac</a><span>ZIP, 2.7 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-macos-arm64.zip.sha256">SHA-256</a></span></p>
+<details class="zip"><summary>How to install from this file</summary>
+<p>Download the file, but don't open it in Finder: the Mac blocks a Tai that was opened that way, because Tai has no Apple certificate yet. Open Terminal and paste this instead. It checks that the file is the one we published and unpacks it. Only then does it lift the Mac's block from Tai, with <code>xattr</code>, and install it.</p>
+<div class="code" data-copy="Copy" data-copied="Copied" data-selected="Selected"><pre class="wrap" tabindex="0">cd ~/Downloads
+echo "ae57245a194f54e26b0178f2f61a8db87d975ba923bb7a08a553c1454759a41d  tai-1.0.0-rc.4-macos-arm64.zip" | shasum -a 256 -c &amp;&amp; unzip -oq tai-1.0.0-rc.4-macos-arm64.zip &amp;&amp; xattr -c tai-1.0.0-rc.4-macos-arm64/tai &amp;&amp; bash tai-1.0.0-rc.4-macos-arm64/install.sh</pre></div>
+<p class="label">You see</p><pre class="see wrap" tabindex="0">tai-1.0.0-rc.4-macos-arm64.zip: OK
+Installed Tai Core 1.0.0-rc.4 in /Users/you/.local/bin</pre>
+<p>If it says <code>No such file</code>, Safari has probably unpacked the ZIP and moved it to the Trash. Drag the ZIP from the Trash back to Downloads and paste the command again.</p>
+<p>Then go on with <strong>Let Terminal find Tai</strong> in the steps below.</p>
+</details>
+<h3 class="or">Or install with one command, without the file</h3>
 <ol>
 <li><h3>Open Terminal</h3>
 <p>Press Command and Space together, type <kbd>Terminal</kbd> and press Return. A window opens where you can type commands.</p></li>
@@ -66,6 +77,16 @@ tai hello.tai</pre></div>
 <section class="os" id="windows">
 <h2>Install on Windows</h2>
 <p class="need"><strong>Check first.</strong> Open Settings, then System, then About. System type should say 64-bit operating system, x64-based processor, on Windows 10 or 11.</p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-windows-x86_64.zip">Download for Windows</a><span>ZIP, 4.4 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-windows-x86_64.zip.sha256">SHA-256</a></span></p>
+<details class="zip"><summary>How to install from this file</summary>
+<p>Download the file, open PowerShell and paste this. It checks that the file is the one we published, unpacks it and installs it.</p>
+<div class="code" data-copy="Copy" data-copied="Copied" data-selected="Selected"><pre class="wrap" tabindex="0">cd ~\Downloads
+if ((Get-FileHash tai-1.0.0-rc.4-windows-x86_64.zip).Hash -eq 'fb6397f2421f3215a1b922497829298c7ff9bd23e2ef78512ab4aa01d794eea1') { Expand-Archive tai-1.0.0-rc.4-windows-x86_64.zip . -Force; powershell -ExecutionPolicy Bypass -File tai-1.0.0-rc.4-windows-x86_64\install.ps1 } else { 'This is not the published file. Download it again.' }</pre></div>
+<p class="label">You see</p><pre class="see wrap" tabindex="0">Installed Tai Core 1.0.0-rc.4 in C:\Users\you\AppData\Local\Programs\Tai
+Open a new terminal and try: tai --version</pre>
+<p>Then go on with <strong>Close PowerShell and open it again</strong> in the steps below.</p>
+</details>
+<h3 class="or">Or install with one command, without the file</h3>
 <ol>
 <li><h3>Open PowerShell</h3>
 <p>Press the Windows key, type <kbd>PowerShell</kbd> and press Enter. Open it the normal way, not as administrator.</p></li>
@@ -102,6 +123,16 @@ tai hello.tai</pre></div>
 <section class="os" id="linux">
 <h2>Install on Linux</h2>
 <p class="need"><strong>Check first.</strong> In a terminal, <code>uname -m</code> should print <code>x86_64</code>, and <code>ldd --version</code> should show 2.35 or later. Ubuntu 22.04 and Debian 12 are new enough. You also need <code>curl</code>.</p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-linux-x86_64.tar.gz">Download for Linux</a><span>tar.gz, 4.5 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.4/tai-1.0.0-rc.4-linux-x86_64.tar.gz.sha256">SHA-256</a></span></p>
+<details class="zip"><summary>How to install from this file</summary>
+<p>Download the file, open a terminal and paste this. It checks that the file is the one we published, unpacks it and installs it.</p>
+<div class="code" data-copy="Copy" data-copied="Copied" data-selected="Selected"><pre class="wrap" tabindex="0">cd ~/Downloads
+echo "c3eda90d7d0fcb48a710196709e708e6993c2c6b01aaac662ea9240716db334b  tai-1.0.0-rc.4-linux-x86_64.tar.gz" | sha256sum -c &amp;&amp; tar -xzf tai-1.0.0-rc.4-linux-x86_64.tar.gz &amp;&amp; bash tai-1.0.0-rc.4-linux-x86_64/install.sh</pre></div>
+<p class="label">You see</p><pre class="see wrap" tabindex="0">tai-1.0.0-rc.4-linux-x86_64.tar.gz: OK
+Installed Tai Core 1.0.0-rc.4 in /home/you/.local/bin</pre>
+<p>Then go on with <strong>Let the terminal find Tai</strong> in the steps below.</p>
+</details>
+<h3 class="or">Or install with one command, without the file</h3>
 <ol>
 <li><h3>Open a terminal</h3>
 <p>On Ubuntu press Ctrl, Alt and T together. Elsewhere, look for Terminal in your list of apps.</p></li>
@@ -148,7 +179,7 @@ tai hello.tai</pre></div>
 <details><summary><code>does not match its SHA-256</code></summary><p>The file was damaged on the way, so nothing was installed. Run the command again. If it keeps happening, report it.</p></details>
 <details><summary><code>there is no ready-made Tai</code></summary><p>Your computer is a kind we have no download for, such as an Intel Mac or an ARM Linux computer. People who have Rust can build Tai from the source.</p></details>
 <details><summary><code>is another program</code></summary><p>A different program called tai is already in that folder. The installer left it alone. To put Tai somewhere else, set <code>TAI_BIN_DIR</code> to another folder before you run the command.</p></details>
-<details><summary>The Mac says it can't open Tai</summary><p>This happens to a ZIP that was downloaded with a browser, because Tai has no Apple certificate yet. Use the install command on this page.</p></details>
+<details><summary>The Mac says it can't open Tai</summary><p>This happens when the ZIP was opened in Finder, because Tai has no Apple certificate yet. Use the command under How to install from this file, or the one-command install.</p></details>
 <details><summary><code>line 1: expected identifier</code> in a file that looks right</summary><p>The file was probably saved in another text format. In Notepad choose Save as and set Encoding to UTF-8, not UTF-8 with BOM.</p></details>
 <p>Something else? <a href="https://github.com/34534-sys/Tai/issues">Report it on GitHub</a> with the message you saw. Everyone can read it, so leave out personal information.</p>
 </section>
