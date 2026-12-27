@@ -1,7 +1,9 @@
 // สร้างไฟล์โปรแกรมด้วยส่วนหน้า ตัวแปลง ตัวสร้าง และตัวรันที่เขียนด้วย Tai
 // อาร์กิวเมนต์: โฟลเดอร์ run ซึ่งมี lib อยู่ข้างกัน, CPU (arm64 หรือ x86_64) แล้วโปรแกรมกับไฟล์ที่สร้างทีละคู่
+// นำหน้า CPU ด้วย linux- คือไฟล์ของ Linux
 // ต่อท้าย CPU ด้วย -guard คือโหมดเฝ้า และ -tool คือคำสั่ง tai เอง ซึ่งใช้ tool/host.tai ข้าง ๆ โฟลเดอร์ run ได้
 // -image คือสิ่งที่ `tai run` โหลดเข้าหน่วยความจำ ดู code/image.tai
+import elf
 import image
 import library
 import package
@@ -9,12 +11,12 @@ import program
 import sha256
 import whole
 
-fn build_with_tai(cpu: Int, guard: Int, tool: Bool, image: Bool, texts: Dict<String>, runner: Array, path: String, out: String) {
+fn build_with_tai(cpu: Int, system: Int, guard: Int, tool: Bool, image: Bool, texts: Dict<String>, runner: Array, path: String, out: String) {
     p = checked_program(read_program(path, file_name(path)))
     var steps = p.steps
     if tool { steps = host_calls(steps, p.files) }
-    made = code_of_whole(cpu, guard, texts, runner, p, steps)
-    if image { overwrite_bytes(out, image_of(made)) } else { overwrite_bytes(out, mac_program(made, file_name(path))) }
+    made = code_of_whole(cpu, system, guard, texts, runner, p, steps)
+    if image { overwrite_bytes(out, image_of(made)) } else if system == 1 { overwrite_bytes(out, linux_program(made)) } else { overwrite_bytes(out, mac_program(made, file_name(path))) }
 }
 // tool/sources.tai: ข้อความที่คำสั่ง tai มีอยู่ข้างใน และลายนิ้วมือของทุกไฟล์ที่มันสร้างจาก
 fn quoted_text(x: String) -> String = "\"" + replace(replace(replace(replace(replace(x, "\\", "\\\\"), "\"", "\\\""), "\n", "\\n"), "\r", "\\r"), "\t", "\\t") + "\""
@@ -49,16 +51,19 @@ for n in names {
 if exists(asked[0] + "/../lib") {
     for n in list_dir(asked[0] + "/../lib") { if ends_with(n, ".tai") { texts["lib/" + file_stem(n)] = read_text(f"{asked[0]}/../lib/{n}") } }
 }
-the_runner = runner_of(texts, names)
+var system = 0
+if starts_with(asked[1], "linux-") { system = 1 }
+for n in system_files(system) { texts[n] = read_text(f"{asked[0]}/../{n}.tai") }
+the_runner = runner_on(texts, names, system)
 var cpu = 0
-if starts_with(asked[1], "x86_64") { cpu = 1 }
+if contains(asked[1], "x86_64") { cpu = 1 }
 if tool { packed_sources(folder_of(asked[2]), texts, cpu) }
 var guard = 0
 if contains(asked[1], "-guard") { guard = 1 }
 var wrong = 0
 var next = 2
 while next + 1 < len(asked) {
-    made = attempt(build_with_tai(cpu, guard, tool, contains(asked[1], "-image"), texts, the_runner, asked[next], asked[next + 1]))
+    made = attempt(build_with_tai(cpu, system, guard, tool, contains(asked[1], "-image"), texts, the_runner, asked[next], asked[next + 1]))
     if !made.ok {
         print(asked[next] + ":", made.error)
         wrong += 1

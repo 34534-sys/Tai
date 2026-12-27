@@ -362,18 +362,20 @@ fn tables(files: Files, marks: Array<Int>, words: Array<String>, start: Int) -> 
     }
     return all_bytes([eights(numbers), texts])
 }
+// mmap ของหน้าว่างส่วนตัว: Mac และ Linux ซึ่งไม่จอง stack ที่ยังไม่ใช้
+fn new_pages(system: Int) -> Int = [0x1002, 0x4022][system]
 // โค้ดที่เริ่มโปรแกรม: ขอ stack ขนาด room แล้วเรียกโปรแกรม (0) และการจบ (1) calls เป็นแบบเดียวกับของตัวสร้าง
 struct Entry { bytes: Array<Int>, calls: Array<Int> }
-fn entry_of(cpu: Int, room: Int) -> Entry {
+fn entry_of(cpu: Int, system: Int, room: Int) -> Entry {
     if cpu == 0 {
-        var words = all_bytes([a_constant(1, room), [a_movz(0, 0, 0), a_movz(2, 3, 0), a_movz(3, 0x1002, 0)], a_constant(4, -1), [a_movz(5, 0, 0)]])
+        var words = all_bytes([a_constant(1, room), [a_movz(0, 0, 0), a_movz(2, 3, 0), a_movz(3, new_pages(system), 0)], a_constant(4, -1), [a_movz(5, 0, 0)]])
         ask = len(words) * 4
         words = all_bytes([words, [a_bl(0)], a_constant(1, room), [a_add(1, 0, 0, 1, 0), a_add_by(1, 31, 0, 0), a_movz(0, 10000, 0)]])
         run = len(words) * 4
         return Entry(fours(all_bytes([words, [a_bl(0), a_bl(0), a_brk()]])), [ask, 1000000, run, 0, run + 4, 1])
     }
     // เรียกฟังก์ชันของระบบเมื่อ rsp หารด้วย 16 ลงตัว
-    var out = all_bytes([x_push(3), x_constant(7, 0), x_constant(6, room), x_constant(2, 3), x_constant(1, 0x1002), x_constant(8, -1), x_constant(9, 0), x_call(0)])
+    var out = all_bytes([x_push(3), x_constant(7, 0), x_constant(6, room), x_constant(2, 3), x_constant(1, new_pages(system)), x_constant(8, -1), x_constant(9, 0), x_call(0)])
     ask = len(out) - 4
     out = all_bytes([out, x_constant(1, room), x_add(1, 0, 1), x_mov(1, 4, 0), x_constant(7, 10000), x_call(0)])
     run = len(out) - 4
@@ -474,7 +476,7 @@ fn prepared(steps: Array, library: Array, runner: Array, files: Files, start: Us
 struct Made { shared: Shared, code: Array<Int>, starts: Array<Int>, ways: Array<Int>, links: Array<Int>, frame: Int, entry: Int, error: String }
 fn not_made(shared: Shared, error: String) -> Made = Made(shared, [], [], [], [], 0, 0, error)
 // before คือชิ้นก่อน ซึ่งไม่มีโค้ดเมื่อเป็นชิ้นแรกหรือโปรแกรมทั้งตัว
-fn made_code(cpu: Int, all: Dict, before: Made, base: Int, frames: Int, piece: Bool) -> Made {
+fn made_code(cpu: Int, system: Int, all: Dict, before: Made, base: Int, frames: Int, piece: Bool) -> Made {
     var shared = before.shared
     var code: Array<Int> = []
     var starts = before.starts
@@ -514,7 +516,7 @@ fn made_code(cpu: Int, all: Dict, before: Made, base: Int, frames: Int, piece: B
         i += 1
     }
     // แต่ละการเรียกใช้ไม่เกิน frame และลึกได้ 10,000 ชั้น stack ของตัวเองจึงพอเสมอ
-    var first = entry_of(cpu, round_up(frame * frames + 0x10000000, 16384))
+    var first = entry_of(cpu, system, round_up(frame * frames + 0x10000000, 16384))
     if piece { first = entry_of_piece(cpu, main) }
     entry = len(code)
     calls = moved_calls(calls, first.calls, entry)
@@ -560,7 +562,7 @@ fn tables_of(shared: Shared, files: Files, table: Int) -> Array<Int> {
     return tables(files, long_all(shared.marks), words, table)
 }
 // guard เป็น 1 คือโหมดเฝ้า limited คือโปรแกรมมี [permissions] ซึ่ง rules บอกทุกข้อตามที่ run/allow.tai อธิบาย
-fn coded(cpu: Int, guard: Int, limited: Bool, rules: String, written: Array, library: Array, runner: Array, files: Files) -> Coded {
+fn coded(cpu: Int, system: Int, guard: Int, limited: Bool, rules: String, written: Array, library: Array, runner: Array, files: Files) -> Coded {
     steps = with_handlers(written)
     ready = prepared(steps, library, runner, files, Used({}, { "1": 1, "2": 1 }), false)
     var all = ready.all
@@ -574,18 +576,24 @@ fn coded(cpu: Int, guard: Int, limited: Bool, rules: String, written: Array, lib
     var shared = Shared({ "": 0, "@finish": 1 }, ["", "@finish"], { "mmap": 0 }, ["mmap"], long_of([]), long_of([]), {})
     // ช่อง 640 ของ run/apart.tai
     if has(all, "&far_do") { shared = Shared(shared.index, shared.queue, shared.imports, shared.system, shared.marks, long_of([0, 0, 0, 0, 0, 0, 0, 0]), shared.known) }
-    made = made_code(cpu, all, not_made(shared, ""), 0, ready.frames, false)
+    made = made_code(cpu, system, all, not_made(shared, ""), 0, ready.frames, false)
     if made.error != "" { return not_coded(made.error) }
     var data = all_bytes([first_data(guard), long_all(made.shared.texts)])
     // ที่ของตารางข้อความผิด อยู่ที่ 40 ในต้นข้อมูล
     table = len(data)
     for k, x in low_bytes(table, 8) { data[40 + k] = x }
     for x in tables_of(made.shared, files, table) { data = push(data, x) }
-    return Coded(Program(cpu, made.code, made.entry, data, 0, [], system_names(cpu, made.shared.system), made.links), "")
+    return Coded(Program(cpu, made.code, made.entry, data, 0, [], system_names(cpu, system, made.shared.system), made.links), "")
 }
 // บน x86-64 ฟังก์ชันเหล่านี้ที่ชื่อสั้นเป็นรุ่นเก่า ซึ่งวางข้อมูลต่างกัน
-fn system_names(cpu: Int, all: Array<String>) -> Array<String> {
+fn system_names(cpu: Int, system: Int, all: Array<String>) -> Array<String> {
     var out: Array<String> = []
+    if system == 1 {
+        for n in all {
+            if starts_with(n, "sqlite3_") { out = push(out, "libsqlite3.so.0:" + n) } else if in_words(n, " sin cos tan exp log log2 log10 pow fmod tanh sinh cosh asin acos atan atan2 floor ceil round trunc ") { out = push(out, "libm.so.6:" + n) } else { out = push(out, n) }
+        }
+        return out
+    }
     for n in all {
         if starts_with(n, "sqlite3_") { out = push(out, "/usr/lib/libsqlite3.dylib:" + n) } else if starts_with(n, "objc_") || starts_with(n, "class_") || starts_with(n, "object_") || starts_with(n, "sel_") { out = push(out, "/usr/lib/libobjc.A.dylib:" + n) } else if cpu == 0 { out = push(out, n) } else if in_words(n, " stat lstat opendir readdir ") { out = push(out, n + "$INODE64") } else if n == "realpath" { out = push(out, "realpath$DARWIN_EXTSN") } else { out = push(out, n) }
     }

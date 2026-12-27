@@ -156,6 +156,7 @@ fn add_table(inside: Int, controller: Int, headers: Int, high: Float64) -> Int {
     return table
 }
 // ตัวรับเหตุการณ์ หรือ -1 เมื่อไม่มี AppKit -2 เมื่อมีหน้าต่างอยู่แล้วหรือไม่ใช่เธรดหลัก -3 เมื่อปุ่มกว้างเกิน
+fn low_has_windows() -> Int = give(1, 1)
 fn low_ui_open(title: Int, label: Int, placeholder: Int, buttons: Int, headers: Int, chart: Bool, test: Bool) -> Int {
     if four(system_call("pthread_main_np")) == 0 { return give(2, 0 - 2) }
     class = controller_class()

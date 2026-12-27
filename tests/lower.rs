@@ -80,18 +80,20 @@ fn build_with(d: &Dir, runner: &Path, cpu: &str, all: &[&str]) -> Output {
 /// macOS looks at every new program for a second. This one runs them all.
 fn loader(d: &Dir, cpu: &str) {
     let mut c = Command::new("clang");
+    let cpu = cpu.trim_start_matches("linux-");
     c.args(["-w", "-O1", "-arch", cpu, "-o", "load"])
         .arg(home().join("tests/load.c"));
     let o = c.current_dir(&d.0).output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
 }
-/// Every CPU this Mac can run, and the mode with guards, at the same time.
+/// Every CPU this Mac can run, the mode with guards, and the files for Linux, at the same time.
+/// load.c does what Linux does otherwise than a Mac. A real Linux is still to be tried.
 fn same(name: &str, all: &[&str]) {
     let mut c = Command::new("arch");
     let other = c.args(["-x86_64", "/usr/bin/true"]).status();
-    let mut cpus = vec!["arm64", "arm64-guard"];
+    let mut cpus = vec!["arm64", "arm64-guard", "linux-arm64"];
     match other.unwrap().success() {
-        true => cpus.push("x86_64"),
+        true => cpus.extend(["x86_64", "linux-x86_64"]),
         false => eprintln!("x86-64 not tried: this Mac has no Rosetta"),
     }
     // Many programs are divided over a few builds.
@@ -289,7 +291,7 @@ fn files_and_programs() {
         .collect();
     let all: Vec<_> = all.iter().map(|x| &**x).collect();
     std::thread::scope(|s| {
-        for cpu in ["arm64", "arm64-guard"] {
+        for cpu in ["arm64", "arm64-guard", "linux-arm64"] {
             for (part, all) in all.chunks(all.len().div_ceil(3)).enumerate() {
                 s.spawn(move || same_with_files(&format!("files-{cpu}-{part}"), cpu, all));
             }
@@ -356,7 +358,7 @@ window({"buttons": ["go", "bad"], "columns": ["n"]}, h)
     let mut known: Option<(String, String, Vec<String>)> = None;
     let mut c = Command::new("arch");
     let other = c.args(["-x86_64", "/usr/bin/true"]).status().unwrap();
-    for cpu in ["", "arm64", "arm64-guard", "x86_64"] {
+    for cpu in ["", "arm64", "arm64-guard", "linux-arm64", "x86_64"] {
         if cpu == "x86_64" && !other.success() {
             continue;
         }
@@ -368,7 +370,12 @@ window({"buttons": ["go", "bad"], "columns": ["n"]}, h)
             assert!(o.status.success(), "{}", text(&o));
             let own = d.0.join("0");
             Command::new("chmod").arg("+x").arg(&own).status().unwrap();
-            c = Command::new(own);
+            c = Command::new(&own);
+            if cpu.starts_with("linux") {
+                loader(&d, cpu);
+                c = Command::new(d.0.join("load"));
+                c.arg(own);
+            }
         }
         c.current_dir(&d.0);
         c.env("TAI_WINDOW", "browser").env("TAI_NO_BROWSER", "1");
@@ -457,7 +464,7 @@ print("end")
     let mut c = Command::new("arch");
     let other = c.args(["-x86_64", "/usr/bin/true"]).status().unwrap();
     let mut known: Option<(String, String, Vec<String>)> = None;
-    for cpu in ["", "arm64", "arm64-guard", "x86_64"] {
+    for cpu in ["", "arm64", "arm64-guard", "linux-arm64", "x86_64"] {
         if cpu == "x86_64" && !other.success() {
             continue;
         }
@@ -470,7 +477,12 @@ print("end")
             assert!(o.status.success(), "{}", text(&o));
             let own = d.0.join("0");
             Command::new("chmod").arg("+x").arg(&own).status().unwrap();
-            c = Command::new(own);
+            c = Command::new(&own);
+            if cpu.starts_with("linux") {
+                loader(&d, cpu);
+                c = Command::new(d.0.join("load"));
+                c.arg(own);
+            }
         }
         c.current_dir(&d.0);
         c.stdout(std::process::Stdio::piped());
@@ -554,6 +566,9 @@ fn on_both_cpus(name: &str, all: &str) {
         .collect();
     let all: Vec<_> = all.iter().map(|x| &**x).collect();
     let mut cpus = vec!["arm64", "arm64-guard"];
+    if name != "gpu" {
+        cpus.push("linux-arm64")
+    }
     let mut c = Command::new("arch");
     if c.args(["-x86_64", "/usr/bin/true"])
         .status()
@@ -595,10 +610,23 @@ fn same_with_files(name: &str, cpu: &str, all: &[&str]) {
             // Rosetta cannot add and multiply with one rounding.
             c.env("TAI_FUSED", "off");
         }
+        if cpu.starts_with("linux") {
+            // It has no windows of its own, which this turns off on a Mac.
+            c.env("TAI_WINDOW", "headless");
+        }
         let known = in_place(&d, &file, src, c);
         let mut c = Command::new(d.0.join("load"));
         c.arg(d.0.join(i.to_string()));
-        let own = in_place(&d, &file, src, c);
+        let mut own = in_place(&d, &file, src, c);
+        if cpu.starts_with("linux") {
+            // Where programs keep what is theirs.
+            let mac = |x: &str| {
+                let x = x.replace(".local/share", "Library/Application Support");
+                x.replace("/home/.local\"", "/home/Library\"")
+            };
+            own.0 = mac(&own.0);
+            own.2 = own.2.iter().map(|x| mac(x)).collect();
+        }
         assert_eq!(own.0, known.0, "{cpu}\n{src}");
         assert_eq!(own.1, known.1, "{cpu}\n{src}");
         let new: Vec<_> = own.2.iter().filter(|x| !known.2.contains(x)).collect();
@@ -1200,28 +1228,42 @@ fn memory_is_only_for_the_runner() {
         ],
     )
 }
-/// Every place that touches memory is in `run`, and there are fewer than Rust had `unsafe`.
+/// Every place that touches memory is in `run`, or in `sys` for what another system does otherwise.
+/// What a program can hold has fewer of them than Rust had `unsafe`.
 #[test]
 fn places_that_touch_memory_are_counted() {
-    let mut count = 0;
-    for f in fs::read_dir(home().join("run")).unwrap() {
-        let src = fs::read_to_string(f.unwrap().path()).unwrap();
-        count += src
-            .lines()
-            .filter(|x| {
-                [
-                    "memory_get(",
-                    "memory_set(",
-                    "memory_real(",
-                    "memory_set_real(",
-                    "system_call(",
-                    "system_real(",
-                ]
-                .iter()
-                .any(|w| x.contains(w))
-            })
-            .count()
+    let functions = |path: std::path::PathBuf| -> Vec<(String, usize)> {
+        let src = fs::read_to_string(path).unwrap();
+        let mut out = Vec::new();
+        for line in src.lines() {
+            if let Some(rest) = line.strip_prefix("fn ") {
+                out.push((rest.split('(').next().unwrap().to_string(), 0))
+            }
+            let words = [
+                "memory_get(",
+                "memory_set(",
+                "memory_real(",
+                "memory_set_real(",
+                "system_call(",
+                "system_real(",
+                "call_at(",
+            ];
+            if words.iter().any(|w| line.contains(w)) {
+                out.last_mut().unwrap().1 += 1
+            }
+        }
+        out
+    };
+    let all = fs::read_dir(home().join("run")).unwrap();
+    let common: Vec<_> = all.flat_map(|f| functions(f.unwrap().path())).collect();
+    for files in [&[][..], &["others", "linux"]] {
+        let own = files.iter();
+        let own: Vec<_> = own
+            .flat_map(|f| functions(home().join(format!("sys/{f}.tai"))))
+            .collect();
+        let kept = common.iter().filter(|x| !own.iter().any(|o| o.0 == x.0));
+        let count: usize = kept.chain(&own).map(|x| x.1).sum();
+        eprintln!("{files:?}: {count} lines touch memory or call the system");
+        assert!((1..=310).contains(&count), "{files:?}: {count}")
     }
-    eprintln!("{count} lines touch memory or call the system");
-    assert!((1..=310).contains(&count), "{count}")
 }

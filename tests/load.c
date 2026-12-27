@@ -12,6 +12,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); exit(99); } } while (0)
+#include "load_linux.h"
 static uint8_t *file;
 static size_t size;
 static uint64_t get(size_t at, int bytes) {
@@ -59,6 +60,8 @@ static void elf(void) {
     for (; d[0]; d += 2) if (d[0] < 40) of[d[0]] = d[1];
     char *texts = (char *)base + of[5];
     CHECK(of[11] == 24 && of[9] == 24 && of[4]);
+    char owners[400] = " ";
+    for (d = (uint64_t *)(base + known); d[0]; d += 2) if (d[0] == 1) strcat(strcat(owners, texts + d[1]), " ");
     for (uint64_t *r = (uint64_t *)(base + of[7]); r < (uint64_t *)(base + of[7] + of[8]); r += 3) {
         uint64_t *to = (uint64_t *)(base + r[0]);
         if ((uint32_t)r[1] == by_base) *to = (uint64_t)base + r[2];
@@ -66,7 +69,7 @@ static void elf(void) {
             CHECK((uint32_t)r[1] == by_name);
             uint32_t *symbol = (uint32_t *)(base + of[6] + 24 * (r[1] >> 32));
             CHECK(symbol[0] < of[10]);
-            *to = (uint64_t)dlsym(RTLD_DEFAULT, texts + symbol[0]);
+            *to = (uint64_t)linux_name(texts + symbol[0], owners);
             CHECK(*to);
         }
     }
@@ -207,7 +210,7 @@ int main(int n, char **args) {
     fclose(f);
     // The program gets its own name first and what follows it, as if it had been started itself.
     --*_NSGetArgc();
-    ++*_NSGetArgv();
+    l_args = ++*_NSGetArgv();
     if (get(0, 4) == 0x464c457f) elf();
     else if (get(0, 2) == 0x5a4d) pe();
     else if (get(0, 4) == 0xfeedfacf) mac();

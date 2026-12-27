@@ -192,6 +192,7 @@ fn low_accept_until(server: Int, until: Int) -> Int = 0
 fn low_drain(line: Int) { }
 fn low_now() -> Int = 0
 fn low_token() -> String = ""
+fn low_has_windows() -> Bool = true
 fn low_env(name: String) -> String = ""
 fn low_start(program: String, word: String) { }
 

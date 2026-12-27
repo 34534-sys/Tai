@@ -100,11 +100,11 @@ fn read_started(path: Int) -> Int {
 fn read_work(at: Int) -> Int {
     if word_at(at + 48) != 0 { return 0 }
     path = word_at(at + 24) + 32
-    about = system_call("malloc", 160)
+    about = system_call("malloc", 256)
     if about == 0 { return read_failed(at, 12) }
-    var why = system_done(system_call("stat", path, about))
-    group = byte_at(about + 5) / 16
-    size = word_at(about + 96)
+    var why = about_file(path, false, about)
+    group = word_at(about) / 4096
+    size = word_at(about + 8)
     system_free(about)
     if why != 0 { return read_failed(at, why) }
     if group != 8 { return read_failed(at, 0 - 7) }

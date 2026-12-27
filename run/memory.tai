@@ -101,11 +101,13 @@ fn say_and_end(from: Int, count: Int, code: Int) {
     write_all(2, from, count)
     system_call("exit", code)
 }
+// หน้าว่างใหม่ แทนหน้าเดิมที่ at เมื่อไม่เป็น 0
+fn pages(at: Int, size: Int, may: Int) -> Int = system_call("mmap", at, size, may, 0x1002 + memory_truth(at != 0) * 16, 0 - 1, 0)
 // หน้าของ Mac คือ 16,384 ไบต์ ซึ่งหารด้วยขนาดหน้าของ x86-64 ลงตัว
 fn guarded_room(size: Int) -> Int = (size + 16383) / 16384 * 16384
 fn guarded(size: Int) -> Int {
     room = guarded_room(size)
-    base = system_call("mmap", 0, room + 16384, 3, 0x1002, 0 - 1, 0)
+    base = pages(0, room + 16384, 3)
     if base == 0 - 1 { no_memory() }
     system_call("mprotect", base + room, 16384, 0)
     at = base + room - bit_and(size + 7, 0 - 8)
@@ -125,7 +127,7 @@ fn unguard(at: Int, size: Int) {
     }
     if wrong != 0 { say_and_end(memory_here(472), 21, 70) }
     // ที่อยู่ไม่ถูกใช้ซ้ำ แต่คืนหน่วยความจำจริงให้ระบบ
-    system_call("mmap", base, room + 16384, 0, 0x1012, 0 - 1, 0)
+    pages(base, room + 16384, 0)
     memory_set(3, memory_here(88), memory_get(3, memory_here(88)) - 1)
 }
 // สองที่ไม่ทับกัน ท้ายก้อนคัดลอกซ้ำกับส่วนที่คัดลอกแล้วได้

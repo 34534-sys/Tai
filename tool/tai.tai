@@ -50,7 +50,7 @@ fn made_program(path: String, p: Whole_program) -> Program {
     texts = sources()
     var names: Array<String> = []
     for n in run_files() { names = push(names, "run/" + n) }
-    got = attempt(code_of_whole(own_cpu(), 0, texts, runner_of(texts, names), p, p.steps))
+    got = attempt(code_of_whole(own_cpu(), 0, 0, texts, runner_of(texts, names), p, p.steps))
     if !got.ok { fail(explained_error(path, got.error)) }
     return got.value
 }

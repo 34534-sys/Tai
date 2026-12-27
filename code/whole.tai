@@ -15,6 +15,16 @@ import library
 import tree
 
 fn run_files() -> Array<String> = ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json", "files", "process", "csv", "allow", "wall", "apart", "piece", "parallel", "secret", "table", "columns", "groups", "cells", "cells_out", "nodes", "lanes", "tensor", "product", "grad", "layers", "models", "png", "jpeg", "pictures", "page", "sqlite", "net", "appkit", "gpu"]
+// ฟังก์ชันของระบบอื่นแทนฟังก์ชันชื่อเดียวกันของ Mac
+fn system_files(system: Int) -> Array<String> = [[], ["sys/others", "sys/linux"], ["sys/others", "sys/windows"]][system]
+fn runner_on(texts: Dict<String>, files: Array<String>, system: Int) -> Array {
+    own = runner_of(texts, system_files(system))
+    var replaced: Dict<Int> = {}
+    for x in own { replaced[defines(x.step)] = 1 }
+    var out = own
+    for x in runner_of(texts, files) { if !has(replaced, defines(x.step)) { out = push(out, x) } }
+    return out
+}
 // files คือชื่อในตาราง texts
 fn runner_of(texts: Dict<String>, files: Array<String>) -> Array {
     var runner: Array = []
@@ -133,10 +143,12 @@ fn checked_program(p: Read_program) -> Whole_program {
     for x in checked.notes { notes = push(notes, in_file(got.files, x.text)) }
     return Whole_program(settled.steps, got.files, got.paths, graph, limited, rules, notes, aparts_of(graph, settled.steps, got.files, got.paths))
 }
-fn code_of_whole(cpu: Int, guard: Int, texts: Dict<String>, runner: Array, p: Whole_program, steps: Array) -> Program {
+// system คือ 0 Mac 1 Linux 2 Windows
+fn code_of_whole(cpu: Int, system: Int, guard: Int, texts: Dict<String>, runner: Array, p: Whole_program, steps: Array) -> Program {
     var limited = p.limited
     var all = steps
     var library: Array = []
+    if len(p.apart) > 0 && system != 0 { fail("separate packages do not work on this system yet, only on a Mac") }
     if len(p.apart) == 0 { library = library_for(texts, p.steps) } else {
         got = parted(p.graph, texts, steps, p.files, p.paths, p.apart)
         shelf = shelf_for(texts, p.steps, Shelf([], [], [], [], [], 0))
@@ -153,7 +165,7 @@ fn code_of_whole(cpu: Int, guard: Int, texts: Dict<String>, runner: Array, p: Wh
     var owners: Array<Int> = []
     for _i in 0..len(all) - len(steps) { owners = push(owners, 0) }
     for x in p.files.owners { owners = push(owners, x) }
-    done = coded(cpu, guard, limited, p.rules, all, library, runner, Files(p.files.names, p.files.firsts, p.files.lines, owners))
+    done = coded(cpu, system, guard, limited, p.rules, all, library, runner, Files(p.files.names, p.files.firsts, p.files.lines, owners))
     if done.error != "" { fail(in_file(p.files, done.error)) }
     return done.program
 }

@@ -2703,6 +2703,20 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
         if n == "system_real" { return from_system(c, name, values, 4) }
         return from_system(c, name, values, 3)
     }
+    if n == "call_at" {
+        // ฟังก์ชันที่ที่อยู่แรก รับและให้จำนวนเต็ม
+        place = evaluate(w, b, args[0])
+        var c = place.b
+        var values: Array<Int> = []
+        for i in 1..len(args) {
+            got = evaluate(w, c, args[i])
+            c = got.b
+            values = push(values, got.v)
+        }
+        more = long_count(c.pool)
+        v = long_count(c.types)
+        return plain(act(new_values(list_of(c, values, 1), [3]), 37, 3, v, place.v, -1, -1, -1, more), v, "Int")
+    }
     if n == "code_here" {
         match args[0] {
             Words(s) { return code_address(b, s) }

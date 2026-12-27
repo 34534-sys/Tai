@@ -7,10 +7,13 @@ fn low_may_serve(name: Int) -> Int {
     if no != 0 { return no }
     return give(0, 0)
 }
+// สองไบต์แรกของที่อยู่: ขนาดกับชนิด
+fn net_family() -> Int = 0x0210
+fn number_in_use() -> Int = 48
 // ที่อยู่ 127.0.0.1:port แบบที่ระบบใช้ ใน 16 ไบต์
 fn local_place(port: Int) -> Int {
     at = allocate(16)
-    put_word(at, 0x0100007f00000210 + bit_and(port, 255) * 0x1000000 + port / 256 * 0x10000)
+    put_word(at, 0x0100007f00000000 + net_family() + bit_and(port, 255) * 0x1000000 + port / 256 * 0x10000)
     put_word(at + 8, 0)
     return at
 }
@@ -27,8 +30,8 @@ fn new_line() -> Int {
     if !is_minus(line) { keep_here(line) }
     return line
 }
-// ไม่ส่งต่อให้โปรแกรมที่เริ่มทีหลัง
-fn keep_here(line: Int) { system_call("fcntl", line, 2, 1) }
+// ไม่ส่งต่อให้โปรแกรมที่เริ่มทีหลัง fcntl ของ Mac บน ARM64 อ่านตัวเลขจาก stack จึงใช้ไม่ได้
+fn keep_here(line: Int) { system_call("ioctl", line, 0x20006601) }
 // [เซิร์ฟเวอร์, พอร์ต] พอร์ต 0 คือให้ระบบเลือก
 fn low_listen(port: Int) -> Int {
     line = new_line()
@@ -52,7 +55,7 @@ fn low_listen(port: Int) -> Int {
 }
 fn port_wrong(port: Int, why: Int) -> Int {
     t = text_add_whole(text_start("port "), port)
-    if why == 48 { return wrong_with(12, text_append(t, " is in use by another program, choose another one")) }
+    if why == number_in_use() { return wrong_with(12, text_append(t, " is in use by another program, choose another one")) }
     return wrong_with(12, text_add_own(text_append(t, ": "), reason(why)))
 }
 fn low_accept(server: Int) -> Int {
@@ -119,15 +122,23 @@ fn low_env(name: Int) -> Int {
     if from == 0 { return give(4, text_new(0)) }
     return give(4, text_lossy(text_until_zero(from)))
 }
+// โปรแกรมของระบบที่เปิดหน้าเว็บ และคำที่อยู่ก่อนที่อยู่
+fn opener() -> Int = list_push(list_new(4, 2), 4, for_system("open"))
+// program ที่ว่างคือโปรแกรมที่ผู้ใช้เปิดเว็บ
 // เริ่มโปรแกรมโดยไม่รอและไม่ให้ช่องของโปรแกรมนี้ เริ่มไม่ได้ก็ไม่เป็นไร
 fn low_start(program: Int, word: Int) -> Int {
-    all = list_push(list_push(list_new(4, 2), 4, for_system(program)), 4, for_system(word))
-    actions = allocate(16)
-    system_call("posix_spawn_file_actions_init", actions)
+    var all = list_push(list_new(4, 2), 4, for_system(program))
+    if size_of(program) == 0 {
+        value_drop(5, all)
+        all = opener()
+    }
+    all = list_push(all, 4, for_system(word))
+    actions = allocate(actions_room())
+    actions_start(actions)
     for i in 0..3 { nothing_at(actions, i) }
     started(all, actions)
-    system_call("posix_spawn_file_actions_destroy", actions)
-    give_back(actions, 16)
+    actions_end(actions)
+    give_back(actions, actions_room())
     value_drop(5, all)
     return give(0, 0)
 }

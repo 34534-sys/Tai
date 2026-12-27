@@ -130,8 +130,13 @@ fn words_for(name: Int, program: Int, list: Int) -> Int {
     }
     return give(5, keep)
 }
+fn variables_now() -> Int = word_at(system_call("_NSGetEnviron"))
+// ขนาดของรายการไฟล์และของคุณสมบัติที่ระบบต้องการ ตามด้วยรายการสัญญาณ
+fn actions_room() -> Int = 8
+fn attributes_room() -> Int = 8
+fn signals_room() -> Int = 8
 // เริ่มโปรแกรม ให้เลขของมัน หรือลบเลขข้อผิดพลาด actions คือสิ่งที่ทำกับไฟล์ก่อนเริ่ม หรือ 0
-fn started(keep: Int, actions: Int) -> Int = started_in(keep, actions, word_at(system_call("_NSGetEnviron")))
+fn started(keep: Int, actions: Int) -> Int = started_in(keep, actions, variables_now())
 // ที่อยู่ของข้อความทุกตัวแบบที่ระบบอ่าน หลังที่ว่าง room ไบต์
 fn words_at(all: Int, room: Int) -> Int {
     count = size_of(all)
@@ -143,14 +148,16 @@ fn words_at(all: Int, room: Int) -> Int {
 fn started_in(keep: Int, actions: Int, variables: Int) -> Int {
     at = words_at(keep, 8)
     // โปรแกรมนั้นเริ่มโดยท่อที่ปิดแล้วหยุดมันตามปกติ
-    attributes = allocate(16)
+    signals = allocate(signals_room() + attributes_room())
+    attributes = signals + signals_room()
     system_call("posix_spawnattr_init", attributes)
-    put_word(attributes + 8, 4096)
-    system_call("posix_spawnattr_setsigdefault", attributes, attributes + 8)
+    for i in 0..signals_room() / 8 { put_word(signals + i * 8, 0) }
+    put_word(signals, 4096)
+    system_call("posix_spawnattr_setsigdefault", attributes, signals)
     system_call("posix_spawnattr_setflags", attributes, 4)
     why = system_call("posix_spawnp", at, list_item(keep, 0) + 32, actions, attributes, at + 8, variables)
     system_call("posix_spawnattr_destroy", attributes)
-    give_back(attributes, 16)
+    give_back(signals, signals_room() + attributes_room())
     var id = half_at(at)
     if bit_and(why, 0xffffffff) != 0 { id = 0 - bit_and(why, 0xffffffff) }
     give_back(at, size_of(keep) * 8 + 16)
@@ -189,7 +196,7 @@ fn started_with_pipes(keep: Int, at: Int) -> Int {
         close_pipe(at)
         return 0 - why
     }
-    actions = at + 16
+    actions = at + 32
     actions_start(actions)
     // ท่อที่ได้เลข 0 ถึง 2 เกิดเมื่อโปรแกรมนี้เริ่มโดยไม่มีไฟล์เหล่านั้น
     nothing_at(actions, 0)
@@ -216,8 +223,8 @@ fn run_kept(program: Int, list: Int) -> Int {
         value_drop(5, keep)
         return unsent
     }
-    // ท่อสองเส้นที่ 0 และ 8 รายการของระบบที่ 16 และ poll ที่ 24
-    at = allocate(48)
+    // ท่อสองเส้นที่ 0 และ 8 poll ที่ 16 และรายการของระบบที่ 32
+    at = allocate(32 + actions_room())
     id = started_with_pipes(keep, at)
     value_drop(5, keep)
     var out = 0
@@ -226,7 +233,7 @@ fn run_kept(program: Int, list: Int) -> Int {
         close(half_at(at))
         close(half_at(at + 8))
     }
-    give_back(at, 48)
+    give_back(at, 32 + actions_room())
     if id < 0 { return run_wrong("run", program, 0 - id) }
     if out < 0 { return run_wrong("run", program, 0 - out - 10) }
     return give(6, out)
@@ -240,16 +247,16 @@ fn both_texts(at: Int, id: Int) -> Int {
     var one = text_new(65536)
     var two = text_new(65536)
     // แต่ละช่องของ poll: เลขไฟล์ แล้วสิ่งที่รอสองไบต์กับสิ่งที่เกิดสองไบต์ เลข -1 คือไม่รอ
-    put_half(at + 24, half_at(at))
-    put_half(at + 32, half_at(at + 8))
+    put_half(at + 16, half_at(at))
+    put_half(at + 24, half_at(at + 8))
     var wrong = 0
     var open = 2
     while open > 0 {
+        put_half(at + 20, 1)
         put_half(at + 28, 1)
-        put_half(at + 36, 1)
-        system_call("poll", at + 24, 2, 0 - 1)
+        system_call("poll", at + 16, 2, 0 - 1)
         for side in 0..2 {
-            place = at + 24 + side * 8
+            place = at + 16 + side * 8
             if wrong == 0 && !is_minus(half_at(place)) && half_at(place + 4) > 65535 {
                 var t = one
                 if side == 1 { t = two }

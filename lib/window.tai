@@ -9,13 +9,13 @@ import window_page
 
 fn own_window(config, handler: fn) -> Dict {
     low_may_serve("window")
-    if low_env("TAI_WINDOW") == "browser" { return in_browser(config_of(config), handler) }
+    if !low_has_windows() || low_env("TAI_WINDOW") == "browser" { return in_browser(config_of(config), handler) }
     return on_screen(config_of(config), [], true, handler)
 }
 fn own_window_test(config, events, handler: fn) -> Dict {
     cfg = config_of(config)
     if low_type(events) != "Array" { fail("window_test expects Array events") }
-    if low_env("TAI_WINDOW") == "headless" { return unseen(cfg, events, handler) }
+    if !low_has_windows() || low_env("TAI_WINDOW") == "headless" { return unseen(cfg, events, handler) }
     return on_screen(cfg, events, false, handler)
 }
 
@@ -273,9 +273,7 @@ fn while_served(server: Int, port: Int, cfg: Config, handler: fn) -> Dict {
     if low_env("TAI_NO_BROWSER") != "1" {
         time = launch_time()
         launch = low_token()
-        var program = low_env("TAI_BROWSER")
-        if program == "" { program = "open" }
-        low_start(program, f"http://127.0.0.1:{port}/launch/{launch}")
+        low_start(low_env("TAI_BROWSER"), f"http://127.0.0.1:{port}/launch/{launch}")
         until = low_now() + time * 1000000
     }
     var s = Site(port, token, launch, until, 0, first.view, false)

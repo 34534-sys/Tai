@@ -41,7 +41,7 @@ fn ran_piece(place: Place, source: String) -> Ran {
     low_put(base + data_at() + p.data_at, p.data)
     // ตารางข้อความผิดของชิ้นนี้ และไม่มีข้อผิดพลาดของชิ้นก่อน ดู run/system.tai
     for x in [[40, p.table], [0, 0], [56, 0], [600, 0]] { low_put(base + data_at() + x[0], low_bytes(x[1], 8)) }
-    names = system_names(p.s.cpu, p.s.made.shared.system)
+    names = system_names(p.s.cpu, 0, p.s.made.shared.system)
     for i in p.first..len(names) {
         both = owner_and_name(names[i], "")
         low_link(base + links_at() + 8 * i, both[0], both[1])

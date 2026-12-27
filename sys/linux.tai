@@ -1,0 +1,174 @@
+// สิ่งที่ Linux ทำต่างจาก Mac ใช้ glibc 2.34 ขึ้นไป (2021)
+//
+// ฟังก์ชันในนี้แทนฟังก์ชันชื่อเดียวกันใน run/ ตัวเลขเป็นของ Linux และเหมือนกันทั้ง ARM64 และ x86-64
+
+fn system_wrong() -> Int = half_at(system_call("__errno_location"))
+fn number_too_long() -> Int = 36
+fn number_in_use() -> Int = 98
+
+// ---- ไฟล์ ----
+
+fn open_file(path: Int) -> Int = system_call("open", path, 0x80000)
+// stat วางข้อมูลต่างกันในแต่ละ CPU แต่ statx วางเหมือนกัน -100 คือนับจากโฟลเดอร์ปัจจุบัน 0x100 คือไม่ตามลิงก์
+fn about_file(path: Int, link: Bool, at: Int) -> Int {
+    done = system_call("statx", 0 - 100, path, memory_truth(link) * 256, 0x7ff, at)
+    size = word_at(at + 40)
+    put_word(at, pair_at(at + 28))
+    put_word(at + 8, size)
+    return system_done(done)
+}
+// รุ่นแรกของ realpath ใน glibc ต้องมีที่ให้เขียน และโปรแกรมที่ไม่ได้บอกรุ่นอาจได้รุ่นนั้น
+fn full_path(path: Int) -> Int {
+    to = system_memory(4096)
+    if system_call("realpath", path, to) == 0 {
+        system_free(to)
+        return 0
+    }
+    return to
+}
+fn on_disk(file: Int) -> Int = system_done(system_call("fsync", file))
+fn entry_name() -> Int = 19
+fn copied(from: Int, to: Int, mode: Int) -> Int {
+    file = open_file(from + 32)
+    if is_minus(file) { return system_wrong() }
+    out = system_call("fopen", to + 32, bytes_of("wxe"))
+    if out == 0 {
+        why = system_wrong()
+        close(file)
+        return why
+    }
+    number = system_call("fileno", out)
+    at = system_memory(65536)
+    var why = 0
+    var left = true
+    while left && why == 0 {
+        got = read_some(file, at, 65536)
+        if got > 0 { why = write_all(number, at, got) } else if got == 0 { left = false } else {
+            why = system_wrong()
+            if why == 4 { why = 0 }
+        }
+    }
+    if why == 0 { why = system_done(system_call("fchmod", number, bit_and(mode, 4095))) }
+    system_free(at)
+    system_call("fclose", out)
+    close(file)
+    return why
+}
+// XDG_DATA_HOME ที่ไม่ใช่ที่อยู่เต็มไม่นับ
+fn apps_folder() -> Int {
+    base = environment("XDG_DATA_HOME")
+    if base != 0 && byte_at(base) == 47 { return give(4, text_until_zero(base)) }
+    return apps_at_home(".local/share")
+}
+
+// ---- โปรเซส ----
+
+// ระบบวางอาร์กิวเมนต์ไว้ในไฟล์นี้ แต่ละตัวจบด้วยศูนย์
+fn arguments() -> Int {
+    all = whole_file("/proc/self/cmdline")
+    var out = list_new(0, 8)
+    if all < 0 { return out }
+    var from = 0
+    var first = true
+    for i in 0..size_of(all) { if byte_of(all, i) == 0 {
+        if !first { out = list_push(out, 4, text_lossy(text_part(all, from, i))) }
+        first = false
+        from = i + 1
+    } }
+    text_drop(all)
+    return out
+}
+fn variables_now() -> Int = word_at(system_call("dlsym", 0, bytes_of("environ")))
+fn actions_room() -> Int = 80
+fn attributes_room() -> Int = 336
+fn signals_room() -> Int = 128
+// นาฬิกาที่ไม่ถอยหลัง ใช้ได้จากเธรดหลักเท่านั้น
+fn nanoseconds() -> Int {
+    at = allocate(16)
+    system_call("clock_gettime", 1, at)
+    now = word_at(at) * 1000000000 + word_at(at + 8)
+    give_back(at, 16)
+    return now
+}
+fn random_bytes(at: Int, count: Int) {
+    var done = 0
+    while done < count {
+        got = system_call("getrandom", at + done, count - done, 0)
+        if got > 0 { done = done + got } else if system_wrong() != 4 { no_wall(system_reason(system_wrong())) }
+    }
+}
+fn wipe(at: Int, count: Int) { system_call("explicit_bzero", at, count) }
+fn pages(at: Int, size: Int, may: Int) -> Int = system_call("mmap", at, size, may, 0x22 + memory_truth(at != 0) * 16, 0 - 1, 0)
+// หน่วยประมวลผลบอกสิ่งที่ทำได้ในไฟล์นี้ แต่ละคำมีช่องว่างคั่น
+fn processor_has(name: Int) -> Int {
+    all = whole_file("/proc/cpuinfo")
+    if all < 0 { return 0 }
+    var word = " avx2 "
+    if text_ends(name, ".fma") { word = " fma " }
+    out = memory_truth(text_contains(all, word))
+    text_drop(all)
+    return out
+}
+
+// ---- เธรด ----
+
+fn core_count() -> Int = system_call("sysconf", 84)
+// ตัวล็อกของ pthread มีได้ถึง 48 ไบต์ และศูนย์ทั้งหมดคือยังไม่ล็อก ที่ 512 คือที่อยู่ของมัน
+// เธรดหลักล็อกก่อนเธรดอื่นเริ่มเสมอ จึงมีเธรดเดียวที่สร้าง
+fn print_lock() -> Int {
+    if cell_at(512) == 0 {
+        at = system_memory(64)
+        for i in 0..8 { put_word(at + i * 8, 0) }
+        put_cell(512, at)
+    }
+    return cell_at(512)
+}
+fn lock_print() { system_call("pthread_mutex_lock", print_lock()) }
+fn unlock_print() { system_call("pthread_mutex_unlock", print_lock()) }
+// ก้อนของงาน: 0 งาน 8 ข้อมูล 16 จำนวน 24 งานถัดไปที่ยังไม่มีใครรับ 32 ตัวล็อก
+fn each_part(parts: Int, at: Int, work: Int) {
+    all = allocate(96)
+    for i in 0..12 { put_word(all + i * 8, 0) }
+    put_word(all, work)
+    put_word(all + 8, at)
+    put_word(all + 16, parts)
+    helpers = least(parts, core_count()) - 1
+    threads = allocate(helpers * 8 + 8)
+    var begun = 0
+    while begun < helpers && bit_and(system_call("pthread_create", threads + begun * 8, 0, code_here("@parts_taken"), all), 0xffffffff) == 0 { begun = begun + 1 }
+    parts_taken(all)
+    for i in 0..begun { system_call("pthread_join", word_at(threads + i * 8), 0) }
+    give_back(threads, helpers * 8 + 8)
+    give_back(all, 96)
+}
+// รันในหลายเธรดพร้อมกัน แต่ละเธรดรับงานจนหมด
+fn parts_taken(all: Int) -> Int {
+    while true {
+        system_call("pthread_mutex_lock", all + 32)
+        next = word_at(all + 24)
+        put_word(all + 24, next + 1)
+        system_call("pthread_mutex_unlock", all + 32)
+        if next >= word_at(all + 16) { return 0 }
+        call_at(word_at(all), word_at(all + 8), next)
+    }
+    return 0
+}
+
+// ---- เครือข่าย ----
+
+fn net_family() -> Int = 2
+fn keep_here(line: Int) { system_call("fcntl", line, 2, 1) }
+// ตัวเลือกมีเลขของ Mac: 4 เปิดพอร์ตซ้ำได้ 0x1005 เวลาส่ง 0x1006 เวลาอ่าน 0x1022 ไม่ส่งสัญญาณเมื่ออีกฝั่งปิด
+fn set_line(line: Int, name: Int, count: Int, a: Int, b: Int) {
+    if name == 0x1022 { system_call("signal", 13, 1) } else {
+        var own = 2
+        if name == 0x1005 { own = 21 }
+        if name == 0x1006 { own = 20 }
+        at = allocate(16)
+        put_word(at, a)
+        put_word(at + 8, b)
+        system_call("setsockopt", line, 1, own, at, count)
+        give_back(at, 16)
+    }
+}
+fn opener() -> Int = list_push(list_new(4, 2), 4, for_system("xdg-open"))

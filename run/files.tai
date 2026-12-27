@@ -13,6 +13,8 @@ fn new_folder(path: Int) -> Int = system_done(system_call("mkdir", path, 511))
 fn drop_file(path: Int) { system_call("unlink", path) }
 fn drop_folder(path: Int) { system_call("rmdir", path) }
 fn renamed(from: Int, to: Int) -> Int = system_done(system_call("rename", from, to))
+// ชื่อเริ่มที่ไบต์นี้ของสิ่งที่ readdir ให้ ชนิดอยู่ก่อนหน้า
+fn entry_name() -> Int = 21
 fn next_entry(all: Int) -> Int = system_call("readdir", all)
 fn close(file: Int) { system_call("close", file) }
 fn is_minus(x: Int) -> Bool = bit_and(x, 0x80000000) != 0
@@ -33,6 +35,7 @@ fn has_zero(t: Int) -> Bool {
     for i in 0..size_of(t) { if byte_of(t, i) == 0 { return true } }
     return false
 }
+fn number_too_long() -> Int = 63
 // เหตุผลเป็นคำเดียวกันทุกระบบ เลขติดลบคือเหตุผลของตัวรันเอง
 fn reason(why: Int) -> Int {
     if why == 0 - 1 { return text_start("file name contained an unexpected NUL byte") }
@@ -47,7 +50,7 @@ fn reason(why: Int) -> Int {
     if why == 1 || why == 13 { return text_start("permission denied") }
     if why == 20 { return text_start("not a folder") }
     if why == 21 { return text_start("is a folder") }
-    if why == 63 { return text_start("file name is too long or has a character this system does not allow") }
+    if why == number_too_long() { return text_start("file name is too long or has a character this system does not allow") }
     if why == 18 { return text_start("on another disk, use copy_file instead") }
     return system_reason(why)
 }
@@ -145,14 +148,22 @@ fn parent_of(t: Int) -> Int {
 
 // ---- สิ่งที่ระบบรู้เกี่ยวกับไฟล์ ----
 
+// ชนิดกับสิทธิ์ที่ at และขนาดที่ at + 8 ซึ่งมีที่ว่าง 256 ไบต์ ให้เลขข้อผิดพลาดหรือ 0 ใช้ได้ในทุกเธรด
+fn about_file(path: Int, link: Bool, at: Int) -> Int {
+    var done = 0
+    if link { done = system_call("lstat", path, at) } else { done = system_call("stat", path, at) }
+    mode = pair_at(at + 4)
+    put_word(at + 8, word_at(at + 96))
+    put_word(at, mode)
+    return system_done(done)
+}
 // ชนิดและสิทธิ์ หรือลบเลขข้อผิดพลาด
 fn mode_of(path: Int, link: Bool) -> Int {
-    at = allocate(160)
-    var done = 0
-    if link { done = system_call("lstat", path + 32, at) } else { done = system_call("stat", path + 32, at) }
-    var mode = byte_at(at + 4) + byte_at(at + 5) * 256
-    if is_minus(done) { mode = 0 - system_wrong() }
-    give_back(at, 160)
+    at = allocate(256)
+    why = about_file(path + 32, link, at)
+    var mode = word_at(at)
+    if why != 0 { mode = 0 - why }
+    give_back(at, 256)
     return mode
 }
 fn is_folder(mode: Int) -> Bool = mode >= 0 && mode / 4096 == 4
@@ -175,10 +186,12 @@ fn give_truth(x: Bool) -> Int {
     if x { return give(1, 1) }
     return give(1, 0)
 }
+// ข้อความของระบบซึ่งผู้รับคืนด้วย system_free หรือ 0
+fn full_path(path: Int) -> Int = system_call("realpath", path, 0)
 // ที่อยู่เต็มโดยไม่มีลิงก์ หรือลบเลขข้อผิดพลาด
 fn real_path(path: Int) -> Int {
     p = place_here(path)
-    at = system_call("realpath", p + 32, 0)
+    at = full_path(p + 32)
     why = system_wrong()
     text_drop(p)
     if at == 0 { return 0 - why }
@@ -250,6 +263,11 @@ fn file_read_bytes(path: Int) -> Int {
 
 // ---- เขียน ----
 
+// ข้อความใหม่ต้องถึงดิสก์ก่อนได้ชื่อของไฟล์เดิม บางดิสก์รับได้เฉพาะแบบที่สอง
+fn on_disk(file: Int) -> Int {
+    if !is_minus(system_call("fcntl", file, 85)) { return 0 }
+    return system_done(system_call("fsync", file))
+}
 // ไฟล์ใหม่ที่มี body ห้ามมีชื่อนี้อยู่แล้ว mode คือสิทธิ์ หรือ -1 คือตามปกติของระบบ
 // body ที่เป็นลบคืองานเขียนตารางใน cells_out.tai หรือโมเดลใน models.tai ซึ่งขึ้นต้นด้วย -1
 fn new_file(path: Int, body: Int, mode: Int, safe: Bool) -> Int {
@@ -259,8 +277,7 @@ fn new_file(path: Int, body: Int, mode: Int, safe: Bool) -> Int {
     var why = 0
     if body < 0 { if word_at(0 - body) < 0 { why = model_out(number, 0 - body) } else { why = table_out(number, 0 - body) } } else { why = write_all(number, body + 32, size_of(body)) }
     if why == 0 && mode >= 0 { why = system_done(system_call("fchmod", number, bit_and(mode, 4095))) }
-    // ข้อความใหม่ต้องถึงดิสก์ก่อนได้ชื่อของไฟล์เดิม บางดิสก์รับได้เฉพาะแบบที่สอง
-    if why == 0 && safe && is_minus(system_call("fcntl", number, 85)) { why = system_done(system_call("fsync", number)) }
+    if why == 0 && safe { why = on_disk(number) }
     system_call("fclose", file)
     return why
 }
@@ -414,9 +431,8 @@ fn names_below(name: Int, path: Int, deep: Bool) -> Int {
         if all == 0 { code = file_wrong(name, folder, system_wrong()) } else {
             var entry = next_entry(all)
             while entry != 0 {
-                // ชนิดอยู่ที่ 20 และชื่อเริ่มที่ 21
-                x = text_until_zero(entry + 21)
-                kind = byte_at(entry + 20)
+                x = text_until_zero(entry + entry_name())
+                kind = byte_at(entry + entry_name() - 1)
                 if text_same(x, ".") || text_same(x, "..") { text_drop(x) } else if text_valid(x + 32, size_of(x)) >= 0 {
                     text_drop(x)
                     code = file_wrong(name, folder, 0 - 5)
@@ -477,6 +493,10 @@ fn rename_new(from: Int, to: Int, folder: Bool) -> Int {
     if why != 0 { if folder { drop_folder(to + 32) } else { drop_file(to + 32) } }
     return why
 }
+fn copied(from: Int, to: Int, mode: Int) -> Int {
+    if !is_minus(system_call("clonefile", from + 32, to + 32, 0)) { return 0 }
+    return system_done(system_call("copyfile", from + 32, to + 32, 0, 15))
+}
 fn file_copy_file(from: Int, to: Int) -> Int {
     var code = needs_path("copy_file", from)
     if code == 0 { code = needs_path("copy_file", to) }
@@ -494,8 +514,7 @@ fn file_copy_file(from: Int, to: Int) -> Int {
             file = scratch_file(folder)
             // ไฟล์ต้นทางที่อ่านไม่ได้เป็นความผิดของต้นทาง
             if is_minus(system_call("access", p + 32, 4)) { code = file_wrong("copy_file", from, system_wrong()) } else {
-                var why = 0
-                if is_minus(system_call("clonefile", p + 32, file + 32, 0)) { why = system_done(system_call("copyfile", p + 32, file + 32, 0, 15)) }
+                var why = copied(p, file, mode)
                 if why == 0 { why = rename_new(file, q, false) }
                 code = file_wrong("copy_file", to, why)
             }
@@ -543,6 +562,17 @@ fn is_below(path: Int, folder: Int) -> Bool {
     count = size_of(folder)
     return size_of(path) == count || is_slash(folder, count - 1) || is_slash(path, count)
 }
+// โฟลเดอร์ที่โฟลเดอร์ของทุกแอปอยู่ inside คือที่ของมันในบ้านของผู้ใช้
+fn apps_folder() -> Int = apps_at_home("Library/Application Support")
+fn apps_at_home(inside: Int) -> Int {
+    home = environment("HOME")
+    if home == 0 { return wrong_with(21, text_start("HOME is unavailable")) }
+    if byte_at(home) != 47 { return wrong_with(20, text_start("expected absolute HOME")) }
+    base = text_until_zero(home)
+    t = below(base, inside)
+    text_drop(base)
+    return give(4, t)
+}
 // โฟลเดอร์ของแอป ซึ่งสร้างให้ถ้ายังไม่มี
 fn app_folder(name: Int) -> Int {
     short = text_trim(name)
@@ -550,13 +580,15 @@ fn app_folder(name: Int) -> Int {
     text_drop(short)
     for i in 0..size_of(name) { if is_slash(name, i) || byte_of(name, i) == 92 { odd = true } }
     if odd { return wrong_with(20, text_start("expected an application name")) }
-    home = environment("HOME")
-    if home == 0 { return wrong_with(21, text_start("HOME is unavailable")) }
-    if byte_at(home) != 47 { return wrong_with(20, text_start("expected absolute HOME")) }
+    wrong = apps_folder()
+    if wrong != 0 { return wrong }
+    base = given_item()
     no = may_have_folder(name)
-    if no != 0 { return no }
-    base = text_until_zero(home)
-    t = with_zero(text_append(below(base, "Library/Application Support/"), name))
+    if no != 0 {
+        text_drop(base)
+        return no
+    }
+    t = with_zero(below(base, name))
     text_drop(base)
     why = new_folders(t)
     var code = 0
