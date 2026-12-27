@@ -417,6 +417,28 @@ fn modules() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
+fn a_mistake_two_modules_away_names_the_line_of_the_main_file() {
+    let dir = std::env::temp_dir().join(format!("tai-far-mistake-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("inner.tai", "fn deep(x) {\n    y = 1\n    return [1][x]\n}");
+    write(
+        "outer.tai",
+        "import inner\n\n\n\n\nfn mid(x) {\n    return deep(x)\n}",
+    );
+    write("main.tai", "import outer\nprint(1)\n\nprint(mid(9))");
+    for mode in ["off", "always"] {
+        let main = dir.join("main.tai");
+        let out = tai().arg("run").arg(main).env("TAI_JIT", mode).output();
+        let text = String::from_utf8(out.unwrap().stderr).unwrap();
+        assert!(
+            text.contains("main.tai: line 4: inner.tai: line 3: index out of bounds"),
+            "{mode}: {text}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
 fn tai_name_and_legacy_imports() {
     let version = tai().arg("-V").output().unwrap();
     assert_eq!(

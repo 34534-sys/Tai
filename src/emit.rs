@@ -1044,7 +1044,7 @@ impl<'e> Emit<'e, '_, '_> {
                     unreachable!("only structs have fields")
                 };
                 if self.is_apart(a) {
-                    return Got::Number(self.parts(a)[*i]);
+                    return Got::Number(self.parts(a, &a.ty)[*i]);
                 }
                 let s = self.seen(a);
                 let at = self.field_of(s, id, *i);
@@ -2211,7 +2211,8 @@ impl<'e> Emit<'e, '_, '_> {
                         self.facts.lose(*v)
                     }
                     Home::Apart(i) => {
-                        let parts = self.parts(x);
+                        let ty = self.unit.vars[*v].ty.clone();
+                        let parts = self.parts(x, &ty);
                         if self.open {
                             self.set_room(i, &parts)
                         }
@@ -2574,7 +2575,7 @@ impl<'e> Emit<'e, '_, '_> {
         }
         if self.apart[v] {
             let mark = self.mark();
-            let parts = self.parts(x);
+            let parts = self.parts(x, &ty);
             self.homes[v] = self.new_room(&parts);
             self.facts.lose(v);
             return self.clear(mark);

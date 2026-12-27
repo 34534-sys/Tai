@@ -1,0 +1,29 @@
+// ค่าจาก Array ว่างไม่มีชนิด และบรรทัดนั้นไม่เคยรัน ต้องใส่ในตัวแปรที่เป็น struct ได้
+struct Q { z: Float64, n: Int, ok: Bool }
+fn moved(q: Q, k: Float64) -> Q {
+    return Q(q.z * 0.5 + k, q.n % 1000 + 1, !q.ok)
+}
+none = []
+var total = 0
+for i in 0..20000 {
+    var q: Q = moved(Q(1.5, i, false), 0.5)
+    if i > 30000 { q = none[i % len(none)] }
+    total += q.n
+    if i > 30000 {
+        var r: Q = none[0]
+        r = moved(r, 1.0)
+        total += r.n
+    }
+}
+print(total)
+fn work(n: Int) -> Int {
+    empty = []
+    var total = 0
+    for i in 0..n {
+        var q: Q = moved(Q(1.5, i, false), 0.5)
+        if i > 30000 { q = empty[i % len(empty)] }
+        total += q.n
+    }
+    return total
+}
+print(work(20000))

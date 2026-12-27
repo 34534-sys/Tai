@@ -200,7 +200,7 @@ impl<'e> Emit<'e, '_, '_> {
                 && x.ty == *t
                 && self.is_apart(x)
             {
-                Passed::Apart(self.parts(x))
+                Passed::Apart(self.parts(x, &x.ty))
             } else if !self.plan.keeps[u][i] {
                 let var = match x.kind {
                     Kind::Var(v) => Some(v),

@@ -1,0 +1,19 @@
+// The counter of the second loop would go from 4 to 0, and a division by it is made ready all the same.
+fn part(ok: Bool, n: Int, x: Float64, more: Bool) -> Int {
+    for i in 0..5 {
+        if i / n - i == i { }
+    }
+    return len("ab" + "a")
+}
+fn work(ok: Bool, s: String) -> String {
+    for i in 0..1 {
+        var n = 7
+        while n > 0 && i == i { n -= 1 }
+    }
+    for i in 4..4 + (-10) % 7 {
+        b = part(ok, i, 1e-300, ok) * i
+    }
+    return "end"
+}
+yes = true
+print(work(yes, ""), work(yes, "x"))

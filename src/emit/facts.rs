@@ -56,7 +56,8 @@ impl Limits {
             Op::Add => ends(|x, y| x + y),
             Op::Sub => ends(|x, y| x - y),
             Op::Mul => ends(|x, y| x * y),
-            Op::Div if b.least > 0 => ends(|x, y| x / y),
+            // The counter of a loop that never runs has its last number before its first one.
+            Op::Div if b.least > 0 && b.most >= b.least => ends(|x, y| x / y),
             Op::Div => {
                 let most = size(a.least).max(size(a.most));
                 (-most, most)
