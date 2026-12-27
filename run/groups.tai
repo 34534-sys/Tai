@@ -1,0 +1,1179 @@
+// กลุ่มของแถว: ค่าที่ต่างกันแต่ละค่าได้เลข ตามลำดับที่พบ แล้วรวมผลของแต่ละกลุ่ม ใช้กับ group_by และการรวมตาราง
+//
+// ค่าที่พบ (keys): Array ของ 0 ค่าตามเลข 1 ตารางแฮช 2 ตารางของจำนวนเต็มที่อยู่ใกล้กัน 3 จำนวนแรกของตารางนั้น
+// ช่องของตารางแฮช: 32 บิตบนของแฮช แล้วเลขบวกหนึ่ง ช่องของตารางจำนวนเต็ม: เลขบวกหนึ่ง
+// ดัชนี (index) ของ n คอลัมน์: keys n ชุด แล้ว keys ของคู่ n - 1 ชุด แล้วความกว้างของคู่ n - 1 ตัว
+// ผลรวม (sums): 0 ดัชนี 1 จำนวนแถวของกลุ่ม 2 ค่าของกลุ่มเมื่อมีหลายคอลัมน์ 3 แถวตั้งแต่จัดผลรวมครั้งก่อน แล้วผลรวมแต่ละตัว
+// ผลรวมตัวหนึ่ง: 0 ชนิด (1 รวม 2 น้อยสุด 3 มากสุด) 1 แบบ (0 จำนวนเต็ม 1 ทศนิยม 2 ปน) 2 สองช่องต่อกลุ่ม 3 เครื่องหมายต่อกลุ่มของแบบปน
+
+fn held_at(s: Int, k: Int) -> Int = word_at(s + 40 + k * 16)
+fn hold_at(s: Int, k: Int, x: Int) { put_word(s + 40 + k * 16, x) }
+// Array ปนที่มีสมาชิกเหล่านั้น รับสมาชิกไป
+fn holder(count: Int) -> Int {
+    out = list_new(0, count)
+    set_size(out, count)
+    return out
+}
+fn hold_new(s: Int, k: Int, tag: Int, x: Int) { list_write(s, k, tag, x) }
+fn words_list(count: Int) -> Int {
+    out = list_new(2, count)
+    set_size(out, count)
+    clear_lane(out + 32, count)
+    return out
+}
+// ให้มี count ช่อง ช่องใหม่เป็น fill
+fn words_up_to(a: Int, count: Int, fill: Int) -> Int {
+    old = size_of(a)
+    if count <= old { return a }
+    var out = a
+    if count > word_at(a + 16) {
+        room = count + shift_right(count, 1) + 16
+        out = grown(a, word_at(a + 16) * 8 + 32, room * 8 + 32, old * 8 + 32)
+        put_word(out + 16, room)
+    }
+    for i in old..count { put_word(out + 32 + i * 8, fill) }
+    set_size(out, count)
+    return out
+}
+
+// ---- ค่าที่ต่างกัน ----
+
+fn keys_new() -> Int {
+    k = holder(4)
+    hold_new(k, 0, 5, list_new(2, 16))
+    hold_new(k, 1, 5, words_list(64))
+    hold_new(k, 2, 5, list_new(2, 0))
+    hold_new(k, 3, 2, 0)
+    return k
+}
+fn key_hash(tag: Int, x: Int) -> Int {
+    if tag == 4 { return text_hash(x) }
+    // ศูนย์มีตัวเดียว
+    if tag == 3 { return mixed(text_hash(""), memory_bits(memory_as_real(x) + 0.0)) }
+    return mixed(text_hash(""), x)
+}
+fn key_is(all: Int, n: Int, tag: Int, x: Int) -> Bool {
+    if list_tag(all, n) != tag { return false }
+    y = list_item(all, n)
+    if tag == 4 { return text_same(x, y) }
+    if tag == 3 { return memory_as_real(x) == memory_as_real(y) }
+    return x == y
+}
+// เลขบวกหนึ่ง หรือ 0
+fn key_look(k: Int, hash: Int, tag: Int, x: Int) -> Int {
+    table = held_at(k, 1)
+    last = size_of(table) - 1
+    all = held_at(k, 0)
+    top = bit_and(hash, shift_left(0xffffffff, 32))
+    var at = bit_and(shift_right(hash, 32), last)
+    var y = word_at(table + 32 + at * 8)
+    while y != 0 {
+        if bit_and(y, shift_left(0xffffffff, 32)) == top {
+            n = bit_and(y, 0xffffffff)
+            if key_is(all, n - 1, tag, x) { return n }
+        }
+        at = bit_and(at + 1, last)
+        y = word_at(table + 32 + at * 8)
+    }
+    return 0
+}
+fn key_near(k: Int, x: Int) -> Int {
+    near = held_at(k, 2)
+    at = x - held_at(k, 3)
+    if at < 0 || at >= size_of(near) { return 0 }
+    return near + 32 + at * 8
+}
+// เลขบวกหนึ่ง หรือ 0
+fn key_found(k: Int, tag: Int, x: Int) -> Int {
+    if tag == 2 {
+        at = key_near(k, x)
+        if at != 0 { return word_at(at) }
+    }
+    return key_look(k, key_hash(tag, x), tag, x)
+}
+fn key_put(table: Int, entry: Int) {
+    last = size_of(table) - 1
+    var at = bit_and(shift_right(entry, 32), last)
+    while word_at(table + 32 + at * 8) != 0 { at = bit_and(at + 1, last) }
+    put_word(table + 32 + at * 8, entry)
+}
+// เลขบวกหนึ่ง เพิ่มเมื่อยังไม่มี
+fn key_added(k: Int, tag: Int, x: Int) -> Int {
+    all = held_at(k, 0)
+    new = size_of(all) + 1
+    if tag == 2 {
+        at = key_near(k, x)
+        if at != 0 {
+            if word_at(at) == 0 {
+                hold_at(k, 0, list_push(all, 2, x))
+                put_word(at, new)
+            }
+            return word_at(at)
+        }
+    }
+    hash = key_hash(tag, x)
+    old = key_look(k, hash, tag, x)
+    if old != 0 { return old }
+    value_keep(tag, x)
+    hold_at(k, 0, list_push(all, tag, x))
+    if tag == 2 { if near_widened(k, x) { return new } }
+    table = held_at(k, 1)
+    if new * 2 > size_of(table) {
+        more = words_list(size_of(table) * 4)
+        for i in 0..size_of(table) { if word_at(table + 32 + i * 8) != 0 { key_put(more, word_at(table + 32 + i * 8)) } }
+        value_drop(5, table)
+        hold_at(k, 1, more)
+    }
+    key_put(held_at(k, 1), bit_or(bit_and(hash, shift_left(0xffffffff, 32)), new))
+    return new
+}
+// ให้ตารางของจำนวนเต็มถึง x เมื่อใช้ที่คุ้ม
+fn near_widened(k: Int, x: Int) -> Bool {
+    near = held_at(k, 2)
+    all = held_at(k, 0)
+    var low = x
+    var high = x
+    if size_of(near) > 0 {
+        low = least(low, held_at(k, 3))
+        high = greatest(high, held_at(k, 3) + size_of(near) - 1)
+    }
+    used = high - low + 1
+    if used <= 0 || used > greatest(size_of(all) * 2, 4096) { return false }
+    if low < 0 - 0x3fffffffffffffff || high > 0x3fffffffffffffff { return false }
+    // ยาวสองเท่า จึงทำไม่กี่ครั้ง
+    count = greatest(used * 2, 256)
+    if size_of(near) > 0 && x < held_at(k, 3) { low = high + 1 - count }
+    new = words_list(count)
+    for n in 0..size_of(all) {
+        if list_tag(all, n) == 2 {
+            at = list_item(all, n) - low
+            if at >= 0 && at < count { put_word(new + 32 + at * 8, n + 1) }
+        }
+    }
+    value_drop(5, near)
+    hold_at(k, 2, new)
+    hold_at(k, 3, low)
+    return true
+}
+
+// ---- เลขของแต่ละแถว ----
+
+// ที่จำว่าคำของคอลัมน์ได้เลขอะไร ใช้ระหว่างการเรียกครั้งเดียว
+fn seen_size(c: Int) -> Int {
+    kind = word_at(c + 24)
+    if kind == 23 { return size_of(word_at(c + 32)) * 8 + 8 }
+    if kind == 4 || kind == 0 { return 16384 }
+    return 0
+}
+fn seen_new(c: Int) -> Int {
+    size = seen_size(c)
+    if size == 0 { return 0 }
+    at = allocate(size)
+    clear_lane(at, size / 8)
+    return at
+}
+fn seen_free(c: Int, at: Int) { if at != 0 { give_back(at, seen_size(c)) } }
+fn key_number(k: Int, add: Bool, tag: Int, x: Int) -> Int {
+    if add { return key_added(k, tag, x) - 1 }
+    return key_found(k, tag, x) - 1
+}
+// เขียนเลขของ count แถวที่ out -1 คือไม่มีในนั้น some คือที่ของแถว หรือ 0 เมื่อเริ่มที่ first ให้จริงเมื่อมีแถวที่ไม่มีค่าที่ใช้ได้
+fn numbered(k: Int, add: Bool, c: Int, some: Int, first: Int, count: Int, seen: Int, out: Int) -> Bool {
+    kind = word_at(c + 24)
+    var odd = false
+    if kind == 2 || kind == 21 {
+        var near = held_at(k, 2) + 32
+        var base = held_at(k, 3)
+        var room = size_of(held_at(k, 2))
+        none = no_number_of(2)
+        for i in 0..count {
+            var row = first + i
+            if some != 0 { row = word_at(some + i * 8) }
+            x = word_at(c + 32 + row * 8)
+            at = x - base
+            var n = 0
+            if at >= 0 && at < room { n = word_at(near + at * 8) }
+            if n == 0 {
+                if kind == 21 && x == none { odd = true } else {
+                    n = key_number(k, add, 2, x) + 1
+                    if add {
+                        near = held_at(k, 2) + 32
+                        base = held_at(k, 3)
+                        room = size_of(held_at(k, 2))
+                    }
+                }
+            }
+            put_word(out + i * 8, n - 1)
+        }
+        return odd
+    }
+    if (kind == 3 || kind == 22) && word_at(held_at(k, 0) + 24) != 0 { return reals_numbered(k, add, c + 32, some, first, count, out) }
+    if kind == 23 {
+        words = word_at(c + 32)
+        for i in 0..count {
+            var row = first + i
+            if some != 0 { row = word_at(some + i * 8) }
+            id = pair_at(c + 40 + row * 2)
+            var n = 0
+            if id == 65535 {
+                odd = true
+                n = 1
+            } else {
+                n = word_at(seen + id * 8)
+                if n == 0 {
+                    n = key_number(k, add, 4, list_item(words, id)) + 2
+                    put_word(seen + id * 8, n)
+                }
+            }
+            put_word(out + i * 8, n - 2)
+        }
+        return odd
+    }
+    for i in 0..count {
+        var row = first + i
+        if some != 0 { row = word_at(some + i * 8) }
+        tag = list_tag(c, row)
+        x = list_item(c, row)
+        var n = 0 - 1
+        if tag == 4 {
+            // ข้อความที่เหมือนกันมักเป็นก้อนเดียวกัน
+            at = seen + bit_and(shift_right(x, 4), 1023) * 16
+            if word_at(at) != x {
+                put_word(at, x)
+                put_word(at + 8, key_number(k, add, 4, x))
+            }
+            n = word_at(at + 8)
+        } else if tag == 1 || tag == 2 { n = key_number(k, add, tag, x) } else if tag == 3 {
+            if is_finite(memory_as_real(x)) { n = key_number(k, add, 3, x) } else { odd = true }
+        } else { odd = true }
+        put_word(out + i * 8, n)
+    }
+    return odd
+}
+// ค่าในนี้เป็นทศนิยมทั้งหมด หรือยังไม่มีค่า จึงเทียบได้โดยไม่ต้องดูชนิด
+fn reals_numbered(k: Int, add: Bool, values: Int, some: Int, first: Int, count: Int, out: Int) -> Bool {
+    var odd = false
+    seed = text_hash("")
+    var table = held_at(k, 1) + 32
+    var last = size_of(held_at(k, 1)) - 1
+    var all = held_at(k, 0) + 32
+    var alone = word_at(all - 8) == 3
+    for i in 0..count {
+        var row = first + i
+        if some != 0 { row = word_at(some + i * 8) }
+        x = real_in(values + row * 8)
+        var n = 0
+        if x - x == 0.0 {
+            if alone {
+                h = bit_xor(seed, memory_bits(x + 0.0)) * 0x5851f42d4c957f2d
+                hash = bit_xor(h, bit_and(shift_right(h, 32), 0xffffffff)) * 0x2545f4914f6cdd1d
+                var at = bit_and(shift_right(hash, 32), last)
+                var y = word_at(table + at * 8)
+                while y != 0 {
+                    if shift_right(bit_xor(y, hash), 32) == 0 { if real_in(all + bit_and(y, 0xffffffff) * 8 - 8) == x { n = bit_and(y, 0xffffffff) } }
+                    at = bit_and(at + 1, last)
+                    y = word_at(table + at * 8)
+                    if n != 0 { y = 0 }
+                }
+            }
+            if n == 0 && (add || !alone) {
+                n = key_number(k, add, 3, memory_bits(x)) + 1
+                table = held_at(k, 1) + 32
+                last = size_of(held_at(k, 1)) - 1
+                all = held_at(k, 0) + 32
+                alone = word_at(all - 8) == 3
+            }
+        } else { odd = true }
+        put_word(out + i * 8, n - 1)
+    }
+    return odd
+}
+fn index_new(count: Int) -> Int {
+    all = holder(count * 3)
+    for i in 0..count {
+        hold_new(all, i, 5, keys_new())
+        hold_new(all, count + i, 5, keys_new())
+        hold_new(all, count * 2 + i, 2, 1)
+    }
+    return all
+}
+fn index_width(index: Int) -> Int = size_of(index) / 3
+fn index_keys(index: Int) -> Int {
+    count = index_width(index)
+    if count == 1 { return held_at(held_at(index, 0), 0) }
+    return held_at(held_at(index, count * 2 - 1), 0)
+}
+// เลขของแถวจากทุกคอลัมน์ spare เป็นที่ว่างยาวเท่า out
+fn index_numbered(index: Int, add: Bool, columns: Int, some: Int, first: Int, count: Int, seen: Int, out: Int, spare: Int) -> Bool {
+    width = index_width(index)
+    var odd = numbered(held_at(index, 0), add, list_item(columns, 0), some, first, count, word_at(seen), out)
+    for c in 1..width {
+        k = held_at(index, c)
+        if numbered(k, add, list_item(columns, c), some, first, count, word_at(seen + c * 8), spare) { odd = true }
+        if add { pairs_widened(index, c, size_of(held_at(k, 0))) }
+        pairs = held_at(index, width + c)
+        wide = held_at(index, width * 2 + c)
+        var near = held_at(pairs, 2) + 32
+        var base = held_at(pairs, 3)
+        var room = size_of(held_at(pairs, 2))
+        for i in 0..count {
+            a = word_at(out + i * 8)
+            b = word_at(spare + i * 8)
+            var n = 0
+            if bit_or(a, b) >= 0 {
+                x = a * wide + b
+                at = x - base
+                if at >= 0 && at < room { n = word_at(near + at * 8) }
+                if n == 0 {
+                    n = key_number(pairs, add, 2, x) + 1
+                    near = held_at(pairs, 2) + 32
+                    base = held_at(pairs, 3)
+                    room = size_of(held_at(pairs, 2))
+                }
+            }
+            put_word(out + i * 8, n - 1)
+        }
+    }
+    return odd
+}
+// คู่คือเลขข้างหน้าคูณความกว้าง บวกเลขของคอลัมน์นี้ เลขที่ให้ไปแล้วไม่เปลี่ยน
+fn pairs_widened(index: Int, c: Int, count: Int) {
+    width = index_width(index)
+    old = held_at(index, width * 2 + c)
+    if count > old {
+        var wide = old
+        while wide < count { wide = wide * 2 }
+        pairs = held_at(index, width + c)
+        known = held_at(pairs, 0)
+        new = keys_new()
+        for i in 0..size_of(known) {
+            x = list_item(known, i)
+            key_added(new, 2, x / old * wide + x % old)
+        }
+        value_drop(5, pairs)
+        hold_at(index, width + c, new)
+        hold_at(index, width * 2 + c, wide)
+    }
+}
+fn key_fault(c: Int, row: Int) -> Int {
+    tag = list_tag(c, row)
+    if tag == 8 { return wrong_with(21, text_start("missing group key, use fill_na or drop_na")) }
+    if tag == 1 || tag == 2 || tag == 4 { return 0 }
+    if tag != 3 { return wrong_with(20, text_start("expected a homogeneous grouping column")) }
+    if is_finite(memory_as_real(list_item(c, row))) { return 0 }
+    return wrong_with(21, text_start("non-finite group key"))
+}
+
+// ---- ผลรวม ----
+
+fn low_sums(width: Int, ops: Int) -> Int {
+    s = holder(4 + size_of(ops))
+    if width == 0 {
+        hold_new(s, 0, 2, 0)
+        hold_new(s, 1, 5, words_list(1))
+    } else {
+        hold_new(s, 0, 5, index_new(width))
+        hold_new(s, 1, 5, list_new(2, 16))
+    }
+    labels = holder(0)
+    hold_new(s, 2, 5, labels)
+    if width > 1 {
+        more = holder(width)
+        for i in 0..width { hold_new(more, i, 5, list_new(2, 16)) }
+        value_drop(5, labels)
+        hold_at(s, 2, more)
+    }
+    hold_new(s, 3, 2, 0)
+    for i in 0..size_of(ops) {
+        t = holder(4)
+        hold_new(t, 0, 2, list_item(ops, i))
+        hold_new(t, 1, 2, 0)
+        hold_new(t, 2, 5, list_new(2, 16))
+        hold_new(t, 3, 5, list_new(2, 0))
+        hold_new(s, 4 + i, 5, t)
+    }
+    return give(5, s)
+}
+fn input_fault(c: Int, row: Int) -> Int {
+    tag = list_tag(c, row)
+    if tag == 8 { return wrong_with(21, text_start("a value is missing, use fill_na or drop_na first")) }
+    if tag == 2 { return 0 }
+    if tag != 3 { return no_real_of(tag, list_item(c, row)) }
+    if is_finite(memory_as_real(list_item(c, row))) { return 0 }
+    return wrong_with(21, text_start("non-finite aggregate input"))
+}
+// keys คือคอลัมน์ของกลุ่ม inputs คือคอลัมน์ที่รวม of บอกว่าผลรวมแต่ละตัวใช้ตัวไหน
+fn low_summed(s: Int, keys: Int, inputs: Int, of: Int, rows: Int) -> Int {
+    width = size_of(keys)
+    totals = size_of(of)
+    whole = size_of(rows)
+    // เลขของแถวส่วนละเท่านี้อยู่ในหน่วยความจำใกล้แกน ตารางที่ไม่แบ่งกลุ่มไม่มีเลข
+    var piece = 65536
+    if width == 0 { piece = whole }
+    room = least(whole, 65536) * 8 + 8
+    seen = allocate(width * 8 + 8)
+    for c in 0..width { put_word(seen + c * 8, seen_new(list_item(keys, c))) }
+    ids = allocate(room)
+    spare = allocate(room)
+    // งานละ 64: ผลรวม ข้อมูล เครื่องหมาย คอลัมน์ ชนิด แบบ ผิด
+    at = allocate(64 + totals * 64)
+    var from = 0
+    var code = 0
+    while from < whole && code == 0 {
+        count = least(piece, whole - from)
+        var some = 0
+        var first = from
+        if word_at(rows + 24) == 24 { first = word_at(rows + 32) + from } else { some = rows + 32 + from * 8 }
+        var odd = false
+        var groups = 1
+        if width > 0 {
+            index = held_at(s, 0)
+            odd = index_numbered(index, true, keys, some, first, count, seen, ids, spare)
+            groups = size_of(index_keys(index))
+            if width > 1 && !odd { labelled(s, keys, some, first, count, ids) }
+        }
+        if !odd {
+            hold_at(s, 1, words_up_to(held_at(s, 1), groups, 0))
+            put_word(at, some)
+            put_word(at + 8, first)
+            put_word(at + 16, count)
+            put_word(at + 24, ids)
+            if width == 0 { put_word(at + 24, 0) }
+            put_word(at + 32, held_at(s, 1) + 32)
+            put_word(at + 40, totals)
+            sums_kept_small(s, count)
+            for i in 0..totals { total_ready(held_at(s, 4 + i), list_item(inputs, list_item(of, i)), groups, at + 64 + i * 64) }
+            step = least(totals + 1, worker_count())
+            put_word(at + 48, step)
+            if step > 1 && count >= 16384 { share_out(step, at, code_here("@total_part")) } else { for i in 0..totals + 1 { total_job(at, i) } }
+            if width == 0 { for i in 0..totals { alone_shared(at, at + 64 + i * 64) } }
+            for i in 0..totals { if word_at(at + 64 + i * 64 + 48) != 0 { odd = true } }
+        }
+        if odd {
+            // ข้อผิดพลาดของแถวแรกที่มี
+            var i = 0
+            while code == 0 && i < count {
+                var row = first + i
+                if some != 0 { row = word_at(some + i * 8) }
+                for c in 0..width { if code == 0 { code = key_fault(list_item(keys, c), row) } }
+                for c in 0..size_of(inputs) { if code == 0 { code = input_fault(list_item(inputs, c), row) } }
+                i = i + 1
+            }
+        }
+        from = from + count
+    }
+    for c in 0..width { seen_free(list_item(keys, c), word_at(seen + c * 8)) }
+    give_back(seen, width * 8 + 8)
+    give_back(ids, room)
+    give_back(spare, room)
+    give_back(at, 64 + totals * 64)
+    if code != 0 { return code }
+    return give(0, 0)
+}
+// เลขมาตามลำดับของแถว กลุ่มจึงใหม่เมื่อเลขของมันคือเลขถัดไป
+fn labelled(s: Int, keys: Int, some: Int, first: Int, count: Int, ids: Int) {
+    labels = held_at(s, 2)
+    var known = size_of(list_item(labels, 0))
+    for i in 0..count {
+        if word_at(ids + i * 8) == known {
+            var row = first + i
+            if some != 0 { row = word_at(some + i * 8) }
+            for c in 0..size_of(keys) {
+                a = list_item(keys, c)
+                value_keep(list_tag(a, row), list_item(a, row))
+                hold_at(labels, c, list_push(held_at(labels, c), list_tag(a, row), list_item(a, row)))
+            }
+            known = known + 1
+        }
+    }
+}
+// ผลรวมจำนวนเต็มเก็บเป็นสองส่วนส่วนละ 32 บิต ทดก่อนที่ส่วนล่างจะล้น
+fn sums_kept_small(s: Int, count: Int) {
+    since = held_at(s, 3) + count
+    hold_at(s, 3, since)
+    if since > 0x3fffffff {
+        hold_at(s, 3, count)
+        for i in 4..size_of(s) {
+            t = held_at(s, i)
+            if held_at(t, 0) == 1 && held_at(t, 1) != 1 {
+                data = held_at(t, 2) + 32
+                for g in 0..size_of(held_at(t, 2)) / 2 {
+                    var whole = held_at(t, 1) == 0
+                    if !whole { whole = bit_and(word_at(held_at(t, 3) + 32 + g * 8), 2) == 0 }
+                    if whole {
+                        low = word_at(data + g * 16 + 8)
+                        put_word(data + g * 16, word_at(data + g * 16) + shift_right(low, 32))
+                        put_word(data + g * 16 + 8, bit_and(low, 0xffffffff))
+                    }
+                }
+            }
+        }
+    }
+}
+// เลือกแบบที่เก็บผลได้ และเตรียมที่ให้ทุกกลุ่มก่อนที่แกนอื่นจะเริ่ม
+fn total_ready(t: Int, c: Int, groups: Int, job: Int) {
+    kind = word_at(c + 24)
+    op = held_at(t, 0)
+    known = size_of(held_at(t, 2)) / 2
+    var mode = held_at(t, 1)
+    var wanted = 2
+    if kind == 2 || kind == 21 { wanted = 0 }
+    if kind == 3 || kind == 22 { wanted = 1 }
+    if known == 0 && mode == 0 { mode = wanted }
+    if mode != wanted && mode != 2 {
+        flags = list_new(2, groups)
+        set_size(flags, known)
+        for g in 0..known { put_word(flags + 32 + g * 8, 1 + mode * 2) }
+        value_drop(5, held_at(t, 3))
+        hold_at(t, 3, flags)
+        mode = 2
+    }
+    hold_at(t, 1, mode)
+    var fill = 0
+    if op == 2 && mode == 0 { fill = 0x7fffffffffffffff }
+    if op == 3 && mode == 0 { fill = no_number_of(2) }
+    if op == 2 && mode == 1 { fill = 0x7ff0000000000000 }
+    if op == 3 && mode == 1 { fill = 0 - 0x10000000000000 }
+    hold_at(t, 2, words_up_to(held_at(t, 2), groups * 2, fill))
+    if mode == 2 { hold_at(t, 3, words_up_to(held_at(t, 3), groups, 0)) }
+    put_word(job, op)
+    put_word(job + 8, held_at(t, 2) + 32)
+    put_word(job + 16, held_at(t, 3) + 32)
+    put_word(job + 24, c)
+    put_word(job + 32, kind)
+    put_word(job + 40, mode)
+    put_word(job + 48, 0)
+}
+fn total_part(at: Int, part: Int) -> Int {
+    totals = word_at(at + 40)
+    var i = part
+    while i <= totals {
+        total_job(at, i)
+        i = i + word_at(at + 48)
+    }
+    return 0
+}
+// งานสุดท้ายคือนับแถว
+fn total_job(at: Int, i: Int) -> Int {
+    some = word_at(at)
+    first = word_at(at + 8)
+    count = word_at(at + 16)
+    ids = word_at(at + 24)
+    if i == word_at(at + 40) {
+        counts = word_at(at + 32)
+        if ids == 0 { put_word(counts, word_at(counts) + count) } else { for n in 0..count { count_digit(counts, word_at(ids + n * 8)) } }
+        return 0
+    }
+    job = at + 64 + i * 64
+    op = word_at(job)
+    data = word_at(job + 8)
+    c = word_at(job + 24)
+    kind = word_at(job + 32)
+    mode = word_at(job + 40)
+    var odd = 0
+    if ids == 0 && splits(op, mode) { return 0 }
+    if mode == 2 { odd = both_added(op, data, word_at(job + 16), c, some, first, count, ids) } else if mode == 0 { odd = whole_added(op, data, c + 32, kind, some, first, count, ids) } else { odd = real_added(op, data, c + 32, some, first, count, ids) }
+    put_word(job + 48, odd)
+    return 0
+}
+// ผลรวมของทั้งตารางที่แบ่งแถวให้หลายแกนได้โดยผลเหมือนเดิม ผลรวมของทศนิยมขึ้นกับลำดับจึงไม่ได้
+fn splits(op: Int, mode: Int) -> Bool = mode == 0 || mode == 1 && op != 1
+fn alone_shared(at: Int, job: Int) -> Int {
+    op = word_at(job)
+    mode = word_at(job + 40)
+    if !splits(op, mode) { return 0 }
+    data = word_at(job + 8)
+    count = word_at(at + 16)
+    parts = parts_for(count)
+    all = allocate(80 + parts * 24)
+    put_word(all, op)
+    put_word(all + 8, mode)
+    put_word(all + 16, word_at(job + 24) + 32)
+    put_word(all + 24, word_at(at))
+    put_word(all + 32, word_at(at + 8))
+    put_word(all + 40, count)
+    put_word(all + 48, (count + parts - 1) / parts)
+    put_word(all + 56, word_at(data))
+    put_word(all + 64, memory_truth(word_at(job + 32) == 21))
+    if parts == 1 { alone_part(all, 0) } else { share_out(parts, all, code_here("@alone_part")) }
+    for i in 0..parts {
+        x = word_at(all + 80 + i * 24)
+        y = word_at(data)
+        if op == 1 {
+            put_word(data, y + x)
+            put_word(data + 8, word_at(data + 8) + word_at(all + 88 + i * 24))
+        } else if mode == 0 { if op == 2 && x < y || op == 3 && x > y { put_word(data, x) } } else if op == 2 && memory_as_real(x) < memory_as_real(y) || op == 3 && memory_as_real(x) > memory_as_real(y) { put_word(data, x) }
+        if word_at(all + 96 + i * 24) != 0 { put_word(job + 48, 1) }
+    }
+    give_back(all, 80 + parts * 24)
+    return 0
+}
+fn alone_part(at: Int, part: Int) -> Int {
+    op = word_at(at)
+    values = word_at(at + 16)
+    some = word_at(at + 24)
+    first = word_at(at + 32)
+    from = part * word_at(at + 48)
+    end = least(from + word_at(at + 48), word_at(at + 40))
+    to = at + 80 + part * 24
+    if word_at(at + 8) == 1 {
+        // มากสุดคือน้อยสุดของค่าที่กลับเครื่องหมาย
+        var sign = 1.0
+        if op == 3 { sign = 0.0 - 1.0 }
+        var best = sign * real_in(at + 56)
+        var rest = 0.0
+        for i in from..end {
+            var row = first + i
+            if some != 0 { row = word_at(some + i * 8) }
+            x = sign * real_in(values + row * 8)
+            rest = rest + (x - x)
+            if x < best { best = x }
+        }
+        put_real(to, sign * best)
+        put_word(to + 16, memory_truth(rest != 0.0))
+        return 0
+    }
+    none = no_number_of(2)
+    var odd = 0
+    var x = word_at(at + 56)
+    var low = 0
+    if op == 1 {
+        x = 0
+        for i in from..end {
+            var row = first + i
+            if some != 0 { row = word_at(some + i * 8) }
+            y = word_at(values + row * 8)
+            odd = bit_or(odd, memory_truth(y == none))
+            x = x + shift_right(y, 32)
+            low = low + bit_and(y, 0xffffffff)
+        }
+    } else {
+        for i in from..end {
+            var row = first + i
+            if some != 0 { row = word_at(some + i * 8) }
+            y = word_at(values + row * 8)
+            odd = bit_or(odd, memory_truth(y == none))
+            if op == 2 { if y < x { x = y } } else if y > x { x = y }
+        }
+    }
+    put_word(to, x)
+    put_word(to + 8, low)
+    put_word(to + 16, bit_and(odd, word_at(at + 64)))
+    return 0
+}
+// ของกลุ่ม ids บอกกลุ่มของแต่ละแถว
+fn whole_added(op: Int, data: Int, values: Int, kind: Int, some: Int, first: Int, count: Int, ids: Int) -> Int {
+    var odd = 0
+    none = no_number_of(2)
+    for i in 0..count {
+        var row = first + i
+        if some != 0 { row = word_at(some + i * 8) }
+        x = word_at(values + row * 8)
+        odd = bit_or(odd, memory_truth(x == none))
+        to = data + word_at(ids + i * 8) * 16
+        if op == 1 {
+            put_word(to, word_at(to) + shift_right(x, 32))
+            put_word(to + 8, word_at(to + 8) + bit_and(x, 0xffffffff))
+        } else if op == 2 { if x < word_at(to) { put_word(to, x) } } else if x > word_at(to) { put_word(to, x) }
+    }
+    return bit_and(odd, memory_truth(kind == 21))
+}
+fn real_added(op: Int, data: Int, values: Int, some: Int, first: Int, count: Int, ids: Int) -> Int {
+    // x - x เป็นศูนย์เฉพาะเมื่อ x เป็นตัวเลขที่มีขนาด
+    var odd = 0.0
+    if ids == 0 && op == 1 {
+        var all = real_in(data)
+        var rest = real_in(data + 8)
+        if some == 0 {
+            for i in first..first + count {
+                x = real_in(values + i * 8)
+                sum = all + x
+                rest = rest + lost(all, x, sum)
+                all = sum
+            }
+            // ถ้ามีตัวที่ไม่มีขนาด ผลรวมก็ไม่มีขนาด จึงหาว่าตัวไหนเมื่อเป็นแบบนั้นเท่านั้น
+            if !is_finite(all + rest) { for i in first..first + count { odd = odd + (real_in(values + i * 8) - real_in(values + i * 8)) } }
+        } else {
+            for i in 0..count {
+                x = real_in(values + word_at(some + i * 8) * 8)
+                odd = odd + (x - x)
+                sum = all + x
+                rest = rest + lost(all, x, sum)
+                all = sum
+            }
+        }
+        put_real(data, all)
+        put_real(data + 8, rest)
+        return memory_truth(odd != 0.0)
+    }
+    if op == 1 {
+        for i in 0..count {
+            var row = first + i
+            if some != 0 { row = word_at(some + i * 8) }
+            x = real_in(values + row * 8)
+            odd = odd + (x - x)
+            to = data + word_at(ids + i * 8) * 16
+            all = real_in(to)
+            sum = all + x
+            put_real(to, sum)
+            put_real(to + 8, real_in(to + 8) + lost(all, x, sum))
+        }
+        return memory_truth(odd != 0.0)
+    }
+    for i in 0..count {
+        var row = first + i
+        if some != 0 { row = word_at(some + i * 8) }
+        x = real_in(values + row * 8)
+        odd = odd + (x - x)
+        to = data + word_at(ids + i * 8) * 16
+        all = real_in(to)
+        if op == 2 { if x < all { put_real(to, x) } } else if x > all { put_real(to, x) }
+    }
+    return memory_truth(odd != 0.0)
+}
+// จำนวนเต็มจนพบทศนิยมตัวแรก เครื่องหมาย 1 มีค่าแล้ว 2 เป็นทศนิยม
+fn both_added(op: Int, data: Int, flags: Int, c: Int, some: Int, first: Int, count: Int, ids: Int) -> Int {
+    for i in 0..count {
+        var row = first + i
+        if some != 0 { row = word_at(some + i * 8) }
+        var g = 0
+        if ids != 0 { g = word_at(ids + i * 8) }
+        to = data + g * 16
+        tag = list_tag(c, row)
+        x = list_item(c, row)
+        flag = word_at(flags + g * 8)
+        if tag != 2 && tag != 3 { return 1 }
+        if tag == 2 && flag < 2 {
+            if op == 1 {
+                put_word(to, word_at(to) + shift_right(x, 32))
+                put_word(to + 8, word_at(to + 8) + bit_and(x, 0xffffffff))
+            } else if flag == 0 { put_word(to, x) } else if op == 2 { put_word(to, least(word_at(to), x)) } else { put_word(to, greatest(word_at(to), x)) }
+            put_word(flags + g * 8, 1)
+        } else {
+            var y = memory_as_real(x)
+            if tag == 2 { y = f64(x) }
+            if !is_finite(y) { return 1 }
+            if flag < 2 {
+                if op == 1 { put_real(to, two_parts_real(word_at(to), word_at(to + 8))) } else { put_real(to, f64(word_at(to))) }
+                put_word(to + 8, 0)
+            }
+            all = real_in(to)
+            if op == 1 {
+                sum = all + y
+                put_real(to, sum)
+                put_real(to + 8, real_in(to + 8) + lost(all, y, sum))
+            } else if flag == 0 || op == 2 && y < all || op == 3 && y > all { put_real(to, y) }
+            put_word(flags + g * 8, 3)
+        }
+    }
+    return 0
+}
+// high * 2^32 + low ปัดครั้งเดียว
+fn two_parts_real(high: Int, low: Int) -> Float64 {
+    var h = high + shift_right(low, 32)
+    var l = bit_and(low, 0xffffffff)
+    if h >= 0 - 0x80000000 && h < 0x80000000 { return f64(shift_left(h, 32) + l) }
+    var sign = 1.0
+    if h < 0 {
+        sign = 0.0 - 1.0
+        h = 0 - h
+        if l != 0 {
+            h = h - 1
+            l = 0x100000000 - l
+        }
+    }
+    // เก็บ 62 บิตบน บิตที่ตกไปรวมเป็นบิตเดียวซึ่งพอสำหรับการปัด
+    var by = 0
+    while shift_right(h, 30 + by) != 0 { by = by + 1 }
+    var kept = bit_or(shift_left(h, 32 - by), shift_right(l, by))
+    if bit_and(l, shift_left(1, by) - 1) != 0 { kept = bit_or(kept, 1) }
+    return sign * f64(kept) * f64(shift_left(1, by))
+}
+fn low_labels(s: Int) -> Int {
+    if size_of(held_at(s, 2)) > 0 { return give_kept(5, held_at(s, 2)) }
+    if list_tag(s, 0) != 5 { return give(5, list_new(0, 0)) }
+    out = holder(1)
+    all = index_keys(held_at(s, 0))
+    value_keep(5, all)
+    hold_new(out, 0, 5, all)
+    return give(5, out)
+}
+fn low_counts(s: Int) -> Int = give_kept(5, held_at(s, 1))
+// ผลของผลรวมที่ i mean หารด้วยจำนวนแถว whole คือผลรวมของศูนย์แถวเป็นจำนวนเต็ม
+fn low_total(s: Int, i: Int, mean: Int, whole: Int) -> Int {
+    t = held_at(s, 4 + i)
+    op = held_at(t, 0)
+    mode = held_at(t, 1)
+    data = held_at(t, 2) + 32
+    counts = held_at(s, 1)
+    groups = size_of(counts)
+    out = list_new(0, groups)
+    for g in 0..groups {
+        count = word_at(counts + 32 + g * 8)
+        var x = 0
+        var y = 0
+        var real = mode == 1
+        if count > 0 {
+            x = word_at(data + g * 16)
+            y = word_at(data + g * 16 + 8)
+            if mode == 2 { real = word_at(held_at(t, 3) + 32 + g * 8) > 1 }
+        } else { real = whole == 0 }
+        var code = 0
+        var tag = 3
+        if count == 0 && (op != 1 || mean != 0) { code = wrong_with(21, text_start("empty aggregation")) } else if !real && mean == 0 {
+            tag = 2
+            if op == 1 {
+                h = x + shift_right(y, 32)
+                if h < 0 - 0x80000000 || h >= 0x80000000 { code = wrong_with(21, text_start("integer overflow")) }
+                x = shift_left(h, 32) + bit_and(y, 0xffffffff)
+            }
+        } else {
+            var z = 0.0
+            if real { z = memory_as_real(x) + memory_as_real(y) } else { z = two_parts_real(x, y) }
+            if op != 1 && real { z = memory_as_real(x) + 0.0 }
+            if mean != 0 { z = z / f64(count) }
+            if !is_finite(z) { code = wrong_with(21, text_start("non-finite aggregate")) }
+            x = memory_bits(z)
+        }
+        if code != 0 {
+            value_drop(5, out)
+            return code
+        }
+        list_write(out, g, tag, x)
+    }
+    set_size(out, groups)
+    code = low_tight(out)
+    value_drop(5, out)
+    return code
+}
+
+// ---- การรวมตาราง ----
+
+// ของตารางที่สอง: 0 ดัชนี 1 ที่เริ่มของแถวแต่ละเลข ซึ่งว่างเมื่อเลขละแถวเดียว 2 แถวเรียงตามเลข
+fn low_index(keys: Int, rows: Int) -> Int {
+    count = size_of(rows)
+    index = index_new(size_of(keys))
+    ids = words_list(count)
+    code = keys_of_rows(index, true, keys, rows, ids + 32)
+    if code != 0 {
+        value_drop(5, ids)
+        value_drop(5, index)
+        return code
+    }
+    groups = size_of(index_keys(index))
+    out = holder(3)
+    hold_new(out, 0, 5, index)
+    if groups == count {
+        value_drop(5, ids)
+        hold_new(out, 1, 5, list_new(2, 0))
+        hold_new(out, 2, 5, list_copy(rows, 2, count))
+        return give(5, out)
+    }
+    starts = words_list(groups + 1)
+    for i in 0..count { if word_at(ids + 32 + i * 8) >= 0 { count_digit(starts + 40, word_at(ids + 32 + i * 8)) } }
+    for g in 0..groups { put_word(starts + 40 + g * 8, word_at(starts + 40 + g * 8) + word_at(starts + 32 + g * 8)) }
+    sorted = words_list(word_at(starts + 32 + groups * 8))
+    next = list_copy(starts, 2, groups + 1)
+    for i in 0..count {
+        id = word_at(ids + 32 + i * 8)
+        if id >= 0 {
+            to = word_at(next + 32 + id * 8)
+            put_word(sorted + 32 + to * 8, row_at(rows, i))
+            put_word(next + 32 + id * 8, to + 1)
+        }
+    }
+    value_drop(5, next)
+    value_drop(5, ids)
+    hold_new(out, 1, 5, starts)
+    hold_new(out, 2, 5, sorted)
+    return give(5, out)
+}
+// แถวที่ไม่มีค่าในคอลัมน์ใดไม่ตรงกับแถวใด แม้อีกตารางมีแถวแบบนั้นด้วย
+fn keys_of_rows(index: Int, add: Bool, keys: Int, rows: Int, out: Int) -> Int {
+    count = size_of(rows)
+    width = size_of(keys)
+    // การหาอย่างเดียวไม่เปลี่ยนอะไร จึงแบ่งให้หลายแกนได้
+    var parts = 1
+    if !add { parts = parts_for(count) }
+    size = (count + parts - 1) / parts
+    var spare = 0
+    if width > 1 { spare = allocate(count * 8 + 8) }
+    at = allocate(80 + parts * (width * 8 + 8))
+    put_word(at, index)
+    put_word(at + 8, memory_truth(add))
+    put_word(at + 16, keys)
+    put_word(at + 24, 0)
+    put_word(at + 32, 0)
+    if word_at(rows + 24) == 24 { put_word(at + 32, word_at(rows + 32)) } else { put_word(at + 24, rows + 32) }
+    put_word(at + 40, count)
+    put_word(at + 48, size)
+    put_word(at + 56, out)
+    put_word(at + 64, spare)
+    for i in 0..parts { for c in 0..width { put_word(at + 80 + i * (width * 8 + 8) + c * 8, seen_new(list_item(keys, c))) } }
+    // ต้นของแฮชมีแล้วก่อนที่แกนอื่นจะอ่าน
+    text_hash("")
+    if parts == 1 { keys_part(at, 0) } else { share_out(parts, at, code_here("@keys_part")) }
+    var odd = false
+    for i in 0..parts {
+        seen = at + 80 + i * (width * 8 + 8)
+        for c in 0..width { seen_free(list_item(keys, c), word_at(seen + c * 8)) }
+        if word_at(seen + width * 8) != 0 { odd = true }
+    }
+    give_back(at, 80 + parts * (width * 8 + 8))
+    if width > 1 { give_back(spare, count * 8 + 8) }
+    if !odd { return 0 }
+    for i in 0..count {
+        row = row_at(rows, i)
+        var going = true
+        for c in 0..width { if going {
+            if list_tag(list_item(keys, c), row) == 8 { going = false } else {
+                code = key_fault(list_item(keys, c), row)
+                if code != 0 { return code }
+            }
+        } }
+    }
+    return 0
+}
+fn keys_part(at: Int, part: Int) -> Int {
+    keys = word_at(at + 16)
+    width = size_of(keys)
+    seen = at + 80 + part * (width * 8 + 8)
+    from = part * word_at(at + 48)
+    end = least(from + word_at(at + 48), word_at(at + 40))
+    var some = word_at(at + 24)
+    if some != 0 { some = some + from * 8 }
+    odd = index_numbered(word_at(at), word_at(at + 8) != 0, keys, some, word_at(at + 32) + from, greatest(end - from, 0), seen, word_at(at + 56) + from * 8, word_at(at + 64) + from * 8)
+    put_word(seen + width * 8, memory_truth(odd))
+    return 0
+}
+// ชนิดของค่าแรกที่มี หรือว่าง
+fn low_sort(a: Int, rows: Int) -> Int {
+    for i in 0..size_of(rows) {
+        row = row_at(rows, i)
+        tag = list_tag(a, row)
+        if tag != 8 {
+            if tag > 0 && tag < 5 { return give(4, type_name(tag, list_item(a, row))) }
+            return give(4, text_start(""))
+        }
+    }
+    return give(4, text_start(""))
+}
+// ตัวเลขทั้งคอลัมน์เป็นแบบ to (2 หรือ 3) ที่เปลี่ยนไม่ได้พอดีคือไม่มีค่า
+fn low_alike(a: Int, to: Int) -> Int {
+    count = size_of(a)
+    out = list_new(0, count)
+    for i in 0..count {
+        tag = list_tag(a, i)
+        x = list_item(a, i)
+        list_write(out, i, 8, 0)
+        if tag == to { list_write(out, i, to, x) } else if tag == 2 && to == 3 {
+            y = f64(x)
+            if y < 9223372036854775808.0 { if int(y) == x { list_write(out, i, 3, memory_bits(y)) } }
+        } else if tag == 3 && to == 2 {
+            y = memory_as_real(x)
+            if y < 9e18 && y > 0.0 - 9e18 { if f64(int(y)) == y { list_write(out, i, 2, int(y)) } }
+        }
+    }
+    set_size(out, count)
+    code = low_tight(out)
+    value_drop(5, out)
+    return code
+}
+// how: 0 แถวที่ตรง 1 ทุกแถวของตารางแรก 2 แถวที่มีคู่ 3 แถวที่ไม่มีคู่
+// 2 กับ 3 ให้แถวที่เหลือ 0 กับ 1 ให้ [แถวของตารางแรกหรือว่างเมื่อเหมือนเดิม, แถวของตารางที่สองซึ่ง -1 คือไม่มี, มี -1 หรือไม่]
+fn low_joined(m: Int, keys: Int, rows: Int, how: Int, full: Int) -> Int {
+    count = size_of(rows)
+    ids = words_list(count)
+    code = keys_of_rows(held_at(m, 0), false, keys, rows, ids + 32)
+    if code != 0 {
+        value_drop(5, ids)
+        return code
+    }
+    starts = held_at(m, 1) + 32
+    single = size_of(held_at(m, 1)) == 0
+    places = held_at(m, 2) + 32
+    if how > 1 {
+        out = list_new(2, count)
+        var size = 0
+        for i in 0..count {
+            put_word(out + 32 + size * 8, row_at(rows, i))
+            size = size + memory_truth(word_at(ids + 32 + i * 8) >= 0 == (how == 2))
+        }
+        set_size(out, size)
+        value_drop(5, ids)
+        return give(5, rows_short(out))
+    }
+    if single && full != 0 {
+        // แต่ละแถวเป็นหนึ่งแถว ถ้าทุกแถวมีคู่หรือเก็บทุกแถว
+        var none = 0
+        for i in 0..count { none = bit_or(none, word_at(ids + 32 + i * 8)) }
+        if count > 0 && (none >= 0 || how == 1) {
+            for i in 0..count {
+                id = word_at(ids + 32 + i * 8)
+                if id >= 0 { put_word(ids + 32 + i * 8, word_at(places + id * 8)) }
+            }
+            out = holder(3)
+            hold_new(out, 0, 0, 0)
+            hold_new(out, 1, 5, ids)
+            hold_new(out, 2, 1, memory_truth(none < 0))
+            return give(5, out)
+        }
+    }
+    // แต่ละแถวกลายเป็นกี่แถว นับก่อน แล้วแต่ละส่วนจึงรู้ที่ของตัวเอง
+    parts = parts_for(count)
+    at = allocate(88 + parts * 24)
+    put_word(at, ids + 32)
+    put_word(at + 8, 0)
+    if !single { put_word(at + 8, starts) }
+    put_word(at + 16, places)
+    put_word(at + 24, rows)
+    put_word(at + 32, how)
+    put_word(at + 40, count)
+    put_word(at + 48, (count + parts - 1) / parts)
+    if parts == 1 { joined_count(at, 0) } else { share_out(parts, at, code_here("@joined_count")) }
+    var all = 0
+    var same = full != 0
+    var gaps = false
+    for i in 0..parts {
+        part = at + 88 + i * 24
+        n = word_at(part)
+        put_word(part, all)
+        all = all + n
+        if word_at(part + 8) != 0 { same = false }
+        if word_at(part + 16) != 0 { gaps = true }
+    }
+    if all > 0xffffffffff {
+        give_back(at, 88 + parts * 24)
+        value_drop(5, ids)
+        return wrong_with(21, text_start("join result too large"))
+    }
+    if all == 0 { gaps = how == 1 }
+    right = list_new(2, all)
+    set_size(right, all)
+    var left = 0
+    put_word(at + 64, 0)
+    if !same {
+        left = list_new(2, all)
+        set_size(left, all)
+        put_word(at + 64, left + 32)
+    }
+    put_word(at + 56, right + 32)
+    if parts == 1 && all >= 131072 && count > 64 {
+        // แถวน้อยแต่ผลมาก แบ่งใหม่ตามแถวเป็นส่วนเล็ก แล้วนับอีกครั้ง
+        joined_filled(at, count, least(worker_count() * 4, count))
+    } else if parts == 1 { joined_fill(at, 0) } else { share_out(parts, at, code_here("@joined_fill")) }
+    give_back(at, 88 + parts * 24)
+    value_drop(5, ids)
+    if same { left = list_new(2, 0) }
+    out = holder(3)
+    hold_new(out, 0, 5, left)
+    hold_new(out, 1, 5, right)
+    hold_new(out, 2, 1, memory_truth(gaps))
+    if !same { return give(5, out) }
+    hold_new(out, 0, 0, 0)
+    value_drop(5, left)
+    return give(5, out)
+}
+fn joined_filled(from: Int, count: Int, parts: Int) {
+    at = allocate(88 + parts * 24)
+    for i in 0..9 { put_word(at + i * 8, word_at(from + i * 8)) }
+    put_word(at + 48, (count + parts - 1) / parts)
+    var all = 0
+    for i in 0..parts {
+        joined_count(at, i)
+        n = word_at(at + 88 + i * 24)
+        put_word(at + 88 + i * 24, all)
+        all = all + n
+    }
+    share_out(parts, at, code_here("@joined_fill"))
+    give_back(at, 88 + parts * 24)
+}
+fn joined_count(at: Int, part: Int) -> Int {
+    ids = word_at(at)
+    starts = word_at(at + 8)
+    how = word_at(at + 32)
+    from = least(part * word_at(at + 48), word_at(at + 40))
+    end = least(from + word_at(at + 48), word_at(at + 40))
+    var all = 0
+    var other = 0
+    var gaps = 0
+    for i in from..end {
+        id = word_at(ids + i * 8)
+        var n = 1
+        if id < 0 {
+            n = how
+            gaps = 1
+        } else if starts != 0 { n = word_at(starts + id * 8 + 8) - word_at(starts + id * 8) }
+        other = bit_or(other, bit_xor(n, 1))
+        all = all + n
+    }
+    put_word(at + 88 + part * 24, all)
+    put_word(at + 96 + part * 24, other)
+    put_word(at + 104 + part * 24, bit_and(gaps, how))
+    return 0
+}
+fn joined_fill(at: Int, part: Int) -> Int {
+    ids = word_at(at)
+    starts = word_at(at + 8)
+    places = word_at(at + 16)
+    rows = word_at(at + 24)
+    how = word_at(at + 32)
+    from = least(part * word_at(at + 48), word_at(at + 40))
+    end = least(from + word_at(at + 48), word_at(at + 40))
+    right = word_at(at + 56)
+    left = word_at(at + 64)
+    var to = word_at(at + 88 + part * 24) * 8
+    for i in from..end {
+        id = word_at(ids + i * 8)
+        var first = 0
+        var n = how
+        if id >= 0 {
+            first = places + id * 8
+            n = 1
+            if starts != 0 {
+                first = places + word_at(starts + id * 8) * 8
+                n = word_at(starts + id * 8 + 8) - word_at(starts + id * 8)
+            }
+        }
+        if left != 0 {
+            row = row_at(rows, i)
+            for k in 0..n { put_word(left + to + k * 8, row) }
+        }
+        if id < 0 { if n == 1 { put_word(right + to, 0 - 1) } } else { for k in 0..n { put_word(right + to + k * 8, word_at(first + k * 8)) } }
+        to = to + n * 8
+    }
+    return 0
+}
+// ค่าของ a ในแถวเหล่านั้น -1 คือไม่มีค่า ซึ่งมีได้เมื่อ gaps
+fn low_picked(a: Int, rows: Int, gaps: Int) -> Int {
+    if gaps == 0 { return give(5, list_pick(a, rows)) }
+    count = size_of(rows)
+    kind = word_at(a + 24)
+    var to = kind
+    if kind == 1 || kind == 4 || kind == 24 { to = 0 }
+    if kind == 2 || kind == 3 {
+        to = kind + 19
+        none = no_number_of(kind)
+        for i in 0..size_of(a) { if word_at(a + 32 + i * 8) == none { to = 0 } }
+    }
+    out = list_new(to, count)
+    set_size(out, count)
+    if to == 23 {
+        put_word(out + 32, word_at(a + 32))
+        value_keep(5, word_at(a + 32))
+        for i in 0..count {
+            row = word_at(rows + 32 + i * 8)
+            if row < 0 { put_pair(out + 40 + i * 2, 65535) } else { put_pair(out + 40 + i * 2, pair_at(a + 40 + row * 2)) }
+        }
+        return give(5, out)
+    }
+    for i in 0..count {
+        row = word_at(rows + 32 + i * 8)
+        if row < 0 { list_write(out, i, 8, 0) } else { list_write(out, i, list_tag(a, row), list_item(a, row)) }
+    }
+    list_keep_items(out)
+    return give(5, out)
+}
+// ผลรวมของศูนย์แถวในคอลัมน์นี้เป็นจำนวนเต็ม
+fn low_whole(a: Int) -> Int = give(1, memory_truth(word_at(a + 24) == 2 || word_at(a + 24) == 24))
+fn low_full(rows: Int) -> Int = give(1, memory_truth(word_at(rows + 24) == 24))

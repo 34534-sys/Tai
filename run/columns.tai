@@ -1,0 +1,460 @@
+// คอลัมน์ใหม่จากการคำนวณและเงื่อนไขของ lib/formula.tai
+// ทำทีละ 512 แถว: อ่านสองข้างลงช่องที่เตรียมไว้ คำนวณ แล้วเขียน ที่ผิดปกติให้ทางช้าหาแถวแรกที่ผิด
+
+// ตัวเลขของแถวเหล่านั้นใน Array แบบ 2 3 21 หรือ 22 ผู้รับเป็นเจ้าของ 0 เมื่อมีอย่างอื่น
+fn numbers_in(a: Int, rows: Int) -> Int {
+    kind = word_at(a + 24)
+    if kind == 2 || kind == 3 || kind == 21 || kind == 22 {
+        value_keep(5, a)
+        return a
+    }
+    if kind == 24 { return list_copy(a, 2, size_of(a)) }
+    if kind != 0 { return 0 }
+    var real = 0
+    var none = 0
+    for i in 0..size_of(rows) {
+        tag = list_tag(a, row_at(rows, i))
+        if tag == 3 { real = 1 } else if tag == 8 { none = 1 } else if tag != 2 { return 0 }
+    }
+    count = size_of(a)
+    to = 2 + real + none * 19
+    gap = no_number_of(2 + real)
+    out = list_new(to, count)
+    set_size(out, count)
+    if size_of(rows) < count { clear_lane(out + 32, count) }
+    var odd = false
+    for i in 0..size_of(rows) {
+        row = row_at(rows, i)
+        tag = list_tag(a, row)
+        var x = list_item(a, row)
+        if tag == 8 { x = gap } else {
+            if tag == 2 && real == 1 { x = memory_bits(f64(x)) }
+            if x == gap && none == 1 { odd = true }
+        }
+        put_word(out + 32 + row * 8, x)
+    }
+    if odd {
+        value_drop(5, out)
+        return 0
+    }
+    return out
+}
+fn clear_lane(at: Int, count: Int) { for i in 0..count { put_word(at + i * 8, 0) } }
+fn has_gap(a: Int, rows: Int) -> Bool {
+    kind = word_at(a + 24)
+    if kind < 20 { return false }
+    none = no_number_of(kind - 19)
+    if word_at(rows + 24) == 24 {
+        from = a + 32 + word_at(rows + 32) * 8
+        for i in 0..size_of(rows) { if word_at(from + i * 8) == none { return true } }
+        return false
+    }
+    for i in 0..size_of(rows) { if word_at(a + 32 + word_at(rows + 32 + i * 8) * 8) == none { return true } }
+    return false
+}
+
+// คอลัมน์ใหม่ยาว count จาก a กับ b ซึ่งเป็นคอลัมน์หรือตัวเลขเดียว แถวที่ไม่ได้เลือกได้ศูนย์
+fn low_calculated(t: Int, a: Int, u: Int, b: Int, op: Int, rows: Int, count: Int, name: Int) -> Int {
+    if t != 5 && t != 2 && t != 3 { return no_real_of(t, a) }
+    if u != 5 && u != 2 && u != 3 { return no_real_of(u, b) }
+    var out = 0
+    if size_of(rows) > 32 {
+        var x = a
+        var y = b
+        if t == 5 { x = numbers_in(a, rows) }
+        if u == 5 { y = numbers_in(b, rows) }
+        if (t != 5 || x != 0) && (u != 5 || y != 0) { out = calculated_quick(t, x, u, y, op, rows, count) }
+        if t == 5 && x != 0 { value_drop(5, x) }
+        if u == 5 && y != 0 { value_drop(5, y) }
+    }
+    if out != 0 { return give(5, out) }
+    return calculated_each(t, a, u, b, op, rows, count, name)
+}
+// 2 เมื่อเป็นจำนวนเต็ม 3 เมื่อเป็นทศนิยม บวก 19 เมื่อบางแถวไม่มีค่า
+fn side_kind(t: Int, a: Int, rows: Int) -> Int {
+    if t != 5 { return t }
+    kind = word_at(a + 24)
+    if kind > 20 && !has_gap(a, rows) { return kind - 19 }
+    return kind
+}
+fn calculated_quick(t: Int, a: Int, u: Int, b: Int, op: Int, rows: Int, count: Int) -> Int {
+    first = side_kind(t, a, rows)
+    second = side_kind(u, b, rows)
+    gaps = memory_truth(first > 20 || second > 20)
+    var real = 0
+    if first == 3 || first == 22 || second == 3 || second == 22 { real = 1 }
+    chosen = size_of(rows)
+    parts = parts_for(chosen)
+    out = list_new(2 + real + gaps * 19, count)
+    set_size(out, count)
+    at = allocate(112 + parts * 8)
+    put_word(at, rows + 32)
+    put_word(at + 8, 0)
+    if word_at(rows + 24) == 24 {
+        from = word_at(rows + 32)
+        put_word(at, 0)
+        put_word(at + 8, from)
+        clear_lane(out + 32, from)
+        clear_lane(out + 32 + (from + chosen) * 8, count - from - chosen)
+    } else if chosen < count { clear_lane(out + 32, count) }
+    put_word(at + 16, chosen)
+    put_word(at + 24, bit_and((chosen + parts - 1) / parts + 511, 0 - 512))
+    put_word(at + 32, out + 32)
+    put_word(at + 40, first)
+    put_word(at + 48, a + 32)
+    if t != 5 {
+        put_word(at + 40, 0)
+        put_word(at + 48, side_number(t, a, real))
+    }
+    put_word(at + 56, second)
+    put_word(at + 64, b + 32)
+    if u != 5 {
+        put_word(at + 56, 0)
+        put_word(at + 64, side_number(u, b, real))
+    }
+    put_word(at + 72, op)
+    put_word(at + 80, real)
+    put_word(at + 88, gaps)
+    lanes = allocate(parts * 16384)
+    put_word(at + 96, lanes)
+    if parts == 1 { calculate_part(at, 0) } else { share_out(parts, at, code_here("@calculate_part")) }
+    var odd = false
+    for i in 0..parts { if word_at(at + 104 + i * 8) != 0 { odd = true } }
+    give_back(lanes, parts * 16384)
+    give_back(at, 112 + parts * 8)
+    if !odd { return out }
+    value_drop(5, out)
+    return 0
+}
+fn side_number(t: Int, x: Int, real: Int) -> Int {
+    if t == 2 && real == 1 { return memory_bits(f64(x)) }
+    return x
+}
+fn calculate_part(at: Int, part: Int) -> Int {
+    rows = word_at(at)
+    first = word_at(at + 8)
+    var from = part * word_at(at + 24)
+    end = least(from + word_at(at + 24), word_at(at + 16))
+    out = word_at(at + 32)
+    op = word_at(at + 72)
+    real = word_at(at + 80)
+    gaps = word_at(at + 88)
+    lane = word_at(at + 96) + part * 16384
+    marks = lane + 8192
+    clear_lane(marks, 512)
+    if word_at(at + 40) == 0 { for i in 0..512 { put_word(lane + i * 8, word_at(at + 48)) } }
+    if word_at(at + 56) == 0 { for i in 0..512 { put_word(lane + 4096 + i * 8, word_at(at + 64)) } }
+    var odd = 0
+    while from < end {
+        count = least(512, end - from)
+        var some = 0
+        if rows != 0 { some = rows + from * 8 }
+        if gaps != 0 { clear_lane(marks, count) }
+        x = side_lane(word_at(at + 40), word_at(at + 48), some, first + from, count, real, lane, marks)
+        y = side_lane(word_at(at + 56), word_at(at + 64), some, first + from, count, real, lane + 4096, marks)
+        var to = out + (first + from) * 8
+        if rows != 0 { to = lane + 12288 }
+        if real == 0 { odd = bit_or(odd, whole_lane(op, x, y, marks, to, count)) } else { odd = bit_or(odd, real_lane(op, x, y, marks, to, count)) }
+        if gaps != 0 {
+            none = no_number_of(2 + real)
+            for i in 0..count {
+                mark = word_at(marks + i * 8)
+                z = word_at(to + i * 8)
+                // จำนวนที่ตรงกับตัวแทนค่าที่หายไปต้องเก็บแบบอื่น
+                if z == none && mark == 0 { odd = 1 }
+                put_word(to + i * 8, bit_or(bit_and(z, bit_xor(mark, 0 - 1)), bit_and(none, mark)))
+            }
+        }
+        if rows != 0 { for i in 0..count { put_word(out + word_at(some + i * 8) * 8, word_at(to + i * 8)) } }
+        from = from + count
+    }
+    put_word(at + 104 + part * 8, odd)
+    return 0
+}
+// ที่ของตัวเลขที่เรียงกัน ค่าที่หายไปอ่านเป็น 1 และมีเครื่องหมายที่ marks
+fn side_lane(kind: Int, values: Int, some: Int, first: Int, count: Int, real: Int, lane: Int, marks: Int) -> Int {
+    if kind == 0 { return lane }
+    turn = real == 1 && (kind == 2 || kind == 21)
+    if kind < 20 {
+        if some == 0 {
+            if !turn { return values + first * 8 }
+            for i in 0..count { put_real(lane + i * 8, f64(word_at(values + (first + i) * 8))) }
+        } else if turn { for i in 0..count { put_real(lane + i * 8, f64(word_at(values + word_at(some + i * 8) * 8))) } } else { for i in 0..count { put_word(lane + i * 8, word_at(values + word_at(some + i * 8) * 8)) } }
+        return lane
+    }
+    none = no_number_of(kind - 19)
+    for i in 0..count {
+        var row = first + i
+        if some != 0 { row = word_at(some + i * 8) }
+        x = word_at(values + row * 8)
+        gone = 0 - memory_truth(x == none)
+        put_word(marks + i * 8, bit_or(word_at(marks + i * 8), gone))
+        // 1 ของจำนวนเต็ม หรือ 1.0
+        var y = bit_or(bit_and(x, bit_xor(gone, 0 - 1)), bit_and(1, gone))
+        if turn { y = memory_bits(f64(y)) } else if kind == 22 { y = bit_or(bit_and(x, bit_xor(gone, 0 - 1)), bit_and(0x3ff0000000000000, gone)) }
+        put_word(lane + i * 8, y)
+    }
+    return lane
+}
+// 0 เมื่อไม่มีผลที่ล้นหรือหารด้วยศูนย์
+fn whole_lane(op: Int, a: Int, b: Int, marks: Int, to: Int, count: Int) -> Int {
+    var odd = 0
+    if op == 1 {
+        for i in 0..count {
+            x = word_at(a + i * 8)
+            y = word_at(b + i * 8)
+            z = x + y
+            odd = bit_or(odd, bit_and(bit_and(bit_xor(x, z), bit_xor(y, z)), bit_xor(word_at(marks + i * 8), 0 - 1)))
+            put_word(to + i * 8, z)
+        }
+        return shift_right(odd, 63)
+    }
+    if op == 2 {
+        for i in 0..count {
+            x = word_at(a + i * 8)
+            y = word_at(b + i * 8)
+            z = x - y
+            odd = bit_or(odd, bit_and(bit_and(bit_xor(x, y), bit_xor(x, z)), bit_xor(word_at(marks + i * 8), 0 - 1)))
+            put_word(to + i * 8, z)
+        }
+        return shift_right(odd, 63)
+    }
+    if op == 3 {
+        for i in 0..count {
+            x = word_at(a + i * 8)
+            y = word_at(b + i * 8)
+            z = x * y
+            odd = bit_or(odd, bit_and(bit_xor(memory_upper(x, y), shift_right(z, 63)), bit_xor(word_at(marks + i * 8), 0 - 1)))
+            put_word(to + i * 8, z)
+        }
+        return odd
+    }
+    for i in 0..count {
+        x = word_at(a + i * 8)
+        y = word_at(b + i * 8)
+        var z = 0
+        if y == 0 || y == 0 - 1 {
+            if y == 0 { odd = bit_or(odd, bit_xor(word_at(marks + i * 8), 0 - 1)) } else if op == 4 {
+                z = 0 - x
+                if x == z && x != 0 { odd = bit_or(odd, bit_xor(word_at(marks + i * 8), 0 - 1)) }
+            } else if x == no_number_of(2) { odd = bit_or(odd, bit_xor(word_at(marks + i * 8), 0 - 1)) }
+        } else if op == 4 { z = x / y } else { z = x % y }
+        put_word(to + i * 8, z)
+    }
+    return odd
+}
+fn real_lane(op: Int, a: Int, b: Int, marks: Int, to: Int, count: Int) -> Int {
+    if op == 1 { for i in 0..count { put_real(to + i * 8, lane_real(a, i) + lane_real(b, i)) } }
+    if op == 2 { for i in 0..count { put_real(to + i * 8, lane_real(a, i) - lane_real(b, i)) } }
+    if op == 3 { for i in 0..count { put_real(to + i * 8, lane_real(a, i) * lane_real(b, i)) } }
+    if op < 4 { return 0 }
+    var odd = 0
+    for i in 0..count {
+        y = lane_real(b, i)
+        if y == 0.0 { if word_at(marks + i * 8) == 0 { odd = 1 } }
+        if op == 4 { put_real(to + i * 8, lane_real(a, i) / y) } else { put_real(to + i * 8, memory_rest(lane_real(a, i), y)) }
+    }
+    return odd
+}
+fn lane_real(a: Int, i: Int) -> Float64 = real_in(a + i * 8)
+
+// ---- ทางช้า ----
+
+// ทุกแถวที่เลือกเป็นจำนวนเต็มหรือไม่มีค่า
+fn all_whole(t: Int, a: Int, rows: Int) -> Bool {
+    if t != 5 { return t == 2 }
+    kind = word_at(a + 24)
+    if kind == 2 || kind == 21 || kind == 24 { return true }
+    if kind != 0 && kind != 22 { return false }
+    for i in 0..size_of(rows) {
+        tag = list_tag(a, row_at(rows, i))
+        if tag != 2 && tag != 8 { return false }
+    }
+    return true
+}
+fn calculated_each(t: Int, a: Int, u: Int, b: Int, op: Int, rows: Int, count: Int, name: Int) -> Int {
+    first = all_whole(t, a, rows)
+    second = all_whole(u, b, rows)
+    var kind = 3
+    if first && second { kind = 2 }
+    out = list_new(0, count)
+    for i in 0..count { list_write(out, i, kind, 0) }
+    set_size(out, count)
+    var gaps = false
+    for i in 0..size_of(rows) {
+        row = row_at(rows, i)
+        var p = t
+        var x = a
+        if t == 5 {
+            p = list_tag(a, row)
+            x = list_item(a, row)
+        }
+        var q = u
+        var y = b
+        if u == 5 {
+            q = list_tag(b, row)
+            y = list_item(b, row)
+        }
+        if p == 8 || q == 8 {
+            gaps = true
+            list_write(out, row, 8, 0)
+        } else {
+            var code = 0
+            if p != 2 && p != 3 { code = no_real_of(p, x) } else if q != 2 && q != 3 { code = no_real_of(q, y) } else {
+                if p == 2 && !first {
+                    p = 3
+                    x = memory_bits(f64(x))
+                }
+                if q == 2 && !second {
+                    q = 3
+                    y = memory_bits(f64(y))
+                }
+                code = value_math(op, p, x, q, y)
+                if code != 0 { code = wrong_row(code, name, row) }
+            }
+            if code != 0 {
+                value_drop(5, out)
+                return code
+            }
+            list_write(out, row, given_tag(), given_item())
+        }
+    }
+    if gaps {
+        code = low_tight(out)
+        value_drop(5, out)
+        return code
+    }
+    tight = list_copy(out, kind, count)
+    value_drop(5, out)
+    return give(5, tight)
+}
+fn wrong_row(code: Int, name: Int, row: Int) -> Int {
+    var t = 0
+    if size_of(name) > 0 { t = text_append(text_append(text_append(text_start("column '"), name), "', "), "source index ") } else { t = text_start("source index ") }
+    t = text_append(text_add_whole(t, row), ": ")
+    if code == 2 { return wrong_with(21, text_append(t, "division by zero")) }
+    return wrong_with(21, text_append(t, "integer overflow"))
+}
+
+// ---- แถว ----
+
+// แถวใน rows ที่ไม่อยู่ใน some ซึ่งเป็นบางส่วนของมันในลำดับเดียวกัน
+fn low_rest(rows: Int, some: Int) -> Int {
+    count = size_of(rows)
+    left = size_of(some)
+    if left == 0 { return give_kept(5, rows) }
+    out = list_new(2, count - left)
+    var next = 0
+    var size = 0
+    for i in 0..count {
+        row = row_at(rows, i)
+        var taken = false
+        if next < left { taken = row_at(some, next) == row }
+        if taken { next = next + 1 } else {
+            put_word(out + 32 + size * 8, row)
+            size = size + 1
+        }
+    }
+    set_size(out, size)
+    return give(5, rows_short(out))
+}
+// แถวที่ a เทียบกับ b ได้ทางใดทางหนึ่งใน ways
+fn low_compared(a: Int, b: Int, ways: Int, rows: Int) -> Int {
+    var out = list_new(2, 8)
+    first = word_at(a + 24)
+    second = word_at(b + 24)
+    if first == 2 && second == 2 || first == 3 && second == 3 {
+        value_drop(5, out)
+        return compared_quick(a, b, ways, rows, first)
+    }
+    for i in 0..size_of(rows) {
+        row = row_at(rows, i)
+        t = list_tag(a, row)
+        u = list_tag(b, row)
+        if t != 8 && u != 8 {
+            order = cells_order(t, list_item(a, row), u, list_item(b, row))
+            if order < 0 {
+                value_drop(5, out)
+                return 0 - order
+            }
+            if bit_and(shift_right(ways, order), 1) == 1 { out = list_push(out, 2, row) }
+        }
+    }
+    return give(5, rows_short(out))
+}
+fn compared_quick(a: Int, b: Int, ways: Int, rows: Int, kind: Int) -> Int {
+    out = list_new(2, size_of(rows) + 1)
+    var size = 0
+    for i in 0..size_of(rows) {
+        row = row_at(rows, i)
+        x = word_at(a + 32 + row * 8)
+        y = word_at(b + 32 + row * 8)
+        var less = 0
+        var more = 0
+        if kind == 2 {
+            less = memory_truth(x < y)
+            more = memory_truth(x > y)
+        } else {
+            p = memory_as_real(x)
+            q = memory_as_real(y)
+            less = memory_truth(p < q)
+            more = memory_truth(p > q)
+            if p != p || q != q {
+                value_drop(5, out)
+                return wrong_with(21, text_start("unordered value"))
+            }
+        }
+        put_word(out + 32 + size * 8, row)
+        size = size + bit_and(shift_right(ways, 1 + more - less), 1)
+    }
+    set_size(out, size)
+    return give(5, rows_short(out))
+}
+// ผิดเมื่อมีค่าที่ไม่ใช่จริงหรือเท็จ
+fn low_truths(a: Int, rows: Int) -> Int {
+    if word_at(a + 24) == 1 { return give(0, 0) }
+    for i in 0..size_of(rows) {
+        tag = list_tag(a, row_at(rows, i))
+        if tag != 1 && tag != 8 { return wrong_with(21, text_append(text_start("expected a condition, got a column of "), type_name(tag, list_item(a, row_at(rows, i))))) }
+    }
+    return give(0, 0)
+}
+fn low_told(yes: Int, no: Int, count: Int) -> Int {
+    if size_of(yes) + size_of(no) == count && count > 0 {
+        out = list_new(1, count)
+        for i in 0..size_of(yes) { put_byte_at(out + 32 + row_at(yes, i), 1) }
+        for i in 0..size_of(no) { put_byte_at(out + 32 + row_at(no, i), 0) }
+        set_size(out, count)
+        return give(5, out)
+    }
+    out = list_new(0, count)
+    for i in 0..count { list_write(out, i, 8, 0) }
+    for i in 0..size_of(yes) { list_write(out, row_at(yes, i), 1, 1) }
+    for i in 0..size_of(no) { list_write(out, row_at(no, i), 1, 0) }
+    set_size(out, count)
+    return give(5, out)
+}
+// ค่าเดียวกันทุกแถว
+fn low_repeated(tag: Int, x: Int, count: Int) -> Int {
+    var kind = tag
+    if tag == 8 || count == 0 { kind = 0 }
+    out = list_new(kind, count)
+    for i in 0..count { list_write(out, i, tag, x) }
+    set_size(out, count)
+    list_keep_items(out)
+    return give(5, out)
+}
+// ค่าของแต่ละแถวใน rows วางที่ของแถวนั้น ที่เหลือไม่มีค่า
+fn low_spread(a: Int, rows: Int, count: Int) -> Int {
+    if word_at(rows + 24) == 24 && size_of(rows) == count { return give_kept(5, a) }
+    out = list_new(0, count)
+    for i in 0..count { list_write(out, i, 8, 0) }
+    set_size(out, count)
+    for i in 0..size_of(rows) {
+        value_keep(list_tag(a, i), list_item(a, i))
+        list_write(out, row_at(rows, i), list_tag(a, i), list_item(a, i))
+    }
+    code = low_tight(out)
+    value_drop(5, out)
+    return code
+}

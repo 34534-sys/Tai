@@ -71,11 +71,19 @@ class Program:
             some = r.sample(self.names, r.randrange(1, len(self.names) + 1)) + (["zz"] if r.random() < 0.05 else [])
             types = ", ".join(f"{self.quote(n)}: \"{self.type_for(n)}\"" for n in some)
             how = f'read_csv_as("{file}", {{{types}}})'
-        steps = [f'read = attempt({how})', "print(read.error)", "if read.ok {", "    t: DataFrame = read.value", f'    see(t, "{file}")']
+        steps = [f'read = attempt({how})', "print(read.error)", "if read.ok {", "    t: DataFrame = read.value", f"    other: DataFrame = t |> head({r.choice([3, 40, 9000])})", f'    see(t, "{file}")']
         for i in range(r.randrange(1, 6)):
             steps.append(f"    tried{i} = attempt({self.steps()})")
             steps.append(f"    print(tried{i}.error)")
             steps.append(f'    if tried{i}.ok {{ see(tried{i}.value, "{file}") }}')
+        for i in range(r.randrange(0, 3)):
+            steps.append(f"    summed{i} = attempt({self.summary(self.steps())})")
+            steps.append(f"    print(summed{i})")
+            steps.append(f'    if summed{i}.ok {{ see(summed{i}.value, "{file}") }}')
+        # A scan reads the file again, part by part.
+        for i in range(r.randrange(0, 3)):
+            scan = how.replace("read_csv", "scan_csv")
+            steps.append(f"    print(attempt({self.summary(self.steps(scan, True))}))")
         steps += [f'    overwrite_csv(t, "o{file}")', f'    back = attempt(read_csv("o{file}"))', f'    text2 = read_text("o{file}")', "    print(back.error, len(text2), slice(text2, 0, min(len(text2), 300)))",
                   "    if back.ok { print(back.value == t, nrow(back.value)) }", "}", f'overwrite_text("{file}", "")', f'overwrite_text("o{file}", "")']
         head = HEAD.replace("        print(nrow(t |> drop_na(NAME)), 1)\n", "")
@@ -104,13 +112,54 @@ class Program:
         r = self.r
         return r.choice([str(r.randrange(-60, 3000)), f"{r.uniform(-9, 5000):.2f}", "0", "0.5", '"red"', '"x"', '""', '"id5"', "true", '"น้ำเงิน"', "na()"])
 
-    def steps(self):
+    def number(self, deep):
         r = self.r
-        out = "t"
-        for _ in range(r.randrange(1, 4)):
+        if deep == 0 or r.random() < 0.3:
+            n = self.quote(r.choice(self.names + ["new"]))
+            return r.choice([f'["column", {n}]', f'["column", {n}]', f'["value", {self.value()}]', f'["value", {r.randrange(-3, 9)}]', f'["either", {n}, 2]'])
+        return f'["{r.choice("+-*/%")}", {self.number(deep - 1)}, {self.number(deep - 1)}]'
+
+    def condition(self, deep):
+        r = self.r
+        way = r.randrange(7) if deep else 0
+        if way < 3:
+            return f'["{r.choice(["<", "<=", "==", ">=", ">", "!="])}", {self.number(max(deep - 1, 0))}, {self.number(max(deep - 1, 0))}]'
+        if way == 3:
+            return f'["!", {self.condition(deep - 1)}]'
+        if way == 4:
+            return f'["is_na", {self.number(deep - 1)}]'
+        return f'["{r.choice(["&&", "||"])}", {self.condition(deep - 1)}, {self.condition(deep - 1)}]'
+
+    def summary(self, table):
+        r = self.r
+        if r.random() < 0.8:
+            some = [self.quote(n) for n in r.sample(self.names, r.randrange(1, min(3, len(self.names)) + 1))]
+            table = f"group_by({table}, {some[0] if len(some) == 1 else '[' + ', '.join(some) + ']'})"
+            if r.random() < 0.3:
+                table = f"filter({table}, {self.condition(1)})"
+        wanted = [f'["r{i}", "{r.choice(["count", "sum", "mean", "min", "max", "sum"])}", {self.quote(r.choice(self.names))}]' for i in range(r.randrange(1, 5))]
+        return f"summarize({table}, [{', '.join(wanted)}])"
+
+    def steps(self, start="t", scan=False):
+        r = self.r
+        out = start
+        for _ in range(r.randrange(0 if scan else 1, 4)):
             n = r.choice(self.names)
             q = self.quote(n)
             more = r.choice(self.names)
+            keys = q if r.random() < 0.7 else f"[{q}, {self.quote(more)}]"
+            later = [
+                f"filter({out}, {self.condition(r.randrange(1, 4))})", f"filter({out}, {self.condition(2)})",
+                f'mutate({out}, "{r.choice(["new", "new", self.names[0]]) if self.names[0].isalpha() else "new"}", {r.choice([self.number, self.condition])(r.randrange(1, 4))})',
+                f'mutate({out}, "new", {q}, "{r.choice("+-*/%")}", {r.choice([self.quote(more), self.value(), "2"])})',
+                f"{r.choice(['inner', 'left', 'semi', 'anti'])}_join({out}, {'head(t, 50)' if r.random() < 0.6 else 'other'}, {keys})"]
+            if scan:
+                later += [f"drop_na({out}, {q})", f"fill_na({out}, {q}, {self.value()})", f"select({out}, [{q}, {self.quote(more)}])", f"drop_na({out}, {q})"]
+                out = r.choice(later)
+                continue
+            if r.random() < 0.5:
+                out = r.choice(later)
+                continue
             out = r.choice([
                 f"filter({out}, {q}, \"{r.choice(['<', '<=', '==', '>=', '>', '!='])}\", {self.value()})",
                 f"filter({out}, {q}, \"{r.choice(['<', '<=', '==', '>=', '>', '!='])}\", {self.value()})",

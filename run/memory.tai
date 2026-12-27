@@ -106,6 +106,8 @@ fn pair_at(at: Int) -> Int = memory_get(1, at)
 fn put_pair(at: Int, x: Int) { memory_set(1, at, x) }
 fn put_byte_at(at: Int, x: Int) { memory_set(0, at, x) }
 fn put_word(at: Int, x: Int) { memory_set(3, at, x) }
+fn put_real(at: Int, x: Float64) { memory_set_real(at, x) }
+fn real_in(at: Int) -> Float64 = memory_real(at)
 fn put_half(at: Int, x: Int) { memory_set(2, at, x) }
 // ค่าที่ n ในต้นข้อมูล ซึ่ง system.tai บอกความหมาย
 fn cell_at(n: Int) -> Int = word_at(memory_here(0) + n)

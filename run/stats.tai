@@ -3,7 +3,7 @@
 fn is_finite(x: Float64) -> Bool = x - x == 0.0
 // ส่วนที่หายไปเมื่อปัด a + b เป็น sum
 fn lost(a: Float64, b: Float64, sum: Float64) -> Float64 = (a - (sum - (sum - a))) + (b - (sum - a))
-fn real_at(a: Int, i: Int) -> Float64 = memory_as_real(word_at(a + 32 + i * 8))
+fn real_at(a: Int, i: Int) -> Float64 = real_in(a + 32 + i * 8)
 fn not_finite() -> Int = wrong_with(20, text_start("expected finite number"))
 fn misused_by(name: Int) -> Int = wrong_with(21, text_append(text_start("invalid arguments to "), name))
 fn at_index(before: Int, i: Int, after: Int) -> Int {

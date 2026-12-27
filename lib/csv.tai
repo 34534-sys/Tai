@@ -12,79 +12,113 @@ fn own_read_csv(path: String) -> OwnDataFrame = read_table(path, {})
 fn own_read_csv_as(path: String, schema: Dict) -> OwnDataFrame = read_table(path, schema)
 fn is_gap(s: String) -> Bool = s == "" || s == "NA"
 
+// ที่อ่านถึง: least บอกว่าคอลัมน์มีจำนวนที่น้อยที่สุด row แถวที่ผ่านแล้วรวมแถวหัว parts แถวที่ยังไม่ได้ใช้เป็นส่วน ๆ
+// why ข้อผิดพลาดหลังแถวเหล่านั้น going ยังมีอีก
+struct Reading { names: Array<String>, kinds: Array<Int>, least: Array<Bool>, row: Int, most: Int, window: Int, parts: Array, why: String, going: Bool }
+
+fn reading_from(names: Array<String>, kinds: Array<Int>) -> Reading {
+    var least: Array<Bool> = []
+    for n in names { least = push(least, false) }
+    return Reading(names, kinds, least, 1, 1, 2097152, [], "", true)
+}
+// อ่านต่ออีกหนึ่งก้อน ไม่เกิน limit แถวเมื่อไม่ใช่ 0
+fn read_more(r, s: Reading, limit: Int) -> Reading {
+    var kinds = s.kinds
+    var parts = s.parts
+    var row = s.row
+    var most = s.most
+    var window = s.window
+    var some = 0
+    if !contains(kinds, 9) {
+        got = low_block(r, kinds, window, limit)
+        some = got[0]
+        kinds = got[2]
+        for i in 3..len(got) { parts = push(parts, got[i]) }
+        row += some
+        // ส่วนเล็กเสียเวลาน้อยเมื่อแถวที่ไม่ปกติอยู่ถี่ แล้วโตกลับเมื่อผ่านไปได้
+        if got[1] { window = min(window * 4, 2097152) } else { window = 65536 }
+        if some >= 32 { most = 1 }
+        if limit > 0 && some >= limit { return Reading(s.names, kinds, s.least, row, most, 2097152, parts, "", true) }
+    }
+    // แถวที่ทางเร็วไม่รับ หรือแถวสุดท้ายที่ไม่มีท้ายบรรทัด
+    var next = most
+    if limit > 0 { next = min(most, limit - some) }
+    slow = low_records(r, next, len(s.names))
+    columns: Array = slow[0]
+    wrong: String = slow[1]
+    odd: Array = slow[2]
+    count = len(columns[0])
+    var done = rows_typed(r, s, kinds, columns, odd, row)
+    var why = done.why
+    var fine = count
+    if why != "" { fine = done.row } else { why = wrong }
+    // แถวก่อนที่ผิดยังใช้ได้ ผู้อ่านทีละส่วนต้องทำมันก่อนบอกข้อผิดพลาด
+    if why != "" { done = rows_typed(r, s, kinds, first_rows(columns, fine), [], row) }
+    if fine > 0 { parts = push(parts, done.part) }
+    if some < 32 { most = min(most * 2, 4096) }
+    return Reading(s.names, done.kinds, done.least, row + fine, most, window, parts, why, some > 0 || count > 0)
+}
+fn first_rows(columns: Array, count: Int) -> Array {
+    var out: Array = []
+    for c in columns { out = push(out, slice(c, 0, count)) }
+    return out
+}
+struct Typed { part: Array, kinds: Array<Int>, least: Array<Bool>, row: Int, why: String }
+// ข้อความของหลายแถวเป็นค่าตามชนิดของคอลัมน์ odd คือแถวสุดท้ายที่จำนวนช่องผิด
+fn rows_typed(r, s: Reading, before: Array<Int>, columns: Array, odd: Array, row: Int) -> Typed {
+    width = len(s.names)
+    var kinds = before
+    var least = s.least
+    var bad = -1
+    var why = ""
+    var part: Array = []
+    for c in 0..width {
+        var cells: Array = columns[c]
+        if c < len(odd) { cells = push(cells, odd[c]) }
+        var piece: Array = []
+        if len(cells) > 0 && kinds[c] != 0 {
+            was = kinds[c]
+            taken = taken_cells(cells, was, least[c])
+            kinds[c] = taken.kind
+            least[c] = taken.least
+            piece = taken.cells
+            if taken.row >= 0 && (bad < 0 || taken.row < bad) {
+                bad = taken.row
+                why = f"CSV record {row + taken.row + 1}, column '{s.names[c]}': {taken.why}"
+            }
+            if bad < 0 && (taken.kind == 1 || taken.kind == 7 || taken.kind == 8) {
+                // เลข 0 และ 1 คือว่างกับ NA ในทางเร็วของคอลัมน์ที่ยังไม่มีค่า
+                if was == 9 && taken.kind == 1 { low_words(r, width, c, ["", "NA"], 0) }
+                var maybe = 0
+                if taken.kind == 8 { maybe = 1 }
+                piece = low_words(r, width, c, cells, maybe)
+            }
+        }
+        part = push(part, piece)
+    }
+    return Typed(part, kinds, least, bad, why)
+}
 fn read_table(path: String, schema: Dict) -> OwnDataFrame {
     r = low_open(path)
     names = header_of(r)
-    width = len(names)
-    var kinds = kinds_for(names, schema)
-    var least: Array<Bool> = []
-    for n in names { least = push(least, false) }
-    var parts: Array = []
-    var row = 1
-    var most = 1
-    var window = 2097152
-    var going = true
-    while going {
-        var some = 0
-        if !contains(kinds, 9) {
-            got = low_block(r, kinds, window)
-            some = got[0]
-            kinds = got[2]
-            for i in 3..len(got) { parts = push(parts, got[i]) }
-            row += some
-            // ส่วนเล็กเสียเวลาน้อยเมื่อแถวที่ไม่ปกติอยู่ถี่ แล้วโตกลับเมื่อผ่านไปได้
-            if got[1] { window = min(window * 4, 2097152) } else { window = 65536 }
-            if some >= 32 { most = 1 }
-        }
-        // แถวที่ทางเร็วไม่รับ หรือแถวสุดท้ายที่ไม่มีท้ายบรรทัด
-        slow = low_records(r, most, width)
-        columns: Array = slow[0]
-        wrong: String = slow[1]
-        odd: Array = slow[2]
-        count = len(columns[0])
-        var bad = -1
-        var why = ""
-        var part: Array = []
-        for c in 0..width {
-            var cells: Array = columns[c]
-            if c < len(odd) { cells = push(cells, odd[c]) }
-            var piece: Array = []
-            if len(cells) > 0 && kinds[c] != 0 {
-                was = kinds[c]
-                taken = taken_cells(cells, was, least[c])
-                kinds[c] = taken.kind
-                least[c] = taken.least
-                piece = taken.cells
-                if taken.row >= 0 && (bad < 0 || taken.row < bad) {
-                    bad = taken.row
-                    why = f"CSV record {row + taken.row + 1}, column '{names[c]}': {taken.why}"
-                }
-                if bad < 0 && (taken.kind == 1 || taken.kind == 7 || taken.kind == 8) {
-                    // เลข 0 และ 1 คือว่างกับ NA ในทางเร็วของคอลัมน์ที่ยังไม่มีค่า
-                    if was == 9 && taken.kind == 1 { low_words(r, width, c, ["", "NA"], 0) }
-                    var maybe = 0
-                    if taken.kind == 8 { maybe = 1 }
-                    piece = low_words(r, width, c, cells, maybe)
-                }
-            }
-            part = push(part, piece)
-        }
-        if bad >= 0 { fail(why) }
-        if wrong != "" { fail(wrong) }
-        if count > 0 { parts = push(parts, part) }
-        row += count
-        if some < 32 { most = min(most * 2, 4096) }
-        going = some > 0 || count > 0
-        // ต่อทันที ผู้อ่านจึงไม่ถือข้อมูลสองชุด
-        if some > 0 && len(parts) > 1 || len(parts) > 64 {
-            low_gathered(r, parts, stored_as(kinds, least))
-            parts = [parts[0]]
-        }
+    var s = reading_from(names, kinds_for(names, schema))
+    while s.going {
+        before = s.row
+        s = read_more(r, s, 0)
+        if s.why != "" { fail(s.why) }
+        // ต่อทันที ผู้อ่านจึงไม่ถือข้อมูลสองชุด ส่วนเล็กมากรอรวมกันก่อน
+        if len(s.parts) > 1 && s.row - before >= 32 || len(s.parts) > 64 { s = joined_up(r, s) }
     }
+    if len(s.parts) > 0 { s = joined_up(r, s) }
+    stored = stored_as(s.kinds, s.least)
     var columns: Array<Array> = []
-    if len(parts) > 0 { low_gathered(r, parts, stored_as(kinds, least)) }
-    for c in 0..width { if len(parts) > 0 && kinds[c] != 9 { columns = push(columns, low_column(r, parts[0], c)) } else { columns = push(columns, []) } }
+    for c in 0..len(names) { if len(s.parts) > 0 && s.kinds[c] != 9 { columns = push(columns, low_column(r, s.parts[0], c)) } else { columns = push(columns, low_empty(stored[c])) } }
     return new_table(names, columns)
+}
+// ทุกส่วนเป็นส่วนเดียว
+fn joined_up(r, s: Reading) -> Reading {
+    low_gathered(r, s.parts, stored_as(s.kinds, s.least))
+    return Reading(s.names, s.kinds, s.least, s.row, s.most, s.window, [s.parts[0]], s.why, s.going)
 }
 fn header_of(r) -> Array<String> {
     first = low_records(r, 1, -1)
@@ -188,6 +222,7 @@ fn stored_as(kinds: Array<Int>, least: Array<Bool>) -> Array<Int> {
         if kind == 5 || kind == 10 { to = 21 }
         if to == 21 && least[c] { to = 0 }
         if kind == 6 { to = 22 }
+        if kind == 9 { to = 0 }
         out = push(out, to)
     }
     return out
@@ -200,11 +235,4 @@ fn own_write_csv(t, path: String) {
 fn own_overwrite_csv(t, path: String) {
     d = table_of(t, "overwrite_csv")
     low_write_csv(path, 0, d.names, d.columns, d.rows)
-}
-
-// อ่านทีละส่วนเมื่อสรุปผล ก่อนนั้นเก็บเพียงขั้นตอน
-fn own_scan_csv(path: String) -> OwnCsvScan = own_scan_csv_as(path, {})
-fn own_scan_csv_as(path: String, schema: Dict) -> OwnCsvScan {
-    low_may_read(path)
-    return OwnCsvScan(path, schema, [])
 }

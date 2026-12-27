@@ -294,7 +294,15 @@ fn files_and_programs() {
 /// Tables and CSV files. Each program makes the files that it reads.
 #[test]
 fn tables() {
-    let all: Vec<_> = include_str!("lower_tables.txt")
+    on_both_cpus("tables", include_str!("lower_tables.txt"))
+}
+/// Charts, web pages and forms.
+#[test]
+fn pages() {
+    on_both_cpus("pages", include_str!("lower_pages.txt"))
+}
+fn on_both_cpus(name: &str, all: &str) {
+    let all: Vec<_> = all
         .split("\n----\n")
         .map(|x| format!("{}\n", x.trim_end()))
         .collect();
@@ -311,7 +319,7 @@ fn tables() {
     std::thread::scope(|s| {
         for cpu in cpus {
             for (part, all) in all.chunks(all.len().div_ceil(3)).enumerate() {
-                s.spawn(move || same_with_files(&format!("tables-{cpu}-{part}"), cpu, all));
+                s.spawn(move || same_with_files(&format!("{name}-{cpu}-{part}"), cpu, all));
             }
         }
     })

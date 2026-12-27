@@ -486,7 +486,8 @@ fn quotes_part(work: Int, part: Int) -> Int {
     return 0
 }
 // แถวที่ปกติจากไม่เกิน window ไบต์: [จำนวนแถว, ใช้หมดหรือไม่, ชนิดหลังจากนั้น, ส่วน...] แต่ละส่วนคือคอลัมน์
-fn low_block(tag: Int, r: Int, kinds: Int, window: Int) -> Int {
+// ไม่เกิน most แถวเมื่อไม่ใช่ 0
+fn low_block(tag: Int, r: Int, kinds: Int, window: Int, most: Int) -> Int {
     width = size_of(kinds)
     if word_at(r + 40) - word_at(r + 32) < least(window, word_at(r + 24) / 2) && word_at(r + 64) == 0 {
         why = rows_more(r)
@@ -495,7 +496,7 @@ fn low_block(tag: Int, r: Int, kinds: Int, window: Int) -> Int {
     base = word_at(r + 16) + word_at(r + 32)
     size = least(window, word_at(r + 40) - word_at(r + 32))
     var parts = 1
-    if size >= 131072 { parts = least(worker_count(), size / 65536) }
+    if size >= 131072 && most == 0 { parts = least(worker_count(), size / 65536) }
     work = allocate(56)
     places = allocate(parts * 32)
     put_word(work, base)
@@ -514,6 +515,7 @@ fn low_block(tag: Int, r: Int, kinds: Int, window: Int) -> Int {
     line = find_byte(base, 10, size) + 1 - base
     var room = size / parts / line * 9 / 8 + 16
     if word_at(r + 48) > 64 { room = f64_room(size / parts, word_at(r + 48), word_at(r + 88)) }
+    if most > 0 { room = least(room, most) }
     put_word(work + 16, room)
     tens = allocate(632)
     var ten = 1.0
@@ -538,7 +540,8 @@ fn low_block(tag: Int, r: Int, kinds: Int, window: Int) -> Int {
         if kind == 11 { kind = 4 }
         put_word(s, kind)
         put_word(s + 8, 0)
-        if kind != 0 { put_word(s + 8, list_new(2, room)) }
+        // เลขของคำเริ่มหลังหัวอีกแปดไบต์ ก้อนของแถวเดียวจึงต้องมีที่เกินหนึ่งช่อง
+        if kind != 0 { put_word(s + 8, list_new(2, room + 1)) }
         put_word(s + 16, 0)
         put_word(s + 40, 0)
         put_word(s + 48, 0)
@@ -768,9 +771,7 @@ fn low_records(tag: Int, r: Int, most: Int, width: Int) -> Int {
             if number == 1 && word_at(r + 88) == 3 { odd = list_push(list_new(4, 1), 4, text_new(0)) }
             rows = most
         } else if end < 0 { wrong = cell_at(592) } else {
-            var from = word_at(r + 16) + word_at(r + 32)
-            quoted = cell_at(584) > 0
-            if quoted && end - from >= 3 { if byte_at(from) == 239 && byte_at(from + 1) == 187 && byte_at(from + 2) == 191 { from = from + 3 } }
+            from = word_at(r + 16) + word_at(r + 32)
             row = csv_record(from, end, greatest(width, 4), false)
             if row == 0 { wrong = text_append(text_append(text_add_whole(text_start("record "), number), ": CSV record 1: "), cell_at(592)) } else if cell_at(584) < end {
                 wrong = at_record("unexpected CR", number)
@@ -972,6 +973,22 @@ fn joined_part(jobs: Int, i: Int) -> Int {
     } }
     if way == 5 { for k in 0..count { put_word(to + k * 8, missing) } }
     return 0
+}
+fn low_empty(kind: Int) -> Int {
+    if kind == 23 { return give(5, list_new(4, 0)) }
+    return give(5, list_new(kind, 0))
+}
+// บางแถวของคอลัมน์ c ในส่วนที่ต่อแล้ว ส่วนนั้นยังใช้ต่อได้
+fn low_batch(tag: Int, r: Int, part: Int, c: Int, kind: Int, from: Int, to: Int) -> Int {
+    if from == to { return low_empty(kind) }
+    out = list_slice(list_item(part, c), from, to)
+    if word_at(out + 24) == 23 {
+        list = word_at(word_at(word_at(r + 72) + c * 8) + 8)
+        value_keep(5, list)
+        value_drop(5, word_at(out + 32))
+        put_word(out + 32, list)
+    }
+    return give(5, out)
 }
 // คอลัมน์ c ของส่วนที่ต่อแล้ว คอลัมน์ของคำได้ข้อความจาก r
 fn low_column(tag: Int, r: Int, part: Int, c: Int) -> Int {

@@ -284,7 +284,7 @@ fn value_sum(tag: Int, a: Int) -> Int {
     for i in 0..size_of(a) {
         code = value_real(list_tag(a, i), list_item(a, i))
         if code != 0 { return code }
-        all = all + memory_real(memory_here(392))
+        all = all + given_real()
     }
     return give(3, memory_bits(all))
 }

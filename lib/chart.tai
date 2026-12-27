@@ -1,0 +1,621 @@
+// กราฟเป็น SVG chart ให้ node ของ html_page และหน้าต่าง svg ให้ข้อความของมัน node เก็บข้อมูล ไม่ใช่ข้อความ
+// และเป็น SVG ที่นี่ที่เดียว ข้อมูลจึงพา HTML ของตัวเองเข้ามาไม่ได้
+import low
+
+// names คือชื่อในแกน x เมื่อ named ไม่เช่นนั้น at คือตัวเลข ค่าที่หายไปคือ na()
+struct Chart { kind: String, named: Bool, names: Array<String>, at: Array, titles: Array<String>, series: Array<Array>, title: String, x_title: String, y_title: String }
+
+fn own_chart(kind: String, x, y, title: String, x_title: String, y_title: String) -> Dict {
+    all = {"kind": kind, "x": x, "y": y, "title": title, "x_title": x_title, "y_title": y_title}
+    // ที่ผิดบอกตรงนี้ ไม่ใช่ตรงที่ใช้กราฟ
+    chart_from(all)
+    return {"tag": "chart", "attrs": all, "children": ""}
+}
+fn own_svg(node: Dict) -> String = drawn(node)
+fn drawn(node) -> String {
+    if has(node, "tag") && has(node, "attrs") {
+        tag = low_part(node, "tag")
+        all = low_part(node, "attrs")
+        if low_type(tag) == "String" && low_type(all) == "Dict" { if tag == "chart" { return chart_drawn(chart_from(all)) } }
+    }
+    fail("svg expects what chart gives")
+    return ""
+}
+
+fn is_number(x) -> Bool = low_type(x) == "Int" || low_type(x) == "Float64"
+fn reals_of(what: String, all: Array) -> Array {
+    var out: Array = []
+    for x in all {
+        if is_na(x) { out = push(out, x) } else {
+            if !is_number(x) { fail(f"chart needs numbers in {what}, got {low_type(x)}") }
+            y = f64(x)
+            if !(abs(y) <= 1e300) { fail(f"chart cannot show a number of {what}, it is too large") }
+            out = push(out, y)
+        }
+    }
+    return out
+}
+fn text_in(all: Dict, name: String) -> String {
+    if has(all, name) { if low_type(all[name]) == "String" { return all[name] } }
+    fail(f"chart needs text in {name}")
+    return ""
+}
+fn chart_from(all: Dict) -> Chart {
+    kind = text_in(all, "kind")
+    if !contains(["line", "bar", "scatter", "histogram"], kind) { fail("unknown chart '" + kind + "', use \"line\", \"bar\", \"scatter\" or \"histogram\"") }
+    var type = ""
+    if has(all, "x") { type = low_type(all["x"]) }
+    if type != "Array" { fail("chart needs an Array in x") }
+    x: Array = all["x"]
+    var other = ""
+    if has(all, "y") { other = low_type(all["y"]) }
+    var none = false
+    if other == "String" { none = all["y"] == "" }
+    var titles: Array<String> = []
+    var series: Array<Array> = []
+    var names: Array<String> = []
+    var at: Array = []
+    var named = false
+    if kind == "histogram" {
+        if !none { fail("a histogram has only x, it counts the values itself") }
+        at = reals_of("x", x)
+    } else {
+        if other == "Array" {
+            titles = [""]
+            series = [reals_of("y", all["y"])]
+        } else if other == "Dict" {
+            groups: Dict = all["y"]
+            for n in keys(groups) {
+                if low_type(groups[n]) != "Array" { fail(f"chart needs an Array in y, '{n}' is none") }
+                titles = push(titles, n)
+                series = push(series, reals_of("y", groups[n]))
+            }
+        } else if none { fail("this chart needs x and y") } else { fail("chart needs an Array in y, or a Dict of them") }
+        var most = 8
+        // จุดมากกว่าสามสีดูเหมือนกันสำหรับบางคน
+        if kind == "scatter" { most = 3 }
+        if len(series) > most { fail(f"one chart shows at most {most} groups here, make several charts") }
+        for y in series { if len(y) != len(x) { fail(f"chart has {len(x)} values in x and {len(y)} in y") } }
+        named = kind == "bar"
+        if kind == "line" { for one in x { if !is_na(one) && !is_number(one) { named = true } } }
+        if named {
+            for one in x {
+                if !is_na(one) && !is_number(one) && !contains(["String", "Bool"], low_type(one)) { fail(f"chart needs names or numbers in x, got {low_type(one)}") }
+                names = push(names, str(one))
+            }
+        } else { at = reals_of("x", x) }
+    }
+    count = len(x) * max(len(series), 1)
+    if kind == "bar" && count > 400 { fail("a chart shows at most 400 bars, group the values first or use \"line\"") }
+    if count > 100000 { fail("a chart shows at most 100000 values, group the values first") }
+    return Chart(kind, named, names, at, titles, series, text_in(all, "title"), text_in(all, "x_title"), text_in(all, "y_title"))
+}
+
+// ---- ข้อความและตัวเลข ----
+
+// เรียงแบบนี้ สีที่ติดกันต่างกันสำหรับคนที่เห็นสีน้อยกว่า
+fn color_of(i: Int) -> String = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"][i]
+fn floor_of(x: Float64) -> Float64 {
+    if !(abs(x) < 4503599627370496.0) { return x }
+    down = f64(int(x))
+    if down > x { return down - 1.0 }
+    return down
+}
+fn ceil_of(x: Float64) -> Float64 = 0.0 - floor_of(0.0 - x)
+fn is_whole(x: Float64) -> Bool = floor_of(x) == x
+// กว้างราวเท่าไรเมื่อตัวอักษรสูง 1 เครื่องหมายบนและล่างของตัวไทยไม่กินที่
+fn wide_code(c: Int) -> Float64 {
+    if c < 128 {
+        if c >= 65 && c <= 90 {
+            if c == 77 || c == 87 { return 0.92 }
+            return 0.7
+        }
+        if c == 105 || c == 108 || c == 106 || c == 46 || c == 44 || c == 32 || c == 39 || c == 124 || c == 58 || c == 59 || c == 33 { return 0.32 }
+        if c == 109 || c == 119 || c == 37 || c == 64 { return 0.92 }
+        return 0.6
+    }
+    if c == 0xe31 || c >= 0xe34 && c <= 0xe3a || c >= 0xe47 && c <= 0xe4e || c >= 0x300 && c <= 0x36f { return 0.0 }
+    if c >= 0xe00 && c <= 0xe7f { return 0.58 }
+    if c >= 0x1100 { return 1.05 }
+    return 0.7
+}
+fn width_of(s: String, size: Float64) -> Float64 {
+    var all = 0.0
+    for c in codes(s) { all += wide_code(c) }
+    return all * size
+}
+// ข้อความ หรือต้นของมันเมื่อที่ไม่พอ
+fn short_text(s: String, size: Float64, room: Float64) -> String {
+    if width_of(s, size) <= room { return s }
+    all = codes(s)
+    var wide = 0.0
+    var count = 0
+    var going = true
+    while going && count < len(all) {
+        wide += wide_code(all[count])
+        if wide * size > room - size { going = false } else { count += 1 }
+    }
+    return from_codes(slice(all, 0, count)) + "…"
+}
+// fixed ปัดครึ่งพอดีออกจากศูนย์ กราฟปัดไปทางเลขคู่
+fn even_fixed(x: Float64, digits: Int) -> String {
+    size = abs(x)
+    // ครึ่งพอดีเป็นไปได้เฉพาะตัวเลขที่เป็นส่วนของ 2 ยกกำลัง digits + 1
+    if size < 1e15 && is_whole(size * f64(shift_left(1, digits + 1))) {
+        ten = pow(10.0, f64(digits))
+        low = floor_of(size * ten)
+        if size * ten - low == 0.5 && int(low) % 2 == 0 {
+            even = low / ten
+            if x < 0.0 { return fixed(0.0 - even, digits) }
+            return fixed(even, digits)
+        }
+    }
+    return fixed(x, digits)
+}
+// long: หลักพันแยกกัน ไม่ใช้กับ 2026 ซึ่งอาจเป็นปี
+fn plain_number(x: Float64, digits: Int, long: Bool) -> String {
+    s = even_fixed(abs(x), digits)
+    if !long && x >= 0.0 { return s }
+    parts = split(s, ".")
+    whole = parts[0]
+    var out = whole
+    if long && len(whole) > 3 {
+        first = (len(whole) - 1) % 3 + 1
+        out = slice(whole, 0, first)
+        var at = first
+        while at < len(whole) {
+            out += "," + slice(whole, at, at + 3)
+            at += 3
+        }
+    }
+    if len(parts) > 1 { out += "." + parts[1] }
+    if x < 0.0 { for c in codes(s) { if c >= 49 && c <= 57 { return "-" + out } } }
+    return out
+}
+fn is_odd(x: Float64) -> Bool = x != 0.0 && !(abs(x) >= 1e-4 && abs(x) < 1e15)
+fn less_zeros(s: String) -> String {
+    if !ends_with(s, "0") && !ends_with(s, ".") { return s }
+    all = codes(s)
+    var count = len(all)
+    while count > 0 && all[count - 1] == 48 { count -= 1 }
+    while count > 0 && all[count - 1] == 46 { count -= 1 }
+    return slice(s, 0, count)
+}
+// ค่าในข้อมูล ด้วยหกหลักที่มีความหมาย
+fn shown_value(x: Float64) -> String {
+    if x == 0.0 { return "0" }
+    if is_odd(x) {
+        parts = split(with_exponent(x, 5), "e")
+        return less_zeros(parts[0]) + "e" + parts[1]
+    }
+    before = int(floor_of(low_log10(abs(x))))
+    s = plain_number(x, max(0, min(9, 5 - before)), abs(x) >= 10000.0)
+    if contains(s, ".") { return less_zeros(s) }
+    return s
+}
+// ทุกหลักจริงของ x ซึ่งเป็น m คูณ 2 ยกกำลัง e แล้วปัดให้เหลือ digits หลักหลังจุด ครึ่งพอดีปัดไปทางเลขคู่
+fn with_exponent(x: Float64, digits: Int) -> String {
+    if x == 0.0 { return fixed(0.0, digits) + "e0" }
+    var m = abs(x)
+    var e = 0
+    while m >= 9007199254740992.0 {
+        m = m / 2.0
+        e += 1
+    }
+    while !is_whole(m) {
+        m = m * 2.0
+        e -= 1
+    }
+    // ฐานพันล้าน ตัวแรกน้อยสุด: m * 2^e หรือ m * 5^-e ซึ่งต้องหารด้วย 10^-e
+    var limbs = [int(m) % 1000000000, int(m) / 1000000000]
+    var by = 2
+    if e < 0 { by = 5 }
+    var left = max(e, 0 - e)
+    while left > 0 {
+        count = min(left, 10)
+        var times = 1
+        for i in 0..count { times = times * by }
+        var more = 0
+        for i in 0..len(limbs) {
+            all = limbs[i] * times + more
+            limbs[i] = all % 1000000000
+            more = all / 1000000000
+        }
+        if more > 0 { limbs = push(limbs, more) }
+        left -= count
+    }
+    var parts: Array<String> = []
+    for i in 0..len(limbs) { parts = push(parts, slice(str(1000000000 + limbs[len(limbs) - 1 - i]), 1, 10)) }
+    var all = codes(join(parts, ""))
+    var first = 0
+    while all[first] == 48 { first += 1 }
+    all = slice(all, first, len(all))
+    var ten = len(all) - 1
+    if e < 0 { ten += e }
+    var kept: Array<Int> = [48]
+    for i in 0..digits + 1 { if i < len(all) { kept = push(kept, all[i]) } else { kept = push(kept, 48) } }
+    if len(all) > digits + 1 {
+        next = all[digits + 1]
+        var rest = false
+        for i in digits + 2..len(all) { if all[i] != 48 { rest = true } }
+        if next > 53 || next == 53 && (rest || kept[digits + 1] % 2 == 1) {
+            var i = digits + 1
+            while kept[i] == 57 {
+                kept[i] = 48
+                i -= 1
+            }
+            kept[i] = kept[i] + 1
+        }
+    }
+    var start = 1
+    if kept[0] != 48 {
+        start = 0
+        ten += 1
+    }
+    var out = from_codes([kept[start]])
+    if digits > 0 { out += "." + from_codes(slice(kept, start + 1, start + 1 + digits)) }
+    if x < 0.0 { out = "-" + out }
+    return f"{out}e{ten}"
+}
+
+// ---- แกน ----
+
+// แกนไปจากไหนถึงไหน ทั้งเป็นตัวเลขและบนหน้า
+struct Scale { low: Float64, high: Float64, step: Float64, from: Float64, to: Float64 }
+// 1 2 หรือ 5 กับศูนย์
+fn nice_step(raw: Float64) -> Float64 {
+    ten = pow(10.0, floor_of(low_log10(raw)))
+    for x in [1.0, 2.0, 5.0] { if x * ten >= raw * 0.999 { return x * ten } }
+    return 10.0 * ten
+}
+// wide: ปลายทั้งสองเป็นตัวเลขที่มีเส้นด้วย values ไม่มีค่าที่หายไป
+fn scale_of(values: Array<Float64>, lines: Float64, wide: Bool, whole: Bool) -> Scale {
+    var low = 0.0
+    var high = 1.0
+    if len(values) > 0 {
+        low = values[0]
+        high = values[0]
+    }
+    for x in values {
+        if x < low { low = x }
+        if x > high { high = x }
+    }
+    // ค่าเดียว หรือหลายค่าที่ Float64 แยกแทบไม่ออก
+    if high - low <= max(abs(low), abs(high)) * 1e-12 {
+        var more = abs(low) / 10.0
+        if is_whole(low) && abs(low) < 1e9 { more = 1.0 }
+        low = low - more
+        high = high + more
+    }
+    var step = nice_step((high - low) / lines)
+    if whole { step = max(step, 1.0) }
+    if wide {
+        low = floor_of(low / step + 1e-9) * step
+        high = ceil_of(high / step - 1e-9) * step
+    }
+    return Scale(low, high, step, 0.0, 1.0)
+}
+fn placed(s: Scale, from: Float64, to: Float64) -> Scale = Scale(s.low, s.high, s.step, from, to)
+fn at_scale(s: Scale, x: Float64) -> Float64 = s.from + (x - s.low) / (s.high - s.low) * (s.to - s.from)
+struct Mark { place: Float64, name: String }
+fn marks_of(s: Scale) -> Array<Mark> {
+    first = ceil_of(s.low / s.step - 1e-9)
+    count = int(max(0.0, min(50.0, floor_of(s.high / s.step + 1e-9) - first)))
+    size = int(floor_of(low_log10(s.step)))
+    // ทั้งแกนเขียนแบบเดียวกัน
+    most = max(abs(s.low), abs(s.high))
+    far = is_odd(most) || size < -6
+    var out: Array<Mark> = []
+    for i in 0..count + 1 {
+        x = (first + f64(i)) * s.step
+        var name = ""
+        if abs(x) < s.step / 2.0 { name = "0" } else if far { name = with_exponent(x, max(0, min(15, int(floor_of(low_log10(abs(x)))) - size))) } else { name = plain_number(x, max(0, 0 - size), most >= 10000.0) }
+        out = push(out, Mark(x, name))
+    }
+    return out
+}
+struct Bins { low: Float64, step: Float64, counts: Array<Int> }
+fn bins_of(all: Array<Float64>) -> Bins {
+    var whole = true
+    for x in all { if !is_whole(x) { whole = false } }
+    // จำนวนครั้งที่ต้องเพิ่มเป็นสองเท่าจึงถึงจำนวนค่า
+    var lines = 1
+    var size = 1
+    while size < len(all) {
+        size = size * 2
+        lines += 1
+    }
+    s = scale_of(all, f64(min(lines, 30)), true, whole)
+    count = int(max(1.0, min(100.0, f64(round((s.high - s.low) / s.step)))))
+    var counts: Array<Int> = []
+    for i in 0..count { counts = push(counts, 0) }
+    for x in all {
+        // 0.3 น้อยกว่าสามก้าวของ 0.1 นิดเดียว
+        at = min(count - 1, int(max(0.0, floor_of((x - s.low) / s.step + 1e-9))))
+        counts[at] = counts[at] + 1
+    }
+    return Bins(s.low, s.step, counts)
+}
+
+// ---- ของบนหน้า ----
+
+fn one(x: Float64) -> String = even_fixed(x, 1)
+fn svg_escaped(s: String) -> String {
+    var fine = true
+    var bad = false
+    for c in codes(s) {
+        if c < 32 || c >= 127 && c < 160 || c == 0xfffe || c == 0xffff { bad = true }
+        if c == 38 || c == 60 || c == 62 || c == 34 || c == 39 { fine = false }
+    }
+    var out = s
+    if bad { out = from_codes(map(codes(s), without_control)) }
+    if fine { return out }
+    return replace(replace(replace(replace(replace(out, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;"), "'", "&#39;")
+}
+// XML เก็บตัวเหล่านี้ไม่ได้
+fn without_control(c: Int) -> Int {
+    if c < 32 || c >= 127 && c < 160 || c == 0xfffe || c == 0xffff { return 32 }
+    return c
+}
+fn text_at(x: Float64, y: Float64, look: String, s: String) -> String = "<text x=\"" + one(x) + "\" y=\"" + one(y) + "\" " + look + ">" + svg_escaped(s) + "</text>"
+fn line_at(x: Float64, y: Float64, x2: Float64, y2: Float64, color: String) -> String = "<line x1=\"" + one(x) + "\" y1=\"" + one(y) + "\" x2=\"" + one(x2) + "\" y2=\"" + one(y2) + "\" stroke=\"" + color + "\"/>"
+// สิ่งที่ตัวชี้แสดงบนเครื่องหมายที่มาด้วย
+// name เขียนแบบของ SVG แล้ว
+fn named_mark(mark: String, name: String) -> String = "<g><title>" + name + "</title>" + mark + "</g>"
+fn dot_at(x: Float64, y: Float64, color: String, name: String) -> String = named_mark("<circle cx=\"" + one(x) + "\" cy=\"" + one(y) + "\" r=\"4\" fill=\"" + color + "\" stroke=\"#ffffff\" stroke-width=\"2\" paint-order=\"stroke\"/>", name)
+fn pair_at(along: Float64, up: Float64, across: Bool) -> String {
+    if across { return one(up) + " " + one(along) }
+    return one(along) + " " + one(up)
+}
+// แท่งจาก base ถึง tip มุมที่ปลายมน across: แท่งนอน
+fn bar_at(start: Float64, end: Float64, base: Float64, tip: Float64, across: Bool, color: String, name: String) -> String {
+    curve = min(min(4.0, (end - start) / 2.0), abs(tip - base))
+    var near = tip - curve
+    if tip < base { near = tip + curve }
+    mark = "<path d=\"M" + pair_at(start, base, across) + "L" + pair_at(start, near, across) + "Q" + pair_at(start, tip, across) + " " + pair_at(start + curve, tip, across) + "L" + pair_at(end - curve, tip, across) + "Q" + pair_at(end, tip, across) + " " + pair_at(end, near, across) + "L" + pair_at(end, base, across) + "Z\" fill=\"" + color + "\"/>"
+    return named_mark(mark, name)
+}
+fn grey_text(anchor: String) -> String {
+    if anchor == "" { return "font-size=\"12\" fill=\"#666666\"" }
+    return "font-size=\"12\" fill=\"#666666\" text-anchor=\"" + anchor + "\""
+}
+fn dark_text(anchor: String) -> String = "font-size=\"12\" fill=\"#191919\" text-anchor=\"" + anchor + "\""
+fn label_of(series: String, name: String, x: Float64) -> String {
+    if series == "" { return name + ": " + shown_value(x) }
+    return series + ", " + name + ": " + shown_value(x)
+}
+
+// ---- ทั้งหน้า ----
+
+struct Area { left: Float64, right: Float64, top: Float64, bottom: Float64 }
+fn chart_drawn(c: Chart) -> String {
+    count = len(c.series)
+    var all: Array<Float64> = []
+    if c.kind == "histogram" { for x in c.at { if !is_na(x) { all = push(all, x) } } }
+    for y in c.series { for x in y { if !is_na(x) { all = push(all, x) } } }
+    var bins = Bins(0.0, 1.0, [])
+    var up = Scale(0.0, 1.0, 1.0, 0.0, 1.0)
+    if c.kind == "histogram" {
+        bins = bins_of(all)
+        up = scale_of([0.0, f64(max(1, max(bins.counts)))], 5.0, true, true)
+    } else if c.kind == "bar" {
+        up = scale_of(push(all, 0.0), 5.0, true, false)
+        // แท่งที่สูงศูนย์ทุกแท่งยังตั้งอยู่บนเส้นล่าง
+        if up.low < 0.0 && up.high > 0.0 {
+            var flat = true
+            for x in all { if x != 0.0 { flat = false } }
+            if flat { up = scale_of([0.0, 1.0], 5.0, true, false) }
+        }
+    } else { up = scale_of(all, 5.0, true, false) }
+    lines = marks_of(up)
+    // ส่วนที่อยู่เหนือเครื่องหมาย
+    var top = 16.0
+    var title_at = 0.0
+    if c.title != "" {
+        top += 28.0
+        title_at = top - 14.0
+    }
+    var legend = ""
+    var titled = false
+    for n in c.titles { if n != "" { titled = true } }
+    if titled {
+        var x = 16.0
+        top += 22.0
+        for i, n in c.titles {
+            name = short_text(n, 12.0, 200.0)
+            room = width_of(name, 12.0) + 36.0
+            if x > 16.0 && x + room > 704.0 {
+                x = 16.0
+                top += 20.0
+            }
+            legend += "<rect x=\"" + one(x) + "\" y=\"" + one(top - 10.0 - 10.0) + "\" width=\"12\" height=\"12\" rx=\"3\" fill=\"" + color_of(i) + "\"/>"
+            legend += text_at(x + 18.0, top - 10.0, "font-size=\"12\" fill=\"#191919\"", name)
+            x += room
+        }
+    }
+    // แท่งนอนมีตัวเลขข้างล่างและชื่ออยู่ข้าง ๆ
+    var widest = 0.0
+    for m in lines { widest = max(widest, width_of(m.name, 12.0)) }
+    slot = (688.0 - widest - 12.0) / f64(max(1, len(c.names)))
+    var longest = 0.0
+    for n in c.names { longest = max(longest, width_of(n, 12.0)) }
+    across = c.kind == "bar" && (longest + 8.0 > slot || slot < 6.0 * f64(count))
+    var upper = c.y_title
+    var side = c.x_title
+    if across {
+        upper = c.x_title
+        side = c.y_title
+    }
+    var upper_at = 0.0
+    if upper != "" {
+        top += 22.0
+        upper_at = top - 8.0
+    }
+    top += 8.0
+    var left = 24.0 + widest
+    var right = 696.0
+    if across {
+        left = 24.0 + min(longest, 200.0)
+        right = 676.0
+    }
+    var below = 24.0
+    if side != "" { below = 46.0 }
+    row = f64(count) * 16.0 + f64(max(count, 1) - 1) * 2.0 + 12.0
+    var height = 420.0
+    if across { height = max(top + row * f64(len(c.names)) + below + 16.0, 160.0) }
+    bottom = height - 16.0 - below
+    area = Area(left, right, top, bottom)
+
+    var page = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 720 " + even_fixed(height, 0) + "\" width=\"720\" height=\"" + even_fixed(height, 0) + "\" role=\"img\" font-family=\"system-ui, -apple-system, 'Segoe UI', 'Noto Sans Thai', Thonburi, sans-serif\" aria-label=\""
+    if c.title == "" { page += "chart" } else { page += svg_escaped(c.title) }
+    page += "\"><rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>"
+    if c.title != "" { page += text_at(16.0, title_at, "font-size=\"16\" font-weight=\"600\" fill=\"#191919\"", short_text(c.title, 16.0, 688.0)) }
+    page += legend
+    if upper != "" { page += text_at(16.0, upper_at, grey_text(""), short_text(upper, 12.0, 688.0)) }
+    if side != "" { page += text_at((left + right) / 2.0, height - 16.0 + 2.0, grey_text("middle"), short_text(side, 12.0, right - left)) }
+    if across { up = placed(up, left, right) } else { up = placed(up, bottom, top) }
+    var free = 0.0 - 1e300
+    for m in lines {
+        at = at_scale(up, m.place)
+        // แท่งและจำนวนเริ่มที่ศูนย์
+        var color = "#e6e6e6"
+        if m.place == 0.0 && (c.kind == "bar" || c.kind == "histogram") { color = "#a6a6a6" }
+        if across {
+            page += line_at(at, top, at, bottom, color)
+            half = width_of(m.name, 12.0) / 2.0
+            if at - half > free {
+                page += text_at(at, bottom + 18.0, grey_text("middle"), m.name)
+                free = at + half + 8.0
+            }
+        } else {
+            page += line_at(left, at, right, at, color)
+            page += text_at(left - 8.0, at + 4.0, grey_text("end"), m.name)
+        }
+    }
+    if len(all) == 0 { page += text_at((left + right) / 2.0, (top + bottom) / 2.0, grey_text("middle"), "no data") }
+    if c.kind == "bar" { page += bars_drawn(c, up, area, across) } else if c.kind == "histogram" { page += bins_drawn(bins, up, area) } else { page += points_drawn(c, up, area, longest) }
+    return page + "</svg>"
+}
+// ตัวเลขใต้เครื่องหมาย
+fn below_drawn(along: Scale, bottom: Float64) -> String {
+    var out = line_at(along.from, bottom, along.to, bottom, "#a6a6a6")
+    var free = 0.0 - 1e300
+    for m in marks_of(along) {
+        half = width_of(m.name, 12.0) / 2.0
+        at = at_scale(along, m.place)
+        if at - half > free {
+            out += text_at(at, bottom + 18.0, grey_text("middle"), m.name)
+            free = at + half + 8.0
+        }
+    }
+    return out
+}
+fn bins_drawn(b: Bins, up: Scale, area: Area) -> String {
+    high = b.low + b.step * f64(len(b.counts))
+    var step = b.step
+    while (high - b.low) / step > 12.0 { step = nice_step(step * 1.5) }
+    along = Scale(b.low, high, step, area.left, area.right)
+    var out = below_drawn(along, area.bottom)
+    for i, n in b.counts { if n > 0 {
+        from = b.low + f64(i) * b.step
+        name = f"{shown_value(from)} – {shown_value(from + b.step)}: {n}"
+        out += bar_at(at_scale(along, from) + 1.0, at_scale(along, from + b.step) - 1.0, area.bottom, at_scale(up, f64(n)), false, color_of(0), name)
+    } }
+    return out
+}
+fn points_drawn(c: Chart, up: Scale, area: Area, longest: Float64) -> String {
+    var out = ""
+    var places: Array = []
+    if c.named {
+        slot = (area.right - area.left) / f64(max(1, len(c.names)))
+        // ชื่อเท่าที่มีที่
+        every = int(max(1.0, ceil_of((min(longest, 200.0) + 12.0) / slot)))
+        for i, n in c.names {
+            at = area.left + slot * (f64(i) + 0.5)
+            places = push(places, at)
+            if i % every == 0 {
+                half = min(width_of(n, 12.0), 200.0) / 2.0
+                out += text_at(min(max(at, 16.0 + half), 704.0 - half), area.bottom + 18.0, grey_text("middle"), short_text(n, 12.0, 200.0))
+            }
+        }
+    } else {
+        var all: Array<Float64> = []
+        for x in c.at { if !is_na(x) { all = push(all, x) } }
+        along = placed(scale_of(all, 7.0, c.kind == "scatter", false), area.left + 6.0, area.right - 6.0)
+        out += below_drawn(along, area.bottom)
+        for x in c.at { if is_na(x) { places = push(places, x) } else { places = push(places, at_scale(along, x)) } }
+    }
+    for i, y in c.series { out += series_drawn(c, up, places, i, y) }
+    return out
+}
+fn series_drawn(c: Chart, up: Scale, places: Array, i: Int, y: Array) -> String {
+    color = color_of(i)
+    var there: Array<Bool> = []
+    for k, x in places { there = push(there, !is_na(x) && !is_na(y[k])) }
+    var out = ""
+    if c.kind == "line" {
+        // ค่าที่หายไปเป็นช่องว่าง
+        var path: Array<String> = []
+        var on = false
+        for k in 0..len(there) {
+            if there[k] {
+                if on { path = push(path, "L") } else { path = push(path, "M") }
+                path = push(path, one(places[k]) + " " + one(at_scale(up, y[k])))
+            }
+            on = there[k]
+        }
+        out = "<path d=\"" + join(path, "") + "\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"2\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>"
+    }
+    few = c.kind == "scatter" || len(there) <= 30
+    var dots: Array<String> = []
+    title = svg_escaped(c.titles[i])
+    for k in 0..len(there) { if there[k] {
+        // จุดที่อยู่ระหว่างช่องว่างสองช่องไม่เป็นเส้น
+        alone = !(k > 0 && there[max(0, k - 1)]) && !(k + 1 < len(there) && there[min(len(there) - 1, k + 1)])
+        if few || alone {
+            var name = ""
+            if c.named { name = svg_escaped(c.names[k]) } else { name = shown_value(c.at[k]) }
+            dots = push(dots, dot_at(places[k], at_scale(up, y[k]), color, label_of(title, name, y[k])))
+        }
+    } }
+    return out + join(dots, "")
+}
+fn bars_drawn(c: Chart, up: Scale, area: Area, across: Bool) -> String {
+    var from = area.left
+    var to = area.right
+    var most = 24.0
+    if across {
+        from = area.top
+        to = area.bottom
+        most = 16.0
+    }
+    count = f64(len(c.series))
+    slot = (to - from) / f64(max(1, len(c.names)))
+    var thick = 1.0
+    if len(c.series) > 0 { thick = max(1.0, min(most, (slot * 0.8 - (count - 1.0) * 2.0) / count)) }
+    group = thick * count + 2.0 * (count - 1.0)
+    base = at_scale(up, 0.0)
+    // ตัวเลขที่ปลายเฉพาะเมื่อไม่เต็มกราฟ
+    told = len(c.series) == 1 && (across || len(c.names) <= 20)
+    var out = ""
+    for i, name in c.names {
+        middle = from + slot * (f64(i) + 0.5)
+        shown = short_text(name, 12.0, 200.0)
+        if across { out += text_at(area.left - 8.0, middle + 4.0, grey_text("end"), shown) } else { out += text_at(middle, area.bottom + 18.0, grey_text("middle"), shown) }
+        for j, all in c.series { if !is_na(all[i]) {
+            y: Float64 = all[i]
+            start = middle - group / 2.0 + f64(j) * (thick + 2.0)
+            tip = at_scale(up, y)
+            out += bar_at(start, start + thick, base, tip, across, color_of(j), label_of(svg_escaped(c.titles[j]), svg_escaped(name), y))
+            text = shown_value(y)
+            wide = width_of(text, 12.0)
+            if told && (across || !(wide + 4.0 > slot)) {
+                if across {
+                    if y >= 0.0 { if tip + 6.0 + wide <= 718.0 { out += text_at(tip + 6.0, middle + 4.0, dark_text("start"), text) } } else if tip - 6.0 - wide >= area.left { out += text_at(tip - 6.0, middle + 4.0, dark_text("end"), text) }
+                } else if y >= 0.0 { out += text_at(middle, tip - 6.0, dark_text("middle"), text) } else if tip + 14.0 < area.bottom { out += text_at(middle, tip + 14.0, dark_text("middle"), text) }
+            }
+        } }
+    }
+    if across { return out + line_at(base, area.top, base, area.bottom, "#a6a6a6") }
+    return out + line_at(area.left, base, area.right, base, "#a6a6a6")
+}

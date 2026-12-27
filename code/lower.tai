@@ -1049,6 +1049,13 @@ fn text_value(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
     return plain(dropped(w, dropped(w, test.b, p), q), test.v, "Bool")
 }
 // ตัวหารของ x % n ที่เป็นกำลังของสอง หรือ 0
+fn shift_for(x: Expr) -> Int {
+    match x {
+        Whole(c) { for i in 1..32 { if shift_left(1, i) == c { return i } } }
+        else {}
+    }
+    return 0
+}
 fn power_of(x: Expr) -> Int {
     match x {
         Both(op, _, by) {
@@ -1109,7 +1116,15 @@ fn calculated_value(b: Body, op: String, p: Got, q: Got, right: Expr) -> Got {
         var code = 3
         if op == "-" { code = 4 }
         if op == "*" { code = 5 }
-        if b.low { return made(b, code, 3, p.v, q.v, -1, 0) }
+        if b.low {
+            // ที่ของช่องในก้อนคือเลขคูณขนาด การเลื่อนรวมอยู่ในคำสั่งอ่านและเขียนได้
+            by = shift_for(right)
+            if op == "*" && by > 0 {
+                times = whole(b, by)
+                return made(times.b, 12, 3, p.v, times.v, -1, 0)
+            }
+            return made(b, code, 3, p.v, q.v, -1, 0)
+        }
         got = made(b, code + 28, 3, p.v, q.v, -1, 0)
         return plain(fail_if(got.b, got.v + 1, 0), got.v, "Int")
     }
@@ -1348,7 +1363,10 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     if starts_with(n, "&low_") { return low_of_library(w, b, n, args) }
     if has(w.all, n) { return own_call_of(w, b, n, args) }
     if has(w.all, "%" + n) { return shape_made(w, b, n, args) }
-    if in_library(w, n, len(args)) { return of_library(w, b, n, args) }
+    // สามฟังก์ชันของหน้าเว็บเว้นตัวกลางได้
+    if len(args) == 2 && has(w.all, "&own_" + n + "_in") { return of_library(w, b, n, n + "_in", args) }
+    if in_library(w, n, len(args)) { return of_library(w, b, n, n, args) }
+    if is_formula(w, n, args) { return of_library(w, b, n, n + "_by", args) }
     if n == "na" && len(args) == 0 {
         none = whole(b, 0)
         tag = whole(none.b, 8)
@@ -1586,7 +1604,16 @@ fn must_be(w: Around, start_with: Got, wanted: String, n: String) -> Got {
     return Got(c, got.v, "", got.own, got.tag, [])
 }
 // filter ของ Array ไม่ใช่ของตาราง
-fn in_library(w: Around, n: String, count: Int) -> Bool = has(w.all, "&own_" + n) && (n != "filter" || count == 4)
+fn in_library(w: Around, n: String, count: Int) -> Bool = has(w.all, "&own_" + n) && (n != "filter" || count == 4) && (n != "mutate" || count == 5)
+// เงื่อนไขหรือการคำนวณของตารางเขียนมาเป็น Array ตัวสุดท้าย
+fn is_formula(w: Around, n: String, args: Array) -> Bool {
+    if !(n == "filter" && len(args) == 2 || n == "mutate" && len(args) == 3) || !has(w.all, "&own_" + n + "_by") { return false }
+    last: Expr = args[len(args) - 1]
+    match last {
+        Items(_) { return true }
+        else { return n == "mutate" }
+    }
+}
 // วงในของ lib/ ที่อยู่ใน run/ ชนิดตามที่ lib/low.tai บอก
 fn low_of_library(w: Around, b: Body, n: String, args: Array) -> Got {
     f: Routine = w.all[n]
@@ -1615,11 +1642,13 @@ fn low_of_library(w: Around, b: Body, n: String, args: Array) -> Got {
     return Got(c, out.v, f.result, is_owned(f.result), -1, [])
 }
 // ฟังก์ชันของภาษาที่อยู่ใน lib/
-fn of_library(w: Around, b: Body, n: String, args: Array) -> Got {
+fn of_library(w: Around, b: Body, n: String, own: String, args: Array) -> Got {
     table = w.all["?takes"]
     var key = f"{n}/*"
     if has(table, f"{n}/{len(args)}") { key = f"{n}/{len(args)}" }
-    takes: Takes = table[key]
+    var takes: Takes = table[key]
+    if own == "filter_by" { takes = Takes(["DataFrame", "Array"], "") }
+    if own == "mutate_by" { takes = Takes(["DataFrame", "String", "Array"], "") }
     // เกิดเมื่อเรียกผ่านค่าที่เป็นฟังก์ชันเท่านั้น ที่เรียกตรงถูกตรวจแล้ว
     if len(takes.types) != len(args) { return question(w, b, "$fail", [Words("invalid arguments to " + n)]) }
     var c = b
@@ -1634,14 +1663,14 @@ fn of_library(w: Around, b: Body, n: String, args: Array) -> Got {
     for i, x in all {
         var got = Got(c, x.v, x.type, x.own, x.tag, x.parts)
         // ชนิดของ lib/ ตรวจในนั้น เพราะบางฟังก์ชันรับได้สองชนิด
-        // arrange กับ group_by รับชื่อเดียวหรือหลายชื่อ
-        several = i == 1 && (n == "arrange" || n == "group_by")
+        // arrange, group_by และการรวมตารางรับชื่อเดียวหรือหลายชื่อ
+        several = i == 1 && (n == "arrange" || n == "group_by") || i == 2 && ends_with(n, "_join")
         if !several && !in_words(takes.types[i], " number DataFrame CsvScan ") && takes.types[i] != "" { got = must_be(w, got, takes.types[i], n) }
         c = wait(no_wait(got.b, x.v), got)
         ready = push(ready, Kept(got.v, got.type, got.own, got.tag, got.parts))
     }
     h = hidden_values(w, c, ready)
-    return with_hidden(w, c, h, Invoke("&own_" + n, h.args))
+    return with_hidden(w, c, h, Invoke("&own_" + own, h.args))
 }
 fn of_words(w: Around, b: Body, n: String, call: String, all: Array) -> Got {
     how = split(call, " ")

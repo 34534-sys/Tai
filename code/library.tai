@@ -11,7 +11,7 @@ import program
 import tree
 
 // ฟังก์ชัน:ไฟล์
-fn library_table() -> String = " dot:vectors vadd:vectors dataframe:frame nrow:frame ncol:frame names:frame select:frame head:frame drop_na:frame fill_na:frame arrange:frame read_csv:csv read_csv_as:csv write_csv:csv overwrite_csv:csv scan_csv:csv scan_csv_as:csv "
+fn library_table() -> String = " dot:vectors vadd:vectors dataframe:frame nrow:frame ncol:frame names:frame select:frame head:frame drop_na:frame fill_na:frame arrange:frame read_csv:csv read_csv_as:csv write_csv:csv overwrite_csv:csv scan_csv:scan scan_csv_as:scan mutate:formula group_by:frame summarize:groups inner_join:joins left_join:joins semi_join:joins anti_join:joins chart:chart svg:chart element:html component:html html_page:html html_response:html css_response:html form_decode:html "
 fn library_file(n: String) -> String {
     after = split(library_table(), f" {n}:")
     if len(after) == 1 { return "" }
@@ -53,6 +53,8 @@ fn library_for(folder: String, steps: Array) -> Array {
         if contains(shown, "DataFrame") || contains(shown, "CsvScan") { all = with_library(all, folder, "frame") }
     }
     if len(all.files) == 0 { return [] }
+    // filter เป็นของ Array ด้วย เงื่อนไขของตารางจึงมาเมื่อมีตารางแล้ว
+    if contains(all.files, "frame") { for c in calls_in(steps, []) { if c.name == "filter" { all = with_library(all, folder, "formula") } } }
     done = link_program(all.steps, all.owners, all.files, all.imports, all.targets)
     if done.error != "" { fail(f"lib/: {done.error}") }
     var names: Dict<Bool> = {}

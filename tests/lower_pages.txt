@@ -1,0 +1,156 @@
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+c0 = attempt(chart("scatter", [na(), 0, na(), na(), na(), na(), 0, 0, na(), 0, na(), 0, na(), na(), 0, na(), 0, na(), na()], {"x\ny": [na(), na(), 100000000000, 1000000000000000, na(), 10000000000000000, na(), 10000000000000000, 1, 100, na(), na(), 100000000000000, 1000, 100000000000000, 10000, 1000000, 100000000000000000, na()], "": [na(), na(), na(), na(), 8.97, na(), na(), -7.4, na(), na(), na(), 7.22, na(), na(), -5.8, 6.42, -8.2, na(), na()], "a\"b": [na(), na(), na(), na(), na(), na(), 1000000.0007450273, 1000000.0002161475, 1000000.0001458538, na(), na(), 1000000.0002024011, 1000000.0008232405, 1000000.0006264114, na(), na(), 1000000.000300207, na(), na()], "ก่อนที่": [na(), na(), na(), 0.7399318060193794, na(), 0.2689860578830856, 0.9508318233019869, 0.46515925209796294, 0.9220968025919403, na(), na(), na(), na(), 0.14344936227348537, 0.8576891767664968, na(), 0.2659791678522363, 0.6912070444682148, 0.7980693463214418]}, title="Sales", y_title="Sales"))
+print(c0.error)
+if c0.ok { print(svg(c0.value)) }
+c1 = attempt(chart("line", ["", "日本", "a long name of something that is wider than most"], [1.5, 0.3, 0.2], x_title="Sales", y_title=""))
+print(c1.error)
+if c1.ok { print(svg(c1.value)) }
+c2 = attempt(chart("line", [0.15117847620165592, 0.43903099363235965, 0.883896531714171, 0.7561179169100481, 0.7775199267154597, 0.5256843065025745, 0.892391125672556, 0.5926596732605118, 0.6439670395005552, 0.369314199499334, 0.9384617690601332, 0.9796610121713816, 0.05553359876050912, 0.09147741777035234, 0.37131013335591434, 0.0447022903873322, 0.043473820045424105, 0.0025883270791722257, 0.9861487179358929, 0.9167970026593024, 0.6876761962556506, 0.7269283714776831, 0.970861768881844, 0.6843319356150871, 0.39733729614385316, 0.5163346429442063, 0.9197125750124393, 0.8589453289327911, 0.5304536678444141, 0.010704522968642327, 0.2860240001745409], {"ก่อนที่": [-2.005, -7.244, 3.19, 5.9, 1.0, 6.353, 4.79, 4.733, 4.342, -5.935, -6.728, 1.204, 0.942, -5.5, 5.9, -0.32, -5.66, 5.3, 6.959, 3.0, -8.33, 7.0, 6.54, 6.53, 7.67, 6.95, -4.93, -3.86, -6.2, -8.8, 5.8], "x\ny": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "1,000": [10, 4, 5, 10, 11, 11, 7, 1, 9, 1, 7, 3, 3, 8, 2, 4, 9, 11, 11, 2, 10, 4, 5, 6, 8, 3, 0, 5, 3, 5, 1]}, x_title="Sales"))
+print(c2.error)
+if c2.ok { print(svg(c2.value)) }
+c3 = attempt(chart("scatter", ["", "Wim", "&amp;", "", "Wim", "&amp;", "x\ny", "a\"b", "", "&amp;", "", "a", 2.50, "สีแดง", "x\ny", "ชื่อที่ยาวมากกว่าปกติซึ่งไม่น่าจะพอดีกับที่ที่มีให้ในกราฟนี้เลย", "a\"b", "", 1, "a", "a"], {}, x_title="", y_title=""))
+print(c3.error)
+if c3.ok { print(svg(c3.value)) }
+print(attempt(html_page("日本", "a.css", [])))
+print(attempt(html_page("a long name of something that is wider than most", "/a.css", element("img", {"href": "/a", "src": "/a", "width": "it's"}, ""))))
+print(attempt(html_page("a", element("span", {"action": "/a"}, element("img", {"class": "it's", "src": "/a"}, "")))))
+----
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+print(attempt(form_decode("%41=กa=1&")), attempt(html_response(600, "x")))
+c1 = attempt(chart("histogram", [na(), na(), 0.3, na(), na(), na(), 0.5, na(), 0.3, na(), 2.5, na(), na(), 2.5, 0.3, 2.5, 2.5, 0.5, 1.5, 0.5, na(), na(), 1.5, 1.5, 0.3, 0.5, na(), na(), 0.3, na()], "", title="Sales", x_title="a\"b"))
+print(c1.error)
+if c1.ok { print(svg(c1.value)) }
+c2 = attempt(chart("scatter", [0, 0], [0.7820219012330465, 0.571655994972098], title="Sales", x_title="<b>"))
+print(c2.error)
+if c2.ok { print(svg(c2.value)) }
+print(attempt(form_decode("a=1x+y%0a%zz%zza=1")), attempt(css_response(404, "x")))
+----
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+print(attempt(html_page("red", element("input", {}, ""))))
+print(attempt(html_page("<b>", element("table", {"src": "/a", "width": 7, "value": false}, ""))))
+print(attempt(form_decode("%zz%E0%B8%81%0a=")), attempt(css_response(599, "x")))
+c3 = attempt(chart("scatter", [], [], title="red", x_title="Sales", y_title="Sales"))
+print(c3.error)
+if c3.ok { print(svg(c3.value)) }
+c4 = attempt(chart("line", ["<b>", "x\ny", "1,000", "ชื่อที่ยาวมากกว่าปกติซึ่งไม่น่าจะพอดีกับที่ที่มีให้ในกราฟนี้เลย", "x\ny"], {"a\"b": [na(), na(), na(), na(), na()], "<b>": [na(), na(), na(), na(), na()], "สีแดง": [na(), na(), na(), na(), na()], "Wim": [na(), na(), na(), na(), na()]}, x_title="ก่อนที่", y_title="Sales"))
+print(c4.error)
+if c4.ok { print(svg(c4.value)) }
+print(attempt(form_decode("")), attempt(html_response(600, "x")))
+c6 = attempt(chart("bar", ["red", 1, "Wim"], [307250940471.3393, 1.8082098631984933e-07, -0.007857112980527268], title="日本", x_title="red", y_title="Wim"))
+print(c6.error)
+if c6.ok { print(svg(c6.value)) }
+print(attempt(form_decode("")), attempt(css_response(600, "x")))
+----
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+c0 = attempt(chart("scatter", [na(), na(), na(), na(), na(), na(), na(), na(), na(), na(), na(), na()], [na(), na(), na(), na(), na(), na(), na(), na(), na(), na(), na(), na()], title="😀", y_title=""))
+print(c0.error)
+if c0.ok { print(svg(c0.value)) }
+print(attempt(html_page("ก่อนที่", [element("div", {"class": 7}, [])])))
+print(attempt(html_page("😀", "/a b", element("div", {}, element("img", {}, "")))))
+----
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+print(attempt(html_page("a", "", [element("img", {"hidden": 1.50}, "")])))
+c1 = attempt(chart("histogram", [0, 0, 0, 0, 0, 0, 0, 0], x_title="ก่อนที่"))
+print(c1.error)
+if c1.ok { print(svg(c1.value)) }
+print(attempt(form_decode("=+=%4%E0%B8%81")), attempt(css_response(404, "x")))
+print(attempt(form_decode("%%4%0aa=1%4x+ya=1ก")), attempt(html_response(404, "x")))
+print(attempt(html_page("😀", "", element("table", {}, Point(1, "x")))))
+c5 = attempt(chart("scatter", [na()], {"สีแดง": [na()], "it's": [na()], "a\"b": [na()]}, title="", x_title="a"))
+print(c5.error)
+if c5.ok { print(svg(c5.value)) }
+print(attempt(html_page("a", "#x", component("my-card", [element("div", {"href": "//c", "data-x1": na()}, "&amp;"), chart("line", [na(), na(), na(), na(), na(), na(), na(), na()], [na(), na(), na(), na(), na(), na(), na(), na()], x_title="a", y_title="Sales")]))))
+print(attempt(form_decode("x+y")), attempt(html_response(600, "x")))
+----
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+print(attempt(form_decode("%zz")), attempt(css_response(199, "x")))
+print(attempt(html_page("it's", [element("span", {}, Point(1, "x"))])))
+print(attempt(form_decode("%E0%B8%81a=1%zzก&a=1")), attempt(html_response(599, "x")))
+print(attempt(html_page("&amp;", "", [[], [2.50, {"tag": "p"}, 2.50], [true, true]])))
+----
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+c0 = attempt(chart("line", ["it's", "", "สีแดง", "it's", "日本", "red", "it's", na(), "สีแดง", "日本", "日本", "<b>", "1,000", true, "a\"b", "1,000", "日本", "สีแดง", "a\"b", "日本", "a\"b"], [0.6116821635880605, 0.6683351732317696, 0.4176491075087335, 0.20021550015536882, 0.6985115830018618, 0.33838840656301783, na(), 0.2624251460483622, 0.5764205019438976, 0.929880337167817, 0.15352823781949732, 0.42737593850579514, 0.446624461552394, 0.9439595721389427, 0.7978436641056774, 0.9510519536875034, 0.06806779697017717, na(), na(), 0.49873771851275417, 0.09714135410319602], title="Sales", x_title="Sales"))
+print(c0.error)
+if c0.ok { print(svg(c0.value)) }
+c1 = attempt(chart("histogram", [0, 10, 6, 10, 8, 11, 3, 4, 4, 11, 5, 3, 7, 10, 0, 5, 6, 1, 8, 11, 10, 9, 9, 9, 2, 5, 7, 0, 10, 0, 5, 8, 9, 0, 0, 2, 3, 9, 11, 11, 1, 11, 11, 6, 3, 8, 11, 5, 6, 11, 0, 11, 2, 2, 9, 4, 0, 8, 11, 4], title="Sales", x_title="Sales", y_title="&amp;"))
+print(c1.error)
+if c1.ok { print(svg(c1.value)) }
+print(attempt(html_page("￾", element("h1", {}, element("section", 2.50)))))
+print(attempt(form_decode("%ffa=1&=")), attempt(css_response(600, "x")))
+print(attempt(form_decode("&=%zz%ff")), attempt(html_response(199, "x")))
+----
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+c0 = attempt(chart("line", ["a long name of something that is wider than most", "a long name of something that is wider than most", "日本", "<b>", "ชื่อที่ยาวมากกว่าปกติซึ่งไม่น่าจะพอดีกับที่ที่มีให้ในกราฟนี้เลย", "日本", "&amp;", "ชื่อที่ยาวมากกว่าปกติซึ่งไม่น่าจะพอดีกับที่ที่มีให้ในกราฟนี้เลย", "&amp;", "ชื่อที่ยาวมากกว่าปกติซึ่งไม่น่าจะพอดีกับที่ที่มีให้ในกราฟนี้เลย", "", "&amp;"], {}, x_title="Sales", y_title="Sales"))
+print(c0.error)
+if c0.ok { print(svg(c0.value)) }
+print(attempt(html_page("ก่อนที่", [Node("p", {}, "y"), true, Node("p", {}, "y")])))
+print(attempt(html_page("", "//x", [element("section", {}, "a")])))
+c3 = attempt(chart("histogram", [871494.4307694128, 2.1425764448604046e-18, na()], "", title="", x_title="Sales", y_title="a\"b"))
+print(c3.error)
+if c3.ok { print(svg(c3.value)) }
+----
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+print(attempt(form_decode("ก+%zz%4")), attempt(html_response(199, "x")))
+c1 = attempt(chart("bar", [], {"Wim": [], "日本": []}, title="it's", x_title="Sales"))
+print(c1.error)
+if c1.ok { print(svg(c1.value)) }
+c2 = attempt(chart("scatter", [], [], x_title="", y_title="Sales"))
+print(c2.error)
+if c2.ok { print(svg(c2.value)) }
+print(attempt(form_decode("%")), attempt(html_response(599, "x")))
+c4 = attempt(chart("line", [3.916615843958127e21], [na()], title="", y_title="Sales"))
+print(c4.error)
+if c4.ok { print(svg(c4.value)) }
+print(attempt(html_page("ก่อนที่", element("span", element("input", "")))))
+----
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+print(attempt(form_decode("a+=%")), attempt(html_response(600, "x")))
+c1 = attempt(chart("histogram", [0.0002432, 0.07200000000000001], y_title="Sales"))
+print(c1.error)
+if c1.ok { print(svg(c1.value)) }
+print(attempt(html_page("", element("table", {"href": "//c", "id": 1.50}, []))))
+----
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+print(attempt(html_page("<b>", "", [[], {"tag": "p"}])))
+print(attempt(html_page("x\ny", "", element("img", {}, [element("p", {"hidden": 7}, [2.50]), chart("histogram", [0, 0, 0], "", x_title="Sales", y_title="")]))))
+c2 = attempt(chart("pie", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], {"&amp;": [-2.6, -8.985, 4.96, -0.87, -6.5, 0.004, -2.18, -7.494, 7.73, [1], -3.004, 2.363, -8.8, 7.2, 0.049, 8.75, -4.3, 8.8, 5.17, -2.2, -2.3], "x\ny": [7, 2, 10, 10, 1, 4, 9, 7, 6, 2, 10, 6, 5, 2, 1, 3, 2, 5, 4, 7, 1], "😀": [1000, 1, 100000000000000000, 100000000000000000, 1000000000, 10000000000, 1000, 10000000000000, 1000000000, 1000000000, 1000000000000000, 100000000000000, 1000000000000000, 100000000000000000, 1000000000000000, 10, 1000000, 100000000000000, 100000, 1000, 10000000000], "สีแดง": [8986444957469.275, -370537536.912793, -5.9445899903707295e25, -870761165.0895228, 3.4109184021325436e-15, 5.74666219451031e24, 3.597878649469843e22, -2.9558803784595236e-18, 9.636302519902895e20, -2.6959954820752906e-08, 7658.5919658325865, 1.5467038011927458e34, 876.8516738187819, -1.313156567634981e33, -20.10875582750742, 6.190541020304978e26, -9.072308254879815, -1046818268955929.1, -0.07139418927123574, -80617240243765.16, -2929894717.076471]}, title="&amp;", x_title="ชื่อที่ยาวมากกว่าปกติซึ่งไม่น่าจะพอดีกับที่ที่มีให้ในกราฟนี้เลย", y_title="Sales"))
+print(c2.error)
+if c2.ok { print(svg(c2.value)) }
+print(attempt(html_page("日本", "//x", element("h1", {}, {"tag": "p"}))))
+----
+struct Node { tag: String, attrs: Dict, children: String }
+struct Point { id: Int, title: String }
+c0 = attempt(chart("histogram", [5.056, 3.5, 0.451, 5.113, 1.8, 8.81, -5.546, -5.668], "", title="Sales", x_title="Sales", y_title="Wim"))
+print(c0.error)
+if c0.ok { print(svg(c0.value)) }
+print(attempt(html_page("&amp;", element("h1", {}, Node("p", {}, "y")))))
+c2 = attempt(chart("scatter", [10, na(), 2, na(), 9, 11, 2, na(), 5, na(), 2, 0], {"日本": [0, na(), 0, na(), na(), 0, na(), na(), 0, na(), 0, na()]}, title="Sales", x_title="Sales"))
+print(c2.error)
+if c2.ok { print(svg(c2.value)) }
+c3 = attempt(chart("histogram", [], x_title="x\ny", y_title="<b>"))
+print(c3.error)
+if c3.ok { print(svg(c3.value)) }
+c4 = attempt(chart("histogram", [-5.556, 8.184, -1.61, -3.52, -3.83, -3.8, -6.485, -0.4, 1.9, -3.71, -1.92, -8.851, -4.188, 4.9, -4.688, 5.2, 1.585, -3.5, -9.0], title="Sales", y_title="Sales"))
+print(c4.error)
+if c4.ok { print(svg(c4.value)) }
+----
+// ครึ่งพอดี เลขชี้กำลัง และชื่อยาว
+print(svg(chart("line", [1e-300, 2e-300], [0.0, 1e300], title="ก่อนที่จะยาวเกินกว่าที่ที่มีให้ในหัวของกราฟนี้ซึ่งกว้างเพียงเจ็ดร้อยยี่สิบจุดเท่านั้นและยังไม่จบ")))
+print(svg(chart("histogram", [1, 1, 2, 3, 5, 8, 13])))
+print(svg(chart("bar", ["a", "b"], {"x": [0.0, 0], "y <": [na(), 0]}, x_title="x", y_title="y")))
+print(attempt(html_page("t", map(["a", from_codes([0])], fn(s) = element("p", s)))))
+print(form_decode("msg=Tai+%26+%E0%B9%84%E0%B8%97%E0%B8%A2&eq=a%3Db"), html_response(200, "x"), css_response(599, ""))
+print(attempt(html_page("t", element("my", {"id": 1}, "x"))), html_page("a", "/a.css", component("my-card", "/b.css", [1, 2.5, true])))
+f = element
+print(f("p", {"id": "x"}, "y"))

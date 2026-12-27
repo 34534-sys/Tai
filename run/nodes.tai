@@ -1,0 +1,22 @@
+// ค่าที่มีชื่อ คือ Dict และ struct ทั้งสองแบบใช้เป็นหน้าเว็บและกราฟได้ ใช้โดย lib/html.tai และ lib/chart.tai
+
+// ชื่อทั้งหมดเรียงตามลำดับ หรือ () เมื่อไม่ใช่ค่าแบบนี้
+fn low_names(tag: Int, x: Int) -> Int {
+    if tag == 6 { return give(5, dict_keys(x)) }
+    if !is_struct(tag, x) { return give(0, 0) }
+    var out = list_new(4, shape_count(x))
+    for k in 0..shape_count(x) { out = list_push(out, 4, shape_key(shape_of(x), shape_in_order(x, k))) }
+    list_keep_items(out)
+    return give(5, out)
+}
+// ค่าของชื่อที่มีอยู่
+fn low_part(tag: Int, x: Int, name: Int) -> Int {
+    if tag == 6 {
+        i = dict_find(x, name)
+        return give_kept(dict_tag(x, i), dict_item(x, i))
+    }
+    i = shape_find(x, name)
+    return give_kept(shape_tag(x, i), shape_item(x, i))
+}
+fn low_bytes(t: Int) -> Int = give(2, size_of(t))
+fn low_log10(x: Float64) -> Int = give(3, memory_bits(system_real("log10", x)))

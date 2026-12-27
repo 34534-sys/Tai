@@ -1,0 +1,176 @@
+// เงื่อนไขและการคำนวณในแถวของตาราง เช่น price * (1 + tax) > limit && !is_na(note)
+//
+// ตัวแยกคำสั่งเขียนมาเป็น Array ที่เริ่มด้วยสิ่งที่ต้องทำ: ["column", ชื่อ] ["value", x] ["either", ชื่อ, x]
+// ["is_na", a] ["!", a] หรือ [เครื่องหมาย, a, b]
+import low
+import frame
+
+// คอลัมน์ซึ่งยาวเท่าคอลัมน์ของตาราง หรือค่าเดียวของทุกแถว
+struct Side { wide: Bool, all: Array }
+
+fn own_filter_by(t, f: Array) {
+    if is_scan(t) { return later(t, ["filter", f]) }
+    d = table_of(t, "filter")
+    return with_rows(d, holding(d, d.rows, f, true))
+}
+fn own_mutate_by(t, name: String, f: Array) {
+    if is_scan(t) { return later(t, ["mutate", name, f]) }
+    d = table_of(t, "mutate")
+    fresh(d, name)
+    side = side_of(d, d.rows, name, f)
+    if side.wide { return with_column(d, name, side.all) }
+    x = side.all[0]
+    type = low_type(x)
+    if !contains(["Int", "Float64", "String", "Bool", "Missing"], type) { fail(f"a column cannot hold {type}") }
+    return with_column(d, name, low_repeated(x, len(d.columns[0])))
+}
+fn own_mutate(t, name: String, from: String, op: String, x) {
+    if is_scan(t) { return later(t, ["mutate", name, from, op, x]) }
+    d = table_of(t, "mutate")
+    fresh(d, name)
+    sign = sign_of(op)
+    if sign == 0 { fail("invalid numeric operator") }
+    left = d.columns[place_of(d, from)]
+    if low_type(x) == "String" { return with_column(d, name, low_calculated(left, d.columns[place_of(d, x)], sign, d.rows, len(left), name)) }
+    // Array ไม่ใช่ตัวเลข ข้อผิดพลาดเหมือนการบวกธรรมดา
+    if low_type(x) == "Array" { calculated(1, x, 1) }
+    return with_column(d, name, low_calculated(left, x, sign, d.rows, len(left), name))
+}
+fn fresh(d: OwnDataFrame, name: String) {
+    if name == "" { fail("expected a name for the new column") }
+    if contains(d.group, name) { fail(f"cannot change '{name}', the table is grouped by it") }
+}
+fn with_column(d: OwnDataFrame, name: String, column: Array) -> OwnDataFrame {
+    for i, n in d.names { if n == name { return OwnDataFrame(d.names, set_at(d.columns, i, column), d.rows, d.group) } }
+    return OwnDataFrame(push(d.names, name), push(d.columns, column), d.rows, d.group)
+}
+fn sign_of(op: String) -> Int {
+    signs: Dict<Int> = { "+": 1, "-": 2, "*": 3, "/": 4, "%": 5 }
+    if has(signs, op) { return signs[op] }
+    return 0
+}
+// 1 น้อยกว่า 2 เท่ากัน 4 มากกว่า ทางตรงข้ามคือ 7 ลบ
+fn way_of(op: String) -> Int {
+    ways: Dict<Int> = { "<": 1, "<=": 3, "==": 2, ">=": 6, ">": 4, "!=": 5 }
+    if has(ways, op) { return ways[op] }
+    return 0
+}
+fn what_of(f: Array) -> String {
+    if len(f) == 0 { fail("invalid formula") }
+    if low_type(f[0]) != "String" { fail("invalid formula") }
+    return f[0]
+}
+fn part_at(f: Array, i: Int) {
+    if i >= len(f) { fail("invalid formula") }
+    return f[i]
+}
+fn under(f: Array, i: Int) -> Array {
+    x = part_at(f, i)
+    if low_type(x) != "Array" { fail("invalid formula") }
+    return x
+}
+fn every(rows: Array, yes: Bool) -> Array {
+    if yes { return rows }
+    return low_range(0)
+}
+// แถวใน rows ที่เงื่อนไขเป็น wanted ตามลำดับเดิม การเทียบกับค่าที่หายไปไม่จริง และตรงข้ามของมันก็ไม่จริง
+fn holding(d: OwnDataFrame, rows: Array, f: Array, wanted: Bool) -> Array {
+    op = what_of(f)
+    if op == "!" { return holding(d, rows, under(f, 1), !wanted) }
+    // ข้างที่สองคิดเฉพาะแถวที่ข้างแรกยังไม่ตัดสิน n != 0 && total / n > 5 จึงไม่หารด้วยศูนย์
+    if op == "&&" && wanted || op == "||" && !wanted { return holding(d, holding(d, rows, under(f, 1), wanted), under(f, 2), wanted) }
+    if op == "&&" || op == "||" {
+        rest = low_rest(rows, holding(d, rows, under(f, 1), wanted))
+        return low_rest(rows, low_rest(rest, holding(d, rest, under(f, 2), wanted)))
+    }
+    if op == "is_na" {
+        side = side_of(d, rows, "", under(f, 1))
+        if !side.wide { return every(rows, is_na(side.all[0]) == wanted) }
+        there = low_present(side.all, rows)
+        if wanted { return low_rest(rows, there) }
+        return there
+    }
+    var ways = way_of(op)
+    if ways == 0 {
+        side = side_of(d, rows, "", f)
+        if side.wide {
+            low_truths(side.all, rows)
+            return low_matching(side.all, rows, 2, wanted)
+        }
+        type = low_type(side.all[0])
+        if type != "Bool" { fail(f"expected Bool, got {type}") }
+        return every(rows, side.all[0] == wanted)
+    }
+    if !wanted { ways = 7 - ways }
+    left = side_of(d, rows, "", under(f, 1))
+    right = side_of(d, rows, "", under(f, 2))
+    if left.wide && right.wide { return low_compared(left.all, right.all, ways, rows) }
+    if left.wide {
+        near = under(f, 1)
+        var key = "column"
+        if len(near) > 1 { if low_type(near[1]) == "String" { key = near[1] } }
+        return cells_like(left.all, rows, key, ways, right.all[0])
+    }
+    if right.wide { return cells_like(right.all, rows, "column", [0, 4, 2, 6, 1, 5, 3][ways], left.all[0]) }
+    return every(rows, compared(left.all[0], right.all[0], ways))
+}
+fn cells_like(column: Array, rows: Array, key: String, ways: Int, x) -> Array {
+    if is_na(x) { fail(f"nothing equals a missing value, use drop_na({key}) or is_na") }
+    return low_matching(column, rows, ways, x)
+}
+fn compared(x, y, ways: Int) -> Bool {
+    if ways == 1 { return x < y }
+    if ways == 2 { return x == y }
+    if ways == 3 { return x <= y }
+    if ways == 4 { return x > y }
+    if ways == 5 { return x != y }
+    return x >= y
+}
+// name คือคอลัมน์ใหม่ที่ข้อความผิดบอก หรือว่าง
+fn side_of(d: OwnDataFrame, rows: Array, name: String, f: Array) -> Side {
+    op = what_of(f)
+    if op == "column" { return Side(true, d.columns[place_of(d, shown_text(f))]) }
+    if op == "either" {
+        n = shown_text(f)
+        if contains(d.names, n) { return Side(true, d.columns[place_of(d, n)]) }
+        return given(d, part_at(f, 2))
+    }
+    if op == "value" { return given(d, part_at(f, 1)) }
+    sign = sign_of(op)
+    if sign == 0 {
+        if way_of(op) == 0 && !contains(["&&", "||", "!", "is_na"], op) { fail("invalid formula") }
+        // จริงหรือเท็จของแต่ละแถว ที่บอกไม่ได้คือค่าที่หายไป
+        return Side(true, low_told(holding(d, rows, f, true), holding(d, rows, f, false), len(d.columns[0])))
+    }
+    a = number_side(d, side_of(d, rows, name, under(f, 1)))
+    b = number_side(d, side_of(d, rows, name, under(f, 2)))
+    if !a.wide && !b.wide { return Side(false, [calculated(a.all[0], b.all[0], sign)]) }
+    if !b.wide { return Side(true, low_calculated(a.all, b.all[0], sign, rows, len(d.columns[0]), name)) }
+    if !a.wide { return Side(true, low_calculated(a.all[0], b.all, sign, rows, len(d.columns[0]), name)) }
+    return Side(true, low_calculated(a.all, b.all, sign, rows, len(d.columns[0]), name))
+}
+fn shown_text(f: Array) -> String {
+    x = part_at(f, 1)
+    if low_type(x) != "String" { fail("invalid formula") }
+    return x
+}
+// ในการคำนวณ ข้อความเป็นได้แค่ชื่อคอลัมน์
+fn number_side(d: OwnDataFrame, side: Side) -> Side {
+    if side.wide { return side }
+    x = side.all[0]
+    if low_type(x) != "String" { return side }
+    return Side(true, d.columns[place_of(d, x)])
+}
+fn calculated(x, y, sign: Int) {
+    if sign == 1 { return x + y }
+    if sign == 2 { return x - y }
+    if sign == 3 { return x * y }
+    if sign == 4 { return x / y }
+    return x % y
+}
+// ค่าจากโปรแกรม Array มีหนึ่งค่าต่อแถวของทั้งตาราง
+fn given(d: OwnDataFrame, x) -> Side {
+    if low_type(x) != "Array" { return Side(false, [x]) }
+    if len(x) != len(d.rows) { fail(f"expected {len(d.rows)} values, one for each row, got {len(x)}") }
+    return Side(true, low_spread(x, d.rows, len(d.columns[0])))
+}

@@ -1,0 +1,72 @@
+// สรุปผลของแต่ละกลุ่ม ตารางอาจมาทีละส่วน กลุ่มเรียงตามที่พบครั้งแรก
+import low
+import frame
+
+struct Output { name: String, fun: String, total: Int, whole: Bool }
+struct Sums { state: Array, group: Array<String>, inputs: Array<String>, of: Array<Int>, outputs: Array }
+
+fn own_summarize(t, wanted: Array) -> OwnDataFrame {
+    if is_scan(t) {
+        scan: OwnCsvScan = t
+        run: fn = scan.run
+        return run(scan, wanted)
+    }
+    d = table_of(t, "summarize")
+    s = sums_for(d, wanted)
+    add_rows(s, d)
+    return summary(s)
+}
+// wanted: [ชื่อใหม่, ฟังก์ชัน, คอลัมน์] หลายชุด
+fn sums_for(d: OwnDataFrame, wanted: Array) -> Sums {
+    var inputs: Array<String> = []
+    var of: Array<Int> = []
+    var ops: Array<Int> = []
+    var outputs: Array = []
+    for one in wanted {
+        if low_type(one) != "Array" { fail("expected aggregation") }
+        if len(one) != 3 { fail("expected aggregation triple") }
+        fun = column_name(one[1])
+        if !contains(["count", "sum", "mean", "min", "max"], fun) { fail("unknown aggregation") }
+        var total = 0
+        var whole = false
+        if fun != "count" {
+            input = column_name(one[2])
+            whole = low_whole(d.columns[place_of(d, input)])
+            if !contains(inputs, input) { inputs = push(inputs, input) }
+            var at = 0
+            for i, x in inputs { if x == input { at = i } }
+            // sum กับ mean ของคอลัมน์เดียวกันใช้ผลรวมเดียวกัน
+            var op = 1
+            if fun == "min" { op = 2 }
+            if fun == "max" { op = 3 }
+            total = -1
+            for i in 0..len(ops) { if ops[i] == op && of[i] == at { total = i } }
+            if total < 0 {
+                total = len(ops)
+                ops = push(ops, op)
+                of = push(of, at)
+            }
+        }
+        outputs = push(outputs, Output(column_name(one[0]), fun, total, whole))
+    }
+    if len(outputs) == 0 { fail("expected aggregation") }
+    for n in d.group { place_of(d, n) }
+    return Sums(low_sums(len(d.group), ops), d.group, inputs, of, outputs)
+}
+fn columns_of(d: OwnDataFrame, names: Array<String>) -> Array<Array> {
+    var out: Array<Array> = []
+    for n in names { out = push(out, d.columns[place_of(d, n)]) }
+    return out
+}
+fn add_rows(s: Sums, d: OwnDataFrame) { low_summed(s.state, columns_of(d, s.group), columns_of(d, s.inputs), s.of, d.rows) }
+fn summary(s: Sums) -> OwnDataFrame {
+    var names = s.group
+    var columns: Array<Array> = []
+    for c in low_labels(s.state) { columns = push(columns, c) }
+    for one in s.outputs {
+        o: Output = one
+        names = push(names, o.name)
+        if o.fun == "count" { columns = push(columns, low_counts(s.state)) } else { columns = push(columns, low_total(s.state, o.total, o.fun == "mean", o.whole)) }
+    }
+    return new_table(names, columns)
+}

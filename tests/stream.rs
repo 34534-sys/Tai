@@ -36,6 +36,10 @@ assert_eq(late.key,["1","01"])
 assert_eq(late.n,[4096,1])
 assert_eq(late.total,[4096.0,2.5])
 assert(contains(attempt(scan_csv("late.csv") |> summarize(n=count())).error,"4098"))
+blank = scan_csv("blank.csv") |> group_by(note) |> summarize(n=count(),total=sum(price))
+assert_eq(blank.note,["","x"])
+assert_eq(blank.n,[5000,1])
+assert_eq(blank.total,[7500.0,2.5])
 projected = scan_csv("late.csv") |> select(key) |> summarize(n=count())
 assert_eq(projected.n,[4097])
 assert(!attempt(scan_csv("bad.csv") |> select(key) |> summarize(n=count())).ok)
@@ -62,6 +66,12 @@ print("ok")
     fs::write(
         root.join("late.csv"),
         format!("key,price\n{}01,2.5\n", "1,1\n".repeat(4096)),
+    )
+    .unwrap();
+    // A quote makes the first records go one by one, the others are read together.
+    fs::write(
+        root.join("blank.csv"),
+        format!("price,note\n\"1.5\",\n{}2.5,x\n", "1.5,\n".repeat(4999)),
     )
     .unwrap();
     fs::write(root.join("bad.csv"), "key,price\na,2\nb\n").unwrap();

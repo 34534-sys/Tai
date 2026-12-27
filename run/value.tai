@@ -33,21 +33,21 @@ fn value_drop(tag: Int, x: Int) {
 // คืนก้อนที่ไม่มีเจ้าของแล้วและทุกอย่างที่มันเป็นเจ้าของคนเดียว ก้อนที่รอคืนต่อกันผ่านช่องของจำนวนเจ้าของ
 // จึงไม่ใช้ stack ลึกตามโครงของข้อมูล
 fn release(tag: Int, x: Int) {
-    if tag == 4 { give_back(x, memory_get(3, x + 16) + 32) } else {
-        memory_set(3, x, memory_get(3, memory_here(96)))
+    if tag == 4 { give_back(x, word_at(x + 16) + 32) } else {
+        put_word(x, word_at(memory_here(96)))
         // ที่อยู่หารด้วย 8 ลงตัว สามบิตล่างจึงเก็บชนิดได้
-        memory_set(3, memory_here(96), x + bit_and(tag, 7))
-        if memory_get(3, memory_here(104)) == 0 {
-            memory_set(3, memory_here(104), 1)
-            var next = memory_get(3, memory_here(96))
+        put_word(memory_here(96), x + bit_and(tag, 7))
+        if word_at(memory_here(104)) == 0 {
+            put_word(memory_here(104), 1)
+            var next = word_at(memory_here(96))
             while next != 0 {
                 kind = bit_and(next, 7)
                 at = next - kind
-                memory_set(3, memory_here(96), memory_get(3, at))
+                put_word(memory_here(96), word_at(at))
                 if kind == 5 { list_free(at) } else if kind == 6 { dict_free(at) } else if kind == 2 { task_free(at) } else if kind == 3 { rows_free(at) } else if kind == 4 { secret_free(at) } else { shape_free(at) }
-                next = memory_get(3, memory_here(96))
+                next = word_at(memory_here(96))
             }
-            memory_set(3, memory_here(104), 0)
+            put_word(memory_here(104), 0)
         }
     }
 }

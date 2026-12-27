@@ -1,0 +1,94 @@
+// อ่านไฟล์ CSV ทีละ 4096 แถวเมื่อสรุปผล ก่อนนั้นเก็บเพียงขั้นตอน ไฟล์จึงใหญ่กว่าหน่วยความจำได้
+// แต่ละส่วนเป็นตารางของตัวเอง ชนิดของคอลัมน์มาจากส่วนแรกหรือจากโปรแกรม
+import low
+import frame
+import csv
+import formula
+import joins
+import groups
+
+fn own_scan_csv(path: String) -> OwnCsvScan = own_scan_csv_as(path, {})
+fn own_scan_csv_as(path: String, schema: Dict) -> OwnCsvScan {
+    low_may_read(path)
+    return OwnCsvScan(path, schema, [], scanned)
+}
+fn scanned(t: OwnCsvScan, wanted: Array) -> OwnDataFrame {
+    // ตารางที่สองของการรวมเตรียมครั้งเดียว
+    var others: Array = []
+    for step in t.steps { if ends_with(step[0], "_join") { others = push(others, other_of(step[1], step[2])) } else { others = push(others, 0) } }
+    r = low_open(t.path)
+    names = header_of(r)
+    var s = reading_from(names, chosen_kinds(names, kinds_for(names, t.schema), t.steps))
+    var sums: Array = []
+    // แถวที่ใช้ไปแล้วรวมแถวหัว
+    var used = 1
+    while s.going {
+        var limit = 0
+        if used == 1 { limit = 4097 - s.row }
+        s = read_more(r, s, limit)
+        ready = (s.row - used) / 4096
+        if ready > 0 || len(s.parts) > 64 { s = joined_up(r, s) }
+        if ready > 0 {
+            for i in 0..ready { sums = batch_added(r, t, s, others, sums, wanted, i * 4096, i * 4096 + 4096) }
+            var rest: Array = []
+            for c in s.parts[0] { if len(c) == 0 { rest = push(rest, c) } else { rest = push(rest, slice(c, ready * 4096, len(c))) } }
+            used += ready * 4096
+            s = Reading(s.names, later_kinds(s.kinds), s.least, s.row, s.most, s.window, [rest], s.why, s.going)
+        }
+        if s.why != "" { fail(s.why) }
+    }
+    if s.row > used || used == 1 {
+        if len(s.parts) > 0 { s = joined_up(r, s) }
+        sums = batch_added(r, t, s, others, sums, wanted, 0, s.row - used)
+    }
+    return summary(sums[0])
+}
+// select ที่มาก่อนบอกว่าไม่ต้องอ่านคอลัมน์ใด
+fn chosen_kinds(names: Array<String>, kinds: Array<Int>, steps: Array) -> Array<Int> {
+    if len(steps) == 0 { return kinds }
+    first: Array = steps[0]
+    if first[0] != "select" { return kinds }
+    for x in first[1] {
+        n = column_name(x)
+        if !contains(names, n) { fail(f"missing column '{n}'") }
+    }
+    var out: Array<Int> = []
+    for i, n in names { if contains(first[1], n) { out = push(out, kinds[i]) } else { out = push(out, 0) } }
+    return out
+}
+// หลังส่วนแรก ชนิดของคอลัมน์ไม่เปลี่ยนแล้ว
+fn later_kinds(kinds: Array<Int>) -> Array<Int> {
+    var out: Array<Int> = []
+    for kind in kinds { out = push(out, [0, 7, 3, 3, 11, 5, 6, 7, 8, 9, 5, 11][kind]) }
+    return out
+}
+fn batch_added(r, t: OwnCsvScan, s: Reading, others: Array, before: Array, wanted: Array, from: Int, to: Int) -> Array {
+    stored = stored_as(s.kinds, s.least)
+    var part: Array = []
+    if len(s.parts) > 0 { part = s.parts[0] }
+    var names: Array<String> = []
+    var columns: Array<Array> = []
+    for i, n in s.names { if s.kinds[i] != 0 {
+        names = push(names, n)
+        columns = push(columns, low_batch(r, part, i, stored[i], from, to))
+    } }
+    if len(names) == 0 { fail("expected at least one column") }
+    var d = OwnDataFrame(names, columns, low_range(to - from), [])
+    for i, step in t.steps { d = stepped(d, step, others[i]) }
+    var sums = before
+    if len(sums) == 0 { sums = [sums_for(d, wanted)] }
+    add_rows(sums[0], d)
+    return sums
+}
+fn stepped(d: OwnDataFrame, step: Array, other) -> OwnDataFrame {
+    n: String = step[0]
+    if n == "select" { return own_select(d, step[1]) }
+    if n == "filter" && len(step) == 2 { return own_filter_by(d, step[1]) }
+    if n == "filter" { return own_filter(d, step[1], step[2], step[3]) }
+    if n == "mutate" && len(step) == 3 { return own_mutate_by(d, step[1], step[2]) }
+    if n == "mutate" { return own_mutate(d, step[1], step[2], step[3], step[4]) }
+    if n == "group_by" { return own_group_by(d, step[1]) }
+    if n == "drop_na" { return own_drop_na(d, step[1]) }
+    if n == "fill_na" { return own_fill_na(d, step[1], step[2]) }
+    return joined(d, n, other)
+}

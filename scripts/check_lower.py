@@ -249,7 +249,8 @@ def some(tai, where, load, seeds):
             out.append((seed, "too long" if os.environ.get("TAI_GUARD") else "wrong", "runs too long"))
             continue
         except limited.TooLarge:
-            out.append((seed, "wrong", "takes too much memory"))
+            # A block of its own pages takes 32 KB or more.
+            out.append((seed, "too large" if os.environ.get("TAI_GUARD") else "wrong", "takes too much memory"))
             continue
         (where / f"p{seed}").unlink()
         same = [(x.returncode, x.stdout, x.stderr) for x in (known, own)]

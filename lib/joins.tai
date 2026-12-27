@@ -1,0 +1,64 @@
+// รวมสองตารางด้วยคอลัมน์ที่มีชื่อเดียวกัน แถวเรียงตามตารางแรก แล้วตามตารางที่สอง
+import low
+import frame
+
+struct Other { table: OwnDataFrame, names: Array<String>, index: Array }
+
+fn own_inner_join(t, right, wanted) = joining(t, "inner_join", right, wanted)
+fn own_left_join(t, right, wanted) = joining(t, "left_join", right, wanted)
+fn own_semi_join(t, right, wanted) = joining(t, "semi_join", right, wanted)
+fn own_anti_join(t, right, wanted) = joining(t, "anti_join", right, wanted)
+fn joining(t, how: String, right, wanted) {
+    if is_scan(t) { return later(t, [how, right, wanted]) }
+    d = table_of(t, how)
+    return joined(d, how, other_of(right, wanted))
+}
+fn other_of(right, wanted) -> Other {
+    if low_type(right) != "DataFrame" { fail("join expects a DataFrame and key names") }
+    var names: Array<String> = []
+    if low_type(wanted) == "String" { names = [wanted] } else {
+        if low_type(wanted) != "Array" { fail("expected join key name") }
+        for x in wanted { names = push(names, column_name(x)) }
+    }
+    var distinct = len(names) > 0
+    for i, n in names { if contains(slice(names, 0, i), n) { distinct = false } }
+    if !distinct { fail("expected distinct join keys") }
+    r: OwnDataFrame = right
+    var keys: Array<Array> = []
+    for n in names { keys = push(keys, r.columns[place_of(r, n)]) }
+    return Other(r, names, low_index(keys, r.rows))
+}
+fn joined(d: OwnDataFrame, how: String, o: Other) -> OwnDataFrame {
+    // 1 กับ 1.0 คือค่าเดียวกัน ข้อความกับตัวเลขไม่มีวันตรงกัน จึงเป็นความผิดพลาดไม่ใช่ผลว่าง
+    r = o.table
+    var keys: Array<Array> = []
+    for n in o.names {
+        a = d.columns[place_of(d, n)]
+        first = low_sort(a, d.rows)
+        second = low_sort(r.columns[place_of(r, n)], r.rows)
+        if first == "Int" && second == "Float64" { keys = push(keys, low_alike(a, 3)) } else if first == "Float64" && second == "Int" { keys = push(keys, low_alike(a, 2)) } else {
+            if first != "" && second != "" && first != second { fail(f"column '{n}' has {first} in the first table and {second} in the second") }
+            keys = push(keys, a)
+        }
+    }
+    if how == "semi_join" { return with_rows(d, low_joined(o.index, keys, d.rows, 2, false)) }
+    if how == "anti_join" { return with_rows(d, low_joined(o.index, keys, d.rows, 3, false)) }
+    var all = 0
+    if how == "left_join" { all = 1 }
+    size = len(d.columns[0])
+    full = len(d.rows) == size && low_full(d.rows)
+    found = low_joined(o.index, keys, d.rows, all, full)
+    var names = d.names
+    var columns = d.columns
+    if low_type(found[0]) == "Array" {
+        columns = []
+        for c in d.columns { columns = push(columns, low_picked(c, found[0], false)) }
+    }
+    for i, n in r.names { if !contains(o.names, n) {
+        var name = n
+        while contains(names, name) { name += "_right" }
+        names = push(names, name)
+        columns = push(columns, low_picked(r.columns[i], found[1], found[2]))
+    } }
+    return OwnDataFrame(names, columns, low_range(len(found[1])), d.group)
+}

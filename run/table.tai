@@ -200,6 +200,11 @@ fn low_matching(a: Int, rows: Int, wanted: Int, tag: Int, x: Int) -> Int {
         for i in 0..size_of(words) { put_byte_at(known + i, bit_and(shift_right(wanted, text_order(list_item(words, i), x)), 1)) }
         put_byte_at(known + 65535, 0)
     }
+    if kind == 4 && tag == 4 {
+        how = 8
+        low = wanted
+        high = x
+    }
     if how == 6 { return low_range(0) }
     if how == 0 || count == 0 { return matching_each(a, rows, wanted, tag, x) }
     out = rows_chosen(how, a + list_head(kind), rows, low, high, none, known)
@@ -278,7 +283,7 @@ fn rows_chosen(how: Int, values: Int, rows: Int, low: Int, high: Int, none: Int,
     put_word(at + 56, high)
     put_word(at + 64, none)
     put_word(at + 72, known)
-    if parts == 1 { choose_rows(at, 0, how) } else if how == 1 { share_out(parts, at, code_here("@choose_1")) } else if how == 2 { share_out(parts, at, code_here("@choose_2")) } else if how == 3 { share_out(parts, at, code_here("@choose_3")) } else if how == 4 { share_out(parts, at, code_here("@choose_4")) } else if how == 5 { share_out(parts, at, code_here("@choose_5")) } else { share_out(parts, at, code_here("@choose_7")) }
+    if parts == 1 { choose_rows(at, 0, how) } else if how == 1 { share_out(parts, at, code_here("@choose_1")) } else if how == 2 { share_out(parts, at, code_here("@choose_2")) } else if how == 3 { share_out(parts, at, code_here("@choose_3")) } else if how == 4 { share_out(parts, at, code_here("@choose_4")) } else if how == 5 { share_out(parts, at, code_here("@choose_5")) } else if how == 7 { share_out(parts, at, code_here("@choose_7")) } else { share_out(parts, at, code_here("@choose_8")) }
     var all = 0
     var odd = false
     size = word_at(at + 32)
@@ -315,6 +320,7 @@ fn choose_3(at: Int, part: Int) -> Int = choose_rows(at, part, 3)
 fn choose_4(at: Int, part: Int) -> Int = choose_rows(at, part, 4)
 fn choose_5(at: Int, part: Int) -> Int = choose_rows(at, part, 5)
 fn choose_7(at: Int, part: Int) -> Int = choose_rows(at, part, 7)
+fn choose_8(at: Int, part: Int) -> Int = choose_rows(at, part, 8)
 // เขียนทุกแถวแล้วเลื่อนไปเมื่อเลือก จึงไม่ต้องเดาทาง
 fn choose_rows(at: Int, part: Int, how: Int) -> Int {
     values = word_at(at)
@@ -344,6 +350,22 @@ fn choose_rows(at: Int, part: Int, how: Int) -> Int {
             x = word_at(values + row * 8)
             put_word(to, row)
             to = to + shift_left(bit_and(memory_truth(x != low), memory_truth(x != none)), 3)
+        }
+    } else if how == 8 {
+        size = size_of(high)
+        var short = 0
+        if size > 0 && size <= 8 { short = shift_left(word_at(high + 32), 64 - size * 8) }
+        for i in from..end {
+            var row = first + i
+            if rows != 0 { row = word_at(rows + i * 8) }
+            t = word_at(values + row * 8)
+            put_word(to, row)
+            if low == 2 || low == 5 {
+                // ข้อความสั้นเทียบเป็นเลขตัวเดียว
+                var same = size_of(t) == size
+                if same && size > 0 { if size <= 8 { same = shift_left(word_at(t + 32), 64 - size * 8) == short } else { same = text_same(t, high) } }
+                to = to + shift_left(memory_truth(same == (low == 2)), 3)
+            } else { to = to + shift_left(bit_and(shift_right(low, text_order(t, high)), 1), 3) }
         }
     } else if how == 3 || how == 4 {
         a = memory_as_real(low)

@@ -180,7 +180,8 @@ fn a_fadd(d: Int, n: Int, m: Int) -> Int = three(0x1e602800, d, n, m)
 fn a_fsub(d: Int, n: Int, m: Int) -> Int = three(0x1e603800, d, n, m)
 fn a_fmul(d: Int, n: Int, m: Int) -> Int = three(0x1e600800, d, n, m)
 fn a_fdiv(d: Int, n: Int, m: Int) -> Int = three(0x1e601800, d, n, m)
-fn a_fmov(d: Int, n: Int) -> Int = 0x1e604000 + n * 32 + d
+// mov ของทั้งรีจิสเตอร์ CPU ของ Apple ทำโดยไม่เสียเวลา ส่วน fmov ระหว่างทศนิยมเสียสองรอบ
+fn a_fmov(d: Int, n: Int) -> Int = 0x4ea01c00 + n * 65536 + n * 32 + d
 fn a_fabs(d: Int, n: Int) -> Int = 0x1e60c000 + n * 32 + d
 fn a_fneg(d: Int, n: Int) -> Int = 0x1e614000 + n * 32 + d
 fn a_fsqrt(d: Int, n: Int) -> Int = 0x1e61c000 + n * 32 + d

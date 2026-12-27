@@ -2,7 +2,8 @@
 import low
 
 struct OwnDataFrame { names: Array<String>, columns: Array<Array>, rows: Array, group: Array<String> }
-struct OwnCsvScan { path: String, schema: Dict, steps: Array }
+// run คือฟังก์ชันใน lib/scan.tai ที่ทำขั้นตอนทั้งหมด โปรแกรมที่ไม่อ่านแบบนี้จึงไม่มีมัน
+struct OwnCsvScan { path: String, schema: Dict, steps: Array, run: fn }
 
 fn new_table(names: Array<String>, columns: Array<Array>) -> OwnDataFrame {
     if len(names) == 0 { fail("expected at least one column") }
@@ -21,7 +22,7 @@ fn table_of(t, n: String) -> OwnDataFrame {
     return t
 }
 fn is_scan(t) -> Bool = low_type(t) == "CsvScan"
-fn later(t: OwnCsvScan, step: Array) -> OwnCsvScan = OwnCsvScan(t.path, t.schema, push(t.steps, step))
+fn later(t: OwnCsvScan, step: Array) -> OwnCsvScan = OwnCsvScan(t.path, t.schema, push(t.steps, step), t.run)
 fn place_of(t: OwnDataFrame, name: String) -> Int {
     for i, n in t.names { if n == name { return i } }
     var shown = join(slice(t.names, 0, min(len(t.names), 12)), ", ")
@@ -134,4 +135,23 @@ fn own_arrange(t, wanted) -> OwnDataFrame {
         rows = low_ordered(columns[at], rows, thai, downs[at])
     }
     return with_rows(d, rows)
+}
+// ชื่อเดียว หรือหลายชื่อใน Array
+fn own_group_by(t, wanted) {
+    if is_scan(t) { return later(t, ["group_by", wanted]) }
+    d = table_of(t, "group_by")
+    if low_type(wanted) == "String" {
+        place_of(d, wanted)
+        return OwnDataFrame(d.names, d.columns, d.rows, [wanted])
+    }
+    if low_type(wanted) != "Array" { fail("invalid arguments to group_by") }
+    if len(wanted) == 0 { fail("group_by needs columns") }
+    var group: Array<String> = []
+    for x in wanted {
+        n = column_name(x)
+        place_of(d, n)
+        if contains(group, n) { fail(f"duplicate group column '{n}'") }
+        group = push(group, n)
+    }
+    return OwnDataFrame(d.names, d.columns, d.rows, group)
 }

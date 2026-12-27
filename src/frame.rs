@@ -390,9 +390,6 @@ fn split(line: &str, parts: &mut Vec<(usize, usize, bool)>) -> bool {
     parts.clear();
     let line = line.strip_suffix('\n').unwrap_or(line);
     let line = line.strip_suffix('\r').unwrap_or(line).as_bytes();
-    if line.starts_with(b"\xef\xbb\xbf") {
-        return false;
-    }
     let mut at = 0;
     loop {
         if line.get(at) == Some(&b'"') {
@@ -554,12 +551,14 @@ fn records(
                 && !bytes.is_empty()
             {
                 // Batches have a certain number of records. The first one may still find
-                // decimals in a column of numbers, those after it may not.
+                // decimals in a column of numbers, those after it may not. A column with
+                // nothing in the first one holds texts from then on.
                 let left = |rec: usize| match plan {
                     Some(_) => BATCH - (rec - 1) % BATCH,
                     None => usize::MAX,
                 };
-                let pieces = if plan.is_some() && kinds.contains(&Kind::Number) {
+                let settled = |kind: &Kind| !matches!(kind, Kind::Number | Kind::Blank);
+                let pieces = if plan.is_some() && !kinds.iter().all(settled) {
                     cells::parse(bytes, &kinds, left(rec)).into_iter().collect()
                 } else {
                     cells::pieces(bytes, &kinds, workers)
@@ -690,6 +689,11 @@ fn records(
                     }
                 }
             } else {
+                // The strict reader takes such a mark away, which is right only at the start of
+                // the file.
+                if line.starts_with('\u{feff}') {
+                    line.insert(0, '\u{feff}')
+                }
                 let mut parsed = data::records(line.as_bytes())?;
                 let Some(Array(row)) = parsed
                     .next()
@@ -1634,7 +1638,9 @@ mod tests {
                     false => line[a..b].to_string(),
                 })
                 .collect();
-            let strict: Vec<_> = data::records(line.as_bytes()).unwrap().collect();
+            // The strict reader takes one mark away at the start.
+            let marked = format!("\u{feff}{line}");
+            let strict: Vec<_> = data::records(marked.as_bytes()).unwrap().collect();
             let [Ok(Array(strict))] = strict.as_slice() else {
                 panic!("{line:?}")
             };

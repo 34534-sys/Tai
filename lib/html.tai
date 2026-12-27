@@ -1,0 +1,152 @@
+// หน้าเว็บจาก node ซึ่งเป็น Dict ธรรมดา ตรวจทั้งต้นตอนเขียน รวมค่าที่ถูกเปลี่ยนด้วย put หลังสร้าง
+import low
+import chart
+
+fn own_element(tag: String, attrs, children) -> Dict {
+    if low_type(low_names(attrs)) == "Unit" { fail("invalid element arguments or status") }
+    return {"tag": tag, "attrs": attrs, "children": children}
+}
+fn own_element_in(tag: String, children) -> Dict = {"tag": tag, "attrs": {}, "children": children}
+fn own_component(tag: String, css: String, children) -> Dict = {"tag": tag, "attrs": css, "children": children}
+fn own_component_in(tag: String, children) -> Dict = {"tag": tag, "attrs": "", "children": children}
+fn own_html_page_in(title: String, children) -> String = own_html_page(title, "", children)
+fn own_html_page(title: String, css: String, children) -> String {
+    var p = Page([], 0, 100000)
+    p = page_add(p, "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + html_escaped(title) + "</title>")
+    p = page_add(p, style_link(css) + "</head><body>")
+    p = rendered(p, children, 0)
+    p = page_add(p, "</body></html>")
+    return join(p.parts, "")
+}
+fn answer_of(name: String, code: Int, body: String, format: String) -> Dict {
+    if code < 200 || code > 599 { fail(f"invalid {name} arguments or status") }
+    return {"status": code, "body": body, "json": false, "format": format}
+}
+fn own_html_response(code: Int, body: String) -> Dict = answer_of("html_response", code, body, "html")
+fn own_css_response(code: Int, body: String) -> Dict = answer_of("css_response", code, body, "css")
+
+// ---- ต้นไม้ของหน้า ----
+
+// size คือจำนวนไบต์ left คือจำนวน node ที่ยังรับได้
+struct Page { parts: Array<String>, size: Int, left: Int }
+fn page_add(p: Page, s: String) -> Page {
+    size = p.size + low_bytes(s)
+    if size > 8388608 { fail("HTML exceeds 8 MiB") }
+    return Page(push(p.parts, s), size, p.left)
+}
+fn html_escaped(s: String) -> String {
+    if contains(s, from_codes([0])) { fail("NUL in HTML") }
+    return replace(replace(replace(replace(replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;"), "'", "&#39;")
+}
+fn style_link(path: String) -> String {
+    if path == "" { return "" }
+    must_be_local(path)
+    return "<link rel=\"stylesheet\" href=\"" + html_escaped(path) + "\">"
+}
+fn must_be_local(path: String) {
+    var fine = (starts_with(path, "/") || starts_with(path, "#")) && !starts_with(path, "//")
+    for c in codes(path) { if c <= 32 || c == 92 || c == 127 { fine = false } }
+    if !fine { fail("expected /local or #fragment URL") }
+}
+fn known_attribute(n: String) -> Bool {
+    if !contains(n, " ") && contains(" id class title role lang dir tabindex for type name value placeholder min max step rows cols required readonly checked selected disabled hidden multiple autocomplete maxlength inputmode method action href src alt width height colspan scope open ", " " + n + " ") { return true }
+    return (starts_with(n, "aria-") || starts_with(n, "data-")) && plain_name(n)
+}
+fn known_element(n: String) -> Bool = !contains(n, " ") && contains(" main section article aside header footer nav h1 h2 h3 h4 h5 h6 div span p b i em strong small code pre label button input textarea select option form fieldset legend output a img ol ul li dl dt dd table thead tbody tr th td caption hr br details summary progress figure figcaption time ", " " + n + " ")
+fn plain_name(n: String) -> Bool {
+    for c in codes(n) { if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) { return false } }
+    return true
+}
+fn attributes(all) -> String {
+    var out: Array<String> = []
+    for n in low_names(all) {
+        x = low_part(all, n)
+        type = low_type(x)
+        if !known_attribute(n) { fail("unsupported HTML attribute " + n) }
+        if n == "action" || n == "href" || n == "src" {
+            if type != "String" { fail("expected a local URL") }
+            must_be_local(x)
+        }
+        if type == "Bool" { if x { out = push(out, " " + n) } } else if type == "String" { out = push(out, " " + n + "=\"" + html_escaped(x) + "\"") } else if type == "Int" || type == "Float64" { out = push(out, " " + n + "=\"" + str(x) + "\"") } else { fail("expected scalar HTML attribute") }
+    }
+    return join(out, "")
+}
+fn rendered(before: Page, x, depth: Int) -> Page {
+    if depth > 64 || before.left == 0 { fail("HTML tree too large") }
+    var p = Page(before.parts, before.size, before.left - 1)
+    type = low_type(x)
+    if type == "String" { return page_add(p, html_escaped(x)) }
+    if type == "Int" || type == "Bool" || type == "Float64" { return page_add(p, str(x)) }
+    if type == "Array" {
+        for child in x { p = rendered(p, child, depth + 1) }
+        return p
+    }
+    if low_type(low_names(x)) == "Unit" { fail("invalid HTML child") }
+    if !has(x, "tag") || !has(x, "attrs") || !has(x, "children") { fail("expected HTML node") }
+    named = low_part(x, "tag")
+    if low_type(named) != "String" { fail("expected HTML node") }
+    tag: String = named
+    attrs = low_part(x, "attrs")
+    children = low_part(x, "children")
+    if tag == "chart" { return page_add(p, drawn(x)) }
+    shadow = low_type(attrs) == "String"
+    if shadow {
+        if !contains(tag, "-") || !plain_name(tag) || codes(tag)[0] < 97 { fail("expected component name such as tai-card") }
+        p = page_add(p, "<" + tag + "><template shadowrootmode=\"open\">" + style_link(attrs))
+    } else {
+        if !known_element(tag) { fail("unsupported HTML element " + tag) }
+        if low_type(low_names(attrs)) == "Unit" { fail("invalid attributes") }
+        p = page_add(p, "<" + tag + attributes(attrs) + ">")
+    }
+    if tag == "input" || tag == "img" || tag == "hr" || tag == "br" {
+        kind = low_type(children)
+        if kind == "String" || kind == "Array" { if len(children) == 0 { return p } }
+        fail("void element must have empty children")
+    }
+    p = rendered(p, children, depth + 1)
+    if shadow { p = page_add(p, "</template>") }
+    return page_add(p, "</" + tag + ">")
+}
+
+// ---- ฟอร์ม ----
+
+fn own_form_decode(s: String) -> Dict {
+    var out: Dict = {}
+    for pair in split(s, "&") { if pair != "" {
+        parts = split(pair, "=")
+        if len(out) >= 256 { fail("too many form fields") }
+        name = percent_decoded(parts[0])
+        x = percent_decoded(join(slice(parts, 1, len(parts)), "="))
+        if has(out, name) { fail("duplicate form key") }
+        out[name] = x
+    } }
+    return out
+}
+fn hex_digit(all: Array<Int>, i: Int) -> Int {
+    if i < len(all) {
+        c = all[i]
+        if c >= 48 && c <= 57 { return c - 48 }
+        if c >= 65 && c <= 70 { return c - 55 }
+        if c >= 97 && c <= 102 { return c - 87 }
+    }
+    fail("invalid percent encoding")
+    return 0
+}
+fn percent_decoded(s: String) -> String {
+    if !contains(s, "%") { return replace(s, "+", " ") }
+    all = to_bytes(s)
+    var out: Array<Int> = []
+    var i = 0
+    while i < len(all) {
+        var c = all[i]
+        if c == 43 { c = 32 } else if c == 37 {
+            c = hex_digit(all, i + 1) * 16 + hex_digit(all, i + 2)
+            i += 2
+        }
+        out = push(out, c)
+        i += 1
+    }
+    got = attempt(from_bytes(out))
+    if !got.ok { fail("form must contain UTF-8") }
+    return got.value
+}

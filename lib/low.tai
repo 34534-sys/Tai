@@ -8,18 +8,52 @@ fn low_filled(a: Array, x) -> Array = a
 fn low_comparable(a: Array, rows: Array) = 0
 fn low_ordered(a: Array, rows: Array, thai: Int, down: Int) -> Array = rows
 
+// ---- run/columns.tai ----
+
+fn low_calculated(a, b, op: Int, rows: Array, count: Int, name: String) -> Array = rows
+fn low_rest(rows: Array, some: Array) -> Array = rows
+fn low_compared(a: Array, b: Array, ways: Int, rows: Array) -> Array = rows
+fn low_truths(a: Array, rows: Array) { }
+fn low_told(yes: Array, no: Array, count: Int) -> Array = yes
+fn low_repeated(x, count: Int) -> Array = []
+fn low_spread(a: Array, rows: Array, count: Int) -> Array = a
+
+// ---- run/groups.tai ----
+
+fn low_sums(width: Int, ops: Array) -> Array = []
+fn low_summed(sums: Array, keys: Array, inputs: Array, of: Array, rows: Array) { }
+fn low_labels(sums: Array) -> Array = []
+fn low_counts(sums: Array) -> Array = []
+fn low_total(sums: Array, i: Int, mean: Bool, whole: Bool) -> Array = []
+fn low_index(keys: Array, rows: Array) -> Array = []
+fn low_sort(a: Array, rows: Array) -> String = ""
+fn low_alike(a: Array, to: Int) -> Array = a
+fn low_joined(m: Array, keys: Array, rows: Array, how: Int, full: Bool) -> Array = []
+fn low_whole(a: Array) -> Bool = true
+fn low_full(rows: Array) -> Bool = true
+fn low_picked(a: Array, rows: Array, gaps: Bool) -> Array = a
+
 // ---- run/cells.tai ----
 
 fn low_open(path: String) = 0
 fn low_tag(x) -> Int = 0
-fn low_block(r, kinds: Array, window: Int) -> Array = kinds
+fn low_block(r, kinds: Array, window: Int, most: Int) -> Array = kinds
 fn low_records(r, most: Int, width: Int) -> Array = []
 fn low_number(s: String, whole: Int) = 0
 fn low_words(r, width: Int, c: Int, cells: Array, maybe: Int) -> Array = cells
 fn low_gathered(r, parts: Array, kinds: Array) { }
+fn low_empty(kind: Int) -> Array = []
+fn low_batch(r, part: Array, c: Int, kind: Int, from: Int, to: Int) -> Array = part
 fn low_column(r, part: Array, c: Int) -> Array = part
 
 // ---- run/cells_out.tai ----
 
 fn low_write_csv(path: String, new: Int, names: Array, columns: Array, rows: Array) { }
 fn low_may_read(path: String) { }
+
+// ---- run/nodes.tai ----
+
+fn low_names(x) = x
+fn low_part(x, name: String) = x
+fn low_bytes(s: String) -> Int = 0
+fn low_log10(x: Float64) -> Float64 = x

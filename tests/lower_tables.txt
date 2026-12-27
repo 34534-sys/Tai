@@ -157,3 +157,197 @@ none = t |> filter(word == "q")
 print(none |> filter(word < "z"), none |> fill_na(word, "k"), none |> filter(n != 0))
 print(scan_csv("t.csv") |> select(n) |> filter(n > 1))
 print(attempt(json_encode(t)).error, attempt(json_encode(scan_csv("t.csv"))).error)
+----
+t = dataframe({"x": [1, 2, 3, na()], "y": [0, 5, 2, 1], "s": ["ก", "b", "b", "c"], "r": [1.5, na(), 2.0, -0.0], "b": [true, false, na(), true], "m": [1, 2.5, na(), "q"], "n": [na(), na(), na(), na()]})
+print(t |> mutate(z = x * 2 + 1), t |> mutate(z = x), t |> mutate(z = 5), t |> mutate(z = "w"), t |> mutate(z = true))
+print((t |> mutate(z = (x + y) * 2)).z, (t |> mutate(z = -x)).z, (t |> mutate(z = 10 - x - 1)).z, (t |> mutate(z = r * x)).z, (t |> mutate(z = y % 2)).z, (t |> mutate(z = r / 2)).z)
+print((t |> mutate(z = x > 1 && y < 3)).z, (t |> mutate(z = !b)).z, (t |> mutate(z = is_na(r))).z, (t |> mutate(z = n + 1)).z, (t |> mutate(z = n + 1.5)).z)
+print((t |> filter(x > 1 && s == "b")).x, (t |> filter(x == 1 || y == 1)).y, (t |> filter(!(x > 1))).x, (t |> filter(is_na(x) || y > 2)).y, (t |> filter(!is_na(x) && !b)).y)
+print((t |> filter(y != 0 && 10 / y > 4)).y, (t |> filter(x < y)).x, (t |> filter(x != r)).x, (t |> filter(1 < x)).x, (t |> filter(b || x == 3)).x)
+limit = 2
+marks = [true, false, true, true]
+print((t |> filter(!is_na(limit) && x > 1)).x, (t |> filter(is_na(limit) || x > 2)).x, (t |> filter(x > 1 && marks)).x, (t |> mutate(big = x > limit)).big, (t |> mutate(k = x + limit)).k)
+u = t |> filter(y > 0)
+print(u |> mutate(z = y * 10), (u |> mutate(z = x * 2)).z, attempt(u |> filter(x > 1 && marks)).error, (u |> filter(y > 1 && [true, false, true])).y, (u |> mutate(z = y * 1 + [1, 2, 3])).z)
+print((u |> mutate(z = y / y)).z, attempt(t |> mutate(z = y / y)).error, attempt(t |> mutate(z = 1 / y)).error, attempt(t |> filter(1 / y > 0 || x > 1)).error, attempt(t |> mutate(z = y % 0)).error, attempt(t |> mutate(z = r / 0)).error)
+big = dataframe({"a": [9223372036854775807, 1], "c": [1.5, 2.5]})
+print(attempt(big |> mutate(z = a + 1)).error, attempt(big |> mutate(z = a * 2 + 1)).error, attempt(big |> filter(a * 2 > 1)).error, (big |> mutate(z = a + c)).z)
+print(attempt(t |> mutate(z = s + 1)).error, attempt(t |> mutate(z = y + s)).error, attempt(t |> mutate(z = m * 2)).error, attempt(t |> mutate(z = y + b)).error, attempt(t |> mutate(z = y * 2 + s)).error, attempt(t |> filter(m > 1 && x > 0)).error, attempt(t |> filter(s > y)).error)
+print(attempt(t |> filter(x && y > 1)).error, attempt(t |> filter(s || y > 1)).error, attempt(t |> filter(limit && y > 1)).error, attempt(t |> mutate(z = q + 1)).error, attempt(t |> filter(q > 1 && x > 1)).error)
+g = t |> group_by(s)
+print(attempt(g |> mutate(s = y + 1)).error, (g |> mutate(x = x + 1)).x, (t |> mutate(x = x + 1) |> mutate(x = x * x)).x)
+print(attempt(mutate(t, "", "x", "+", 1)).error, attempt(mutate(t, "z", "x", "^", 1)).error, attempt(mutate(t, "z", "zz", "+", 1)).error, mutate(t, "z", "x", "+", "y").z, attempt(mutate(t, "z", "x", "+", "s")).error, attempt(mutate(t, "z", "x", "+", true)).error, attempt(mutate(t, "z", "x", "+", na())).error)
+none = t |> filter(y > 100)
+print(none |> mutate(z = x + 1), (none |> mutate(z = y / 0)).z, none |> filter(x > 1 && y > 1))
+var xs: Array<Int> = []
+var gs: Array = []
+for i in 0..200 {
+  xs = push(xs, i * 7 % 50)
+  if i % 9 == 0 { gs = push(gs, na()) } else { gs = push(gs, i) }
+}
+w = dataframe({"x": xs, "g": gs})
+print((w |> mutate(z = x * 2 + g)).z, (w |> mutate(z = x / 2.5 - g)).z, (w |> filter(x > 10 && g < 100) |> mutate(z = 100 / x)).z, attempt(w |> mutate(z = g / x)).error, (w |> filter(x * 2 < g || g == 5)).g)
+print((w |> filter(g > 150)|> mutate(z = g > x && !(x == 3))).z)
+----
+t = dataframe({"k": ["b", "a", "b", "ก", "a"], "n": [1, 2, 3, 4, 5], "r": [1.5, 2.5, -1.0, 0.1, 0.2], "g": [1, na(), 3, 4, 5], "b": [true, false, true, true, false], "m": [1, 2.5, 3, 4, 5], "f": [0.0, -0.0, 1.0, 1.5, 1.0]})
+fn all(t) = t |> summarize(o1 = count(), o2 = sum(n), o3 = mean(n), o4 = min(n), o5 = max(n), o6 = sum(r), o7 = mean(r), o8 = min(r), o9 = max(r), p1 = sum(m), p2 = mean(m), p3 = min(m), p4 = max(m))
+print(all(t), all(t |> group_by(k)), all(t |> group_by(n)), all(t |> group_by(b)), all(t |> group_by(f)), all(t |> group_by(k, b)), all(t |> group_by(m, f, k)))
+for c in names(t) { print(c, attempt(t |> group_by(k) |> summarize(x = sum(g))).error, attempt(summarize(group_by(t, c), [["x", "sum", "n"]])).error, attempt(summarize(t, [["x", "sum", c]])).error, attempt(summarize(t, [["x", "min", c]])).error) }
+none = t |> filter(n > 100)
+print(none |> summarize(a = count(), b = sum(n), c = sum(r), d = sum(m)), attempt(none |> summarize(a = mean(n))).error, attempt(none |> summarize(a = max(k))).error, none |> group_by(k) |> summarize(a = count(), b = sum(n), c = mean(r)))
+print(attempt(summarize(t, [])).error, attempt(summarize(t, [1])).error, attempt(summarize(t, [["a", "sum"]])).error, attempt(summarize(t, [["a", "median", "n"]])).error, attempt(summarize(t, [["a", "sum", "zz"]])).error, attempt(summarize(t, [["a", "sum", 1]])).error, attempt(summarize(t, [[1, "sum", "n"]])).error, attempt(summarize(t, [["", "sum", "n"]])).error)
+print(attempt(t |> group_by(k) |> summarize(k = sum(n))).error, attempt(t |> summarize(a = sum(n), a = sum(n))).error, attempt(group_by(t, [])).error, attempt(group_by(t, ["k", "k"])).error, attempt(group_by(t, "zz")).error, attempt(group_by(t, [1])).error)
+print(attempt(t |> group_by(k) |> select(n)).error, t |> group_by(k) |> select(n, k) |> filter(n > 1) |> summarize(s = sum(n)))
+top = 9223372036854775807
+big = dataframe({"a": [top, top, -top - 1, 1], "k": [1, 1, 2, 2], "r": [1e308, 1e308, 1.0, 2.0], "x": [top, 0.5, top, top]})
+print(attempt(big |> summarize(s = sum(a))).error, (big |> summarize(s = mean(a), t = min(a), u = max(a))), attempt(big |> group_by(k) |> summarize(s = sum(a))).error, big |> group_by(k) |> summarize(s = mean(a)), attempt(big |> summarize(s = sum(r))).error, attempt(big |> summarize(s = mean(r))).error, big |> summarize(s = sum(x), m = max(x), n = min(x)), big |> group_by(k) |> summarize(s = max(x), n = min(x)))
+o = dataframe({"s": [1, 1.0, "a", true, 2.5, "a", false, 1], "v": [1, 2, 3, 4, 5, 6, 7, 8], "l": [[1], 2, 3, 4, 5, 6, 7, 8], "z": [1, 2, na(), 4, 5, 6, 7, 1.0 / 3.0]})
+print(o |> group_by(s) |> summarize(v = sum(v), n = count()), attempt(o |> group_by(l) |> summarize(n = count())).error, attempt(o |> summarize(n = sum(l))).error, attempt(o |> group_by(z) |> summarize(v = sum(s))).error, attempt(o |> group_by(s) |> summarize(v = sum(z))).error)
+var ks: Array<Int> = []
+var ws: Array<String> = []
+var vs: Array<Float64> = []
+for i in 0..3000 {
+  ks = push(ks, i * i % 1009 * (i % 3 * 1000000007 + 1))
+  ws = push(ws, f"w{i * 7 % 211}")
+  vs = push(vs, f64(i) / 7.0 - 100.0)
+}
+w = dataframe({"k": ks, "w": ws, "v": vs})
+fn sign(t) = [nrow(t), sum(t.s), sum(t.n), names(t), head(t, 4), t.s[nrow(t) - 1]]
+print(sign(w |> group_by(k) |> summarize(s = sum(v), n = count())), sign(w |> group_by(w) |> summarize(s = mean(v), n = count())), sign(w |> group_by(w, k) |> summarize(s = max(v), n = count())), sign(w |> filter(v > 0) |> arrange(desc(v)) |> group_by(k, w) |> summarize(s = sum(v), n = count())))
+----
+a = dataframe({"id": [1, 2, 3, na(), 2], "v": ["a", "b", "c", "d", "e"], "k": ["x", "y", "x", "x", "y"], "b": [true, false, na(), true, true]})
+b = dataframe({"id": [2, 3, 3, na(), 9], "v": [20, 30, 31, 40, 90], "k": ["y", "x", "z", "x", "x"], "r": [0.5, 1.5, 2.5, 3.5, 4.5], "b": [true, false, na(), false, false], "m": [1, "q", na(), 2, 3]})
+for how in [inner_join, left_join, semi_join, anti_join] { print(how(a, b, "id"), how(a, b, ["id", "k"]), how(a, b, "k"), how(b, a, "id"), how(a, a, "v"), how(a, a, "b")) }
+c = dataframe({"id": [2.0, 3.5, 1.0, 9007199254740993.0], "w": [20, 35, 10, 1]})
+d = dataframe({"id": [1, 2, 9007199254740993, 9223372036854775807], "z": [1, 2, 3, 4]})
+print(inner_join(a, c, "id"), left_join(c, a, "id"), left_join(d, c, "id"), left_join(c, d, "id"), anti_join(d, c, "id"))
+print(a |> inner_join(b, id) |> left_join(b, id, k), a |> filter(v != "b") |> left_join(b, id), a |> group_by(k) |> left_join(b, id) |> summarize(n = count()), a |> arrange(desc(v)) |> inner_join(b |> filter(r > 1), id))
+print(attempt(inner_join(a, b, "zz")).error, attempt(inner_join(a, c, "k")).error, attempt(inner_join(a, b, "v")).error, attempt(inner_join(a, b, [])).error, attempt(inner_join(a, b, ["id", "id"])).error, attempt(inner_join(a, b, [1])).error, attempt(inner_join(a, b, "m")).error)
+none = a |> filter(v == "zz")
+print(none |> left_join(b, id), a |> left_join(b |> filter(r > 100), id), none |> inner_join(none, id), none |> left_join(b, id) |> summarize(s = sum(v_right), t = sum(r)), none |> inner_join(b, id) |> summarize(s = sum(v_right), t = sum(r)))
+one = dataframe({"k": ["x", "y"], "i": [1, 2], "t": [true, false], "f": [0.5, 1.5], "l": [[1], [2]]})
+print(a |> left_join(one, k), a |> inner_join(one, k), attempt(one |> inner_join(one, l)).error, a |> left_join(one |> filter(i == 1), k))
+n = dataframe({"r": [1.0 / 3.0, -9223372036854775808.0], "e": [na(), na()], "j": [-9223372036854775807 - 1, 5]})
+print(left_join(n, n, "e"), left_join(n, n, "r"), left_join(one |> mutate(j = i + 4), n, "j"))
+overwrite_text("j.csv", "k,x\nx,1\ny,2\nx,3\nq,\n")
+f = read_csv("j.csv")
+print(f |> left_join(one, k), one |> left_join(f, k), f |> group_by(k) |> summarize(n = count()), a |> left_join(f, k) |> group_by(k) |> summarize(n = count()))
+var xs: Array<Int> = []
+var ys: Array<Int> = []
+for i in 0..500 {
+  xs = push(xs, i * 37 % 101)
+  ys = push(ys, i)
+}
+p = dataframe({"x": xs, "y": ys})
+q = p |> filter(y < 300)
+print(nrow(inner_join(p, q, "x")), sum(inner_join(p, q, "x").y_right), nrow(left_join(q, p, "y")), nrow(anti_join(p, q, "y")), head(left_join(p, q, ["x", "y"]), 3))
+----
+fn see(text: String, f) {
+  overwrite_text("t.csv", text)
+  print(attempt(f(scan_csv("t.csv"))))
+}
+fn see_as(text: String, types: Dict, f) {
+  overwrite_text("t.csv", text)
+  print(attempt(f(scan_csv_as("t.csv", types))))
+}
+fn all(t) = t |> summarize(n = count(), s = sum(a), m = mean(a), l = min(a), h = max(a))
+see("a,b\n1,x\n2,y\n5,x", all)
+see("a,b\n1,x\n2,y\n5,x", fn(t) = t |> group_by(b) |> summarize(s = sum(a)))
+see("a,b\n", all)
+see("a,b\n", fn(t) = t |> summarize(n = count(), s = sum(a)))
+see("a,b\n", fn(t) = t |> select(b) |> summarize(n = count()))
+see_as("a,b\n", {"a": "Int"}, fn(t) = json_encode((t |> summarize(n = count(), s = sum(a))).s))
+see("", all)
+see("a,b\n1,2,3\n", all)
+see("a,b\n1.5,2\nx,3\n", all)
+see("a,b\n1.5,2\nx,3\n", fn(t) = t |> select(b) |> summarize(s = sum(b)))
+see("a,b\n1.5,2\n,3\n", all)
+see("a,b\n1.5,2\n,3\n", fn(t) = t |> drop_na(a) |> summarize(s = sum(a)))
+see("a,b\n1.5,2\n,3\n", fn(t) = t |> fill_na(a, 2) |> mutate(c = a * 2 + b) |> filter(c > 1 && b < 5) |> summarize(s = sum(c)))
+see("a,b\n1,2\n", fn(t) = t |> select(zz) |> summarize(s = sum(b)))
+see("a,b\n1,2\n", fn(t) = t |> mutate(c = zz + 1) |> summarize(s = sum(c)))
+see("a,b\n1,2\n", fn(t) = summarize(select(t, []), [["n", "count", ""]]))
+see("a,b\n1,2\n", fn(t) = summarize(t, []))
+see("a,b\n1,2\n", fn(t) = summarize(select(t, [1]), [["n", "count", ""]]))
+see_as("a,b\n1,2\n", {"zz": "Int"}, all)
+see_as("a,b\n1,2\n1.5,3\n", {"a": "Int"}, all)
+print(attempt(scan_csv("none.csv")).ok, attempt(scan_csv("none.csv") |> summarize(n = count())).error)
+fn rows(n: Int, f) -> String {
+  var parts: Array<String> = []
+  for i in 0..n { parts = push(parts, f(i)) }
+  return "a,b,c\n" + join(parts, "")
+}
+whole = rows(9000, fn(i) = f"{i % 7},w{i % 13},{i}.5\n")
+for f in [all, fn(t) = t |> group_by(b) |> summarize(n = count(), s = sum(c)), fn(t) = t |> filter(c > 100 && a != 3) |> group_by(a, b) |> summarize(n = count(), s = mean(c)) |> head(5), fn(t) = t |> mutate(d = 10 / (a - 7)) |> summarize(s = sum(d)), fn(t) = t |> mutate(d = 10 / (a - 5)) |> summarize(s = sum(d)), fn(t) = t |> mutate(d = 10 / a) |> summarize(s = sum(d))] { see(whole, f) }
+small = dataframe({"b": ["w1", "w2", "w2", "zz"], "k": [1, 2, 3, 4]})
+see(whole, fn(t) = t |> inner_join(dataframe({"b": ["w1", "w2", "w2", "zz"], "k": [1, 2, 3, 4]}), b) |> group_by(b, k) |> summarize(n = count(), s = sum(c)))
+see(whole, fn(t) = t |> left_join(dataframe({"a": [1.0, 2.0], "k": [1, 2]}), a) |> fill_na(k, 0) |> summarize(n = count(), s = sum(k)))
+see(whole, fn(t) = t |> semi_join(dataframe({"a": [1, 2], "k": [1, 2]}), a) |> summarize(n = count(), s = sum(c)))
+see(whole, fn(t) = t |> semi_join(dataframe({"k": [1, 2]}), a) |> summarize(n = count(), s = sum(c)))
+lines = split(whole, "\n")
+fn with(lines: Array, at: Int, line: String) -> String = join(set_at(lines, at, line), "\n")
+for at in [1, 2, 4096, 4097, 4098, 5000, 8192, 8193, 8194, 9000] { for line in ["1.5,x,2", ",x,2", "1,x", "1,x,", "x,1,2", "1,\"q\"\"r\",3", "1,\"q,3", "-9223372036854775808,x,1", "0,x,1", "1,x,2,3"] {
+  print(at, line)
+  see(with(lines, at, line), fn(t) = t |> summarize(n = count(), s = sum(a), u = max(c)))
+  see(with(lines, at, line), fn(t) = t |> group_by(b) |> mutate(d = 5 / (a + 1)) |> summarize(n = count(), s = sum(d)) |> head(2))
+} }
+see(rows(5000, fn(i) = f"{i},,{i}\n"), fn(t) = t |> group_by(b) |> summarize(n = count()))
+see(rows(4096, fn(i) = f"{i},,{i}\n") + "1,5,2\n3,x,4\n5,NA,6\n", fn(t) = t |> group_by(b) |> summarize(n = count()))
+see(rows(4095, fn(i) = f"{i},,{i}\n") + "1,5,2\n3,x,4\n5,NA,6\n", fn(t) = t |> group_by(b) |> summarize(n = count()))
+see(rows(4095, fn(i) = f"{i},,{i}\n") + "1,5,2\n3,7,4\n5,NA,6\n", fn(t) = t |> group_by(b) |> summarize(n = count()))
+see(rows(6000, fn(i) = f"{i},id{i},{i}\n"), fn(t) = t |> group_by(b) |> summarize(n = count()) |> summarize(n = count()))
+see(rows(6000, fn(i) = f"{i},id{i},\n"), fn(t) = t |> filter(is_na(c) && [true]) |> summarize(n = count()))
+print(scan_csv("t.csv") == scan_csv("t.csv"), scan_csv("t.csv") |> select(a))
+----
+fn rows(n: Int, f) -> String {
+  var parts: Array<String> = []
+  for i in 0..n { parts = push(parts, f(i)) }
+  return "a,b\n\"1.5\",\n" + join(parts, "")
+}
+overwrite_text("t.csv", rows(9000, fn(i) = f"{i}.5,\n"))
+print(scan_csv("t.csv") |> summarize(n = count(), s = sum(a)))
+print(scan_csv("t.csv") |> group_by(b) |> summarize(n = count(), s = sum(a)))
+overwrite_text("t.csv", rows(5000, fn(i) = f"{i}.5,\n") + "1.5,x\n2.5,NA\n")
+print(scan_csv("t.csv") |> group_by(b) |> summarize(n = count(), s = sum(a)))
+overwrite_text("t.csv", "")
+----
+fn cycle(all: Array<String>, from: Int, count: Int) -> Array<String> {
+  var out: Array<String> = []
+  for i in 0..count { out = push(out, all[(from + i) % len(all)]) }
+  return out
+}
+key: Array<String> = map([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], fn(i) = ["", "a", "w3", "eight888", "nine99999", "ก", "a long word over sixteen", "w", "w3 ", "a long word over sixteem"][i])
+many = cycle(key, 0, 160000)
+t = dataframe({"k": many})
+for word in key { for op in ["<", "<=", "==", "!=", ">=", ">"] {
+  for x in [t, t |> filter(k != "w"), head(t, 10)] {
+    f = filter(x, "k", op, word)
+    print(word, op, nrow(f), head(f, 3))
+  }
+} }
+left = dataframe({"k": slice(many, 0, 3000), "n": map(slice(many, 0, 3000), fn(x) = len(x))})
+right = dataframe({"k": push(cycle(key, 2, 898), "zz"), "m": map(slice(many, 0, 899), fn(x) = len(x) * 2)})
+for f in [fn(a) = inner_join(a, right, "k"), fn(a) = left_join(a, right, "k"), fn(a) = left_join(a |> filter(n > 1), right, "k"), fn(a) = left_join(a, right |> head(3), "k"), fn(a) = inner_join(a, right |> head(1), "k"), fn(a) = inner_join(a, right |> head(11), "k")] {
+  j = f(left)
+  print(nrow(j), head(j, 4))
+  print(attempt(j |> group_by(k) |> summarize(n = count(), s = sum(n), l = min(m), h = max(m))))
+}
+----
+// แถวที่ 4096 อยู่ในก้อนถัดไปของไฟล์ จึงถูกอ่านแถวเดียว
+var text = "a,b\n"
+for i in 0..4100 { text += "a text that is quite long,-9223372036854775808\n" }
+overwrite_text("t.csv", text)
+print(scan_csv("t.csv") |> group_by(a, b) |> summarize(n = count()))
+overwrite_text("t.csv", "")
+----
+// เครื่องหมาย UTF-8 เป็นส่วนของค่าเมื่อไม่ได้อยู่ต้นไฟล์
+mark = from_codes([65279])
+for row in ["4,x", "4,\"x\"", "4,\"x\"y", "4,x\"y", "4,\"x\ny\"", "\"4\",x", "4,\"a\"\"b\""] {
+  overwrite_text("t.csv", f"{mark}a,b\n{mark}{row}\n{row}\n")
+  got = attempt(read_csv("t.csv"))
+  if got.ok { print(names(got.value), codes(str(got.value["a"][0])), codes(str(got.value["b"][0]))) } else { print(got.error) }
+  overwrite_text("t.csv", f"{mark}{mark}{row}\n1,2\n")
+  again = attempt(read_csv("t.csv"))
+  if again.ok { print(map(names(again.value), fn(n) = codes(n))) } else { print(again.error) }
+}
+overwrite_text("t.csv", "")
