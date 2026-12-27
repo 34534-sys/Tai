@@ -1,0 +1,24 @@
+1000 [0, 1, 4, 9, 16, 25, 36, 49, 64] [] []
+0 1 1229
+[1, 2, 3] [1, 2, 3] [101, 102, 103]
+[[0], [1, 1], [2, 1, 2], [3, 1, 2, 3]] [4, 1, 2, 3]
+[0, 2, 3] [0, -1, -2] [1, 2, 3] [1, 2, 3]
+[1, 3, 7, 15, 31, 63, 127, 255, 511, 1023, 2047, 4095, 8191, 16383, 32767, 65535, 131071, 262143, 524287, 1048575]
+[0.25, 0.5, 1, 1.25, 1.75, 2, 2.5] [false, true, true, true, true, true, false, true, false, true, true, false, true, false]
+Dict{error: , ok: true, value: 3} Dict{error: , ok: true, value: 0}
+Dict{error: , ok: true, value: 4} Dict{error: , ok: true, value: 6}
+Dict{error: , ok: true, value: 5} Dict{error: , ok: true, value: 11}
+Dict{error: index out of bounds, ok: false, value: ()} Dict{error: index out of bounds, ok: false, value: ()}
+Dict{error: index out of bounds, ok: false, value: ()} Dict{error: index out of bounds, ok: false, value: ()}
+Dict{error: , ok: true, value: 2} integer overflow
+Dict{error: , ok: true, value: 4} expected Int, got String expected Int, got Float64
+0
+1
+0
+1
+[9, 9, 3]
+49 division by zero
+[] [6, 7, 5]
+11 2 [11, 12, 13]
+[6, 2, 4, 3, 4, 5] [3, 1, 2]
+[13, 8, 9, 13, 13, 19]

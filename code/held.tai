@@ -1,0 +1,119 @@
+// Array ที่ลูปอ่านหรือแก้ผ่านตัวแปรเดียว: lower.tai อ่านความยาวและตรวจเจ้าของครั้งเดียวก่อนเข้าลูป
+//
+// ที่นี่หาว่าลูปใช้ตัวแปร n อย่างไรบ้าง เป็นผลรวมของ
+//   1 อ่าน n[i] หรือ len(n) 2 เขียน n[i] = x 4 เติม n = push(n, x) 8 ใช้อย่างอื่น ซึ่งอาจทำให้มีเจ้าของเพิ่ม
+import tree
+
+fn uses_in(x: Expr, n: String) -> Int {
+    match x {
+        Variable(m, _, _) {
+            if m == n { return 8 }
+            return 0
+        }
+        Place(a, i) {
+            if name_of(a) == n { return bit_or(1, uses_in(i, n)) }
+            return bit_or(uses_in(a, n), uses_in(i, n))
+        }
+        Invoke(f, args) {
+            if f == "len" && len(args) == 1 && name_of(args[0]) == n { return 1 }
+            return uses_in_all(args, n)
+        }
+        Closure(_, takes) { return uses_in_all(takes, n) }
+        Lambda { return 8 }
+        Object(_, all) { return uses_in_all(all, n) }
+        Items(all) { return uses_in_all(all, n) }
+        Field(a, _) { return uses_in(a, n) }
+        Opposite(a) { return uses_in(a, n) }
+        Labelled(_, a) { return uses_in(a, n) }
+        Apply(a, _, args) { return bit_or(uses_in(a, n), uses_in_all(args, n)) }
+        Both(_, a, b) { return bit_or(uses_in(a, n), uses_in(b, n)) }
+        else { return 0 }
+    }
+}
+fn uses_in_all(all: Array, n: String) -> Int {
+    var out = 0
+    for x in all { out = bit_or(out, uses_in(x, n)) }
+    return out
+}
+// n = x
+fn new_value_use(x: Expr, n: String) -> Int {
+    match x {
+        Invoke(f, args) {
+            if len(args) == 0 { return 8 }
+            if name_of(args[0]) != n { return 8 }
+            rest = uses_in_all(slice(args, 1, len(args)), n)
+            if f == "push" && len(args) == 2 { return bit_or(4, rest) }
+            if (f == "[]=" || f == "set_at") && len(args) == 3 {
+                // n[i][j] = x แก้ก้อนข้างใน
+                match args[2] {
+                    Invoke(g, _) { if g == "[]=" { return 8 } }
+                    else {}
+                }
+                return bit_or(2, rest)
+            }
+            return 8
+        }
+        else { return 8 }
+    }
+}
+fn uses_in_body(body: Array, n: String) -> Int {
+    var out = 0
+    for one in body {
+        match one.step {
+            Put(m, own, changes, type, x) {
+                if m != n { out = bit_or(out, uses_in(x, n)) } else if own || changes || type != "" { return 8 } else { out = bit_or(out, new_value_use(x, n)) }
+            }
+            Change(m, x) { if m == n { out = bit_or(out, new_value_use(x, n)) } else { out = bit_or(out, uses_in(x, n)) } }
+            Choose(test, yes, no) { out = bit_or(bit_or(out, uses_in(test, n)), bit_or(uses_in_body(yes, n), uses_in_body(no, n))) }
+            Repeat(test, inner) { out = bit_or(bit_or(out, uses_in(test, n)), uses_in_body(inner, n)) }
+            Each(m, x, inner) {
+                if m == n { return 8 }
+                out = bit_or(bit_or(out, uses_in(x, n)), uses_in_body(inner, n))
+            }
+            Count(m, from, to, inner) {
+                if m == n { return 8 }
+                out = bit_or(bit_or(out, uses_in_all([from, to], n)), uses_in_body(inner, n))
+            }
+            Give(x) { out = bit_or(out, uses_in(x, n)) }
+            Do(x) { out = bit_or(out, uses_in(x, n)) }
+            else {}
+        }
+        if out >= 8 { return 8 }
+    }
+    return out
+}
+// จำนวนชิ้นรวมลูปข้างใน ใช้จำกัดขนาดของโค้ดที่เขียนสองแบบ
+fn size_of_body(body: Array) -> Int {
+    var sum = 0
+    for one in body { match one.step {
+        Put(_, _, _, _, x) { sum += 1 + size_of_value(x) }
+        Change(_, x) { sum += 1 + size_of_value(x) }
+        Choose(test, yes, no) { sum += 1 + size_of_value(test) + size_of_body(yes) + size_of_body(no) }
+        Repeat(test, inner) { sum += 2 + size_of_value(test) * 2 + size_of_body(inner) }
+        Each(_, x, inner) { sum += 3 + size_of_value(x) + size_of_body(inner) }
+        Count(_, from, to, inner) { sum += 3 + size_of_value(from) + size_of_value(to) + size_of_body(inner) }
+        Give(x) { sum += 1 + size_of_value(x) }
+        Do(x) { sum += 1 + size_of_value(x) }
+        else { sum += 1 }
+    } }
+    return sum
+}
+fn size_of_value(x: Expr) -> Int {
+    match x {
+        Both(_, a, b) { return 1 + size_of_value(a) + size_of_value(b) }
+        Place(a, i) { return 2 + size_of_value(a) + size_of_value(i) }
+        Field(a, _) { return 1 + size_of_value(a) }
+        Opposite(a) { return 1 + size_of_value(a) }
+        Labelled(_, a) { return size_of_value(a) }
+        Invoke(_, all) { return 3 + size_of_values(all) }
+        Apply(a, _, all) { return 4 + size_of_value(a) + size_of_values(all) }
+        Items(all) { return 3 + size_of_values(all) }
+        Object(_, all) { return 3 + size_of_values(all) * 2 }
+        else { return 0 }
+    }
+}
+fn size_of_values(all: Array) -> Int {
+    var sum = 0
+    for x in all { sum += 1 + size_of_value(x) }
+    return sum
+}

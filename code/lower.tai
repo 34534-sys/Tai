@@ -6,6 +6,7 @@
 import tree
 import types
 import names
+import held
 import rows
 import routines
 
@@ -708,6 +709,10 @@ fn value_of(w: Around, b: Body, x: Expr) -> Got {
             if !b.low && is_row(a) && is_steady(w, b, i) {
                 row = row_slot(w, a)
                 if row >= 0 { return of_row(w, b, row, a, i) }
+            }
+            if has(w.names, "?lists") {
+                slot = list_slot(w, a)
+                if slot >= 0 && slot != w.moved { return of_held(w, b, slot, i) }
             }
             return usual_place(w, b, a, i)
         }
@@ -1666,6 +1671,10 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
         if w.moved < 0 || !is_slot(w, args[0], w.moved) { return got }
         return Got(gone(got.b, b.now[w.moved]), got.v, got.type, got.own, got.tag, got.parts)
     }
+    if n == "len" && len(args) == 1 && has(w.names, "?lists") {
+        slot = list_slot(w, args[0])
+        if slot >= 0 { return plain(b, b.now[w.names[f"count {slot}"]], "Int") }
+    }
     if n == "print" { return printed(w, b, args) }
     if n == "fail" && len(args) == 1 { return never(failed(w, b, args[0])) }
     if n == "assert" && len(args) == 1 {
@@ -2471,6 +2480,7 @@ fn replaced(w: Around, b: Body, n: String, args: Array, slot: Int) -> Got {
             t = ""
         }
         x = kept(w, as_type(w, value, t))
+        if slot >= 0 && has(w.names, f"alone {slot}") { return held_push(w, x.b, slot, of, x) }
         if base != "Array" {
             // ชนิดที่รู้แล้วว่าไม่ใช่ Array ผิดเมื่อรันถึงตรงนี้
             of = boxed(w, Got(x.b, of.v, of.type, of.own, of.tag, of.parts))
@@ -2493,9 +2503,15 @@ fn replaced(w: Around, b: Body, n: String, args: Array, slot: Int) -> Got {
     x = kept(w, as_type(w, given, t))
     if base == "Array" && i.type == "Int" && in_words(t, " Int Float64 Bool ") && t != "" {
         // ตรวจ แล้วเขียนทับที่เดิม
-        count = made(x.b, 18, 3, of.v, -1, -1, 8)
-        test = compare(count.b, i.v, count.v, 2)
-        alone = own_list(w, kept(w, Got(fail_if(test.b, test.v, 2), of.v, of.type, of.own, -1, [])))
+        var alone = of
+        if slot >= 0 && has(w.names, f"alone {slot}") {
+            test = compare(x.b, i.v, x.b.now[w.names[f"count {slot}"]], 2)
+            alone = Got(fail_if(test.b, test.v, 2), of.v, of.type, true, -1, [])
+        } else {
+            count = made(x.b, 18, 3, of.v, -1, -1, 8)
+            test = compare(count.b, i.v, count.v, 2)
+            alone = own_list(w, kept(w, Got(fail_if(test.b, test.v, 2), of.v, of.type, of.own, -1, [])))
+        }
         var by = 3
         if t == "Bool" { by = 0 }
         size = whole(alone.b, by)
@@ -3006,6 +3022,11 @@ fn with_slot(all: Array<Int>, slot: Int) -> Array<Int> {
 fn changed_in(b: Body, body: Array, names: Dict<Int>, start: Array<Int>) -> Array<Int> {
     var out: Array<Int> = []
     for x in changed(body, names, start) {
+        if has(names, f"alone {x}") {
+            // เขียนทับที่เดิม ตัวแปรจึงชี้ก้อนเดิม เว้นแต่ลูปเติมมันด้วย
+            if !has(names, f"room {x}") { continue }
+            out = with_slot(with_slot(out, names[f"count {x}"]), names[f"room {x}"])
+        }
         out = with_slot(out, x)
         var more = x + 1
         while more < len(b.kinds) && starts_with(b.kinds[more], "#") {
@@ -3365,22 +3386,152 @@ fn step_of(w: Around, b: Body, step: Step) -> Body {
         Repeat(test, body) {
             slots = changed_in(b, body, w.names, [])
             rows = with_rows(w, b, body, slots)
-            first = next_label(rows.b)
-            again = To(first, slots)
-            next = To(first + 1, slots)
-            end = To(first + 2, slots)
-            // ตรวจก่อนรอบแรกและท้ายทุกรอบ ลูปจึงกระโดดครั้งเดียวต่อรอบ
-            var c = decide(w, label(label(label(rows.b, slots, 0), slots, 0), slots, 0), test, again, end)
-            line = c.line
-            c = block_of(Around(w.all, rows.names, w.result, end, next, len(c.owned), -1), may_stop(w, start(c, again)), body)
-            c = decide(w, start(with_held(at_line_of(jump(c, next), line), []), next), test, again, end)
-            return start(c, end)
+            h = with_lists(w, rows.b, rows.names, [Line(0, Do(test)), Line(0, Repeat(test, body))], slots)
+            c = tested_loop(w, h.b, h.names, test, body)
+            if !h.split { return c }
+            return start(jump(tested_loop(w, second_way(c, h), h.slow, test, body), h.after), h.after)
         }
         Count(n, from, to, body) { return count_of(w, b, n, from, to, body) }
         Each(n, x, body) { return each_of(w, b, n, x, body) }
         Define, Shape, Import { return b }
         else { return not_yet(b, "this statement") }
     }
+}
+fn tested_loop(w: Around, before: Body, names: Dict<Int>, test: Expr, body: Array) -> Body {
+    slots = changed_in(before, body, names, [])
+    here = Around(w.all, names, w.result, w.end, w.next, w.base, -1)
+    first = next_label(before)
+    again = To(first, slots)
+    next = To(first + 1, slots)
+    end = To(first + 2, slots)
+    // ตรวจก่อนรอบแรกและท้ายทุกรอบ ลูปจึงกระโดดครั้งเดียวต่อรอบ
+    var c = decide(here, label(label(label(before, slots, 0), slots, 0), slots, 0), test, again, end)
+    line = c.line
+    c = block_of(Around(w.all, names, w.result, end, next, len(c.owned), -1), may_stop(w, start(c, again)), body)
+    c = decide(here, start(with_held(at_line_of(jump(c, next), line), []), next), test, again, end)
+    return start(c, end)
+}
+// ---- Array ที่ลูปถือไว้คนเดียว ----
+
+// ในลูปแบบเร็ว names มี "count k" คือช่องของความยาวของตัวแปรที่ช่อง k "alone k" เมื่อไม่มีเจ้าของอื่นและเป็นแบบที่ชนิดบอก
+// และ "room k" คือช่องของที่ว่างเมื่อลูปเติมมัน จำนวนในก้อนถูกทุกครั้งที่เติม ทางออกและข้อผิดพลาดจึงไม่ต้องเขียนอะไรคืน
+struct Lists { b: Body, names: Dict<Int>, split: Bool, slow: Dict<Int>, no: To, after: To, now: Array<Int>, kinds: Array<String> }
+fn list_slot(w: Around, a: Expr) -> Int {
+    match a {
+        Variable(n, _, _) {
+            if !has(w.names, n) { return -1 }
+            if !has(w.names, f"count {w.names[n]}") { return -1 }
+            return w.names[n]
+        }
+        else { return -1 }
+    }
+}
+fn with_lists(w: Around, b: Body, start_names: Dict<Int>, body: Array, slots: Array<Int>) -> Lists {
+    var names = start_names
+    var c = b
+    var alone: Array<Int> = []
+    var filled: Array<Int> = []
+    var steady = 0
+    if !b.low && b.at >= 0 && b.error == "" && !has(w.all, "len") && !has(w.all, "push") && !has(w.all, "set_at") {
+        small = size_of_body(body) <= 200
+        for n, slot in start_names {
+            if slot >= len(b.kinds) || contains(n, " ") || contains(n, "[") || n == "?lists" { continue }
+            type = b.kinds[slot]
+            if base_of(type) != "Array" || has(names, f"count {slot}") { continue }
+            var changes = false
+            for s in slots { if s == slot { changes = true } }
+            uses = uses_in_body(body, n)
+            if !changes {
+                if bit_and(uses, 1) == 0 && uses < 8 || steady == 4 { continue }
+                count = made(c, 18, 3, c.now[slot], -1, -1, 8)
+                names[f"count {slot}"] = len(count.b.now)
+                c = with_now(count.b, push(count.b.now, count.v), push(count.b.kinds, "Int"))
+                steady += 1
+            } else if uses < 8 && small && len(alone) < 3 && in_words(inner_of(type), " Int Float64 Bool ") && contains(b.owned, slot) && !has(start_names, "?slow") && !(has(w.all, "?outer") && is_held(b, slot)) {
+                alone = push(alone, slot)
+                if bit_and(uses, 4) != 0 { filled = push(filled, slot) }
+            }
+        }
+    }
+    if steady > 0 || len(alone) > 0 { names["?lists"] = 0 }
+    if len(alone) == 0 { return Lists(c, names, false, names, To(0, []), To(0, []), [], []) }
+    slow = put(names, "?slow", 0)
+    now = c.now
+    kinds = c.kinds
+    var all = -1
+    one = whole(c, 1)
+    c = one.b
+    for slot in alone {
+        at = c.now[slot]
+        owners = made(c, 18, 3, at, -1, -1, 0)
+        single = compare(owners.b, owners.v, one.v, 0)
+        kind = made(single.b, 18, 3, at, -1, -1, 24)
+        wanted = whole(kind.b, tag_of(inner_of(c.kinds[slot])))
+        fits = compare(wanted.b, kind.v, wanted.v, 0)
+        both = made(fits.b, 9, 0, single.v, fits.v, -1, 0)
+        c = both.b
+        if all < 0 { all = both.v } else {
+            more = made(c, 9, 0, all, both.v, -1, 0)
+            c = more.b
+            all = more.v
+        }
+    }
+    first = next_label(c)
+    after = To(first + 2, slots)
+    c = label(label(label(c, [], 0), [], 0), slots, 0)
+    c = start(branch(c, all, To(first, []), To(first + 1, [])), To(first, []))
+    for slot in alone {
+        count = made(c, 18, 3, c.now[slot], -1, -1, 8)
+        names[f"alone {slot}"] = 0
+        names[f"count {slot}"] = len(count.b.now)
+        c = with_now(count.b, push(count.b.now, count.v), push(count.b.kinds, "Int"))
+        if contains(filled, slot) {
+            room = made(c, 18, 3, c.now[slot], -1, -1, 16)
+            names[f"room {slot}"] = len(room.b.now)
+            c = with_now(room.b, push(room.b.now, room.v), push(room.b.kinds, "Int"))
+        }
+    }
+    return Lists(c, names, true, slow, To(first + 1, []), after, now, kinds)
+}
+// จบลูปแบบเร็ว แล้วเริ่มแบบทั่วไปจากสิ่งที่มีก่อนแยก
+fn second_way(fast: Body, h: Lists) -> Body = with_now(start(jump(fast, h.after), h.no), h.now, h.kinds)
+// xs[i] เมื่อรู้ความยาวแล้ว
+fn of_held(w: Around, b: Body, slot: Int, i: Expr) -> Got {
+    of = in_slot(b, slot, false)
+    at = as_type(w, evaluate(still(w), b, i), "Int")
+    test = compare(at.b, at.v, at.b.now[w.names[f"count {slot}"]], 2)
+    return item_at(w, fail_if(test.b, test.v, 2), of, at.v)
+}
+// xs = push(xs, x) เมื่อไม่มีเจ้าของอื่นและแบบตรงกับชนิดแล้ว
+fn held_push(w: Around, b: Body, slot: Int, of: Got, x: Got) -> Got {
+    filled = w.names[f"count {slot}"]
+    room = w.names[f"room {slot}"]
+    inner = inner_of(of.type)
+    count = b.now[filled]
+    first = next_label(b)
+    at = len(b.now)
+    after = To(first + 2, [at, filled, room])
+    var c = with_now(b, push(b.now, of.v), push(b.kinds, "Int"))
+    c = label(label(label(c, [], 0), [], 1), after.slots, 0)
+    free = compare(c, count, c.now[room], 11)
+    c = start(branch(free.b, free.v, To(first, []), To(first + 1, [])), To(first, []))
+    var by = 3
+    if inner == "Bool" { by = 0 }
+    size = whole(c, by)
+    far = made(size.b, 12, 3, count, size.v, -1, 0)
+    place = made(far.b, 3, 3, of.v, far.v, -1, 0)
+    c = act(place.b, 19, code_of(inner), -1, x.v, place.v, -1, 32, -1)
+    one = whole(c, 1)
+    more = made(one.b, 3, 3, count, one.v, -1, 0)
+    c = act(more.b, 19, 3, -1, more.v, of.v, -1, 8, -1)
+    c = start(jump(set_slot(c, filled, more.v), after), To(first + 1, []))
+    value = boxed(w, Got(c, x.v, x.type, x.own, x.tag, x.parts))
+    new = low_call(w, value.b, "@list_push", [of.v, value.tag, value.v])
+    now = made(new.b, 18, 3, new.v, -1, -1, 8)
+    space = made(now.b, 18, 3, new.v, -1, -1, 16)
+    c = start(jump(set_slot(set_slot(set_slot(space.b, at, new.v), filled, now.v), room, space.v), after), after)
+    v = c.now[at]
+    return Got(with_now(c, slice(c.now, 0, at), slice(c.kinds, 0, at)), v, of.type, true, -1, [])
 }
 fn restored(now: Array<Int>, before: Array<Int>) -> Array<Int> {
     var out = now
@@ -3397,8 +3548,16 @@ fn count_of(w: Around, b: Body, n: String, from: Expr, to: Expr, body: Array) ->
     rows = with_rows(w, c, body, slots)
     c = rows.b
     names = put(rows.names, n, slot)
-    if len(names) > len(w.names) + 1 && is_inmost(body) && pieces_in(body) <= 40 { return by_kind(w, c, names, body, slot, slots, most.v) }
-    return counted_loop(w, c, names, body, slot, slots, most.v)
+    kinds = len(names) > len(w.names) + 1 && is_inmost(body) && pieces_in(body) <= 40
+    h = with_lists(w, c, names, body, slots)
+    c = counted_way(w, h.b, h.names, body, slot, most.v, kinds)
+    if !h.split { return c }
+    return start(jump(counted_way(w, second_way(c, h), h.slow, body, slot, most.v, kinds), h.after), h.after)
+}
+fn counted_way(w: Around, b: Body, names: Dict<Int>, body: Array, slot: Int, most: Int, kinds: Bool) -> Body {
+    slots = push(changed_in(b, body, names, []), slot)
+    if kinds { return by_kind(w, b, names, body, slot, slots, most) }
+    return counted_loop(w, b, names, body, slot, slots, most)
 }
 // c อยู่ก่อนลูป และช่อง slot คือจำนวนแรก
 fn counted_loop(w: Around, before: Body, names: Dict<Int>, body: Array, slot: Int, slots: Array<Int>, most: Int) -> Body {

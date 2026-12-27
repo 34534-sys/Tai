@@ -1,0 +1,152 @@
+// ลูปที่แก้หรือเติม Array ซึ่งตัวแปรเดียวถืออยู่ อ่านหัวของ Array ครั้งเดียวก่อนเข้าลูป ทุกอย่างที่เห็นต้องเหมือนเดิม
+fn filled(n: Int) -> Array<Int> {
+    var xs: Array<Int> = []
+    for i in 0..n { xs = push(xs, i * i) }
+    return xs
+}
+fn sieve(n: Int) -> Int {
+    var on = []
+    for i in 0..n { on = push(on, true) }
+    var count = 0
+    for i in 2..n {
+        if on[i] {
+            count += 1
+            var k = i * i
+            while k < n {
+                on[k] = false
+                k += i
+            }
+        }
+    }
+    return count
+}
+// มีเจ้าของอื่นตั้งแต่ก่อนเข้าลูป ตัวเดิมต้องไม่เปลี่ยน
+fn shared(start: Array<Int>) -> String {
+    var xs = start
+    other = xs
+    for i in 0..len(xs) { xs[i] = xs[i] + 100 }
+    return f"{start} {other} {xs}"
+}
+// ได้เจ้าของเพิ่มระหว่างลูป
+fn taken(n: Int) -> String {
+    var xs: Array<Int> = []
+    var seen: Array = []
+    for i in 0..n {
+        xs = push(xs, i)
+        seen = push(seen, xs)
+        xs[0] = xs[0] + 1
+    }
+    return f"{seen} {xs}"
+}
+fn copied(n: Int) -> String {
+    var xs = [1, 2, 3]
+    var last = xs
+    for i in 0..n {
+        if i == 1 { last = xs }
+        xs[i] = 0 - i
+    }
+    return f"{last} {xs}"
+}
+// อ่านตัวเองระหว่างเติม และความยาวที่เปลี่ยน
+fn doubled(n: Int) -> Array<Int> {
+    var xs = [1]
+    while len(xs) < n { xs = push(xs, xs[len(xs) - 1] * 2 + xs[0]) }
+    return xs
+}
+fn two(n: Int) -> String {
+    var a: Array<Float64> = []
+    var b: Array<Bool> = []
+    for i in 0..n {
+        if i % 3 == 0 { continue }
+        if i == 11 { break }
+        a = push(a, f64(i) / 4.0)
+        for k in 0..2 { b = push(b, k == i % 2) }
+        if len(b) > 6 { b[len(b) - 7] = a[len(a) - 1] > 1.0 }
+    }
+    return f"{a} {b}"
+}
+// ผิดกลางลูป
+fn past(n: Int) -> Int {
+    var xs = [5, 6, 7]
+    for i in 0..n {
+        xs[i] = xs[i] * 2
+        xs = push(xs, 1)
+        if i == 2 { xs[i + 9] = 1 }
+    }
+    return len(xs)
+}
+fn before(n: Int) -> Int {
+    var xs = [5, 6, 7]
+    var sum = 0
+    for i in 0..n {
+        xs[2 - i] = sum
+        sum += xs[1 - i]
+    }
+    return sum
+}
+fn large(n: Int) -> Int {
+    var xs: Array<Int> = []
+    for i in 0..n { xs = push(xs, i * 4611686018427387904) }
+    return len(xs)
+}
+fn wrong_kind(x) -> Int {
+    var xs = [1, 2]
+    for i in 0..2 { xs[i] = x }
+    return xs[1]
+}
+// ชื่อเดิมในบล็อกข้างในเป็นอีกตัว
+fn named(n: Int) -> String {
+    var xs = [1, 2, 3]
+    for i in 0..n {
+        xs[i] = 9
+        for xs in 0..2 { print(xs) }
+    }
+    return str(xs)
+}
+fn grown(start: Array<Int>, n: Int) -> Int {
+    var sum = 0
+    for i in 0..n { sum += start[i % len(start)] + len(start) }
+    return sum
+}
+fn given(n: Int) -> Array<Int> {
+    var xs = [0, 0, 0]
+    for i in 0..n {
+        xs[i % 3] = i
+        if i == 7 { return xs }
+    }
+    return []
+}
+fn of_function(n: Int) -> String {
+    var xs = [1, 2, 3]
+    var adders = []
+    for i in 0..n {
+        xs[i] = xs[i] + 10
+        adders = push(adders, fn(k) { return xs[k] })
+    }
+    first = adders[0]
+    return f"{first(0)} {first(1)} {xs}"
+}
+print(len(filled(1000)), filled(9), filled(0), filled(-3))
+print(sieve(2), sieve(3), sieve(10000))
+print(shared([1, 2, 3]))
+print(taken(4))
+print(copied(3), copied(0))
+print(doubled(20))
+print(two(20))
+for n in 0..5 { print(attempt(past(n)), attempt(before(n))) }
+print(attempt(large(2)), attempt(large(3)).error)
+print(attempt(wrong_kind(4)), attempt(wrong_kind("a")).error, attempt(wrong_kind(1.5)).error)
+print(named(2))
+print(grown([1, 2, 3], 10), attempt(grown([], 1)).error)
+print(given(5), given(9))
+print(of_function(3))
+var xs = [3, 1, 2]
+ys = xs
+for i in 0..3 {
+    xs[i] = xs[i] * 2
+    xs = push(xs, len(xs))
+}
+print(xs, ys)
+var zs = map(xs, fn(x) { return x + 1 })
+for i in 0..len(zs) { zs[i] = zs[i] + zs[len(zs) - 1 - i] }
+print(zs)

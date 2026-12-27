@@ -89,7 +89,13 @@ fn list_ready(a: Int, tag: Int, room: Int) -> Int {
     if to == kind && memory_get(3, a) == 1 {
         if room <= old { return a }
         size = list_size(kind)
-        more = room + room / 2 + 4
+        var more = room + room / 2 + 4
+        // หน้าที่ยังไม่แตะไม่กินหน่วยความจำ ก้อนใหญ่จึงเผื่อที่มากกว่าและย้ายน้อยครั้งกว่า
+        if room * size > 16384 {
+            var whole = 32768
+            while whole < room * size + 32 { whole = whole * 2 }
+            more = (whole - 32) / size
+        }
         out = grown(a, old * size + 32, more * size + 32, count * size + 32)
         memory_set(3, out + 16, more)
         return out
