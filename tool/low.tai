@@ -1,0 +1,15 @@
+// ฟังก์ชันใน tool/host.tai ที่คำสั่ง tai เรียกได้ เนื้อที่นี่ไม่ถูกเรียก บอกแค่ชนิด
+fn low_load(path: String, words: Array<String>, thai: Bool) { }
+fn low_again(words: Array<String>) { }
+fn low_say(text: String) { }
+fn low_show(text: String) { }
+fn low_exit(code: Int) { }
+fn low_is_screen(file: Int) -> Bool = false
+fn low_variable(name: String) -> String = ""
+fn low_own_folder(path: String) -> Bool = false
+fn low_user() -> Int = 0
+fn low_forget(path: String) { }
+fn low_mode(path: String, mode: Int) { }
+fn low_mode_of(path: String) -> Int = 0
+fn low_watch(thousandths: Int, bytes: Int, late: String, large: String) { }
+fn low_real_path(path: String) -> String = ""

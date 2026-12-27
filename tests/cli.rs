@@ -417,6 +417,39 @@ fn modules() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
+fn a_file_saved_by_notepad_with_a_mark_in_front_runs() {
+    let dir = std::env::temp_dir().join(format!("tai-mark-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+    write("part.tai", "\u{feff}fn สองเท่า(x) = x * 2\r\n");
+    write(
+        "main.tai",
+        "\u{feff}import part\r\nprint(สองเท่า(21), dot([], []))\r\n",
+    );
+    write("wrong.tai", "\u{feff}print(nothing)\r\n");
+    let run = |args: &[&str], mode: &str| {
+        let mut tai = tai();
+        let out = tai.args(args).current_dir(&dir).env("TAI_JIT", mode);
+        let out = out.output().unwrap();
+        let text = |x| String::from_utf8(x).unwrap();
+        (out.status.success(), text(out.stdout), text(out.stderr))
+    };
+    for mode in ["off", "always"] {
+        let done = run(&["main.tai"], mode);
+        assert_eq!(done, (true, "42 0\n".into(), "".into()), "{mode}");
+    }
+    assert!(run(&["check", "main.tai"], "off").0);
+    let (good, _, text) = run(&["wrong.tai"], "off");
+    assert!(!good && text.contains("  1 | print(nothing)"), "{text:?}");
+    assert!(!run(&["fmt", "main.tai", "--check"], "off").0);
+    let done = run(&["fmt", "main.tai", "--write"], "off");
+    assert!(done.0, "{}", done.2);
+    let text = fs::read_to_string(dir.join("main.tai")).unwrap();
+    assert!(text.starts_with("import part\r\n"), "{text:?}");
+    assert!(run(&["fmt", "main.tai", "--check"], "off").0);
+    fs::remove_dir_all(dir).unwrap();
+}
+#[test]
 fn tai_name_and_legacy_imports() {
     let version = tai().arg("-V").output().unwrap();
     assert_eq!(

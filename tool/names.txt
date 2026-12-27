@@ -1,0 +1,241 @@
+14	Array	Array
+14	Bool	Bool
+14	CsvScan	CsvScan
+14	DataFrame	DataFrame
+14	Database	Database
+14	Dict	Dict
+14	Float32	Float32
+14	Float64	Float64
+14	Int	Int
+14	Layer	Layer
+14	Matrix	Matrix
+14	Missing	Missing
+14	Model	Model
+14	ReadTask	ReadTask
+14	Secret	Secret
+14	String	String
+14	Tensor	Tensor
+14	Unit	Unit
+3	abs	abs(...)
+4	accuracy	accuracy(predictions, targets) -> Float64
+4	anti_join	left |> anti_join(right, key)
+4	app_data_dir	app_data_dir(name: String) -> String
+4	args	args() -> Array<String>
+4	arrange	df |> arrange(category, desc(price)), or arrange(name, order = "thai")
+4	assert	assert(Bool) -> Unit
+4	assert_eq	assert_eq(value, value) -> Unit
+3	at	at(...)
+4	attempt	attempt(value) -> Dict
+4	await_text	await_text(ReadTask) -> String
+3	backward	backward(loss) -> Unit
+4	batch_norm	batch_norm(channels) -> Layer
+4	bit_and	bit_and(12, 10) -> Int (the bits that both have)
+4	bit_not	bit_not(number) -> Int (all bits the other way)
+4	bit_or	bit_or(12, 10) -> Int (the bits that one of them has)
+4	bit_xor	bit_xor(12, 10) -> Int (the bits that only one of them has)
+14	break	break
+4	chart	chart("line", x, y, title = "...", x_title = "...", y_title = "...") -> Dict for html_page, a window or svg (also "bar", "scatter" and "histogram")
+3	clock_ms	clock_ms(...)
+4	codes	codes(text) -> Array<Int> (the Unicode number of each character)
+4	column	column(Array, String) -> Array<Float64>
+4	component	component(name: String, [stylesheet: String,] children) -> Dict
+4	contains	contains(text, part) or contains(items, value) -> Bool
+14	continue	continue
+4	conv	conv(inputs, outputs, size, stride = 1, padding = 0) -> Layer (pictures of [count, channels, rows, columns])
+4	copy_file	copy_file(from: String, to: String) -> Unit (never replaces a file)
+4	cor	cor(Array, Array) -> Float64
+3	cos	cos(...)
+3	cpu_count	cpu_count(...)
+4	css_response	css_response(status: Int, css: String) -> Dict
+4	csv_decode	csv_decode(String) -> Array<Array>
+4	csv_encode	csv_encode(Array) -> String
+4	csv_rows	for row in csv_rows(path) { ... }
+4	dataframe	dataframe(Dict) -> DataFrame
+4	db_begin	db_begin(db: Database) -> Unit
+4	db_close	db_close(db: Database) -> Unit
+4	db_commit	db_commit(db: Database) -> Unit
+4	db_execute	db_execute(db: Database, sql: String, params: Array) -> Int
+4	db_frame	db_frame(db: Database, sql: String, params: Array) -> DataFrame
+4	db_many	db_many(db: Database, sql: String, rows: Array<Array>) -> Int
+4	db_open	db_open(path: String) -> Database
+4	db_query	db_query(db: Database, sql: String, params: Array) -> Array<Dict>
+4	db_rollback	db_rollback(db: Database) -> Unit
+4	db_write	db_write(db: Database, table: String, df: DataFrame) -> Int
+4	dense	dense(inputs, outputs) -> Layer
+3	detach	detach(tensor) -> Tensor
+3	device	device() -> String
+3	dot	dot(...)
+4	drop_na	df |> drop_na(price)
+4	dropout	dropout(rate) -> Layer (only while it trains)
+4	element	element(tag: String, [attributes: Dict,] children) -> Dict
+14	else	else
+4	ends_with	ends_with(text, part) -> Bool
+14	enum	enum
+4	exists	exists(String) -> Bool
+3	exp	exp(...)
+3	f32	f32(...)
+3	f64	f64(...)
+4	fail	fail(String) -> value
+14	false	false
+4	file_ext	file_ext(String) -> String
+4	file_name	file_name(String) -> String
+4	file_stem	file_stem(String) -> String
+3	fill	fill(...)
+4	fill_na	df |> fill_na(price, 0)
+4	filter	filter(items, fn(x) = x > 1) -> Array, or df |> filter(price > 100) for a table
+4	fixed	fixed(number, digits) -> String
+3	flatten	flatten(tensor) -> Array<Float64>, or flatten() -> Layer
+14	fn	fn
+14	for	for
+4	form_decode	form_decode(encoded: String) -> Dict
+4	from_bytes	from_bytes([72, 105]) -> String
+4	from_codes	from_codes([72, 105]) -> String
+3	grad	grad(parameter) -> Tensor
+4	group_by	df |> group_by(region, category)
+4	has	has(...)
+4	head	head(DataFrame, Int) -> DataFrame
+4	hex	hex(255) -> String, or hex(number, digits)
+4	html_page	html_page(title: String, [stylesheet: String,] children) -> String
+4	html_response	html_response(status: Int, html: String) -> Dict
+14	if	if
+14	import	import
+14	in	in
+4	inner_join	left |> inner_join(right, key)
+4	input	input(question) -> String (one line from the keyboard)
+4	int	int(number) -> Int (drops the fraction)
+4	is_dir	is_dir(String) -> Bool
+4	is_na	is_na(value) -> Bool
+4	join	join(Array, String) -> String
+4	json_decode	json_decode(String) -> value
+4	json_encode	json_encode(value) -> String
+4	json_response	json_response(status: Int, value) -> Dict
+4	keys	keys(dict) -> Array<String> (from a to z)
+3	last_backend	last_backend() -> String
+4	left_join	left |> left_join(right, key)
+4	len	len(...)
+4	list_dir	list_dir(String) -> Array<String>
+4	list_files	list_files(String) -> Array<String>
+4	lm	lm(x, y) -> Dict
+4	load	load(path) -> Model
+4	load_onnx	load_onnx(path) -> Model that only predicts
+3	log	log(...)
+4	lower	lower(String) -> String
+4	make_dir	make_dir(String) -> Unit
+4	map	map(items, fn(x) = x * 2) -> Array (what the function gives for each item)
+14	match	match
+3	matmul	left @ right or matmul(left, right)
+3	matrix	matrix(...)
+4	max	max(items) or max(a, b) -> the largest value
+4	max_pool	max_pool(size, stride = size) -> Layer
+4	mean	mean(Array) -> Float64
+4	median	median(Array) -> Float64
+3	metal_available	metal_available() -> Bool
+4	min	min(items) or min(a, b) -> the smallest value
+4	move_file	move_file(from: String, to: String) -> Unit (never replaces a file)
+3	mse	mse(prediction, target) -> Tensor
+4	mutate	df |> mutate(total = price * qty)
+4	na	na() -> Missing
+4	names	names(DataFrame) -> Array<String>
+4	ncol	ncol(DataFrame) -> Int
+4	nrow	nrow(DataFrame) -> Int
+4	overwrite_bytes	overwrite_bytes(path, [0, 255]) (a new or an old file)
+4	overwrite_csv	overwrite_csv(df, path) -> Unit (replaces the file)
+4	overwrite_image	overwrite_image(path, picture) (a new or an old file)
+4	overwrite_model	overwrite_model(model, path) -> Unit (replaces the file)
+4	overwrite_text	overwrite_text(path: String, text: String) -> Unit (replaces the file)
+4	parallel_map	parallel_map(start, end, function) -> Array<Int>
+3	parameter	parameter(number or tensor) -> Tensor
+4	parse_float	parse_float(String) -> Float64
+4	parse_hex	parse_hex("ff") -> Int
+4	parse_int	parse_int(String) -> Int
+3	pow	pow(...)
+4	predict	predict(model, inputs) -> Tensor (network) or Float64 (lm)
+4	print	print(values...) -> Unit
+4	push	push(...)
+4	put	put(...)
+4	quantile	quantile(values, probability) -> Float64
+3	random	random(...)
+4	read_async	read_async(String) -> ReadTask
+4	read_bytes	read_bytes(path) -> Array<Int> (0 to 255 each)
+4	read_csv	read_csv(String) -> DataFrame
+4	read_csv_as	read_csv_as(String, Dict) -> DataFrame
+4	read_image	read_image(path) -> Tensor of [channels, rows, columns], values 0 to 1 (PNG or JPEG)
+4	read_text	read_text(String) -> String
+4	reduce	reduce(items, 0, fn(sum, x) = sum + x) -> the last result
+3	relu	relu(tensor) -> Tensor
+4	replace	replace(text, old, new) -> String
+3	reshape	reshape(tensor, dimensions) -> Tensor
+4	resize_image	resize_image(picture, rows, columns) -> Tensor
+14	return	return
+4	reveal	reveal(secret) -> String, the text itself
+4	round	round(number) -> Int (halves go away from zero)
+4	run	run(program: String, args: Array<String>) -> Dict with code, output and error
+4	run_live	run_live(program: String, args: Array<String>) -> Int (output goes to the terminal)
+4	same_secret	same_secret(a, b) -> Bool, as slow for a wrong guess as for the right one
+4	save	save(model, path) -> Unit (never replaces a file)
+4	scan_csv	scan_csv(String) -> CsvScan
+4	scan_csv_as	scan_csv_as(String, Dict) -> CsvScan
+4	sd	sd(Array) -> Float64
+4	secret	secret(text) -> Secret, which print and str do not show
+4	secret_env	secret_env("API_KEY") -> Secret from an environment variable
+4	secure_random	secure_random(count) -> Array<Int>, bytes that nobody can guess
+3	seed	seed(...)
+4	select	df |> select(category, price)
+4	semi_join	left |> semi_join(right, key)
+4	sequential	sequential([dense(2, 8), relu(), dense(8, 1)]) -> Model
+4	serve	serve(port: Int, handler) -> Unit
+4	serve_n	serve_n(port: Int, count: Int, handler) -> Unit
+4	set_at	set_at(...)
+3	set_device	set_device("auto" | "cpu" | "metal")
+3	set_workers	set_workers(...)
+3	shape	shape(tensor) -> Array<Int>
+4	shift_left	shift_left(number, places) -> Int (0 to 63 places)
+4	shift_right	shift_right(number, places) -> Int (0 to 63 places, the sign stays)
+4	sigmoid	sigmoid(...)
+3	sin	sin(...)
+4	slice	slice(items, start, end) -> String or Array (end is not included)
+4	softmax	softmax(...)
+4	sort	sort(items) -> Array (from low to high), or sort(names, order = "thai")
+4	sort_by	sort_by(items, fn(x) = len(x)) -> Array (from the lowest key to the highest)
+4	split	split(String, String) -> Array<String>
+3	sqrt	sqrt(...)
+4	starts_with	starts_with(text, part) -> Bool
+3	step	step(loss, learning_rate) -> Float64 (updates all connected parameters)
+4	str	str(value) -> String
+14	struct	struct
+3	sum	sum(...)
+4	summarize	df |> summarize(total = sum(price), orders = count())
+4	summary	summary(Array) -> Dict
+4	svg	svg(chart) -> String, e.g. write_text("sales.svg", svg(chart("bar", names, values)))
+4	tanh	tanh(...)
+3	tensor	tensor([[1, 2], [3, 4]]) -> Tensor
+3	tensor_at	tensor_at(tensor, indices) -> Float32
+3	tensor_fill	tensor_fill(dimensions, number) -> Tensor
+3	tensor_mean	tensor_mean(tensor) -> Tensor
+3	tensor_sum	tensor_sum(tensor) -> Tensor
+4	text_response	text_response(status: Int, text: String) -> Dict
+4	to_bytes	to_bytes(text) -> Array<Int> (0 to 255 each, in UTF-8)
+3	to_cpu	to_cpu(tensor) -> Tensor
+3	to_metal	to_metal(tensor) -> Tensor
+4	train	train(model, x, y, epochs = 100, batch_size = 32, optimizer = "adam", lr = 0.01, device = "auto") -> Float64
+3	transpose	transpose(tensor) -> Tensor (swap last two axes)
+4	trim	trim(String) -> String
+14	true	true
+3	update	update(parameter, learning_rate) -> Unit
+4	upper	upper(String) -> String
+14	use	use
+3	vadd	vadd(...)
+4	values	values(dict) -> Array (in the order of keys)
+14	var	var
+4	variance	variance(Array) -> Float64
+14	while	while
+4	window	window(config: Dict, handler) -> Dict
+4	window_test	window_test(config: Dict, events: Array, handler) -> Dict
+3	workers	workers(...)
+4	write_bytes	write_bytes(path, [0, 255]) (the file must be new)
+4	write_csv	write_csv(df, path) -> Unit (never replaces a file)
+4	write_image	write_image(path, picture) (.png or .jpg, the file must be new)
+4	write_text	write_text(String, String) -> Unit
+3	zero_grad	zero_grad(parameter) -> Unit
+3	zeros	zeros(...)
+4	zscore	zscore(Array) -> Array<Float64>

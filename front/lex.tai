@@ -108,6 +108,11 @@ fn without_return(all: Array<Int>, start: Int, end: Int) -> Int {
     return end
 }
 
+// โปรแกรมบน Windows บางตัวใส่เครื่องหมายที่มองไม่เห็นไว้หน้าไฟล์
+fn unmarked(all: Array<Int>) -> Array<Int> {
+    if len(all) > 0 && all[0] == 0xfeff { return slice(all, 1, len(all)) }
+    return all
+}
 fn lex(all: Array<Int>) -> Lexed {
     words = reserved_words()
     var kinds: Array<Int> = []
@@ -119,6 +124,7 @@ fn lex(all: Array<Int>) -> Lexed {
     for c in all { if c > 127 && !is_thai(c) && len(ranges) == 0 { ranges = letter_ranges() } }
     var line = 0
     var start = 0
+    if len(all) > 0 && all[0] == 0xfeff { start = 1 }
     while start < len(all) {
         line += 1
         next = line_end(all, start)

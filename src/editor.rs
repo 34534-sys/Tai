@@ -986,6 +986,7 @@ pub fn render(src: &str, error: String) -> String {
     if !error.contains("line ") || error.contains("\n  ") {
         return error;
     }
+    let src = unmarked(src);
     let named = ["unknown variable '", "unknown function '", " expects "];
     let items = if named.iter().any(|x| error.contains(x)) {
         symbols(src)

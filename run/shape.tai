@@ -26,6 +26,7 @@ fn shape_find(x: Int, key: Int) -> Int {
     for i in 0..shape_count(x) { if text_same(shape_key(shape, i), key) { return i } }
     return 0 - 1
 }
+fn is_case(x: Int) -> Bool = word_at(shape_of(x) + 32) == 1
 fn is_layer(x: Int) -> Bool = word_at(shape_of(x) + 32) == 6
 fn is_model(x: Int) -> Bool = word_at(shape_of(x) + 32) == 7
 fn is_database(x: Int) -> Bool = word_at(shape_of(x) + 32) == 8

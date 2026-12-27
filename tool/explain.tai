@@ -1,0 +1,527 @@
+// คำแนะนำ รหัส และบรรทัดที่ผิดของข้อผิดพลาด ตรงกับ issue และ render ใน src/editor.rs
+import lex
+import program
+import symbols
+
+// คำในบรรทัดตามที่เขียนไว้ at คือที่ของตัวแรก
+struct Spans { at: Array<Int>, end: Array<Int>, words: Array<String>, fine: Bool }
+fn spans_of(raw: Array<Int>) -> Spans {
+    t = lex(raw)
+    count = len(t.texts) - 1
+    if t.error != "" { return Spans([], [], [], false) }
+    var words: Array<String> = []
+    for i in 0..count { words = push(words, from_codes(slice(raw, t.from[i], t.to[i]))) }
+    return Spans(slice(t.from, 0, count), slice(t.to, 0, count), words, true)
+}
+fn word(s: Spans, i: Int) -> String {
+    if i < 0 || i >= len(s.words) { return "" }
+    return s.words[i]
+}
+fn any_of(s: Spans, all: Array<String>) -> Bool {
+    for x in all { if contains(s.words, x) { return true } }
+    return false
+}
+// ข้อความจากคำที่ from ถึงก่อนคำที่ to ว่างเมื่อไม่มีหรือยาวเกิน
+fn between(raw: Array<Int>, s: Spans, from: Int, to: Int) -> String {
+    if from >= len(s.at) || to < 1 || to > len(s.at) || s.at[from] > s.end[to - 1] { return "" }
+    text = from_codes(slice(raw, s.at[from], s.end[to - 1]))
+    if len(to_bytes(text)) > 60 { return "" }
+    return text
+}
+fn lower_ascii(x: String) -> String {
+    var out: Array<Int> = []
+    for c in codes(x) { if c >= 65 && c <= 90 { out = push(out, c + 32) } else { out = push(out, c) } }
+    return from_codes(out)
+}
+fn after_text(x: String, start: String) -> String {
+    if !starts_with(x, start) { return "" }
+    return slice(x, len(start), len(x))
+}
+// ชื่อในข้อความหลัง start จนถึง ' ตัวถัดไป
+fn quoted_name(x: String, start: String) -> String {
+    all = split(x, start)
+    if len(all) < 2 { return "" }
+    rest = join(slice(all, 1, len(all)), start)
+    if !contains(rest, "'") { return "" }
+    return split(rest, "'")[0]
+}
+
+fn names_help() -> String = "Nothing to import, write the function itself, e.g. sqrt(2) or random()"
+fn unknown_habit(raw: String, name: String) -> String {
+    if in_words(name, " math random json csv os sys io ") && contains(raw, name + ".") { return names_help() }
+    if name == "count" { return "Write nrow(df) for the number of rows, or summarize(n = count())" }
+    if in_words(name, " println printf puts echo console printn ") { return "Write print(\"Hello\")" }
+    if name == "strip" { return "Write trim(text)" }
+    if name == "sorted" { return "Write sort(items)" }
+    if name == "length" || name == "size" { return "Write len(items)" }
+    if name == "enumerate" { return "Write for i, item in items { print(i, item) }" }
+    if name == "string" { return "Write str(value)" }
+    if name == "open" { return "Write read_text(\"file.txt\") or write_text(\"file.txt\", text)" }
+    if name == "format" { return "Write fixed(3.14159, 2) for a number with 2 decimals" }
+    if in_words(name, " list set tuple ") { return "Write a list as [1, 2, 3]" }
+    if name == "lambda" { return "Write a function without a name as fn(x) = x * 2" }
+    if in_words(name, " remove delete del pop ") { return "Keep what you want in a new list, e.g. if x != 2 { out = push(out, x) }" }
+    if name == "range" { return "Write for i in 0..3 { print(i) }" }
+    if name == "append" { return "Write items = push(items, value)" }
+    if name == "csv_rows" { return "Use it in a loop, e.g. for row in csv_rows(path) { print(row) }" }
+    if name == "float" { return "Write parse_float(\"1.5\") for text, or f64(2) for a number" }
+    if name == "True" || name == "False" { return "Write true or false" }
+    if in_words(name, " None null nil ") { return "Tai has no empty value. In a table, na() is a missing one" }
+    for f in ["mean", "median", "sd", "sum", "max", "min"] {
+        if contains(raw, f"{f}({name})") { return "Calculate it from the column first, e.g. m = mean(df.price), then filter(price > m)" }
+    }
+    return ""
+}
+fn type_habit(name: String) -> String {
+    n = lower_ascii(name)
+    if in_words(n, " int integer i64 long ") { return "Write Int, e.g. fn double(x: Int) -> Int" }
+    if in_words(n, " float double f64 number real ") { return "Write Float64, e.g. fn half(x: Float64) -> Float64" }
+    if in_words(n, " str string text char ") { return "Write String, e.g. fn hi(name: String)" }
+    if in_words(n, " bool boolean ") { return "Write Bool, e.g. fn even(x: Int) -> Bool" }
+    if in_words(n, " list array vec tuple ") { return "Write Array, e.g. fn total(items: Array)" }
+    if in_words(n, " map dict object hashmap ") { return "Write Dict, e.g. fn show(d: Dict)" }
+    return "Types are Int, Float64, Bool, String, Array, Dict, DataFrame and your own structs"
+}
+// คำแนะนำสำหรับสิ่งที่คนเคยชินจากภาษาอื่น ว่างเมื่อไม่มี methods คือชื่อฟังก์ชันของภาษา
+fn habit(raw: String, detail: String, methods: Dict) -> String {
+    if contains(detail, "unknown function '") || contains(detail, "unknown variable '") {
+        var name = quoted_name(detail, "unknown function '")
+        if !contains(detail, "unknown function '") { name = quoted_name(detail, "unknown variable '") }
+        return unknown_habit(raw, name)
+    }
+    if starts_with(detail, "module '") && ends_with(detail, "' not found") && len(detail) >= 19 {
+        name = slice(detail, 8, len(detail) - 11)
+        if in_words(name, " math random json csv os sys io statistics sqlite3 ") { return names_help() }
+        if in_words(name, " numpy np pandas pd torch sklearn tensorflow ") { return "Tables and models are part of Tai, e.g. read_csv(\"data.csv\")" }
+        return "Put the file next to this one, or add a package with tai add PATH"
+    }
+    line = codes(raw)
+    s = spans_of(line)
+    if !s.fine { return "" }
+    first = word(s, 0)
+    if starts_with(detail, "missing column '") && contains(slice(detail, 16, len(detail)), "'") {
+        name = quoted_name(detail, "missing column '")
+        for op in ["==", "!="] { if has_pair(s.words, op, name) { return f"Put text between double quotes: {op} \"" + name + "\"" } }
+        if any_of(s, ["mutate"]) && any_of(s, ["+"]) && contains(raw, "\"") { return "mutate calculates with numbers. Fill a list of text in a loop, then mutate(full = items)" }
+        return ""
+    }
+    if detail == "expected identifier" && has_pair(s.words, "(", "-") && any_of(s, ["arrange"]) { return "Write arrange(desc(price)) for the highest first" }
+    if starts_with(detail, "expected '=', found") && any_of(s, ["summarize"]) { return "Give each result a name, e.g. summarize(average = mean(price))" }
+    if starts_with(detail, "expected ')', found ','") && any_of(s, ["mutate"]) { return "Make one column at a time: df |> mutate(a = x + 1) |> mutate(b = x * 2)" }
+    if detail == "[ ] = changes an Array or Dict, got DataFrame" { return f"Write {first} = {first} |> mutate(price = values), with one value for each row" }
+    if starts_with(detail, "JSON cannot encode a task") { return "For a table, encode its columns, e.g. json_encode({\"price\": df.price})" }
+    if detail == "expected comparison after filter column" && any_of(s, ["contains", "starts_with"]) { return "Make a list with true or false for each row in a loop first, then df |> filter(keep)" }
+    if starts_with(detail, "unknown type ") { return type_habit(slice(detail, 13, len(detail))) }
+    if starts_with(detail, "invalid training option") { return "The options are epochs, batch_size, lr, optimizer and shuffle" }
+    if starts_with(detail, "model expects ") && any_of(s, ["predict"]) { return "Give a list of rows, also for one row, e.g. predict(model, [[1, 2]])" }
+    if detail == "invalid Int" || detail == "expected finite Float64" && any_of(s, ["parse_float"]) { return "The text is not such a number. Check it first with r = attempt(parse_int(text)) and r.ok" }
+    if starts_with(detail, "column '") && ends_with(detail, " in the second") { return "Read both the same way, e.g. read_csv_as(\"a.csv\", {\"id\": \"String\", \"price\": \"Float64\"})" }
+    if detail == "join expects strings" { return "Fill a list with str(x) for each item first, or use str(items)" }
+    if detail == "index out of bounds" {
+        if has_pair(s.words, "[", "-") { return "The last item is items[len(items) - 1]" }
+        return ""
+    }
+    if detail == "expected identifier" {
+        if any_of(s, ["'"]) { return "Put text between double quotes, e.g. \"Hello\"" }
+        if has_pair(s.words, "*", "*") { return "Write pow(2, 3) for 2 * 2 * 2" }
+        if has_pair(s.words, "/", "*") || first == "/*" { return "Start each line of a comment with #" }
+        if has_pair(s.words, "=", "if") { return "Write if with { }, e.g. if x > 0 { y = 1 } else { y = 2 }, and var y = 0 before" }
+        if any_of(s, ["lambda"]) { return "Write a function without a name as fn(x) = x * 2" }
+        return ""
+    }
+    if detail == "expected string key" {
+        if first == "{" { return "{ } needs if, for, while or fn before it" }
+        return "The keys of a Dict are text, e.g. {\"1\": \"one\"}"
+    }
+    if contains(detail, "formatted string") {
+        if contains(raw, ":") { return "For 2 decimals write f\"{fixed(price, 2)}\"" }
+        return ""
+    }
+    if detail == "expected Array, got Dict" && first == "for" {
+        var end = len(s.words)
+        for i in 3..len(s.words) { if end == len(s.words) && s.words[i] == "{" { end = i } }
+        var source = between(line, s, 3, end)
+        if source == "" { source = "d" }
+        return f"Write for {word(s, 1)} in keys({source}) {{ ... }}"
+    }
+    if detail == "expected Array, got DataFrame" {
+        if first == "for" { return "Go through one column, e.g. for x in df.price { ... }" }
+        return "Give one column of the table, e.g. mean(df.price)"
+    }
+    if detail == "expected Array, got Int" && first == "for" { return "Write for i in 0..3 { print(i) }" }
+    if detail == "expected Array, got String" && first == "for" { return "Write for c in split(text, \"\") { ... } for each character" }
+    if detail == "expected the name of a column, got Int" { return "Write df[\"price\"] for a column, head(df, 1) for the first row" }
+    if starts_with(detail, "expected number, got Array") && any_of(s, ["+"]) { return "Add one item with items = push(items, value), numbers with vadd(a, b)" }
+    if detail == "expected number, got String" && any_of(s, ["mutate"]) { return "The column holds text. Read it as numbers with read_csv_as(path, {\"price\": \"Float64\"})" }
+    if detail == "expected DataFrame, got Array" && has_pair(s.words, "|>", "filter") { return "For a list write items |> filter(fn(x) = x > 100), or filter(items, keep)" }
+    if starts_with(detail, "expected fn, got") { return "Give a function, e.g. map(items, fn(x) = x * 2)" }
+    if detail == "reduce expects 3 arguments" { return "Say what to start with, e.g. reduce(items, 0, fn(sum, x) = sum + x)" }
+    if starts_with(detail, "match leaves out ") {
+        name = split(slice(detail, 17, len(detail)), ", ")[0]
+        return f"Add {name} {{ ... }}, or else {{ ... }} for all others"
+    }
+    if ends_with(detail, " is outside of this function, which cannot change it") { return "Give the new value back, e.g. add = fn(n, x) = n + x and n = add(n, 1)" }
+    if detail == "expected Array, got String" && any_of(s, ["map", "filter", "reduce", "sort_by"]) { return "Write split(text, \"\") for a list of the characters" }
+    if detail == "expected comparison after filter column" { return "Compare the column, e.g. df |> filter(price > 100)" }
+    if starts_with(detail, "expected number, got String") && any_of(s, ["*", "+", "-", "/"]) { return "Make a number of text with parse_int(\"12\") or parse_float(\"1.5\")" }
+    if starts_with(detail, "expected String, got") && any_of(s, ["+"]) { return "Join text with str(value), or calculate with parse_int(text)" }
+    if detail == "expected Int, got Float64" && in_words(word(s, 1), " = += -= *= /= ") { return f"Start with a decimal, e.g. var {first} = 0.0, or keep whole numbers with int(x)" }
+    if detail == "expected Float64, got Int" { return "Write a decimal such as 5.0, or f64(x)" }
+    if detail == "cannot index Tensor" { return "Write tensor_at(x, [0, 0]) for one value, or flatten(x) for a list" }
+    if starts_with(detail, "unknown aggregation") { return "Take the column for others, e.g. median(df.price)" }
+    if starts_with(detail, "expected ']', found 'for'") { return "Write map(items, fn(x) = x * 2), and filter(items, fn(x) = x > 1) for some of them" }
+    if ends_with(detail, "' is immutable, declare with var") && len(split(detail, "'")) > 2 {
+        rest = slice(detail, 0, len(detail) - 32)
+        name = join(slice(split(rest, "'"), 1, len(split(rest, "'"))), "'")
+        return f"Write var {name} = ... where it gets its first value. A parameter needs a copy with another name"
+    }
+    if starts_with(detail, "expected ']', found ':'") { return "Write slice(items, 0, 2) for a part of a list" }
+    return syntax_habit(raw, detail, line, s, methods)
+}
+fn last_found(detail: String) -> String {
+    all = split(detail, "found '")
+    if len(all) < 2 { return "" }
+    return all[len(all) - 1]
+}
+// ที่ของ value.name(...) ตัวแรก
+fn method_at(s: Spans) -> Int {
+    for i in 0..len(s.words) { if word(s, i + 1) == "." && word(s, i + 3) == "(" { return i } }
+    return -1
+}
+fn syntax_habit(raw: String, detail: String, codes_of_line: Array<Int>, s: Spans, methods: Dict) -> String {
+    line = starts_with(detail, "expected newline")
+    block = starts_with(detail, "expected '{', found ")
+    first = word(s, 0)
+    if !line && !block && !starts_with(detail, "expected ')', found ") { return "" }
+    if ends_with(detail, "found '^'") { return "Write pow(2, 3) for 2 * 2 * 2" }
+    if any_of(s, ["in"]) && in_words(first, " if while } ") && ends_with(detail, "found 'in'") { return "Write contains(items, x), or has(d, \"name\") for a key of a Dict" }
+    if any_of(s, ["lambda"]) { return "Write a function without a name as fn(x) = x * 2" }
+    if ends_with(detail, "found 'if'") { return "Write if with { }, e.g. if x > 0 { y = 1 } else { y = 2 }" }
+    if ends_with(detail, "found '='") && !block && !line {
+        // ฟังก์ชันที่ครอบอยู่
+        var at = 0
+        for i, x in s.words { if at == 0 && x == "=" { at = i } }
+        var open = 0
+        var call = -1
+        var i = at - 1
+        while i >= 1 && call < 0 {
+            if s.words[i] == "(" { open += 1 }
+            if s.words[i] == ")" { open -= 1 }
+            if open > 0 { call = i }
+            i -= 1
+        }
+        if call > 0 && word(s, call - 1) == "print" { return "print always ends the line. Join what belongs together, e.g. print(a + \" \" + b)" }
+        return "Give only the values, in the order of the function, e.g. area(3, 4)"
+    }
+    if any_of(s, ["summarize"]) && !line && !block { return "Make the column first, e.g. df |> mutate(total = price * qty)" }
+    if first == "try" { return "Write result = attempt(...), then if result.ok { print(result.value) }" }
+    x = last_found(detail)
+    if (starts_with(x, "_") || starts_with(x, "x") || starts_with(x, "b")) && any_of(s, ["0", "1"]) { return "Write numbers with digits only, e.g. 1000 or 0.5" }
+    if line { for i in 2..len(s.words) { if s.words[i - 2] == "return" && s.words[i] == "," { return "Return one value, e.g. a list with return [a, b]" } } }
+    if line && word(s, 1) == "," { return "Give each name its own line, e.g. a = pair[0]" }
+    if first == "loop" { return "Write while true { ... } and leave it with break" }
+    if first == "for" && ends_with(detail, "found '..'") { return "Steps are always 1. Multiply inside, e.g. for i in 0..5 { print(i * 2) }" }
+    if any_of(s, ["and", "or", "not"]) { return "Write && for and, || for or, ! for not" }
+    if ends_with(detail, "found ''") && contains(raw, "//") { return "// starts a comment. Whole numbers drop the fraction with /, e.g. 7 / 2" }
+    if block && in_words(first, " if while for fn else } ") {
+        if ends_with(detail, "found '='") { return "Compare with ==, e.g. if x == 1 { print(x) }" }
+        return "Put the lines inside { and }, e.g. if x > 1 { print(x) }"
+    }
+    at = method_at(s)
+    if at >= 0 {
+        value = word(s, at)
+        name = word(s, at + 2)
+        if name == "get" { return "Write d[\"name\"], and check first with has(d, \"name\")" }
+        if in_words(name, " append push add ") {
+            var item = between(codes_of_line, s, at + 4, len(s.words) - 1)
+            if item == "" { item = "value" }
+            return f"Write {value} = push({value}, {item})"
+        }
+        if name == "strip" { return f"Write trim({value}) with the value inside" }
+        if name == "length" || name == "size" { return f"Write len({value}) with the value inside" }
+        if has(methods, name) { return f"Write {name}({value}) with the value inside" }
+        return "Write a function with the value inside, e.g. len(items)"
+    }
+    if !line { return "" }
+    second = word(s, 1)
+    if in_words(first, " def function func fun ") { return "Start a function with fn, e.g. fn double(x) { return x * 2 }" }
+    if in_words(first, " let const int float ") && in_words(word(s, 2), " = += -= *= /= ") { return "Write total = 0, or var total = 0 if it changes later" }
+    if first == "print" && second != "(" { return "Write print(\"Hello\") with ( and )" }
+    if second == "." && in_words(word(s, 3), " = += -= *= /= ") { return "Fields do not change. Make a new struct, or for a Dict write d[\"name\"] = 5" }
+    return ""
+}
+
+// ข้อผิดพลาดของไฟล์ (T401) และของโปรแกรมอื่น (T402) start คือที่ที่ชื่อฟังก์ชันเริ่ม ข้อความหลังจากนั้นอาจมี "line 9:" ของตัวเอง
+struct Outside { code: String, hint: String, start: Int }
+fn file_functions() -> String = " read_text write_text overwrite_text read_bytes write_bytes overwrite_bytes exists is_dir list_dir list_files file_name file_stem file_ext make_dir copy_file move_file app_data_dir "
+fn outside(error: String) -> Outside {
+    none = Outside("", "", len(error))
+    parts_of = split(error, "line ")
+    if len(parts_of) < 2 { return none }
+    var start = len(parts_of[0])
+    var rest = slice(error, start, len(error))
+    while starts_with(rest, "line ") {
+        if !contains(rest, ": ") { return none }
+        by = len(split(rest, ": ")[0]) + 2
+        start += by
+        rest = slice(rest, by, len(rest))
+    }
+    all = split(rest, ": ")
+    if len(all) < 2 { return none }
+    if all[0] == "run" || all[0] == "run_live" {
+        if ends_with(error, ": program not found") { return Outside("T402", "Check the spelling, or give the full path of the program", start) }
+        return Outside("T402", "", start)
+    }
+    if !in_words(all[0], file_functions()) { return none }
+    var hint = ""
+    if ends_with(error, ": already exists") { hint = "Choose another name, or check first with if !exists(path) { ... }" }
+    if ends_with(error, ": no such file or folder") { hint = "Check the path. Create a missing folder with make_dir(path)" }
+    if ends_with(error, ": is a folder") { hint = "Give the path of a file. Use list_files(path) for the files in a folder" }
+    if ends_with(error, ": not a folder") { hint = "Give the path of a folder, not a file" }
+    return Outside("T401", hint, start)
+}
+
+// ---- ชื่อที่ใกล้เคียง ----
+
+// ชื่อของภาษาใน tool/names.txt แล้วตามด้วยของโปรแกรม ซึ่งแทนตัวที่ชื่อเดียวกัน
+struct Known_name { kind: Int, detail: String, line: Int, column: Int }
+struct Names { all: Dict, methods: Dict }
+fn names_of(text: String, src: String) -> Names {
+    var all: Dict = {}
+    var methods: Dict = {}
+    for line in split(text, "\n") { if line != "" {
+        part = split(line, "\t")
+        if part[0] == "14" { all[part[1]] = Known_name(14, part[2], -1, 0) } else { all[part[1]] = Known_name(3, part[2], -1, 0) }
+        if part[0] == "4" { methods[part[1]] = true }
+    } }
+    s = own_symbols(src)
+    for i, n in s.names { all[n] = Known_name(s.kinds[i], s.details[i], s.lines[i], s.columns[i]) }
+    return Names(all, methods)
+}
+fn distance(a: Array<Int>, b: Array<Int>) -> Int {
+    var row: Array<Int> = []
+    for i in 0..len(b) + 1 { row = push(row, i) }
+    for i, x in a {
+        var before = row[0]
+        row[0] = i + 1
+        for j, y in b {
+            var cost = before
+            if x != y { cost += 1 }
+            cost = min(cost, 1 + min(row[j], row[j + 1]))
+            before = row[j + 1]
+            row[j + 1] = cost
+        }
+    }
+    return row[len(b)]
+}
+// ชื่อเดียวที่ใกล้ที่สุด ว่างเมื่อไม่มีหรือมีหลายชื่อ
+fn meant(name: String, kind: Int, names: Names) -> String {
+    wanted = codes(name)
+    var limit = 2
+    if len(wanted) < 4 { limit = 1 }
+    if len(wanted) < 2 { limit = 0 }
+    var best = limit + 1
+    var out = ""
+    for n in keys(names.all) {
+        x: Known_name = names.all[n]
+        all = codes(n)
+        if (x.kind == kind || x.kind == 20) && n != name && abs(len(all) - len(wanted)) <= limit && len(to_bytes(n)) <= 128 {
+            far = distance(wanted, all)
+            if far < best {
+                best = far
+                out = n
+            } else if far == best { out = "" }
+        }
+    }
+    if best > limit { return "" }
+    return out
+}
+// ที่ของชื่อในบรรทัด รวมในข้อความที่มี { } หรือ -1
+fn occurrence(s: Spans, name: String) -> Int {
+    wanted = codes(name)
+    for i, t in s.words {
+        if t == name { return s.at[i] }
+        if i > 0 && s.words[i - 1] == "f" && starts_with(t, "\"") {
+            all = codes(t)
+            var inside = false
+            var named = true
+            var k = 0
+            while k < len(all) {
+                c = all[k]
+                if c == 123 && !inside {
+                    inside = true
+                    if k + 1 < len(all) && all[k + 1] == 123 {
+                        inside = false
+                        k += 1
+                    }
+                } else if c == 125 { inside = false } else if inside && !named && k + len(wanted) <= len(all) {
+                    if slice(all, k, k + len(wanted)) == wanted && (k + len(wanted) == len(all) || !in_name(all[k + len(wanted)])) { return s.at[i] + k }
+                }
+                named = in_name(c) || c == 46
+                k += 1
+            }
+        }
+    }
+    return -1
+}
+// โปรแกรมให้ค่ากับชื่อนี้นอกฟังก์ชันที่มีบรรทัดนี้
+fn outer(lines: Array<String>, line: Int, name: String) -> Bool {
+    var inside = false
+    var looking = true
+    var i = min(line, len(lines) - 1)
+    while looking && i >= 0 {
+        if !(starts_with(lines[i], " ") || starts_with(lines[i], "\t") || starts_with(lines[i], "}")) {
+            looking = false
+            inside = starts_with(lines[i], "fn ")
+        }
+        i -= 1
+    }
+    if !inside { return false }
+    for x in lines {
+        var l = x
+        if starts_with(l, "var ") { l = slice(l, 4, len(l)) }
+        if starts_with(l, name) && starts_with(trim(slice(l, len(name), len(l))), "=") { return true }
+    }
+    return false
+}
+
+// ---- ทั้งหมดของข้อผิดพลาดหนึ่งข้อ ----
+
+// from และ to คือที่ในบรรทัด instead คือชื่อที่ควรใช้แทน
+struct Issue { code: String, line: Int, from: Int, to: Int, message: String, instead: String }
+fn lines_of(src: String) -> Array<String> {
+    var out: Array<String> = []
+    for x in split(src, "\n") { if ends_with(x, "\r") { out = push(out, slice(x, 0, len(x) - 1)) } else { out = push(out, x) } }
+    if len(out) > 0 && out[len(out) - 1] == "" { out = slice(out, 0, len(out) - 1) }
+    return out
+}
+fn issue(src: String, error: String, names: Names) -> Issue {
+    // โมดูลบอกที่ของตัวเองมาแล้ว
+    if contains(error, "\n  ") { return Issue("T301", 0, 0, 0, error, "") }
+    out = outside(error)
+    var line = 0
+    for i, part in split(slice(error, 0, out.start), "line ") { if i > 0 && contains(part, ":") {
+        number = split(part, ":")[0]
+        got = attempt(parse_int(number))
+        if got.ok && number != "" { line = max(got.value - 1, 0) }
+    } }
+    lines = lines_of(src)
+    line = min(line, max(len(lines) - 1, 0))
+    var raw = ""
+    if line < len(lines) { raw = lines[line] }
+    all = codes(raw)
+    var from = len(all) - len(codes(slice(trim(raw + "|"), 0, len(trim(raw + "|"))))) + 1
+    if trim(raw) == "" { from = len(all) }
+    var to = max(from + len(codes(trim(raw))), from)
+    pieces = split(error, ": ")
+    detail = pieces[len(pieces) - 1]
+    var code = "T100"
+    if out.code != "" { code = out.code } else if starts_with(detail, "unknown variable") { code = "T101" } else if starts_with(detail, "unknown function") { code = "T102" } else if contains(detail, "immutable") { code = "T103" } else if contains(detail, "formatted string") { code = "T104" } else if contains(detail, "bounds") { code = "T201" } else if contains(detail, "division by zero") { code = "T202" } else if contains(detail, "overflow") { code = "T203" } else if starts_with(detail, "expected ") { code = "T110" }
+    var message = error
+    var instead = ""
+    var usual = ""
+    if out.code == "" { usual = habit(raw, detail, names.methods) }
+    for prefix, kind in {"unknown function '": 3, "unknown variable '": 6} {
+        name = quoted_name(error, prefix)
+        s = spans_of(all)
+        if name != "" && s.fine {
+            at = occurrence(s, name)
+            if at >= 0 {
+                from = at
+                to = at + len(codes(name))
+                if len(to_bytes(name)) <= 128 && usual == "" {
+                    best = meant(name, kind, names)
+                    if best != "" {
+                        message = message + f" — did you mean '{best}'?"
+                        instead = best
+                    }
+                }
+            }
+        }
+    }
+    if instead == "" {
+        var hint = usual
+        if out.code != "" { hint = out.hint }
+        if out.code == "" && usual == "" { hint = general(raw, detail, lines, line, names) }
+        if hint != "" { message = message + " — help: " + hint }
+        if starts_with(detail, "expected '") && ends_with(detail, "found ''") { from = to }
+    }
+    return Issue(code, line, from, to, message, instead)
+}
+fn general(raw: String, detail: String, lines: Array<String>, line: Int, names: Names) -> String {
+    if contains(detail, " expects ") && ends_with(detail, " arguments") {
+        name = split(detail, " expects ")[0]
+        if !has(names.all, name) { return "" }
+        x: Known_name = names.all[name]
+        var usage = x.detail
+        if x.line >= 0 { while starts_with(usage, "fn ") { usage = slice(usage, 3, len(usage)) } }
+        if ends_with(usage, "(...)") { return "" }
+        return "Write " + usage
+    }
+    if contains(detail, "formatted string") { return "Use f\"Hi {name}\" with a value inside. Write {{ and }} for literal braces" }
+    if detail == "already exists" {
+        if contains(raw, "write_csv") { return "Choose another name, or replace the file with overwrite_csv(df, path)" }
+        if contains(raw, "save") { return "Choose another name, or replace the file with overwrite_model(model, path)" }
+        return "Choose another name, or replace the file with overwrite_text(path, text)"
+    }
+    if detail == "no such file or folder" { return "Check the path. It starts at the folder where you run tai" }
+    if detail == "invalid escape" { return "Use \\\\ for a backslash or \\n for a new line" }
+    if starts_with(detail, "slice out of bounds") { return "Keep 0 <= start && start <= end && end <= len(items)" }
+    if contains(detail, " expects a number, got String") { return "Convert text first, e.g. parse_int(\"12\") or parse_float(\"1.5\")" }
+    if detail == "invalid arguments to set_at" || detail == "invalid arguments to put" { return "For an Array write xs[0] = 5 with a whole number, for a Dict d[\"name\"] = 5 with text" }
+    if starts_with(detail, "missing key ") { return "Check first, e.g. if has(d, \"name\") { print(d[\"name\"]) }" }
+    if contains(detail, "bounds") { return "Check 0 <= i && i < len(items) before reading items[i]" }
+    if contains(detail, "overflow") || contains(detail, "integer out of range") { return "Keep each Int operation within -9223372036854775808 to 9223372036854775807" }
+    if contains(detail, "expected newline") { return "Put each statement on its own line" }
+    if starts_with(detail, "expected 'else if'") { return "Write else if, e.g. if x > 1 { print(\"big\") } else if x > 0 { print(\"small\") }" }
+    if starts_with(detail, "expected a value after '+'") { return "To add one, write x += 1" }
+    if detail == "expected identifier" { return "Use a name like total, starting with a letter or _" }
+    if starts_with(detail, "expected Int") { return "Use a whole number, e.g. count: Int = 3" }
+    if detail == "expected String, got Secret" { return "Show the text with reveal(value) where nobody else sees it" }
+    if starts_with(detail, "expected String") { return "Convert the value with str(value)" }
+    if contains(detail, "call depth") { return "Add a stopping condition or replace recursion with a loop" }
+    if starts_with(detail, "unknown variable '") {
+        if ends_with(detail, "'") {
+            name = slice(detail, 18, max(len(detail) - 1, 18))
+            if has(names.methods, name) { return f"{name} is a function, so write {name}(...)" }
+            if has(names.all, name) {
+                x: Known_name = names.all[name]
+                if x.kind == 3 { return f"{name} is a function, so write {name}(...)" }
+            }
+            if outer(lines, line, name) { return f"A function sees only its parameters, so give it {name} as one of them" }
+        }
+        return "Define the name before using it, e.g. total = 0"
+    }
+    if starts_with(detail, "unknown function '") { return "Check the spelling or define a function first, e.g. fn double(x) = x * 2" }
+    if contains(detail, "is immutable") { return "Use var at the original declaration, e.g. var total = 0" }
+    if starts_with(detail, "expected Bool") { return "Use true, false or a comparison, e.g. if count > 0 { print(count) }" }
+    if detail == "division by zero" { return "Check the divisor first, e.g. if n != 0 { print(total / n) }" }
+    if detail == "unclosed string" { return "Close the text with a double quote, e.g. print(\"Hello\")" }
+    if starts_with(detail, "expected ')'") { return "Close the expression with )" }
+    if starts_with(detail, "expected '}'") { return "Close the block with }" }
+    if starts_with(detail, "expected ']'") { return "Close the list or index with ]" }
+    return ""
+}
+// จำนวนช่องบนหน้าจอ สระและวรรณยุกต์ที่อยู่บนหรือใต้ตัวอื่นไม่กินที่ อักษรจีน ญี่ปุ่น เกาหลี และรูปภาพกินสอง
+fn columns_of(x: String) -> Int {
+    var out = 0
+    for c in codes(x) {
+        if c == 0xe31 || c >= 0xe34 && c <= 0xe3a || c >= 0xe47 && c <= 0xe4e || c >= 0x300 && c <= 0x36f || c >= 0x200b && c <= 0x200f || c == 0xfe0f { } else if c >= 0x1100 && c <= 0x115f || c >= 0x2e80 && c <= 0xa4cf && c != 0x303f || c >= 0xac00 && c <= 0xd7a3 || c >= 0xf900 && c <= 0xfaff || c >= 0xfe30 && c <= 0xfe6f || c >= 0xff00 && c <= 0xff60 || c >= 0xffe0 && c <= 0xffe6 || c >= 0x1f300 && c <= 0x1f64f || c >= 0x1f900 && c <= 0x1f9ff || c >= 0x20000 && c <= 0x3fffd { out += 2 } else { out += 1 }
+    }
+    return out
+}
+// ข้อความเต็มที่ผู้ใช้เห็น language คือข้อความของ tool/names.txt
+fn rendered(language: String, given: String, error: String) -> String {
+    if !contains(error, "line ") || contains(error, "\n  ") { return error }
+    src = from_codes(unmarked(codes(given)))
+    d = issue(src, error, names_of(language, src))
+    lines = lines_of(src)
+    var raw = ""
+    if d.line < len(lines) { raw = lines[d.line] }
+    before = replace(slice(raw, 0, len(from_codes(slice(codes(raw), 0, d.from)))), "\t", "    ")
+    var spaces = ""
+    for i in 0..columns_of(before) { spaces = spaces + " " }
+    var under = ""
+    for i in 0..len(str(d.line + 1)) { under = under + " " }
+    return f"{d.message} [{d.code}]\n  {d.line + 1} | " + replace(raw, "\t", "    ") + f"\n  {under} | {spaces}^"
+}

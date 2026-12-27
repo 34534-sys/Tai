@@ -292,10 +292,14 @@ fn number_length(s: &str) -> usize {
     }
     length
 }
+/// Some editors on Windows put this invisible mark at the start of a file.
+pub fn unmarked(src: &str) -> &str {
+    src.strip_prefix('\u{feff}').unwrap_or(src)
+}
 pub fn lex(src: &str) -> R<Vec<(usize, String)>> {
     let mut tokens = Vec::with_capacity(src.len() / 6);
     let mut last_line = 1;
-    for (n, line) in src.lines().enumerate() {
+    for (n, line) in unmarked(src).lines().enumerate() {
         last_line = n + 1;
         let wrong = |e: &str| format!("line {}: {e}", n + 1);
         let mut rest = line;

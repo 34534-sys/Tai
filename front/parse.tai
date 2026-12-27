@@ -1313,7 +1313,7 @@ fn is_control(kind: Int) -> Bool = kind == 6 || kind == 11 || kind == 7 || kind 
 struct Parsed { steps: Array, error: String }
 // known คือตัวแปรที่โปรแกรมก่อนหน้าสร้างไว้
 fn parse_program(src: String, known: Array<String>) -> Parsed {
-    all = codes(src)
+    all = unmarked(codes(src))
     words = lex(all)
     if words.error != "" { return Parsed([], words.error) }
     var ranges: Array<Int> = []

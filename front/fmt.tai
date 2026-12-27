@@ -21,7 +21,7 @@ fn spaces(count: Int, indent: Array<Int>) -> Array<Int> {
 }
 
 fn format_program(src: String, indent: String) -> Formatted {
-    all = codes(src)
+    all = unmarked(codes(src))
     t = lex(all)
     if t.error != "" { return Formatted("", t.error) }
     var ranges: Array<Int> = []

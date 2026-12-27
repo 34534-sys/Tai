@@ -1,0 +1,195 @@
+// สิ่งที่คำสั่ง tai ขอจากระบบ เขียนด้วยภาษาใกล้เครื่องแบบเดียวกับโฟลเดอร์ run โปรแกรมของผู้ใช้ไม่มีไฟล์นี้อยู่ข้างใน
+
+// โหลดโปรแกรมที่ code/image.tai อธิบาย แล้วรันแทนโปรแกรมนี้ words คือชื่อกับอาร์กิวเมนต์ กลับมาเฉพาะเมื่อโหลดไม่ได้
+fn low_load(path: Int, words: Int, thai: Int) -> Int {
+    all = whole_file(path)
+    if all < 0 { return file_wrong("run", path, why_of(all)) }
+    from = all + 32
+    if size_of(all) < 64 || word_at(from) != 0x314547414d494154 { return wrong_with(21, text_start("tai: a damaged file of the cache")) }
+    code = word_at(from + 8)
+    at = system_call("mmap", 0, word_at(from + 56), 3, 0x1002, 0 - 1, 0)
+    if at == 0 - 1 { no_memory() }
+    body = from + 64 + word_at(from + 48)
+    copy_bytes(at, body, code)
+    copy_bytes(at + word_at(from + 24), body + code, word_at(from + 32))
+    var name = from + 64
+    for i in 0..word_at(from + 16) {
+        owner = name
+        name = name + system_call("strlen", name) + 1
+        var library = 0 - 2
+        if byte_at(owner) != 0 { library = system_call("dlopen", owner, 5) }
+        put_word(at + code + i * 8, system_call("dlsym", library, name))
+        if word_at(at + code + i * 8) == 0 { return wrong_with(21, text_add_own(text_start("this system has no "), text_until_zero(name))) }
+        if thai != 0 {
+            if same_name(name, "write") { put_word(at + code + i * 8, code_here("@write_told")) }
+            if same_name(name, "exit") || same_name(name, "_exit") { put_word(at + code + i * 8, code_here("@exit_told")) }
+        }
+        name = name + system_call("strlen", name) + 1
+    }
+    told = allocate(65552)
+    put_word(told, 0)
+    put_cell(408, told)
+    system_call("mprotect", at, code, 5)
+    system_call("sys_icache_invalidate", at, code)
+    list = words_for_system(words)
+    start = at + word_at(from + 40)
+    count = size_of(words)
+    text_drop(all)
+    // โปรแกรมถามอาร์กิวเมนต์ของตัวเองจากระบบ
+    system_call("memcpy", system_call("_NSGetArgc"), number_here(count), 4)
+    put_word(system_call("_NSGetArgv"), list)
+    // main(count, list) บนเธรดหลัก: bsearch เรียกฟังก์ชันที่ได้มาด้วยสองค่าแรก
+    system_call("bsearch", count, list, 1, 1, start)
+    return wrong_with(21, text_start("the program came back"))
+}
+// ข้อความทุกตัวแบบที่ main รับ
+fn words_for_system(words: Int) -> Int {
+    count = size_of(words)
+    list = allocate(count * 8 + 8)
+    for i in 0..count { put_word(list + i * 8, for_system(list_item(words, i)) + 32) }
+    put_word(list + count * 8, 0)
+    return list
+}
+fn number_here(x: Int) -> Int {
+    at = allocate(16)
+    put_word(at, x)
+    return at
+}
+// เริ่มโปรแกรมนี้ใหม่ทั้งตัว ความจำของการสร้างจึงไม่อยู่กับโปรแกรมที่จะรัน
+fn low_again(words: Int) -> Int {
+    send()
+    at = allocate(4112)
+    put_word(at, 4096)
+    system_call("_NSGetExecutablePath", at + 16, at)
+    list = words_for_system(words)
+    system_call("execv", at + 16, list)
+    return wrong_with(21, text_add_own(text_start("tai: "), reason(system_wrong())))
+}
+fn low_say(t: Int) -> Int {
+    send()
+    say_text(t)
+    return 0
+}
+// ไม่ขึ้นบรรทัดใหม่ให้
+fn low_show(t: Int) -> Int {
+    send()
+    why = write_all(1, t + 32, size_of(t))
+    if why != 0 { return wrong_with(21, reason(why)) }
+    return 0
+}
+fn low_exit(code: Int) -> Int {
+    send()
+    system_call("exit", code)
+    return 0
+}
+fn low_is_screen(file: Int) -> Int = give_truth(four(system_call("isatty", file)) == 1)
+// ตัวแปรของระบบ ว่างเมื่อไม่มี
+fn low_variable(name: Int) -> Int {
+    at = system_call("getenv", for_system(name) + 32)
+    if at == 0 { return give(4, text_start("")) }
+    return give(4, text_lossy(text_until_zero(at)))
+}
+// โฟลเดอร์ที่มีแต่ผู้ใช้คนนี้เข้าได้ สร้างเมื่อยังไม่มี ไม่ใช่เมื่อเป็นลิงก์ ของคนอื่น หรือคนอื่นเข้าได้
+fn low_own_folder(path: Int) -> Int {
+    p = for_system(path)
+    system_call("mkdir", p + 32, 448)
+    at = allocate(160)
+    done = system_call("lstat", p + 32, at)
+    mode = byte_at(at + 4) + byte_at(at + 5) * 256
+    mine = !is_minus(done) && mode == 16832 && half_at(at + 16) == bit_and(system_call("getuid"), 0xffffffff)
+    give_back(at, 160)
+    text_drop(p)
+    return give_truth(mine)
+}
+fn low_user() -> Int = give(2, four(system_call("getuid")))
+fn low_forget(path: Int) -> Int {
+    p = for_system(path)
+    system_call("unlink", p + 32)
+    text_drop(p)
+    return 0
+}
+fn low_mode(path: Int, mode: Int) -> Int {
+    p = for_system(path)
+    why = system_done(system_call("chmod", p + 32, mode))
+    text_drop(p)
+    if why != 0 { return wrong_with(21, text_append(text_append(text_start(""), path), text_append(text_start(": "), reason(why)))) }
+    return 0
+}
+// ว่างเมื่อไม่มี
+fn low_real_path(path: Int) -> Int {
+    p = for_system(path)
+    full = real_path(p)
+    text_drop(p)
+    if full < 0 { return give(4, text_start("")) }
+    return give(4, full)
+}
+// ชนิดและสิทธิ์โดยไม่ตามลิงก์ ติดลบเมื่อไม่มี
+fn low_mode_of(path: Int) -> Int {
+    p = for_system(path)
+    mode = mode_of(p, true)
+    text_drop(p)
+    return give(2, mode)
+}
+
+// ---- ข้อผิดพลาดเป็นภาษาไทย ----
+
+// โปรแกรมที่โหลดมาเขียนข้อผิดพลาดเป็นภาษาอังกฤษลงไฟล์ 2 แล้วจบ สองฟังก์ชันนี้แทน write และ exit ของมัน
+// เมื่อจบ โปรเซสนี้กลายเป็น tai ที่แปลข้อความนั้น ที่ 0 ของที่เก็บคือจำนวนไบต์ แล้วเป็นข้อความ
+// ช่อง 408 เป็นของเลขสุ่ม ซึ่งคำสั่ง tai ไม่ใช้
+fn same_name(at: Int, name: Int) -> Bool = size_of(name) == system_call("strlen", at) && system_call("memcmp", at, name + 32, size_of(name)) == 0
+fn write_told(file: Int, from: Int, count: Int) -> Int {
+    all = cell_at(408)
+    if four(file) != 2 || word_at(all) + count > 65536 { return system_call("write", four(file), from, count) }
+    copy_bytes(all + 8 + word_at(all), from, count)
+    put_word(all, word_at(all) + count)
+    return count
+}
+fn exit_told(code: Int) -> Int {
+    all = cell_at(408)
+    count = word_at(all)
+    if count > 0 {
+        put_byte(all + 8 + count, 0)
+        list = list_push(list_push(list_new(0, 2), 4, text_start("tai")), 4, text_start("--in-thai"))
+        low_again(list_push(list, 4, text_from(all + 8, all + 8 + count)))
+    }
+    system_call("exit", code)
+    return 0
+}
+
+// ---- ขีดจำกัดของเวลาและความจำ ----
+
+// ที่ at: เวลาที่ต้องจบ จำนวนไบต์มากที่สุด (0 คือไม่จำกัด) แล้วเป็นข้อความของแต่ละข้อ
+fn low_watch(thousandths: Int, bytes: Int, late: Int, large: Int) -> Int {
+    at = allocate(48)
+    put_word(at, 0)
+    if thousandths > 0 { put_word(at, nanoseconds() + thousandths * 1000000) }
+    put_word(at + 8, bytes)
+    put_word(at + 16, text_start(late))
+    put_word(at + 24, text_start(large))
+    why = bit_and(system_call("pthread_create", at + 32, 0, code_here("@watching"), at), 0xffffffff)
+    if why != 0 { return wrong_with(21, text_add_own(text_start("cannot limit the program: "), system_reason(why))) }
+    return 0
+}
+fn watching(at: Int) -> Int {
+    usage = allocate(256)
+    while true {
+        var wait = 10000
+        if word_at(at) != 0 {
+            left = (word_at(at) - nanoseconds()) / 1000
+            if left <= 0 { stopped_with(word_at(at + 16)) }
+            if left < wait { wait = left + 1 }
+        }
+        if word_at(at + 8) != 0 {
+            system_call("getrusage", 0, usage)
+            if word_at(usage + 32) > word_at(at + 8) { stopped_with(word_at(at + 24)) }
+        }
+        system_call("usleep", wait)
+    }
+    return 0
+}
+// สิ่งที่โปรแกรมพิมพ์แล้วได้เวลาออกไปก่อนเล็กน้อย
+fn stopped_with(t: Int) {
+    system_call("usleep", 50000)
+    system_call("write", 2, t + 32, size_of(t))
+    system_call("_exit", 1)
+}

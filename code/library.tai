@@ -18,16 +18,16 @@ fn library_file(n: String) -> String {
     return split(after[1], " ")[0]
 }
 struct Shelf { steps: Array, files: Array<String>, owners: Array<Int>, imports: Array, targets: Array, next: Int }
-fn with_library(start: Shelf, folder: String, name: String) -> Shelf {
+fn with_library(start: Shelf, texts: Dict<String>, name: String) -> Shelf {
     if contains(start.files, name) { return start }
-    read = read_file(read_text(f"{folder}/{name}.tai"), start.next)
+    read = read_file(texts["lib/" + name], start.next)
     if read.error != "" { fail(f"lib/{name}.tai: {read.error}") }
     at = len(start.files)
     var out = Shelf(start.steps, push(start.files, name), start.owners, push(start.imports, []), push(start.targets, []), read.next)
     for one in no_lines(read.steps) {
         match one.step {
             Import(n) {
-                out = with_library(out, folder, n)
+                out = with_library(out, texts, n)
                 out = Shelf(out.steps, out.files, out.owners, set_at(out.imports, at, push(out.imports[at], n)), set_at(out.targets, at, push(out.targets[at], position_of(out.files, n))), out.next)
             }
             else {
@@ -39,23 +39,23 @@ fn with_library(start: Shelf, folder: String, name: String) -> Shelf {
     return out
 }
 // คำสั่งของทุกไฟล์ใน lib/ ที่ steps ต้องใช้ ด้วยชื่อใหม่
-fn library_for(folder: String, steps: Array) -> Array {
+fn library_for(texts: Dict<String>, steps: Array) -> Array {
     var own: Dict<Bool> = {}
     for one in steps { if defines(one.step) != "" { own[defines(one.step)] = true } }
     var all = Shelf([], [], [], [], [], 0)
     for c in calls_in(steps, []) { if !has(own, c.name) {
         file = library_file(c.name)
-        if file != "" { all = with_library(all, folder, file) }
+        if file != "" { all = with_library(all, texts, file) }
     } }
     // ฟังก์ชันที่รับตารางต้องรู้จักชนิดของมัน แม้โปรแกรมไม่ได้สร้างตารางเอง
     if len(all.files) == 0 || !contains(all.files, "frame") || !contains(all.files, "tensor") {
         shown = str(steps)
-        if contains(shown, "DataFrame") || contains(shown, "CsvScan") { all = with_library(all, folder, "frame") }
-        if contains(shown, "Tensor") || contains(shown, "Matrix") { all = with_library(all, folder, "tensor") }
+        if contains(shown, "DataFrame") || contains(shown, "CsvScan") { all = with_library(all, texts, "frame") }
+        if contains(shown, "Tensor") || contains(shown, "Matrix") { all = with_library(all, texts, "tensor") }
     }
     if len(all.files) == 0 { return [] }
     // filter เป็นของ Array ด้วย เงื่อนไขของตารางจึงมาเมื่อมีตารางแล้ว
-    if contains(all.files, "frame") { for c in calls_in(steps, []) { if c.name == "filter" { all = with_library(all, folder, "formula") } } }
+    if contains(all.files, "frame") { for c in calls_in(steps, []) { if c.name == "filter" { all = with_library(all, texts, "formula") } } }
     done = link_program(all.steps, all.owners, all.files, all.imports, all.targets)
     if done.error != "" { fail(f"lib/: {done.error}") }
     var names: Dict<Bool> = {}
@@ -139,4 +139,12 @@ fn shelved_value(m: Marks, x: Expr) -> Expr {
         }
         else { return new }
     }
+}
+// คำสั่ง tai เองเรียกฟังก์ชันใน tool/host.tai ได้ ด้วยชื่อที่ tool/low.tai ประกาศไว้
+fn host_calls(steps: Array, files: Files) -> Array {
+    var names: Dict<Bool> = {}
+    for i, one in steps { if starts_with(defines(one.step), "low_") && files.names[files.owners[i]] == "low.tai" { names[defines(one.step)] = true } }
+    var out: Array = []
+    for one in steps { out = push(out, Line(one.line, shelved_step(Marks(names, {}), one.step))) }
+    return out
 }

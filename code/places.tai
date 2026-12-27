@@ -1,0 +1,17 @@
+// ที่อยู่จริงของไฟล์ ภาษาไม่มีฟังก์ชันนี้ ตัวสร้างจึงถามโปรแกรม realpath คำสั่ง tai ใช้ tool/places.tai แทนไฟล์นี้
+
+// ที่อยู่เต็มที่ไม่มีลิงก์ของแต่ละชื่อ ว่างถ้าไม่มี
+fn real_paths(names: Array<String>) -> Array<String> {
+    var listed = ["--"]
+    for n in names { listed = push(listed, n) }
+    got = run("realpath", listed)
+    if got["code"] == 0 {
+        all = split(got["output"], "\n")
+        if len(all) == len(names) + 1 { return slice(all, 0, len(names)) }
+        fail("a name of a file has more than one line")
+    }
+    if len(names) == 1 { return [""] }
+    var out: Array<String> = []
+    for n in names { out = push(out, real_paths([n])[0]) }
+    return out
+}

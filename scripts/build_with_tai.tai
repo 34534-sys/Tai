@@ -1,126 +1,62 @@
 // สร้างไฟล์โปรแกรมด้วยส่วนหน้า ตัวแปลง ตัวสร้าง และตัวรันที่เขียนด้วย Tai
-// แพ็กเกจและ [permissions] มาจาก tai.toml ที่ใกล้ที่สุดเหนือไฟล์ของโปรแกรม
-// อาร์กิวเมนต์: โฟลเดอร์ run ซึ่งมี lib อยู่ข้างกัน, CPU (arm64 หรือ x86_64 ต่อท้ายด้วย -guard คือโหมดเฝ้า) แล้วโปรแกรมกับไฟล์ที่สร้างทีละคู่
-import parse
-import flat
-import builtins
-import arguments
-import check
-import lower
-import program
-import package
+// อาร์กิวเมนต์: โฟลเดอร์ run ซึ่งมี lib อยู่ข้างกัน, CPU (arm64 หรือ x86_64) แล้วโปรแกรมกับไฟล์ที่สร้างทีละคู่
+// ต่อท้าย CPU ด้วย -guard คือโหมดเฝ้า และ -tool คือคำสั่ง tai เอง ซึ่งใช้ tool/host.tai ข้าง ๆ โฟลเดอร์ run ได้
+// -image คือสิ่งที่ `tai run` โหลดเข้าหน่วยความจำ ดู code/image.tai
+import image
 import library
-fn runner_of(folder: String) -> Array {
-    var runner: Array = []
-    var known: Dict<String> = {}
-    for name in ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json", "files", "process", "csv", "allow", "parallel", "secret", "table", "columns", "groups", "cells", "cells_out", "nodes", "lanes", "tensor", "product", "grad", "layers", "models", "png", "jpeg", "pictures", "page", "sqlite", "net", "appkit", "gpu"] {
-        part = read_file(read_text(f"{folder}/{name}.tai"), 0)
-        if part.error != "" { fail(f"{name}: {part.error}") }
-        for x in part.steps {
-            // สองไฟล์ที่มีชื่อเดียวกัน ตัวหลังจะแทนตัวแรกเงียบ ๆ
-            n = defines(x.step)
-            if n != "" {
-                if has(known, n) { fail(f"{name}: {n} is already in {known[n]}") }
-                known[n] = name
-            }
-            runner = push(runner, x)
+import package
+import program
+import sha256
+import whole
+
+fn build_with_tai(cpu: Int, guard: Int, tool: Bool, image: Bool, texts: Dict<String>, runner: Array, path: String, out: String) {
+    p = checked_program(read_program(path, file_name(path)))
+    var steps = p.steps
+    if tool { steps = host_calls(steps, p.files) }
+    made = code_of_whole(cpu, guard, texts, runner, p, steps)
+    if image { overwrite_bytes(out, image_of(made)) } else { overwrite_bytes(out, mac_program(made, file_name(path))) }
+}
+// tool/sources.tai: ข้อความที่คำสั่ง tai มีอยู่ข้างใน และลายนิ้วมือของทุกไฟล์ที่มันสร้างจาก
+fn quoted_text(x: String) -> String = "\"" + replace(replace(replace(replace(replace(x, "\\", "\\\\"), "\"", "\\\""), "\n", "\\n"), "\r", "\\r"), "\t", "\\t") + "\""
+fn packed_sources(folder: String, given: Dict<String>, cpu: Int) {
+    var texts = given
+    for n in ["names", "speak"] { texts[n] = read_text(f"{folder}/{n}.txt") }
+    var out = "// สร้างโดย scripts/build_with_tai.tai\nfn sources() -> Dict<String> {\n    return {"
+    var all = ""
+    for n in sort(keys(texts)) {
+        if n != "tool/host" {
+            out = out + "\n        \"" + n + "\": " + quoted_text(texts[n]) + ","
+            all = all + n + texts[n]
         }
     }
-    return runner
-}
-// ทุกไฟล์ของโปรแกรม steps เรียงโดยโมดูลมาก่อนผู้ที่ import มัน names คือชื่อใน import แรกของแต่ละไฟล์
-// paths คือที่อยู่เต็มของแต่ละไฟล์ done บอกว่าไฟล์นั้นอ่านจบแล้ว
-struct Gathered { files: Files, steps: Array, names: Array<String>, imports: Array, targets: Array, paths: Array<String>, done: Array<Bool>, next: Int }
-fn gathered(graph: Graph, path: String, name: String) -> Gathered {
-    return with_file(graph, Gathered(Files([name], [1], [], []), [], [""], [[]], [[]], [path], [false], 0), 0, 1)
-}
-fn with_file(graph: Graph, start: Gathered, at: Int, deep: Int) -> Gathered {
-    path = start.paths[at]
-    source = source_of(graph, path)
-    read = read_file(source, start.next)
-    f = start.files
-    if read.error != "" {
-        if at == 0 { fail(read.error) }
-        fail(f"{f.names[at]}: {read.error}")
-    }
-    first = len(f.lines) + 1
-    var firsts = f.firsts
-    firsts[at] = first
-    var together = f.lines
-    for x in split(source, "\n") { together = push(together, x) }
-    var all = Gathered(Files(f.names, firsts, together, f.owners), start.steps, start.names, start.imports, start.targets, start.paths, start.done, read.next)
-    for one in moved_lines(read.steps, first - 1) {
-        line = one.line - first + 1
-        match one.step {
-            Import(n) {
-                file = module_path(graph, path, n)
-                if file == "" { fail(f"{path}: line {line}: module '{n}' not found") }
-                if file == path { fail(f"{path}:{line}: cyclic import '{n}' resolves to this file. Rename the file to avoid shadowing the module") }
-                var there = -1
-                for i, x in all.paths { if x == file { there = i } }
-                if there >= 0 { if !all.done[there] || deep >= 64 { fail("cyclic or too deep import: " + file) } } else {
-                    if deep >= 64 { fail("cyclic or too deep import: " + file) }
-                    there = len(all.paths)
-                    g = all.files
-                    more = Files(push(g.names, path_from(file, folder_of(all.paths[0]))), push(g.firsts, 0), g.lines, g.owners)
-                    all = with_file(graph, Gathered(more, all.steps, push(all.names, n), push(all.imports, []), push(all.targets, []), push(all.paths, file), push(all.done, false), all.next), there, deep + 1)
-                }
-                if !contains(all.imports[at], n) {
-                    all = Gathered(all.files, all.steps, all.names, set_at(all.imports, at, push(all.imports[at], n)), set_at(all.targets, at, push(all.targets[at], there)), all.paths, all.done, all.next)
-                }
-            }
-            else {
-                if at > 0 && defines(one.step) == "" { fail(f"{path}:{line}: modules accept definitions and imports only") }
-                g = all.files
-                own = Files(g.names, g.firsts, g.lines, push(g.owners, at))
-                all = Gathered(own, push(all.steps, one), all.names, all.imports, all.targets, all.paths, all.done, all.next)
-            }
-        }
-    }
-    return Gathered(all.files, all.steps, all.names, all.imports, all.targets, all.paths, set_at(all.done, at, true), all.next)
-}
-// "line N" ของข้อความที่ต่อกัน เป็นชื่อไฟล์กับบรรทัดในไฟล์นั้น
-fn in_file(files: Files, error: String) -> String {
-    if !starts_with(error, "line ") { return error }
-    parts = split(slice(error, 5, len(error)), ":")
-    got = attempt(parse_int(parts[0]))
-    if !got.ok { return error }
-    at = file_of(files, got.value)
-    if at == 0 { return error }
-    return f"{files.names[at]}: line {line_in_file(files, got.value)}:" + join(slice(parts, 1, len(parts)), ":")
-}
-fn build_with_tai(cpu: Int, guard: Int, home: String, runner: Array, path: String, out: String) {
-    file = real_path(path)
-    graph = graph_of(file)
-    got = gathered(graph, file, file_name(path))
-    var modules: Array<Bool> = []
-    for x in got.files.owners { modules = push(modules, x > 0) }
-    settled = link_program(got.steps, got.files.owners, got.names, got.imports, got.targets)
-    if settled.error != "" { fail(in_file(got.files, settled.error)) }
-    check_packages(graph, settled.steps, got.files, got.paths)
-    // โปรแกรมที่มี [permissions] ต้องไม่ถูกสร้างแบบไม่จำกัด
-    var limited = false
-    var rules = ""
-    if graph.root != "" {
-        limited = graph.packages[graph.root].limited
-        rules = graph.packages[graph.root].rules
-    }
-    checked = check_program(settled.steps, modules, limited)
-    if checked.error != "" { fail(in_file(got.files, checked.error)) }
-    done = mac_file(cpu, guard, limited, rules, settled.steps, library_for(home + "/../lib", settled.steps), runner, got.files)
-    if done.error != "" { fail(in_file(got.files, done.error)) }
-    overwrite_bytes(out, done.bytes)
+    for n in sort(list_dir(folder)) { if ends_with(n, ".tai") && n != "sources.tai" { all = all + n + read_text(f"{folder}/{n}") } }
+    var mark = ""
+    for x in sha256(to_bytes(all)) { mark = mark + hex(x, 2) }
+    overwrite_text(folder + "/sources.tai", out + "\n    }\n}\nfn sources_mark() -> String = \"" + mark + "\"\nfn own_cpu() -> Int = " + str(cpu) + "\n")
 }
 asked = args()
-the_runner = runner_of(asked[0])
+tool = contains(asked[1], "-tool")
+var texts: Dict<String> = {}
+var names: Array<String> = []
+for n in run_files() { names = push(names, "run/" + n) }
+if tool { names = push(names, "tool/host") }
+for n in names {
+    if n == "tool/host" { texts[n] = read_text(asked[0] + "/../tool/host.tai") } else { texts[n] = read_text(f"{asked[0]}/{slice(n, 4, len(n))}.tai") }
+}
+// lib ไม่จำเป็นสำหรับโปรแกรมที่ไม่ใช้มัน
+if exists(asked[0] + "/../lib") {
+    for n in list_dir(asked[0] + "/../lib") { if ends_with(n, ".tai") { texts["lib/" + file_stem(n)] = read_text(f"{asked[0]}/../lib/{n}") } }
+}
+the_runner = runner_of(texts, names)
 var cpu = 0
 if starts_with(asked[1], "x86_64") { cpu = 1 }
+if tool { packed_sources(folder_of(asked[2]), texts, cpu) }
 var guard = 0
-if ends_with(asked[1], "-guard") { guard = 1 }
+if contains(asked[1], "-guard") { guard = 1 }
 var wrong = 0
 var next = 2
 while next + 1 < len(asked) {
-    made = attempt(build_with_tai(cpu, guard, asked[0], the_runner, asked[next], asked[next + 1]))
+    made = attempt(build_with_tai(cpu, guard, tool, contains(asked[1], "-image"), texts, the_runner, asked[next], asked[next + 1]))
     if !made.ok {
         print(asked[next] + ":", made.error)
         wrong += 1

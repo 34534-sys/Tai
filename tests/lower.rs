@@ -6,6 +6,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+#[path = "lower/tool.rs"]
+mod tool;
 struct Dir(PathBuf);
 impl Drop for Dir {
     fn drop(&mut self) {

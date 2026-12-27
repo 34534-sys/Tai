@@ -1,0 +1,20 @@
+// โปรแกรมที่โหลดเข้าหน่วยความจำได้เลย สำหรับ `tai run` macOS ตรวจไฟล์โปรแกรมใหม่ทุกไฟล์ก่อนเปิดครั้งแรก ซึ่งนานราวหนึ่งวินาที
+//
+// ทีละแปดไบต์: 0 เครื่องหมาย, 8 ไบต์ของส่วนโค้ดเต็มหน้า, 16 จำนวนฟังก์ชันของระบบ, 24 ที่ของข้อมูล, 32 ไบต์ของข้อมูล,
+// 40 ที่เริ่มรัน, 48 ไบต์ของชื่อ, 56 ขนาดทั้งหมดในหน่วยความจำ แล้วจึงเป็นชื่อ โค้ด และข้อมูล
+// ชื่อทีละคู่จบด้วยไบต์ศูนย์: ไฟล์ของระบบ (ว่างคือที่โหลดไว้แล้ว) กับฟังก์ชัน
+import file
+
+fn image_mark() -> Int = 0x314547414d494154
+fn image_of(p: Program) -> Array<Int> {
+    code = round_up(len(p.code), m_page())
+    data = round_up(code + 8 * len(p.imports), 16)
+    var names: Array<Int> = []
+    for x in p.imports {
+        both = owner_and_name(x, "")
+        names = all_bytes([names, to_bytes(both[0]), [0], to_bytes(both[1]), [0]])
+    }
+    names = padded(names, round_up(len(names), 16))
+    head = eights([image_mark(), code, len(p.imports), data, len(p.data), p.start, len(names), round_up(data + len(p.data) + p.empty, m_page())])
+    return all_bytes([head, names, padded(linked_code(p, 0, data, code), code), p.data])
+}

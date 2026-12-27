@@ -211,11 +211,15 @@ fn value_get(tag: Int, x: Int, t: Int, k: Int, field: Int) -> Int {
         return give_kept(dict_tag(x, i), dict_item(x, i))
     }
     if tag == 7 {
+        kind = memory_here(0) + word_at(shape_of(x) + 8)
+        if is_case(x) && field == 0 { return wrong_with(21, text_append(text_start("cannot index "), kind)) }
         if t != 4 { return 17 }
+        // โปรแกรมต้องดูก่อนว่าเป็นแบบไหน
+        if is_case(x) { return wrong_with(21, text_append(text_append(text_append(text_start(""), kind), " is an enum, so ask for its case with match before you read "), k)) }
         i = shape_find(x, k)
         if i < 0 {
             text_keep(k)
-            return wrong_with(14, k)
+            return wrong_with(13 + field, k)
         }
         return give_kept(shape_tag(x, i), shape_item(x, i))
     }

@@ -1,0 +1,103 @@
+// ข้อผิดพลาดในภาษาของผู้อ่าน ตรงกับ src/speak.rs ข้อความทั้งหมดอยู่ใน src/speak.txt
+
+// wanted คือ TAI_LANG set คือตัวแรกที่ไม่ว่างของ LC_ALL, LC_MESSAGES และ LANG
+fn speaks_thai(wanted: String, set: String) -> Bool = wanted == "th" || wanted == "" && (set == "th" || starts_with(set, "th_"))
+// ส่วนของ text ที่ … แต่ละตัวใน pattern แทน ok เป็นเท็จเมื่อไม่ตรง
+struct Holes { ok: Bool, parts: Array<String> }
+fn holes(pattern: String, text: String) -> Holes {
+    pieces = split(pattern, "…")
+    no = Holes(false, [])
+    if !starts_with(text, pieces[0]) { return no }
+    var rest = slice(text, len(pieces[0]), len(text))
+    if len(pieces) == 1 { return Holes(rest == "", []) }
+    var out: Array<String> = []
+    for i in 1..len(pieces) - 1 {
+        all = split(rest, pieces[i])
+        if len(all) < 2 || all[0] == "" { return no }
+        out = push(out, all[0])
+        rest = slice(rest, len(all[0]) + len(pieces[i]), len(rest))
+    }
+    last = pieces[len(pieces) - 1]
+    if !ends_with(rest, last) || len(rest) == len(last) { return no }
+    return Holes(true, push(out, slice(rest, 0, len(rest) - len(last))))
+}
+fn filled(thai: String, parts: Array<String>) -> String {
+    var out = ""
+    for i, piece in split(thai, "…") {
+        if i == 0 { out = piece } else {
+            var at = 0
+            var rest = piece
+            if len(piece) > 0 {
+                digit = to_bytes(piece)[0] - 48
+                if digit >= 1 && digit <= 9 && digit <= len(parts) {
+                    at = digit - 1
+                    rest = slice(piece, 1, len(piece))
+                }
+            }
+            if at < len(parts) { out = out + parts[at] }
+            out = out + rest
+        }
+    }
+    return out
+}
+// ว่างเมื่อไม่มีบรรทัดที่ตรง
+fn thai_line(lines: Array<String>, text: String) -> String {
+    var i = 0
+    while i + 1 < len(lines) {
+        got = holes(lines[i], text)
+        if got.ok { return filled(trim(lines[i + 1]), got.parts) }
+        i += 2
+    }
+    if starts_with(text, "in ") && contains(text, ": ") {
+        name = split(slice(text, 3, len(text)), ": ")[0]
+        inside = thai_line(lines, slice(text, 5 + len(name), len(text)))
+        if inside != "" { return f"ใน {name}: {inside}" }
+    }
+    return ""
+}
+fn known_line(lines: Array<String>, text: String) -> String {
+    got = thai_line(lines, text)
+    if got == "" { return text }
+    return got
+}
+// spoken คือ src/speak.txt สิ่งที่ไม่รู้จักและบรรทัดของโปรแกรมคงเดิม
+fn in_thai(spoken: String, e: String) -> String {
+    var lines: Array<String> = []
+    for x in split(spoken, "\n") { if x != "" { lines = push(lines, x) } }
+    return thai_of(lines, e)
+}
+fn thai_of(lines: Array<String>, e: String) -> String {
+    first = split(e, "\n")[0]
+    program = slice(e, len(first), len(e))
+    var text = first
+    var code = ""
+    marks = split(first, " [T")
+    if len(marks) > 1 && ends_with(first, "]") {
+        code = " [T" + marks[len(marks) - 1]
+        text = slice(first, 0, len(first) - len(code))
+    }
+    // เลขบรรทัดที่อยู่ติดกับข้อความ
+    var before = ""
+    var message = text
+    var placed = false
+    var at = 0
+    for i, part in split(text, "line ") {
+        if i > 0 && !placed {
+            rest = slice(text, at, len(text))
+            number = split(rest, ": ")[0]
+            var digits = number != "" && contains(rest, ": ")
+            for c in to_bytes(number) { if c < 48 || c > 57 { digits = false } }
+            if digits {
+                placed = true
+                before = slice(text, 0, at - 5) + f"บรรทัด {number}: "
+                message = slice(rest, len(number) + 2, len(rest))
+            }
+        }
+        at += len(part) + 5
+    }
+    if placed && contains(message, ".tai: line ") { return before + thai_of(lines, message) + code + program }
+    pieces = split(message, " — help: ")
+    var help = ""
+    if len(pieces) > 1 { help = " — วิธีแก้: " + known_line(lines, slice(message, len(pieces[0]) + len(" — help: "), len(message))) }
+    return before + known_line(lines, pieces[0]) + help + code + program
+}

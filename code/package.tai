@@ -4,6 +4,7 @@
 import arguments
 import letters
 import parse
+import places
 import program
 import sha256
 import tree
@@ -245,20 +246,6 @@ fn needed_permissions(n: String) -> Array<String> {
     return []
 }
 
-// ที่อยู่เต็มที่ไม่มีลิงก์ของแต่ละชื่อ ว่างถ้าไม่มี
-fn real_paths(names: Array<String>) -> Array<String> {
-    got = run("realpath", push_front("--", names))
-    if got["code"] == 0 {
-        all = split(got["output"], "\n")
-        if len(all) == len(names) + 1 { return slice(all, 0, len(names)) }
-        fail("a name of a file has more than one line")
-    }
-    if len(names) == 1 { return [""] }
-    var out: Array<String> = []
-    for n in names { out = push(out, real_paths([n])[0]) }
-    return out
-}
-fn push_front(x: String, all: Array<String>) -> Array<String> = joined([x], all)
 fn real_path(name: String) -> String {
     out = real_paths([name])[0]
     if out == "" { fail(f"{name}: no such file or folder") }

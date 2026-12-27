@@ -132,6 +132,7 @@ fn kind_of_words(what: Int, more: Int) -> Int {
     if text_starts(more, "invalid training option") { return 1004 }
     if text_starts(more, "column '") && text_ends(more, " in the second") { return 1005 }
     if text_starts(more, "JSON cannot encode a task") { return 1006 }
+    if text_starts(more, "missing column '") { return 1010 }
     if text_starts(more, "expected String") { return 1008 }
     if text_starts(more, "expected Int") { return 1009 }
     return 0
@@ -171,7 +172,7 @@ fn explained(start: Int, what: Int, line: Int) -> Int {
     var found = false
     for i in 0..word_at(helps) {
         at = helps + 8 + i * 32
-        if !found && word_at(at + 8) == alike && (word_at(at) == line && (what != 11 || alike > 1000) || word_at(at) == 0) {
+        if !found && word_at(at + 8) == alike && (alike != 1010 || is_about(at + 16, more)) && (word_at(at) == line && (what != 11 || alike > 1000) || word_at(at) == 0) {
             t = add_part(text_append(t, " — help: "), at + 16)
             found = true
         }
@@ -182,6 +183,18 @@ fn explained(start: Int, what: Int, line: Int) -> Int {
     if what == 25 { place = line + (more - memory_here(0)) * 4294967296 }
     for i in 0..word_at(places) { if word_at(places + 8 + i * 24) == place { t = add_part(t, places + 16 + i * 24) } }
     return t
+}
+
+// คำแนะนำให้ใส่ "X" ใช้เมื่อคอลัมน์ที่ไม่มีคือ X เท่านั้น คำแนะนำอื่นใช้ได้เสมอ
+fn is_about(at: Int, more: Int) -> Bool {
+    help = add_part(text_start(""), at)
+    var end = 16
+    while end < size_of(more) && byte_of(more, end) != 39 { end = end + 1 }
+    name = text_append(text_add_own(text_start("\""), text_part(more, 16, end)), "\"")
+    fits = !text_starts(help, "Put text ") || text_contains(help, name)
+    text_drop(help)
+    text_drop(name)
+    return fits
 }
 
 // ---- attempt ----

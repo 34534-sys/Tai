@@ -1,0 +1,137 @@
+// โปรแกรมทั้งตัวจากไฟล์: อ่านทุกโมดูล ตรวจ และทำเป็นโค้ด ใช้ร่วมกันโดย scripts/build_with_tai.tai และคำสั่ง tai
+// แพ็กเกจและ [permissions] มาจาก tai.toml ที่ใกล้ที่สุดเหนือไฟล์ของโปรแกรม
+//
+// ข้อความของตัวรันและ lib/ มาเป็น Dict: "run/net" และ "lib/csv" คือชื่อไฟล์ที่ไม่มี .tai
+import parse
+import flat
+import builtins
+import arguments
+import check
+import lower
+import program
+import package
+import library
+
+fn run_files() -> Array<String> = ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json", "files", "process", "csv", "allow", "parallel", "secret", "table", "columns", "groups", "cells", "cells_out", "nodes", "lanes", "tensor", "product", "grad", "layers", "models", "png", "jpeg", "pictures", "page", "sqlite", "net", "appkit", "gpu"]
+// files คือชื่อในตาราง texts
+fn runner_of(texts: Dict<String>, files: Array<String>) -> Array {
+    var runner: Array = []
+    var known: Dict<String> = {}
+    for name in files {
+        part = read_file(texts[name], 0)
+        if part.error != "" { fail(f"{name}: {part.error}") }
+        for x in part.steps {
+            // สองไฟล์ที่มีชื่อเดียวกัน ตัวหลังจะแทนตัวแรกเงียบ ๆ
+            n = defines(x.step)
+            if n != "" {
+                if has(known, n) { fail(f"{name}: {n} is already in {known[n]}") }
+                known[n] = name
+            }
+            runner = push(runner, x)
+        }
+    }
+    return runner
+}
+// ทุกไฟล์ของโปรแกรม steps เรียงโดยโมดูลมาก่อนผู้ที่ import มัน names คือชื่อใน import แรกของแต่ละไฟล์
+// paths คือที่อยู่เต็มของแต่ละไฟล์ done บอกว่าไฟล์นั้นอ่านจบแล้ว
+struct Gathered { files: Files, steps: Array, names: Array<String>, imports: Array, targets: Array, paths: Array<String>, done: Array<Bool>, next: Int }
+fn gathered(graph: Graph, path: String, name: String) -> Gathered {
+    return with_file(graph, Gathered(Files([name], [1], [], []), [], [""], [[]], [[]], [path], [false], 0), 0, 1)
+}
+fn with_file(graph: Graph, start: Gathered, at: Int, deep: Int) -> Gathered {
+    path = start.paths[at]
+    // โมดูลบอกที่อยู่เต็ม
+    var shown = path
+    if at == 0 { shown = start.files.names[0] }
+    source = source_of(graph, path)
+    read = read_file(source, start.next)
+    f = start.files
+    if read.error != "" {
+        if at == 0 { fail(read.error) }
+        fail(f"{f.names[at]}: {read.error}")
+    }
+    first = len(f.lines) + 1
+    var firsts = f.firsts
+    firsts[at] = first
+    var together = f.lines
+    for x in split(source, "\n") { together = push(together, x) }
+    var all = Gathered(Files(f.names, firsts, together, f.owners), start.steps, start.names, start.imports, start.targets, start.paths, start.done, read.next)
+    // คำสั่งของไฟล์นี้รวมไว้นอก all การต่อท้ายจึงไม่คัดลอกของเดิมทุกครั้ง
+    var steps = all.steps
+    var owners = f.owners
+    for one in moved_lines(read.steps, first - 1) {
+        line = one.line - first + 1
+        match one.step {
+            Import(n) {
+                file = module_path(graph, path, n)
+                if file == "" { fail(f"{shown}: line {line}: module '{n}' not found") }
+                if file == path { fail(f"{shown}:{line}: cyclic import '{n}' resolves to this file. Rename the file to avoid shadowing the module") }
+                var there = -1
+                for i, x in all.paths { if x == file { there = i } }
+                if there >= 0 { if !all.done[there] || deep >= 64 { fail("cyclic or too deep import: " + file) } } else {
+                    if deep >= 64 { fail("cyclic or too deep import: " + file) }
+                    there = len(all.paths)
+                    g = all.files
+                    more = Files(push(g.names, path_from(file, folder_of(all.paths[0]))), push(g.firsts, 0), g.lines, owners)
+                    all = with_file(graph, Gathered(more, steps, push(all.names, n), push(all.imports, []), push(all.targets, []), push(all.paths, file), push(all.done, false), all.next), there, deep + 1)
+                    steps = all.steps
+                    owners = all.files.owners
+                }
+                if !contains(all.imports[at], n) {
+                    all = Gathered(all.files, all.steps, all.names, set_at(all.imports, at, push(all.imports[at], n)), set_at(all.targets, at, push(all.targets[at], there)), all.paths, all.done, all.next)
+                }
+            }
+            else {
+                if at > 0 && defines(one.step) == "" { fail(f"{shown}:{line}: modules accept definitions and imports only") }
+                steps = push(steps, one)
+                owners = push(owners, at)
+            }
+        }
+    }
+    return Gathered(Files(all.files.names, all.files.firsts, all.files.lines, owners), steps, all.names, all.imports, all.targets, all.paths, set_at(all.done, at, true), all.next)
+}
+// "line N" ของข้อความที่ต่อกัน เป็นชื่อไฟล์กับบรรทัดในไฟล์นั้น
+fn in_file(files: Files, error: String) -> String {
+    if !starts_with(error, "line ") { return error }
+    parts = split(slice(error, 5, len(error)), ":")
+    got = attempt(parse_int(parts[0]))
+    if !got.ok { return error }
+    at = file_of(files, got.value)
+    if at == 0 { return error }
+    return f"{files.names[at]}: line {line_in_file(files, got.value)}:" + join(slice(parts, 1, len(parts)), ":")
+}
+// โปรแกรมที่อ่านและตรวจแล้ว
+struct Whole_program { steps: Array, files: Files, paths: Array<String>, graph: Graph, limited: Bool, rules: String, notes: Array<String> }
+struct Read_program { graph: Graph, got: Gathered }
+// shown คือชื่อของไฟล์หลักในข้อความผิด
+fn read_program(path: String, shown: String) -> Read_program {
+    file = real_path(path)
+    graph = graph_of(file)
+    return Read_program(graph, gathered(graph, file, shown))
+}
+fn checked_program(p: Read_program) -> Whole_program {
+    graph = p.graph
+    got = p.got
+    var modules: Array<Bool> = []
+    for x in got.files.owners { modules = push(modules, x > 0) }
+    settled = link_program(got.steps, got.files.owners, got.names, got.imports, got.targets)
+    if settled.error != "" { fail(in_file(got.files, settled.error)) }
+    check_packages(graph, settled.steps, got.files, got.paths)
+    // โปรแกรมที่มี [permissions] ต้องไม่ถูกสร้างแบบไม่จำกัด
+    var limited = false
+    var rules = ""
+    if graph.root != "" {
+        limited = graph.packages[graph.root].limited
+        rules = graph.packages[graph.root].rules
+    }
+    checked = check_program(settled.steps, modules, limited)
+    if checked.error != "" { fail(in_file(got.files, checked.error)) }
+    var notes: Array<String> = []
+    for x in checked.notes { notes = push(notes, in_file(got.files, x.text)) }
+    return Whole_program(settled.steps, got.files, got.paths, graph, limited, rules, notes)
+}
+fn code_of_whole(cpu: Int, guard: Int, texts: Dict<String>, runner: Array, p: Whole_program, steps: Array) -> Program {
+    done = coded(cpu, guard, p.limited, p.rules, steps, library_for(texts, p.steps), runner, p.files)
+    if done.error != "" { fail(in_file(p.files, done.error)) }
+    return done.program
+}

@@ -1,0 +1,9 @@
+// แทน code/places.tai ในคำสั่ง tai ซึ่งถามระบบได้เอง จึงไม่เริ่มโปรแกรมอื่นทุกครั้งที่ import
+import low
+
+// ที่อยู่เต็มที่ไม่มีลิงก์ของแต่ละชื่อ ว่างถ้าไม่มี
+fn real_paths(names: Array<String>) -> Array<String> {
+    var out: Array<String> = []
+    for n in names { out = push(out, low_real_path(n)) }
+    return out
+}

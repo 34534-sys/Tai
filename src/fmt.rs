@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 // when laying out tokens, and leave all text after a comment marker intact.
 pub fn spans<'a>(line: &'a str, tokens: &[(usize, String)]) -> R<Vec<(usize, &'a str)>> {
     let mut out = Vec::with_capacity(tokens.len());
-    let mut rest = line;
+    let mut rest = unmarked(line);
     for (_, token) in tokens {
         rest = rest.trim_start();
         let start = line.len() - rest.len();
@@ -38,6 +38,7 @@ pub fn format(src: &str, indent: &str) -> R<String> {
 }
 /// The same for words that need not be a program.
 pub fn arrange(src: &str, indent: &str) -> R<String> {
+    let src = unmarked(src);
     let tokens = lex(src)?;
     let mut pos = 0;
     let mut levels = vec![0usize];

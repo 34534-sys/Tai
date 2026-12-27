@@ -1,0 +1,278 @@
+// คำสั่ง tai ที่ไม่มี Rust อยู่ข้างใน สร้างด้วย scripts/build_with_tai.tai แบบ -tool
+//
+// `tai run` สร้างโปรแกรมครั้งเดียวแล้วเก็บไว้ใน $TMPDIR/tai-<เลขผู้ใช้> ชื่อไฟล์คือลายนิ้วมือของทุกอย่างที่ผลขึ้นกับมัน
+// ครั้งต่อไปจึงแค่โหลดเข้าหน่วยความจำ
+import explain
+import file
+import fmt
+import image
+import library
+import low
+import package
+import program
+import sha256
+import sources
+import speak
+import whole
+
+fn is_thai_reader() -> Bool {
+    var set = ""
+    for n in ["LC_ALL", "LC_MESSAGES", "LANG"] { if set == "" { set = low_variable(n) } }
+    return speaks_thai(low_variable("TAI_LANG"), set)
+}
+fn say_error(e: String) {
+    if is_thai_reader() { low_say("ข้อผิดพลาด: " + in_thai(sources()["speak"], e) + "\n") } else { low_say("error: " + e + "\n") }
+}
+// ข้อผิดพลาดที่มีเลขบรรทัด ได้คำแนะนำและบรรทัดนั้นจากไฟล์ของมัน path คือไฟล์หลักตามที่ผู้ใช้เขียน
+fn explained_error(path: String, e: String) -> String {
+    language = sources()["names"]
+    var name = path
+    var rest = e
+    if !starts_with(e, "line ") {
+        all = split(e, ": line ")
+        if len(all) < 2 { return e }
+        name = all[0]
+        rest = "line " + slice(e, len(name) + 7, len(e))
+    }
+    var place = name
+    if name != path && !starts_with(name, "/") { place = folder_of(real_path(path)) + "/" + name }
+    got = attempt(read_text(place))
+    if !got.ok { return e }
+    return name + ": " + rendered(language, got.value, rest)
+}
+fn needs_file(path: String) {
+    if !exists(path) { fail(path + ": no such file or folder") }
+    if is_dir(path) { fail(path + ": is a folder") }
+}
+fn read_at(path: String) -> Read_program {
+    needs_file(path)
+    got = attempt(read_program(path, path))
+    if !got.ok { fail(explained_error(path, got.error)) }
+    return got.value
+}
+fn checked_at(path: String, p: Read_program) -> Whole_program {
+    got = attempt(checked_program(p))
+    if !got.ok { fail(explained_error(path, got.error)) }
+    return got.value
+}
+fn notes_text(path: String, notes: Array<String>) -> String {
+    var out = ""
+    for x in notes { if starts_with(x, "line ") { out = out + f"note: {path}: {x}\n" } else { out = out + f"note: {x}\n" } }
+    return out
+}
+fn with_files(p: Whole_program, names: Array<String>, rules: String) -> Whole_program {
+    return Whole_program(p.steps, Files(names, p.files.firsts, p.files.lines, p.files.owners), p.paths, p.graph, p.limited, rules, p.notes)
+}
+fn made_program(path: String, p: Whole_program) -> Program {
+    texts = sources()
+    var names: Array<String> = []
+    for n in run_files() { names = push(names, "run/" + n) }
+    got = attempt(code_of_whole(own_cpu(), 0, texts, runner_of(texts, names), p, p.steps))
+    if !got.ok { fail(explained_error(path, got.error)) }
+    return got.value
+}
+
+// ---- tai run ----
+
+fn cache_folder() -> String {
+    var home = low_variable("TMPDIR")
+    if home == "" { home = "/tmp" }
+    folder = without_end(home) + f"/tai-programs-{low_user()}"
+    if !low_own_folder(folder) { fail(folder + ": this folder must belong to you alone, delete it and try again") }
+    return folder
+}
+fn without_end(path: String) -> String {
+    var out = path
+    while len(out) > 1 && ends_with(out, "/") { out = slice(out, 0, len(out) - 1) }
+    return out
+}
+// แต่ละส่วนมีความยาวนำหน้า สองโปรแกรมที่ต่างกันจึงไม่ได้ข้อความเดียวกัน
+fn fingerprint(p: Read_program) -> String {
+    f = p.got.files
+    var all = [sources_mark(), str(own_cpu()), p.graph.root, str(f.firsts), join(f.lines, "\n")]
+    for x in f.names { all = push(all, x) }
+    for x in p.got.paths { all = push(all, x) }
+    for dir in sort(keys(p.graph.packages)) { all = push(push(all, dir), p.graph.packages[dir].text) }
+    var text = ""
+    for x in all { text = text + str(len(x)) + ":" + x }
+    var out = ""
+    for x in sha256(to_bytes(text)) { out = out + hex(x, 2) }
+    return out
+}
+// กฎของโครงการเริ่มที่โฟลเดอร์ของมัน ไม่ใช่ที่ที่ผู้ใช้อยู่
+fn rules_at(rules: String, root: String) -> String {
+    zero = from_codes([0])
+    var out = ""
+    for x in split(rules, zero) { if x != "" {
+        kind = slice(x, 0, 1)
+        name = slice(x, 1, len(x))
+        if (kind == "r" || kind == "w") && !starts_with(name, "/") { out = out + kind + root + "/" + name + zero } else { out = out + x + zero }
+    } }
+    return out
+}
+// ที่ของโปรแกรมที่โหลดได้เลย หรือว่างเมื่อเพิ่งสร้าง
+struct Ready { file: String, fresh: Bool }
+fn ready_program(path: String) -> Ready {
+    p = read_at(path)
+    folder = cache_folder()
+    file = f"{folder}/{fingerprint(p)}"
+    fresh = !exists(file)
+    if fresh {
+        checked = checked_at(path, p)
+        made = made_program(path, with_files(checked, checked.files.names, rules_at(checked.rules, checked.graph.root)))
+        old = list_dir(folder)
+        if len(old) > 400 { for x in old { low_forget(f"{folder}/{x}") } }
+        overwrite_text(file + ".notes", notes_text(path, checked.notes))
+        overwrite_bytes(file, image_of(made))
+    }
+    return Ready(file, fresh)
+}
+struct Limits { rest: Array<String>, sandbox: Bool, time: Float64, memory: Float64 }
+fn limits_of(all: Array<String>) -> Limits {
+    var rest = all
+    var sandbox = false
+    var time = 0.0
+    var memory = 0.0
+    while len(rest) > 1 && contains(["--sandbox", "--max-time", "--max-memory"], rest[1]) {
+        name = rest[1]
+        var taken = 2
+        if name == "--sandbox" { sandbox = true } else {
+            var x = 0.0
+            if len(rest) > 2 {
+                got = attempt(parse_float(rest[2]))
+                if got.ok { x = got.value }
+            }
+            var what = "seconds, such as 10"
+            if name == "--max-memory" { what = "MB, such as 500" }
+            if !(x > 0.0 && x < 1e9) { fail(f"{name} needs a number of {what}") }
+            if name == "--max-time" { time = x } else { memory = x }
+            taken = 3
+        }
+        rest = without(rest, 1, taken)
+    }
+    return Limits(rest, sandbox, time, memory)
+}
+fn without(all: Array<String>, from: Int, end: Int) -> Array<String> {
+    var out: Array<String> = []
+    for i, x in all { if i < from || i >= end { out = push(out, x) } }
+    return out
+}
+fn run_program(given: Array<String>, l: Limits) {
+    path = l.rest[1]
+    ready = ready_program(path)
+    if ready.fresh { low_again(joined(["tai"], given)) }
+    if low_is_screen(2) { low_say(read_text(ready.file + ".notes")) }
+    if l.sandbox { fail("--sandbox does not work in the runner written in Tai yet") }
+    if l.time > 0.0 || l.memory > 0.0 {
+        var end = 0
+        if l.time > 0.0 { end = int(l.time * 1000.0) + 1 }
+        low_watch(end, int(l.memory * 1000000.0), limit_text(f"stopped after {l.time} s, see --max-time"), limit_text(f"needs more than {l.memory} MB of memory, see --max-memory"))
+    }
+    low_load(ready.file, slice(l.rest, 1, len(l.rest)), is_thai_reader())
+}
+fn limit_text(e: String) -> String {
+    if is_thai_reader() { return "ข้อผิดพลาด: " + in_thai(sources()["speak"], e) + "\n" }
+    return "error: " + e + "\n"
+}
+
+// ---- tai build, check, fmt ----
+
+fn check_file(path: String) {
+    p = checked_at(path, read_at(path))
+    low_say(notes_text(path, p.notes))
+    print("checked " + path)
+}
+fn build_file(all: Array<String>) {
+    path = all[1]
+    var out = path
+    if file_ext(path) != "" { out = slice(path, 0, len(path) - len(file_ext(path)) - 1) }
+    var i = 2
+    while i < len(all) {
+        x = all[i]
+        if x == "-o" {
+            i += 1
+            if i == len(all) { fail("missing output path") }
+            out = all[i]
+        } else if x == "--app" || x == "--sandbox" { fail(x + " does not work in the runner written in Tai yet") } else if !contains(["--native", "--release", "--no-jit"], x) { fail("unknown option " + x) }
+        i += 1
+    }
+    p = checked_at(path, read_at(path))
+    made = made_program(path, with_files(p, set_at(p.files.names, 0, file_name(path)), p.rules))
+    if exists(out) { fail(out + " already exists, delete it first or choose a new -o path") }
+    write_bytes(out, mac_program(made, file_name(path)))
+    low_mode(out, 493)
+    print("built " + out)
+}
+fn format_file(all: Array<String>) {
+    usage = "usage: tai fmt FILE.tai [--check | --write]"
+    ways = ["--check", "--write"]
+    var path = ""
+    var way = ""
+    if len(all) == 2 { path = all[1] } else if len(all) == 3 && contains(ways, all[2]) {
+        path = all[1]
+        way = all[2]
+    } else if len(all) == 3 && contains(ways, all[1]) {
+        path = all[2]
+        way = all[1]
+    } else { fail(usage) }
+    needs_file(path)
+    src = read_text(path)
+    read = read_file(src, 0)
+    if read.error != "" { fail(f"{path}: {read.error}") }
+    got = format_program(src, "    ")
+    if got.error != "" { fail(f"{path}: {got.error}") }
+    if way == "" { low_show(got.text) } else if got.text != src {
+        if way == "--check" { fail(path + " needs formatting") }
+        mode = low_mode_of(path)
+        if mode / 4096 != 8 { fail("expected a regular file") }
+        if bit_and(mode, 146) == 0 { fail("file is read-only") }
+        overwrite_text(path, got.text)
+    }
+}
+
+// ---- คำสั่ง ----
+
+fn help_text() -> String = "Tai Core " + tai_version() + "\n  tai FILE.tai [ARGS...]\n  tai run [--max-time SECONDS] [--max-memory MB] FILE.tai [-- ARGS...]\n  tai check FILE.tai\n  tai build FILE.tai [-o PATH]\n  tai fmt FILE.tai [--check | --write]\n  tai --version"
+fn command(given: Array<String>) {
+    var all = given
+    if len(all) == 0 { fail("tai repl does not work in the runner written in Tai yet") }
+    if all[0] == "fmt" {
+        format_file(all)
+        return_now()
+    }
+    if !starts_with(all[0], "-") && ends_with(all[0], ".tai") { all = joined(["run"], all) }
+    var l = Limits(all, false, 0.0, 0.0)
+    if all[0] == "run" { l = limits_of(all) }
+    if given[0] == "run" && len(l.rest) > 2 && !starts_with(l.rest[1], "-") && l.rest[2] == "--" { l = Limits(without(l.rest, 2, 3), l.sandbox, l.time, l.memory) }
+    all = l.rest
+    name = all[0]
+    if name == "--version" || name == "-V" { print("Tai Core " + tai_version()) } else if name == "--help" || name == "-h" { print(help_text()) } else if contains(["run", "check", "build"], name) {
+        if len(all) < 2 || starts_with(all[1], "-") { fail("no tai.toml found, use tai new NAME or specify a source file") }
+        if name == "run" { run_program(given, l) } else if name == "build" { build_file(all) } else {
+            if len(all) != 2 { fail("usage: tai check FILE.tai") }
+            check_file(all[1])
+        }
+    } else { fail(f"unknown command '{name}', see all of them with tai --help") }
+}
+// ฟังก์ชันที่ไม่ให้ค่ากลับก่อนถึงบรรทัดสุดท้ายไม่ได้
+fn return_now() { low_exit(0) }
+fn joined(a: Array<String>, b: Array<String>) -> Array<String> {
+    var out = a
+    for x in b { out = push(out, x) }
+    return out
+}
+the_words = args()
+// โปรแกรมที่โหลดมาส่งข้อผิดพลาดของมันมาแปล ดู tool/host.tai
+if len(the_words) == 2 && the_words[0] == "--in-thai" {
+    low_say("ข้อผิดพลาด: " + in_thai(sources()["speak"], slice(the_words[1], 7, len(the_words[1]) - 1)) + "\n")
+    low_exit(1)
+}
+if !contains(["", "th", "en"], low_variable("TAI_LANG")) {
+    low_say("error: TAI_LANG is '" + low_variable("TAI_LANG") + "', use th or en, or leave it unset\n")
+    low_exit(1)
+}
+the_end = attempt(command(the_words))
+if !the_end.ok {
+    say_error(the_end.error)
+    low_exit(1)
+}
