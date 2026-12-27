@@ -67,6 +67,11 @@ fn text_add_bytes(a: Int, from: Int, count: Int) -> Int {
     copy_bytes(end, from, count)
     return text_until(t, end + count)
 }
+// ต่อหนึ่งไบต์
+fn text_byte(a: Int, c: Int) -> Int {
+    t = text_room(a, 1)
+    return text_until(t, put_byte(t + 32 + size_of(t), c))
+}
 fn text_add_whole(a: Int, x: Int) -> Int {
     t = text_room(a, 20)
     return text_until(t, write_whole(t + 32 + size_of(t), x))

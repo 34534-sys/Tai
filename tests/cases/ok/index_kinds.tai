@@ -1,0 +1,11 @@
+struct P { x: Int }
+fn same(v) = v
+fn pick(a, b) = same(a)[same(b)]
+fn typed(a, b: Float64) = same(a)[b]
+fn whole(a, b: Int) = same(a)[b]
+fn word(a, b: String) = same(a)[b]
+xs = [7, 1.5, true, "ab", [1, 2], ["a", 2], { "a": 1 }, P(3), na()]
+for a in xs {
+    for b in xs { print(attempt(pick(a, b))) }
+    print(attempt(typed(a, 0.5)), attempt(whole(a, 9)), attempt(whole(a, 0)), attempt(word(a, "zz")))
+}

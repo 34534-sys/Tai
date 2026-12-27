@@ -6,6 +6,7 @@
 import tree
 import types
 import names
+import rows
 
 struct Routine { params: Array<String>, types: Array<String>, result: String, body: Array, low: Bool }
 // รายการยาวที่เปลี่ยนทีละน้อยขณะที่ค่าเก่ายังมีคนถือ แบ่งเป็นส่วนละ 64 จำนวน การเพิ่มจึงคัดลอกแค่ส่วนท้าย
@@ -704,8 +705,11 @@ fn value_of(w: Around, b: Body, x: Expr) -> Got {
             return Got(got.b, got.v, "Dict", true, -1, [])
         }
         Place(a, i) {
-            of = evaluate(still(w), b, a)
-            return member(w, of, evaluate(still(w), wait(of.b, of), i), 0)
+            if !b.low && is_row(a) && is_steady(w, b, i) {
+                row = row_slot(w, a)
+                if row >= 0 { return of_row(w, b, row, a, i) }
+            }
+            return usual_place(w, b, a, i)
         }
         Field(a, name) {
             of = evaluate(still(w), b, a)
@@ -774,7 +778,7 @@ fn mixed_value(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
     if p.type == "String" && q.type == "String" && (op == "+" || op == "==" || op == "!=") { return text_value(w, b, op, p, q) }
     if !has_value(p.type) && p.type != "Unit" || !has_value(q.type) && q.type != "Unit" { return no_value(b, f"{op} of {p.type} and {q.type}") }
     if (p.type == "Int" || p.type == "") && (q.type == "Int" || q.type == "") { return maybe_whole(w, b, op, p, q) }
-    return any_value(w, b, op, p, q)
+    return maybe_real(w, b, op, p, q)
 }
 // ตัวเลขเต็มทั้งสองข้างเมื่อรันคือกรณีที่พบบ่อย
 fn maybe_whole(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
@@ -800,12 +804,53 @@ fn maybe_whole(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
     quick = calculated_value(c, op, plain(c, p.v, "Int"), plain(c, q.v, "Int"), Nothing)
     if truth { c = set_slot(quick.b, slot, quick.v) } else { c = set_slot(set_slot(quick.b, slot, quick.v), slot + 1, two.v) }
     c = start(jump(c, after), To(first + 1, []))
-    slow = any_value(w, c, op, p, q)
+    slow = maybe_real(w, c, op, p, q)
     if truth { c = set_slot(slow.b, slot, slow.v) } else { c = into_slot(slow.b, slot, boxed(w, slow)) }
     c = start(jump(c, after), after)
     if truth { return plain(c, c.now[slot], "Bool") }
     // Tensor ก็เป็นของที่ต้องคืน
     return in_slot(c, slot, op == "+" || has(w.all, "&any_math"))
+}
+// ทศนิยมทั้งสองข้างเมื่อรัน ที่เหลือถามตัวรัน โปรแกรมที่มี Tensor ถามเสมอ
+fn maybe_real(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
+    left = p.type == "Float64" || p.type == ""
+    if !left || q.type != "Float64" && q.type != "" || p.type == q.type && p.type != "" || op == "%" || has(w.all, "&any_math") { return any_value(w, b, op, p, q) }
+    three = whole(b, 3)
+    var test = plain(three.b, -1, "Bool")
+    if p.type == "" { test = compare(three.b, p.tag, three.v, 0) }
+    if q.type == "" {
+        other = compare(test.b, q.tag, three.v, 0)
+        if test.v < 0 { test = other } else { test = made(other.b, 9, 0, test.v, other.v, -1, 0) }
+    }
+    slot = len(test.b.now)
+    truth = test_number(op, false) >= 0
+    known = p.type != "" || q.type != ""
+    first = next_label(test.b)
+    var slots = [slot]
+    var c = test.b
+    if truth { c = with_now(c, push(c.now, 0), push(c.kinds, "Bool")) } else if known { c = with_now(c, push(c.now, 0), push(c.kinds, "Float64")) } else {
+        slots = [slot, slot + 1]
+        c = with_now(c, push(push(c.now, 0), 0), push(push(c.kinds, ""), "#"))
+    }
+    after = To(first + 2, slots)
+    c = label(label(label(c, [], 0), [], 0), slots, 0)
+    c = start(branch(c, test.v, To(first, []), To(first + 1, [])), To(first, []))
+    var one = p
+    if p.type == "" { one = opened(c, p, "Float64") } else { one = plain(c, p.v, "Float64") }
+    var two = q
+    if q.type == "" { two = opened(one.b, q, "Float64") } else { two = plain(one.b, q.v, "Float64") }
+    quick = calculated_value(two.b, op, one, two, Nothing)
+    if truth || known { c = set_slot(quick.b, slot, quick.v) } else {
+        bits = made(quick.b, 22, 3, quick.v, -1, -1, 0)
+        c = set_slot(set_slot(bits.b, slot, bits.v), slot + 1, three.v)
+    }
+    c = start(jump(c, after), To(first + 1, []))
+    slow = any_value(w, c, op, p, q)
+    c = into_slot(slow.b, slot, slow)
+    c = start(jump(c, after), after)
+    out = in_slot(c, slot, op == "+")
+    c = with_now(c, slice(c.now, 0, slot), slice(c.kinds, 0, slot))
+    return Got(c, out.v, out.type, out.own, out.tag, [])
 }
 fn any_value(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
     left = boxed(w, Got(b, p.v, p.type, p.own, p.tag, p.parts))
@@ -1005,6 +1050,150 @@ fn number_or_value(w: Around, of: Got, i: Got) -> Got {
     out = in_slot(c, slot, true)
     c = with_now(c, slice(c.now, 0, slot), slice(c.kinds, 0, slot))
     return Got(dropped(w, c, of), out.v, "", true, out.tag, [])
+}
+// ---- แถวที่หาไว้ก่อนเข้าลูป ----
+
+// ช่องของ g[i] ที่หาไว้ หรือ -1 ชื่อใช้เลขช่อง ตัวแปรอื่นที่ชื่อเดียวกันจึงไม่ปน
+fn row_key(w: Around, a: Expr) -> String {
+    match a {
+        Place(g, i) { match g {
+            Variable(n, _, _) {
+                if !has(w.names, n) { return "" }
+                match i {
+                    Variable(k, _, _) {
+                        if !has(w.names, k) { return "" }
+                        return f"{w.names[n]}[{w.names[k]}]"
+                    }
+                    Whole(k) { return f"{w.names[n]}[={k}]" }
+                    else { return "" }
+                }
+            }
+            else { return "" }
+        } }
+        else { return "" }
+    }
+}
+// Int ที่คำนวณซ้ำได้โดยไม่มีผลอื่น
+fn is_steady(w: Around, b: Body, x: Expr) -> Bool {
+    match x {
+        Variable(n, _, _) { return has(w.names, n) && b.kinds[w.names[n]] == "Int" }
+        Whole { return true }
+        Both(_, p, q) { return steadiness(x) > 0 && is_steady(w, b, p) && is_steady(w, b, q) }
+        else { return false }
+    }
+}
+fn usual_place(w: Around, b: Body, a: Expr, i: Expr) -> Got {
+    of = evaluate(still(w), b, a)
+    return member(w, of, evaluate(still(w), wait(of.b, of), i), 0)
+}
+// 2 เมื่อลูปนี้รู้ว่าแถวเป็น Int 3 เมื่อเป็น Float64
+fn row_kind(w: Around, a: Expr) -> Int {
+    key = "kind " + row_key(w, a)
+    if has(w.names, key) { return w.names[key] }
+    return 0
+}
+fn row_slot(w: Around, a: Expr) -> Int {
+    key = row_key(w, a)
+    if key == "" || !has(w.names, key) { return -1 }
+    return w.names[key]
+}
+// หาแถวที่ body อ่านโดยที่ทั้ง Array และเลขแถวไม่เปลี่ยนในลูป แต่ละแถวได้สามช่อง: ที่อยู่ จำนวน แบบ
+// แถวที่ไม่ใช่ Array ของ Int หรือ Float64 หรืออยู่นอก Array ได้จำนวนเป็น 0 การอ่านจึงไปทางเดิมและผิดอย่างเดิม
+struct Rows { b: Body, names: Dict<Int> }
+fn with_rows(w: Around, b: Body, body: Array, slots: Array<Int>) -> Rows {
+    var names = w.names
+    var c = b
+    if b.low || b.at < 0 || b.error != "" { return Rows(c, names) }
+    var count = 0
+    for a in rows_read(body, []) {
+        key = row_key(w, a)
+        if key != "" && !has(names, key) && count < 4 { match a {
+            Place(g, i) {
+                of = evaluate(still(w), c, g)
+                at = evaluate(still(w), of.b, i)
+                var fixed = (of.type == "Array" || of.type == "Array<Array>") && at.type == "Int"
+                for s in slots { if c.now[s] == of.v || c.now[s] == at.v { fixed = false } }
+                if fixed {
+                    names[key] = len(at.b.now)
+                    c = row_found(at.b, of, at.v)
+                    count += 1
+                }
+            }
+            else {}
+        } }
+    }
+    return Rows(c, names)
+}
+fn row_found(b: Body, of: Got, i: Int) -> Body {
+    slot = len(b.now)
+    none = whole(b, 0)
+    var c = none.b
+    for k in 0..3 { c = with_now(c, push(c.now, none.v), push(c.kinds, "Int")) }
+    first = next_label(c)
+    after = To(first + 3, [slot, slot + 1, slot + 2])
+    c = label(label(label(label(c, [], 0), [], 0), [], 0), after.slots, 0)
+    count = made(c, 18, 3, of.v, -1, -1, 8)
+    near = compare(count.b, i, count.v, 3)
+    kind = made(near.b, 18, 3, of.v, -1, -1, 24)
+    mixed = compare(kind.b, kind.v, none.v, 0)
+    both = made(mixed.b, 9, 0, near.v, mixed.v, -1, 0)
+    c = start(branch(both.b, both.v, To(first, []), after), To(first, []))
+    four = whole(c, 4)
+    far = made(four.b, 12, 3, i, four.v, -1, 0)
+    place = made(far.b, 3, 3, of.v, far.v, -1, 0)
+    tag = made(place.b, 18, 3, place.v, -1, -1, 32)
+    five = whole(tag.b, 5)
+    list = compare(five.b, tag.v, five.v, 0)
+    c = start(branch(list.b, list.v, To(first + 1, []), after), To(first + 1, []))
+    row = made(c, 18, 3, place.v, -1, -1, 40)
+    held = made(row.b, 18, 3, row.v, -1, -1, 24)
+    two = whole(held.b, 2)
+    past = made(two.b, 4, 3, held.v, two.v, -1, 0)
+    flat = compare(past.b, past.v, two.v, 3)
+    c = start(branch(flat.b, flat.v, To(first + 2, []), after), To(first + 2, []))
+    size = made(c, 18, 3, row.v, -1, -1, 8)
+    return start(jump(set_slot(set_slot(set_slot(size.b, slot, row.v), slot + 1, size.v), slot + 2, held.v), after), after)
+}
+// g[i][at] เมื่อแถวอยู่ในช่อง row
+// แถวมีอยู่จริงและรู้แบบ จึงผิดได้อย่างเดียวคือ at อยู่นอกแถว
+fn of_sure_row(w: Around, b: Body, row: Int, kind: Int, at: Expr) -> Got {
+    i = evaluate(still(w), b, at)
+    test = compare(i.b, i.v, b.now[row + 1], 2)
+    by = whole(fail_if(test.b, test.v, 2), 3)
+    far = made(by.b, 12, 3, i.v, by.v, -1, 0)
+    place = made(far.b, 3, 3, b.now[row], far.v, -1, 0)
+    if kind == 3 { return made(place.b, 18, 4, place.v, -1, -1, 32) }
+    return made(place.b, 18, 3, place.v, -1, -1, 32)
+}
+fn of_row(w: Around, b: Body, row: Int, a: Expr, at: Expr) -> Got {
+    sure = row_kind(w, a)
+    if sure > 0 { return of_sure_row(w, b, row, sure, at) }
+    slot = len(b.now)
+    first = next_label(b)
+    after = To(first + 3, [slot, slot + 1])
+    slow = To(first + 2, [])
+    var c = with_now(b, push(push(b.now, 0), 0), push(push(b.kinds, ""), "#"))
+    c = label(label(label(label(c, [], 0), [], 0), [], 1), after.slots, 0)
+    size = c.now[row + 1]
+    if steadiness(at) == 2 {
+        // g[i] ที่ผิดต้องผิดก่อนการคำนวณ at
+        none = whole(c, 0)
+        test = compare(none.b, size, none.v, 1)
+        c = start(branch(test.b, test.v, To(first, []), slow), To(first, []))
+    } else { c = start(jump(c, To(first, [])), To(first, [])) }
+    i = evaluate(still(w), c, at)
+    near = compare(i.b, i.v, size, 3)
+    c = start(branch(near.b, near.v, To(first + 1, []), slow), To(first + 1, []))
+    by = whole(c, 3)
+    far = made(by.b, 12, 3, i.v, by.v, -1, 0)
+    place = made(far.b, 3, 3, c.now[row], far.v, -1, 0)
+    v = made(place.b, 18, 3, place.v, -1, -1, 32)
+    c = jump(set_slot(set_slot(v.b, slot, v.v), slot + 1, v.b.now[row + 2]), after)
+    c = start(c, slow)
+    got = boxed(w, usual_place(w, c, a, at))
+    c = start(jump(set_slot(set_slot(got.b, slot, got.v), slot + 1, got.tag), after), after)
+    out = in_slot(c, slot, got.own)
+    return Got(with_now(c, slice(c.now, 0, slot), slice(c.kinds, 0, slot)), out.v, "", got.own, out.tag, [])
 }
 // ตัวที่ i ของ Array ที่ i เป็น Int
 fn item_of(w: Around, of: Got, i: Got) -> Got {
@@ -3175,14 +3364,15 @@ fn step_of(w: Around, b: Body, step: Step) -> Body {
         }
         Repeat(test, body) {
             slots = changed_in(b, body, w.names, [])
-            first = next_label(b)
+            rows = with_rows(w, b, body, slots)
+            first = next_label(rows.b)
             again = To(first, slots)
             next = To(first + 1, slots)
             end = To(first + 2, slots)
             // ตรวจก่อนรอบแรกและท้ายทุกรอบ ลูปจึงกระโดดครั้งเดียวต่อรอบ
-            var c = decide(w, label(label(label(b, slots, 0), slots, 0), slots, 0), test, again, end)
+            var c = decide(w, label(label(label(rows.b, slots, 0), slots, 0), slots, 0), test, again, end)
             line = c.line
-            c = block_of(Around(w.all, w.names, w.result, end, next, len(c.owned), -1), may_stop(w, start(c, again)), body)
+            c = block_of(Around(w.all, rows.names, w.result, end, next, len(c.owned), -1), may_stop(w, start(c, again)), body)
             c = decide(w, start(with_held(at_line_of(jump(c, next), line), []), next), test, again, end)
             return start(c, end)
         }
@@ -3204,20 +3394,62 @@ fn count_of(w: Around, b: Body, n: String, from: Expr, to: Expr, body: Array) ->
     slot = len(most.b.now)
     var c = with_now(most.b, push(most.b.now, least.v), push(most.b.kinds, "Int"))
     slots = push(changed_in(c, body, w.names, []), slot)
-    names = put(w.names, n, slot)
-    first = next_label(c)
+    rows = with_rows(w, c, body, slots)
+    c = rows.b
+    names = put(rows.names, n, slot)
+    if len(names) > len(w.names) + 1 && is_inmost(body) && pieces_in(body) <= 40 { return by_kind(w, c, names, body, slot, slots, most.v) }
+    return counted_loop(w, c, names, body, slot, slots, most.v)
+}
+// c อยู่ก่อนลูป และช่อง slot คือจำนวนแรก
+fn counted_loop(w: Around, before: Body, names: Dict<Int>, body: Array, slot: Int, slots: Array<Int>, most: Int) -> Body {
+    first = next_label(before)
     again = To(first, slots)
     next = To(first + 1, slots)
     end = To(first + 2, slots)
-    c = label(label(label(c, slots, 0), slots, 0), slots, 0)
-    test = compare(c, least.v, most.v, 11)
+    var c = label(label(label(before, slots, 0), slots, 0), slots, 0)
+    test = compare(c, c.now[slot], most, 11)
     c = may_stop(w, start(branch(test.b, test.v, again, end), again))
     c = start(jump(block_of(Around(w.all, names, w.result, end, next, len(c.owned), -1), c, body), next), next)
     // ไม่ล้น เพราะตัวนับน้อยกว่าปลาย
     one = whole(c, 1)
     up = made(one.b, 3, 3, c.now[slot], one.v, -1, 0)
-    test2 = compare(up.b, up.v, most.v, 11)
+    test2 = compare(up.b, up.v, most, 11)
     return start(branch(set_slot(test2.b, slot, up.v), test2.v, again, end), end)
+}
+fn is_inmost(body: Array) -> Bool {
+    for one in body { match one.step {
+        Repeat, Each, Count { return false }
+        Choose(_, yes, no) { if !is_inmost(yes) || !is_inmost(no) { return false } }
+        else {}
+    } }
+    return true
+}
+// ลูปในสุดที่อ่านแถวที่หาไว้: แบบที่ทุกแถวเป็น Int แบบที่ทุกแถวเป็น Float64 และแบบทั่วไป
+fn by_kind(w: Around, b: Body, names: Dict<Int>, body: Array, slot: Int, slots: Array<Int>, most: Int) -> Body {
+    first = next_label(b)
+    after = To(first, slots)
+    var c = label(b, slots, 0)
+    for kind in 2..4 {
+        var known = names
+        var all = plain(c, -1, "Bool")
+        want = whole(c, kind)
+        for key, at in names { if contains(key, "[") && !has(w.names, key) {
+            known["kind " + key] = kind
+            var from = all.b
+            if all.v < 0 { from = want.b }
+            one = compare(from, from.now[at + 2], want.v, 0)
+            if all.v < 0 { all = one } else { all = made(one.b, 9, 0, all.v, one.v, -1, 0) }
+        } }
+        yes = next_label(all.b)
+        tried = label(label(all.b, [], 0), [], 0)
+        fast = counted_loop(w, start(branch(tried, all.v, To(yes, []), To(yes + 1, [])), To(yes, [])), known, body, slot, slots, most)
+        // แบบที่ชนิดนี้ใช้ไม่ได้เลยไม่ต้องมี
+        if fast.error == "" {
+            done = start(jump(fast, after), To(yes + 1, []))
+            c = with_now(done, c.now, c.kinds)
+        }
+    }
+    return start(jump(counted_loop(w, c, names, body, slot, slots, most), after), after)
 }
 // for n in x { }: Array มีเจ้าของเพิ่มหนึ่งระหว่างลูป สมาชิกจึงอยู่ครบแม้ตัวแปรเดิมเปลี่ยน
 // for row in csv_rows(path) อ่านทีละแถว แถวเป็นของลูป
@@ -3260,6 +3492,8 @@ fn each_of(w: Around, b: Body, n: String, x: Expr, body: Array) -> Body {
     slot = len(zero.b.now)
     c = with_now(zero.b, push(zero.b.now, zero.v), push(zero.b.kinds, "Int"))
     slots = push(changed_in(c, body, w.names, []), slot)
+    rows = with_rows(w, c, body, slots)
+    c = rows.b
     first = next_label(c)
     again = To(first, slots)
     next = To(first + 1, slots)
@@ -3269,7 +3503,7 @@ fn each_of(w: Around, b: Body, n: String, x: Expr, body: Array) -> Body {
     c = may_stop(w, start(branch(test.b, test.v, again, end), again))
     // สมาชิกยังเป็นของ Array ตัวแปรของลูปเปลี่ยนไม่ได้จึงยืมใช้
     item = item_at(w, c, got, c.now[slot])
-    names = put(w.names, n, len(item.b.now))
+    names = put(rows.names, n, len(item.b.now))
     c = new_slot(item.b, item)
     c = start(jump(block_of(Around(w.all, names, w.result, end, next, len(c.owned), -1), c, body), next), next)
     one = whole(c, 1)

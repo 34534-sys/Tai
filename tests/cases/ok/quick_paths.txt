@@ -1,0 +1,53 @@
+A a false false 1 a 
+AZ az false false 1 aZ Z
+AZ@ az@ false false 1 aZ@ Z@
+AZ@[ az@[ false false 1 aZ@[ Z@[
+AZ@[` az@[` false false 1 aZ@[` Z@[`
+AZ@[`{ az@[`{ false false 1 aZ@[`{ Z@[`{
+AZ@[`{Z az@[`{z false false 1 aZ@[`{z Z@[`{z
+AZ@[`{ZA az@[`{za false false 1 aZ@[`{zA Z@[`{zA
+AZ@[`{ZAก az@[`{zaก false false 1 aZ@[`{zAก Z@[`{zAก
+AZ@[`{ZAก, az@[`{zaก, true false 2 aZ@[`{zAก-- Z@[`{zAก,
+AZ@[`{ZAก,É az@[`{zaก,é true false 2 aZ@[`{zAก--é Z@[`{zAก,é
+AZ@[`{ZAก,É, az@[`{zaก,é, true false 3 aZ@[`{zAก--é-- Z@[`{zAก,é,
+AZ@[`{ZAก,É,SS az@[`{zaก,é,ß true false 3 aZ@[`{zAก--é--ß Z@[`{zAก,é,ß
+AZ@[`{ZAก,É,SS, az@[`{zaก,é,ß, true false 4 aZ@[`{zAก--é--ß-- Z@[`{zAก,é,ß,
+AZ@[`{ZAก,É,SS,Σ az@[`{zaก,é,ß,σ true false 4 aZ@[`{zAก--é--ß--Σ Z@[`{zAก,é,ß,Σ
+AZ@[`{ZAก,É,SS,ΣΣ az@[`{zaก,é,ß,σσ true false 4 aZ@[`{zAก--é--ß--Σσ Z@[`{zAก,é,ß,Σσ
+AZ@[`{ZAก,É,SS,ΣΣΣ az@[`{zaก,é,ß,σσς true false 4 aZ@[`{zAก--é--ß--Σσς Z@[`{zAก,é,ß,Σσς
+AZ@[`{ZAก,É,SS,ΣΣΣ, az@[`{zaก,é,ß,σσς, true false 5 aZ@[`{zAก--é--ß--Σσς-- Z@[`{zAก,é,ß,Σσς,
+AZ@[`{ZAก,É,SS,ΣΣΣ,A az@[`{zaก,é,ß,σσς,a true false 5 aZ@[`{zAก--é--ß--Σσς--a Z@[`{zAก,é,ß,Σσς,
+AZ@[`{ZAก,É,SS,ΣΣΣ,AB az@[`{zaก,é,ß,σσς,ab true false 5 aZ@[`{zAก--é--ß--Σσς--ab Z@[`{zAก,é,ß,Σσς,b
+AZ@[`{ZAก,É,SS,ΣΣΣ,AB, az@[`{zaก,é,ß,σσς,ab, true true 6 aZ@[`{zAก--é--ß--Σσς--ab-- Z@[`{zAก,é,ß,Σσς,b,
+AZ@[`{ZAก,É,SS,ΣΣΣ,AB,, az@[`{zaก,é,ß,σσς,ab,, true true 7 aZ@[`{zAก--é--ß--Σσς--ab---- Z@[`{zAก,é,ß,Σσς,b,,
+AZ@[`{ZAก,É,SS,ΣΣΣ,AB,,X az@[`{zaก,é,ß,σσς,ab,,x true true 7 aZ@[`{zAก--é--ß--Σσς--ab----x Z@[`{zAก,é,ß,Σσς,b,,x
+AZ@[`{ZAก,É,SS,ΣΣΣ,AB,,XY az@[`{zaก,é,ß,σσς,ab,,xy true true 7 aZ@[`{zAก--é--ß--Σσς--ab----xy Z@[`{zAก,é,ß,Σσς,b,,xy
+[, ] false [a, , ] [, ] true "\u0009"
+[x, ] false [xa, , ] [x, x] true "x\u0009"
+[xx, ] false [xxa, , ] [xx, xx] true "xx\u0009"
+[xxx, ] false [xxxa, , ] [xxx, xxx] true "xxx\u0009"
+[xxxx, ] false [xxxxa, , ] [xxxx, xxxx] true "xxxx\u0009"
+[xxxxx, ] false [xxxxxa, , ] [xxxxx, xxxxx] true "xxxxx\u0009"
+[xxxxxx, ] false [xxxxxxa, , ] [xxxxxx, xxxxxx] true "xxxxxx\u0009"
+[xxxxxxx, ] false [xxxxxxxa, , ] [xxxxxxx, xxxxxxx] true "xxxxxxx\u0009"
+[xxxxxxxx, ] false [xxxxxxxxa, , ] [xxxxxxxx, xxxxxxxx] true "xxxxxxxx\u0009"
+[xxxxxxxxx, ] false [xxxxxxxxxa, , ] [xxxxxxxxx, xxxxxxxxx] true "xxxxxxxxx\u0009"
+[xxxxxxxxxx, ] false [xxxxxxxxxxa, , ] [xxxxxxxxxx, xxxxxxxxxx] true "xxxxxxxxxx\u0009"
+[xxxxxxxxxxx, ] false [xxxxxxxxxxxa, , ] [xxxxxxxxxxx, xxxxxxxxxxx] true "xxxxxxxxxxx\u0009"
+[xxxxxxxxxxxx, ] false [xxxxxxxxxxxxa, , ] [xxxxxxxxxxxx, xxxxxxxxxxxx] true "xxxxxxxxxxxx\u0009"
+[xxxxxxxxxxxxx, ] false [xxxxxxxxxxxxxa, , ] [xxxxxxxxxxxxx, xxxxxxxxxxxxx] true "xxxxxxxxxxxxx\u0009"
+[xxxxxxxxxxxxxx, ] false [xxxxxxxxxxxxxxa, , ] [xxxxxxxxxxxxxx, xxxxxxxxxxxxxx] true "xxxxxxxxxxxxxx\u0009"
+[xxxxxxxxxxxxxxx, ] false [xxxxxxxxxxxxxxxa, , ] [xxxxxxxxxxxxxxx, xxxxxxxxxxxxxxx] true "xxxxxxxxxxxxxxx\u0009"
+[xxxxxxxxxxxxxxxx, ] false [xxxxxxxxxxxxxxxxa, , ] [xxxxxxxxxxxxxxxx, xxxxxxxxxxxxxxxx] true "xxxxxxxxxxxxxxxx\u0009"
+[xxxxxxxxxxxxxxxxx, ] false [xxxxxxxxxxxxxxxxxa, , ] [xxxxxxxxxxxxxxxxx, xxxxxxxxxxxxxxxxx] true "xxxxxxxxxxxxxxxxx\u0009"
+[xxxxxxxxxxxxxxxxxx, ] false [xxxxxxxxxxxxxxxxxxa, , ] [xxxxxxxxxxxxxxxxxx, xxxxxxxxxxxxxxxxxx] true "xxxxxxxxxxxxxxxxxx\u0009"
+[xxxxxxxxxxxxxxxxxxx, ] false [xxxxxxxxxxxxxxxxxxxa, , ] [xxxxxxxxxxxxxxxxxxx, xxxxxxxxxxxxxxxxxxx] true "xxxxxxxxxxxxxxxxxxx\u0009"
+166260 false {"a":[1.5,true,null],"b":1} {"a":{},"b":[]}
+13 -1 13 60
+[0.5, -0, 0.1, 5714.285714285714, 9007199254740992, 1234567890123456800, 12345678901234567000, 100, 0.0000000000000000001]
+Dict{error: JSON byte 4: expected digits, ok: false, value: ()} Dict{error: JSON byte 3: expected comma, ok: false, value: ()} Dict{error: JSON byte 5: expected comma, ok: false, value: ()} Dict{error: trailing JSON data, ok: false, value: ()} 2.5
+3332.5 0 6665.333333333333 66.33 6658.667 2219.5556666666666
+0 -5000 5000 -4900 4990 -1670
+-0.16666666666666669 -0.5 0.16666666666666663 -0.5 0.16666666666666663 -0.5
+0 0 0 0 0 0
+664.8333333333335 -6000 7329.333333333334 -5867.003333333334 7316.0003333333325 -1561.1109999999994

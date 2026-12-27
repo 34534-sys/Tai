@@ -225,8 +225,9 @@ fn value_get(tag: Int, x: Int, t: Int, k: Int, field: Int) -> Int {
         return give_kept(shape_tag(x, i), shape_item(x, i))
     }
     if field != 0 { return 16 }
-    if tag != 5 && tag != 4 { return 15 }
+    // ชนิดของเลขถูกตรวจก่อนชนิดของสิ่งที่อ่าน เหมือนแกนเดิม
     if t != 2 { return misfit(2, t, k) }
+    if tag != 5 && tag != 4 { return 15 }
     if tag == 4 { return text_index(x, k) }
     if k < 0 || k >= size_of(x) { return 3 }
     return give_kept(list_tag(x, k), list_item(x, k))

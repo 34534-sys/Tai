@@ -1,0 +1,71 @@
+// g[i][j] ในลูปที่ g และ i ไม่เปลี่ยน อ่านแถวครั้งเดียวก่อนเข้าลูป ทุกอย่างที่เห็นต้องเหมือนอ่านใหม่ทุกครั้ง
+fn total(g: Array, i: Int, from: Int, to: Int) -> Float64 {
+    var sum = 0.0
+    for j in from..to { sum = sum + g[i][j] }
+    return sum
+}
+fn whole(g: Array, i: Int, n: Int) -> Int {
+    var sum = 0
+    for j in 0..n { sum = sum + g[i][j] * 2 - g[0][j] }
+    return sum
+}
+fn seen(g: Array, i: Int, n: Int) -> String {
+    var s = ""
+    for j in 0..n { s = s + str(g[i][j]) + ";" }
+    return s
+}
+// แถวเปลี่ยนระหว่างลูป
+fn growing(start: Array, n: Int) -> Array {
+    var g = start
+    for j in 0..n { g[0][j] = g[0][j] + g[1][j] }
+    return g
+}
+fn moving(g: Array, n: Int) -> Int {
+    var i = 0
+    var sum = 0
+    for j in 0..n {
+        sum = sum * 10 + g[i][j]
+        i = 1 - i
+    }
+    return sum
+}
+fn far(g: Array, n: Int) -> Int {
+    var sum = 0
+    for j in 0..n { sum = sum + g[1][j * 4611686018427387904 + j] }
+    return sum
+}
+fn shadow(g: Array, n: Int) -> Int {
+    var sum = 0
+    i = 1
+    for j in 0..n {
+        for i in 0..2 { sum = sum * 3 + g[i][j] }
+        sum = sum + g[i][j]
+    }
+    return sum
+}
+fn looped(g: Array, n: Int) -> Int {
+    var j = 0
+    var sum = 0
+    while j < n && g[1][j] < 6 {
+        sum = sum + g[1][j]
+        j = j + 1
+    }
+    for x in g[0] { sum = sum + x * g[1][0] }
+    return sum
+}
+fn first_big(g: Array, i: Int, n: Int) -> Int {
+    for j in 0..n { if g[i][j] > 4 { return j } }
+    return -1
+}
+a = [[1, 2, 3], [4, 5, 6]]
+b = [[1.5, 2.5, -0.0], [4.0, 5.0, 6.5]]
+c = [[1, 2.5, 3], [4, 5, 6]]
+d = [["x", "y", "ก"], [true, false, true], [], [[1], [2, 3], [4]]]
+print(total(b, 1, 0, 3), total(b, 0, 1, 3), total(a, 1, 2, 2))
+print(whole(a, 1, 3), seen(a, 1, 3), seen(b, 0, 3), seen(c, 0, 3), seen(c, 1, 3), seen(d, 0, 3), seen(d, 1, 3), seen(d, 2, 0), seen(d, 3, 3))
+print(growing(a, 3), a, growing(b, 3), growing(c, 3), moving(a, 3), shadow(a, 3), looped(a, 3), first_big(a, 1, 3), first_big(b, 0, 3))
+print(attempt(total(a, 1, 0, 3)))
+print(attempt(total(b, 2, 0, 3)), attempt(total(b, -1, 0, 3)), attempt(total(b, 1, 0, 4)), attempt(total(b, 1, -1, 3)), attempt(total(d, 0, 0, 1)))
+print(attempt(whole(a, 1, 4)), attempt(whole(b, 1, 3)), attempt(whole(c, 0, 3)), attempt(whole(d, 2, 1)), attempt(whole([1, 2], 1, 1)))
+print(attempt(far(a, 1)), attempt(far(a, 3)), attempt(far([[1]], 3)), attempt(seen([[1], 5], 1, 1)), attempt(seen(["ab"], 0, 2)))
+print(attempt(whole([[9223372036854775807, 1]], 0, 2)))

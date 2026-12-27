@@ -1,0 +1,87 @@
+// งานที่เคยช้ากว่าแกน Rust เกิน 25% พิมพ์ชื่อกับเวลา (ms) ของแต่ละงาน งานละสามรอบ เอารอบที่เร็วสุด
+fn grid_sum(g: Array, n: Int, rounds: Int) -> Int {
+    var total = 0
+    for r in 0..rounds { for i in 0..n { for j in 0..n { total = total + g[i][j] } } }
+    return total
+}
+fn grid_floats(g: Array, n: Int, rounds: Int) -> Float64 {
+    var total = 0.0
+    for r in 0..rounds { for i in 0..n { for j in 0..n { total = total + g[i][j] * 0.5 } } }
+    return total
+}
+fn counted(words: Array, rounds: Int) -> Int {
+    var seen: Dict = {}
+    for r in 0..rounds { for w in words { if has(seen, w) { seen[w] = seen[w] + 1 } else { seen[w] = 1 } } }
+    return len(seen)
+}
+fn texts(rounds: Int) -> Int {
+    var total = 0
+    for i in 0..rounds {
+        parts = split("alpha,beta,gamma,delta", ",")
+        s = join(parts, "-")
+        total = total + len(replace(upper(s), "A", "xy"))
+    }
+    return total
+}
+fn stats(v: Array, rounds: Int) -> Float64 {
+    var total = 0.0
+    for i in 0..rounds { total = total + mean(v) + sd(v) + median(v) }
+    return total
+}
+fn note(name: String, times: Array) -> Unit {
+    var best = times[0]
+    for t in times { if t < best { best = t } }
+    print("time", name, best)
+}
+var rows: Array = []
+for i in 0..40000 { rows = push(rows, { "id": i, "name": "ชื่อ " + str(i), "price": f64(i) / 7.0, "tags": ["a", "b"] }) }
+s = json_encode(rows)
+var whole: Array = []
+var real: Array = []
+for i in 0..500 {
+    var a: Array = []
+    var b: Array = []
+    for j in 0..500 {
+        a = push(a, i * j % 100)
+        b = push(b, f64(i * j % 100))
+    }
+    whole = push(whole, a)
+    real = push(real, b)
+}
+var words: Array = []
+for i in 0..1000 { words = push(words, "word" + str(i * 7919 % 997)) }
+var values: Array = []
+for i in 0..200000 { values = push(values, f64(i * 7919 % 199999) / 3.0) }
+var t: Array = [[], [], [], [], [], [], []]
+for round in 0..3 {
+    c0 = clock_ms()
+    x0 = grid_sum(whole, 500, 20)
+    c1 = clock_ms()
+    x1 = grid_floats(real, 500, 20)
+    c2 = clock_ms()
+    x2 = json_encode(rows)
+    c3 = clock_ms()
+    x3 = json_decode(s)
+    c4 = clock_ms()
+    x4 = counted(words, 500)
+    c5 = clock_ms()
+    x5 = texts(30000)
+    c6 = clock_ms()
+    x6 = stats(values, 5)
+    c7 = clock_ms()
+    if round == 0 { print(x0, x1, len(x2), len(x3), x4, x5, x6) }
+    t[0] = push(t[0], c1 - c0)
+    t[1] = push(t[1], c2 - c1)
+    t[2] = push(t[2], c3 - c2)
+    t[3] = push(t[3], c4 - c3)
+    t[4] = push(t[4], c5 - c4)
+    t[5] = push(t[5], c6 - c5)
+    t[6] = push(t[6], c7 - c6)
+}
+note("nested Int", t[0])
+note("nested Float64", t[1])
+note("json_encode", t[2])
+note("json_decode", t[3])
+note("count words", t[4])
+note("texts", t[5])
+note("statistics", t[6])

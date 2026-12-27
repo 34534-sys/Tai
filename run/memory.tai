@@ -146,7 +146,12 @@ fn copy_bytes(to: Int, from: Int, count: Int) {
     } else if count >= 4 {
         memory_set(2, to, memory_get(2, from))
         memory_set(2, to + count - 4, memory_get(2, from + count - 4))
-    } else { for i in 0..count { memory_set(0, to + i, memory_get(0, from + i)) } }
+    } else if count > 0 {
+        // หนึ่งถึงสามไบต์: แรก กลาง ท้าย
+        put_byte_at(to, byte_at(from))
+        put_byte_at(to + count / 2, byte_at(from + count / 2))
+        put_byte_at(to + count - 1, byte_at(from + count - 1))
+    }
 }
 // สองที่อาจทับกัน
 fn move_bytes(to: Int, from: Int, count: Int) { system_call("memmove", to, from, count) }

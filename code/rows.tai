@@ -1,0 +1,67 @@
+// แถวของ Array ซ้อนที่ลูปอ่านซ้ำ: ใน for j ที่ g และ i ไม่เปลี่ยน g[i][j] หา g[i] ครั้งเดียวก่อนเข้าลูป
+//
+// ที่นี่หาว่าลูปอ่านแถวไหนบ้าง lower.tai เขียนโค้ด
+import tree
+
+// ทุก g[i] ที่ถูกอ่านต่อด้วย [ ] เมื่อ g เป็นตัวแปร และ i เป็นตัวแปรหรือจำนวน
+fn rows_read(body: Array, start: Array) -> Array {
+    var out = start
+    for one in body { match one.step {
+        Put(_, _, _, _, x) { out = rows_of(x, out) }
+        Change(_, x) { out = rows_of(x, out) }
+        Choose(test, yes, no) { out = rows_read(no, rows_read(yes, rows_of(test, out))) }
+        Repeat(test, inner) { out = rows_read(inner, rows_of(test, out)) }
+        Each(_, x, inner) { out = rows_read(inner, rows_of(x, out)) }
+        Count(_, from, to, inner) { out = rows_read(inner, rows_of(to, rows_of(from, out))) }
+        Give(x) { out = rows_of(x, out) }
+        Do(x) { out = rows_of(x, out) }
+        else {}
+    } }
+    return out
+}
+fn rows_of_all(all: Array, start: Array) -> Array {
+    var out = start
+    for x in all { out = rows_of(x, out) }
+    return out
+}
+fn rows_of(x: Expr, start: Array) -> Array {
+    match x {
+        Place(a, i) {
+            var out = rows_of(i, rows_of(a, start))
+            if is_row(a) { out = push(out, a) }
+            return out
+        }
+        Field(a, _) { return rows_of(a, start) }
+        Opposite(a) { return rows_of(a, start) }
+        Both(_, a, b) { return rows_of(b, rows_of(a, start)) }
+        Invoke(_, args) { return rows_of_all(args, start) }
+        Apply(a, _, args) { return rows_of_all(args, rows_of(a, start)) }
+        Labelled(_, a) { return rows_of(a, start) }
+        Items(all) { return rows_of_all(all, start) }
+        Object(_, all) { return rows_of_all(all, start) }
+        else { return start }
+    }
+}
+fn is_row(x: Expr) -> Bool {
+    match x {
+        Place(a, i) { match a {
+            Variable { match i {
+                Variable, Whole { return true }
+                else { return false }
+            } }
+            else { return false }
+        } }
+        else { return false }
+    }
+}
+// คำนวณแล้วไม่มีผลอื่น: 0 ไม่แน่ 1 ผิดไม่ได้ 2 อาจล้น
+fn steadiness(x: Expr) -> Int {
+    match x {
+        Variable, Whole { return 1 }
+        Both(op, a, b) {
+            if (op == "+" || op == "-" || op == "*") && steadiness(a) > 0 && steadiness(b) > 0 { return 2 }
+            return 0
+        }
+        else { return 0 }
+    }
+}

@@ -1,0 +1,8 @@
+15.5 2.5 0
+24 4;5;6; 1.5;2.5;0; 1;2.5;3; 4;5;6; x;y;ก; true;false;true;  [1];[2, 3];[4];
+[[5, 7, 9], [4, 5, 6]] [[1, 2, 3], [4, 5, 6]] [[5.5, 7.5, 6.5], [4, 5, 6.5]] [[5, 7.5, 9], [4, 5, 6]] 153 1056 33 1 -1
+Dict{error: , ok: true, value: 15}
+Dict{error: index out of bounds, ok: false, value: ()} Dict{error: index out of bounds, ok: false, value: ()} Dict{error: index out of bounds, ok: false, value: ()} Dict{error: index out of bounds, ok: false, value: ()} Dict{error: expected String, got Float64, ok: false, value: ()}
+Dict{error: index out of bounds, ok: false, value: ()} Dict{error: expected Int, got Float64, ok: false, value: ()} Dict{error: expected Int, got Float64, ok: false, value: ()} Dict{error: index out of bounds, ok: false, value: ()} Dict{error: expected Array or String, ok: false, value: ()}
+Dict{error: , ok: true, value: 4} Dict{error: index out of bounds, ok: false, value: ()} Dict{error: index out of bounds, ok: false, value: ()} Dict{error: expected Array or String, ok: false, value: ()} Dict{error: , ok: true, value: a;b;}
+Dict{error: integer overflow, ok: false, value: ()}

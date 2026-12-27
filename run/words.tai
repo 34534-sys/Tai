@@ -105,7 +105,23 @@ fn text_changed(t: Int, first: Int, by: Int, ranges: Int, words: Int) -> Int {
     var out = text_new(count + 16)
     var from = t + 32
     var at = out + 32
+    ones = 0x0101010101010101
+    top = 0 - 0x7f7f7f7f7f7f7f80
     while from < end {
+        // แปดไบต์ที่เป็น ASCII ทั้งหมด: บิตบนของแต่ละไบต์บอกว่าอยู่ในช่วงที่เปลี่ยน
+        var eight = from + 8 <= end
+        while eight {
+            x = word_at(from)
+            eight = bit_and(x, top) == 0
+            if eight {
+                here = bit_and(bit_and(x + (128 - first) * ones, bit_xor(x + (102 - first) * ones, 0 - 1)), top)
+                put_word(at, x + bit_and(shift_right(here, 7), ones) * by)
+                at = at + 8
+                from = from + 8
+                eight = from + 8 <= end
+            }
+        }
+        if from == end { return text_until(out, at) }
         c = char_at(from)
         if c < 128 {
             if c >= first && c < first + 26 { at = put_byte(at, c + by) } else { at = put_byte(at, c) }
@@ -139,9 +155,22 @@ fn ends_word(first: Int, p: Int, end: Int) -> Bool {
 // ที่ของ part ใน t ตั้งแต่ไบต์ที่ from หรือ -1
 fn text_find(t: Int, part: Int, from: Int) -> Int {
     first = byte_at(part + 32)
-    last = size_of(t) - size_of(part)
+    size = size_of(part)
+    count = size_of(t)
+    ones = 0x0101010101010101
     var at = from
-    while at <= last {
+    // ทีละแปดไบต์: บิตบนของไบต์แรกที่ติดคือไบต์ที่เท่ากับ first
+    while at + 8 <= count {
+        x = bit_xor(word_at(t + 32 + at), ones * first)
+        hits = bit_and(bit_and(x - ones, bit_xor(x, 0 - 1)), 0 - 0x7f7f7f7f7f7f7f80)
+        if hits == 0 { at = at + 8 } else {
+            at = at + first_hit(hits)
+            if at + size > count { return 0 - 1 }
+            if size == 1 || text_at(t, part, at) { return at }
+            at = at + 1
+        }
+    }
+    while at + size <= count {
         if byte_of(t, at) == first && text_at(t, part, at) { return at }
         at = at + 1
     }

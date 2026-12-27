@@ -1,6 +1,6 @@
 // Dict: 0 จำนวนเจ้าของ, 8 จำนวนชื่อ, 16 ที่ว่างทั้งหมด, 24 ตารางหาชื่อหรือ 0, 32 ชื่อเรียงอยู่แล้วหรือไม่,
 // 40 เป็นต้นไปคือชื่อละ 32 ไบต์: ข้อความของชื่อ, แฮช, ชนิด, ค่า ตามลำดับที่ใส่
-// ตาราง: จำนวนช่องลบหนึ่ง แล้วช่องละแปดไบต์ เก็บเลขของชื่อบวกหนึ่ง 0 คือว่าง มีช่องอย่างน้อยสองเท่าของที่ว่าง
+// ตาราง: จำนวนช่องลบหนึ่ง แล้วช่องละแปดไบต์ เก็บเลขของชื่อบวกหนึ่ง 0 คือว่าง มีช่องอย่างน้อยสองเท่าของที่ว่าง แล้วเลขของชื่อที่หาพบล่าสุด
 
 fn dict_new(room: Int) -> Int {
     at = allocate(40 + room * 32)
@@ -47,14 +47,20 @@ fn dict_find(d: Int, key: Int) -> Int {
         for i in 0..size_of(d) { if text_same(dict_key(d, i), key) { return i } }
         return 0 - 1
     }
-    return dict_look(d, table, key, text_hash(key))
+    // ชื่อที่เพิ่งหามักถูกใช้ต่อ: d[k] = d[k] + 1
+    last = table + 16 + word_at(table) * 8
+    known = word_at(last)
+    if known < size_of(d) { if dict_key(d, known) == key || text_same(dict_key(d, known), key) { return known } }
+    i = dict_look(d, table, key, text_hash(key))
+    if i >= 0 { put_word(last, i) }
+    return i
 }
 fn dict_look(d: Int, table: Int, key: Int, hash: Int) -> Int {
     last = memory_get(3, table)
     var at = bit_and(shift_right(hash, 20), last)
     var i = memory_get(3, table + 8 + at * 8) - 1
     while i >= 0 {
-        if memory_get(3, d + 48 + i * 32) == hash && text_same(dict_key(d, i), key) { return i }
+        if memory_get(3, d + 48 + i * 32) == hash && (dict_key(d, i) == key || text_same(dict_key(d, i), key)) { return i }
         at = bit_and(at + 1, last)
         i = memory_get(3, table + 8 + at * 8) - 1
     }
@@ -66,13 +72,13 @@ fn table_add(table: Int, hash: Int, i: Int) {
     while memory_get(3, table + 8 + at * 8) != 0 { at = bit_and(at + 1, last) }
     memory_set(3, table + 8 + at * 8, i + 1)
 }
-fn table_free(table: Int) { if table != 0 { give_back(table, memory_get(3, table) * 8 + 16) } }
+fn table_free(table: Int) { if table != 0 { give_back(table, memory_get(3, table) * 8 + 24) } }
 fn dict_table(d: Int) {
     var size = 32
     while size < memory_get(3, d + 16) * 2 { size = size * 2 }
-    table = allocate(size * 8 + 8)
+    table = allocate(size * 8 + 16)
     memory_set(3, table, size - 1)
-    for i in 0..size { memory_set(3, table + 8 + i * 8, 0) }
+    for i in 0..size + 1 { memory_set(3, table + 8 + i * 8, 0) }
     old = memory_get(3, d + 24)
     for i in 0..size_of(d) {
         if old == 0 { memory_set(3, d + 48 + i * 32, text_hash(dict_key(d, i))) }

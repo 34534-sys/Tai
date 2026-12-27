@@ -152,21 +152,63 @@ fn numbers_as_bits(a: Int) -> Int {
 fn ordered_numbers(a: Int) -> Int = whole_sorted(numbers_as_bits(a))
 fn quantile_of(all: Int, p: Float64) -> Int {
     h = p * f64(size_of(all) - 1)
-    low = int(h)
-    w = h - f64(low)
+    return between(all, int(h), h - f64(int(h)))
+}
+fn between(all: Int, low: Int, w: Float64) -> Int {
     left = ordered_bits(list_item(all, low))
     if w == 0.0 { return left }
     return memory_bits(memory_as_real(left) * (1.0 - w) + memory_as_real(ordered_bits(list_item(all, low + 1))) * w)
+}
+// ตัวที่ low กับตัวถัดไปของ Array ใหญ่: ตัวอย่าง 1,024 ตัวบอกช่วงที่ทั้งสองน่าจะอยู่ แล้วเก็บเฉพาะตัวในช่วง
+// ให้ Array ของตัวในช่วง และวางจำนวนที่น้อยกว่าช่วงไว้ใน given_item หรือ 0 เมื่อเดาผิด
+fn numbers_near(a: Int, low: Int) -> Int {
+    count = size_of(a)
+    var some = list_new(2, 1024)
+    for i in 0..1024 { put_word(some + 32 + i * 8, ordered_bits(word_at(a + 32 + count * i / 1024 * 8))) }
+    set_size(some, 1024)
+    some = whole_sorted(some)
+    middle = low * 1024 / count
+    var least = shift_left(1, 63)
+    var most = 0x7fffffffffffffff
+    if middle >= 48 { least = list_item(some, middle - 48) }
+    if middle < 976 { most = list_item(some, middle + 48) }
+    value_drop(5, some)
+    out = list_new(2, count)
+    var to = out + 32
+    var under = 0
+    for i in 0..count {
+        bits = word_at(a + 32 + i * 8)
+        // อย่าง ordered_bits แต่ไม่ต้องเดาทาง
+        x = bit_xor(bits, bit_and(shift_right(bits, 63), 0x7fffffffffffffff))
+        put_word(to, x)
+        to = to + shift_left(bit_and(memory_truth(x >= least), memory_truth(x <= most)), 3)
+        under = under + memory_truth(x < least)
+    }
+    size = shift_right(to - out - 32, 3)
+    set_size(out, size)
+    if low < under || low + 1 >= under + size {
+        value_drop(5, out)
+        return 0
+    }
+    give(2, under)
+    return out
 }
 fn quantile_from(a: Int, p: Float64) -> Int {
     if !(p >= 0.0 && p <= 1.0) { return wrong_with(21, text_start("probability must be between 0 and 1")) }
     wrong = numbers_fault(a)
     if wrong != 0 { return wrong }
-    all = numbers_as_bits(a)
-    low = int(p * f64(size_of(all) - 1))
+    h = p * f64(size_of(a) - 1)
+    var low = int(h)
+    w = h - f64(low)
+    var all = 0
+    if word_at(a + 24) == 3 && size_of(a) >= 20000 {
+        all = numbers_near(a, low)
+        if all != 0 { low = low - given_item() }
+    }
+    if all == 0 { all = numbers_as_bits(a) }
     settle_at(all, low)
     if low + 1 < size_of(all) { put_least_first(all, low + 1) }
-    x = quantile_of(all, p)
+    x = between(all, low, w)
     value_drop(5, all)
     return give(3, x)
 }
