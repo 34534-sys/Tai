@@ -95,6 +95,24 @@ fn low_apart(words: Int) -> Int {
     if why != 0 { return wrong_with(21, reason(why)) }
     return give(2, half_at(at + 4))
 }
+// count ไบต์จากแป้นพิมพ์หรือท่อ โดยไม่รอบรรทัดใหม่
+fn low_take(count: Int) -> Int {
+    t = text_new(count)
+    for i in 0..count {
+        c = next_byte()
+        if c < 0 {
+            text_drop(t)
+            return wrong_with(21, text_start("failed to fill whole buffer"))
+        }
+        put_byte(t + 32 + i, c)
+    }
+    set_size(t, count)
+    if text_valid(t + 32, count) >= 0 {
+        text_drop(t)
+        return wrong_with(21, text_start("expected UTF-8 text"))
+    }
+    return give(4, t)
+}
 fn low_say(t: Int) -> Int {
     send()
     say_text(t)

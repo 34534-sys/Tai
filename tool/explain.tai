@@ -286,7 +286,8 @@ fn outside(error: String) -> Outside {
 // ชื่อของภาษาใน tool/names.txt แล้วตามด้วยของโปรแกรม ซึ่งแทนตัวที่ชื่อเดียวกัน
 struct Known_name { kind: Int, detail: String, line: Int, column: Int }
 struct Names { all: Dict, methods: Dict }
-fn names_of(text: String, src: String) -> Names {
+fn names_of(text: String, src: String) -> Names = with_own(language_names(text), src)
+fn language_names(text: String) -> Names {
     var all: Dict = {}
     var methods: Dict = {}
     for line in split(text, "\n") { if line != "" {
@@ -294,9 +295,13 @@ fn names_of(text: String, src: String) -> Names {
         if part[0] == "14" { all[part[1]] = Known_name(14, part[2], -1, 0) } else { all[part[1]] = Known_name(3, part[2], -1, 0) }
         if part[0] == "4" { methods[part[1]] = true }
     } }
+    return Names(all, methods)
+}
+fn with_own(language: Names, src: String) -> Names {
+    var all = language.all
     s = own_symbols(src)
     for i, n in s.names { all[n] = Known_name(s.kinds[i], s.details[i], s.lines[i], s.columns[i]) }
-    return Names(all, methods)
+    return Names(all, language.methods)
 }
 fn distance(a: Array<Int>, b: Array<Int>) -> Int {
     var row: Array<Int> = []

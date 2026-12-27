@@ -1,4 +1,5 @@
 // โครงการและแพ็กเกจ: new add remove lock list tree audit fetch vendor test กติกาเดียวกับ src/project.rs
+import explain
 import low
 import package
 import sources
@@ -525,4 +526,24 @@ fn without_last_slash(path: String) -> String {
     var out = path
     while len(out) > 1 && ends_with(out, "/") { out = slice(out, 0, len(out) - 1) }
     return out
+}
+
+// ---- ข้อผิดพลาด ----
+
+// ข้อผิดพลาดที่มีเลขบรรทัด ได้คำแนะนำและบรรทัดนั้นจากไฟล์ของมัน path คือไฟล์หลักตามที่ผู้ใช้เขียน
+fn explained_error(path: String, e: String) -> String {
+    language = sources()["names"]
+    var name = path
+    var rest = e
+    if !starts_with(e, "line ") {
+        all = split(e, ": line ")
+        if len(all) < 2 { return e }
+        name = all[0]
+        rest = "line " + slice(e, len(name) + 7, len(e))
+    }
+    var place = name
+    if name != path && !starts_with(name, "/") { place = folder_of(real_path(path)) + "/" + name }
+    got = attempt(read_text(place))
+    if !got.ok { return e }
+    return name + ": " + rendered(language, got.value, rest)
 }

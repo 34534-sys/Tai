@@ -1,0 +1,259 @@
+// `tai lsp`: เครื่องมือแก้ไขถามเรื่องไฟล์ที่กำลังแก้ ตรงกับ src/lsp.rs
+// แต่ละข้อความคือหัว Content-Length บรรทัดว่าง แล้วเป็น JSON ตามจำนวนไบต์นั้น
+import explain
+import fmt
+import low
+import package
+import project
+import sources
+import speak
+import symbols
+import whole
+
+// wrong คือมีข้อผิดพลาดซึ่งอยู่ใน issue
+struct Document { src: String, version: Int, names: Names, wrong: Bool, issue: Issue }
+
+// ---- ค่าใน JSON ที่อาจไม่มี ----
+
+fn whole_number(x: Int) -> Int = x
+fn some_text(x: String) -> String = x
+fn some_items(x: Array) -> Array = x
+fn item_of(x, name: String) { return x[name] }
+fn part_of(x, name: String) {
+    got = attempt(item_of(x, name))
+    if got.ok { return got.value }
+    return {}
+}
+fn number_of(x, name: String, other: Int) -> Int {
+    got = attempt(whole_number(item_of(x, name)))
+    if got.ok { return got.value }
+    return other
+}
+fn text_of(x, name: String) -> String {
+    got = attempt(some_text(item_of(x, name)))
+    if got.ok { return got.value }
+    return ""
+}
+fn has_text(x, name: String) -> Bool = attempt(some_text(item_of(x, name))).ok
+fn items_of(x, name: String) -> Array {
+    got = attempt(some_items(item_of(x, name)))
+    if got.ok { return got.value }
+    return []
+}
+
+// ---- ไฟล์ ----
+
+// ที่อยู่ใน file:// หรือว่าง เมื่อเป็นอย่างอื่น เช่นไฟล์ใหม่ที่ยังไม่มีที่
+fn path_of(uri: String) -> String {
+    if !starts_with(uri, "file:///") { return "" }
+    all = to_bytes(slice(uri, 7, len(uri)))
+    var out: Array<Int> = []
+    var i = 0
+    while i < len(all) {
+        if all[i] == 37 {
+            if i + 3 > len(all) { return "" }
+            got = attempt(parse_hex(from_bytes(slice(all, i + 1, i + 3))))
+            if !got.ok { return "" }
+            out = push(out, got.value)
+            i += 3
+        } else {
+            out = push(out, all[i])
+            i += 1
+        }
+    }
+    got = attempt(from_bytes(out))
+    if !got.ok { return "" }
+    return got.value
+}
+fn checked_text(uri: String, src: String) -> Whole_program {
+    path = path_of(uri)
+    var graph = graph_at("")
+    var file = "/untitled"
+    if path != "" {
+        file = path
+        if exists(path) { file = real_path(path) }
+        graph = graph_of(file)
+    }
+    known = Graph(graph.root, graph.packages, graph.edges, graph.pins, graph.given, graph.some, put(graph.sources, file, src), graph.apart)
+    return checked_program(Read_program(known, gathered(known, file, file)))
+}
+fn document(uri: String, src: String, version: Int, language: Names) -> Document {
+    names = with_own(language, src)
+    got = attempt(checked_text(uri, src))
+    if got.ok { return Document(src, version, names, false, Issue("", 0, 0, 0, "", "")) }
+    var e = got.error
+    // ไฟล์ที่ยังไม่มีที่ ไม่มีไฟล์อื่นอยู่ข้าง ๆ
+    if starts_with(e, "/untitled: line ") { e = "line " + split(split(e, "/untitled: line ")[1], ":")[0] + ": unresolved import" }
+    // ไฟล์นี้เองที่บอกที่อยู่เต็ม เนื้อหาในดิสก์อาจเก่ากว่า
+    path = path_of(uri)
+    var own = path + ": line "
+    if path != "" && exists(path) { own = real_path(path) + ": line " }
+    if starts_with(e, own) { e = "line " + slice(e, len(own), len(e)) }
+    // โมดูลบอกที่ของตัวเอง และไฟล์นี้ไม่ผิด
+    if !starts_with(e, "line ") && contains(e, ": line ") {
+        more = attempt(explained_error(path, e))
+        if more.ok { e = more.value }
+    }
+    return Document(src, version, names, true, issue(src, e, names))
+}
+fn line_at(src: String, line: Int) -> Array<Int> {
+    all = lines_of(src)
+    if line < 0 || line >= len(all) { return [] }
+    return codes(all[line])
+}
+fn range_of(line: Int, from: Int, to: Int) -> Dict = {"start": {"line": line, "character": from}, "end": {"line": line, "character": to}}
+fn issue_range(d: Document) -> Dict {
+    raw = line_at(d.src, d.issue.line)
+    return range_of(d.issue.line, wide_length(raw, d.issue.from), wide_length(raw, d.issue.to))
+}
+fn diagnostics(d: Document, uri: String) -> Dict {
+    var all: Array = []
+    if d.wrong {
+        var message = d.issue.message
+        if is_thai_reader() { message = in_thai(sources()["speak"], message) }
+        all = [{"range": issue_range(d), "severity": 1, "source": "Tai", "code": d.issue.code, "message": message}]
+    }
+    return {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "version": d.version, "diagnostics": all}}
+}
+// ชื่อที่โปรแกรมหรือภาษารู้จักตรงที่ชี้ หรือว่าง
+fn word_at_place(d: Document, place) -> String {
+    raw = line_at(d.src, number_of(place, "line", -1))
+    column = number_of(place, "character", -1)
+    s = spans_of(raw)
+    for i, name in s.words {
+        start = wide_length(raw, s.at[i])
+        if column >= start && column <= start + wide_length(codes(name), len(codes(name))) && has(d.names.all, name) { return name }
+    }
+    return ""
+}
+
+// ---- คำถาม ----
+
+fn completion(d: Document) -> Array {
+    var out: Array = []
+    for n in keys(d.names.all) {
+        x: Known_name = d.names.all[n]
+        out = push(out, {"label": n, "kind": x.kind, "detail": x.detail})
+    }
+    return out
+}
+fn repairs(d: Document, uri: String, p) -> Array {
+    if !d.wrong { return [] }
+    if d.issue.instead == "" || number_of(part_of(part_of(p, "range"), "start"), "line", -1) != d.issue.line { return [] }
+    change = {"range": issue_range(d), "newText": d.issue.instead}
+    edit = {"documentChanges": [{"textDocument": {"uri": uri, "version": d.version}, "edits": [change]}]}
+    return [{"title": "Replace with " + d.issue.instead, "kind": "quickfix", "isPreferred": true, "edit": edit}]
+}
+fn is_false(x: Bool) -> Bool = !x
+fn formatting(d: Document, p) -> Array {
+    options = part_of(p, "options")
+    var indent = "\t"
+    tabs = attempt(is_false(item_of(options, "insertSpaces")))
+    var spaced = true
+    if tabs.ok { spaced = !tabs.value }
+    if spaced {
+        indent = ""
+        size = number_of(options, "tabSize", 4)
+        var width = min(max(size, 1), 16)
+        if size < 0 { width = 4 }
+        for i in 0..width { indent = indent + " " }
+    }
+    // ข้อความที่ยังอ่านเป็นโปรแกรมไม่ได้คงเดิม
+    if read_file(d.src, 0).error != "" { return [] }
+    done = format_program(d.src, indent)
+    if done.error != "" || done.text == d.src { return [] }
+    all = split(d.src, "\n")
+    last = codes(all[len(all) - 1])
+    range = {"start": {"line": 0, "character": 0}, "end": {"line": len(all) - 1, "character": wide_length(last, len(last))}}
+    return [{"range": range, "newText": done.text}]
+}
+// คำตอบเป็น JSON
+fn answer(d: Document, method: String, uri: String, p) -> String {
+    if method == "completion" { return json_encode(completion(d)) }
+    if method == "codeAction" { return json_encode(repairs(d, uri, p)) }
+    if method == "formatting" { return json_encode(formatting(d, p)) }
+    name = word_at_place(d, part_of(p, "position"))
+    if name == "" { return "null" }
+    x: Known_name = d.names.all[name]
+    if method == "hover" { return json_encode({"contents": {"kind": "plaintext", "value": x.detail}}) }
+    if x.line < 0 { return "null" }
+    return json_encode({"uri": uri, "range": range_of(x.line, x.column, x.column + wide_length(codes(name), len(codes(name))))})
+}
+
+// ---- ข้อความ ----
+
+fn send_message(body: String) { low_show(f"Content-Length: {len(to_bytes(body))}\r\n\r\n" + body) }
+fn abilities() -> Dict = {"textDocumentSync": 1, "hoverProvider": true, "definitionProvider": true, "documentFormattingProvider": true, "codeActionProvider": true, "completionProvider": {}}
+// ความยาวของข้อความถัดไป หรือ -1 เมื่อไม่มีแล้ว
+fn next_length() -> Int {
+    var size = -1
+    while true {
+        got = attempt(input(""))
+        if !got.ok { return -1 }
+        header = trim(got.value)
+        if header == "" {
+            if size < 0 || size > 33554432 { fail("invalid LSP message length") }
+            return size
+        }
+        if lower(split(header, ":")[0]) == "content-length" && contains(header, ":") {
+            number = attempt(parse_int(trim(split(header, ":")[1])))
+            size = -1
+            if number.ok { size = number.value }
+        }
+    }
+    return size
+}
+fn serve_editor() {
+    language = language_names(sources()["names"])
+    var docs: Dict = {}
+    var closing = false
+    var going = true
+    while going {
+        size = next_length()
+        if size < 0 { return_from_editor() }
+        body = low_take(size)
+        message = json_decode(body)
+        method = text_of(message, "method")
+        p = part_of(message, "params")
+        td = part_of(p, "textDocument")
+        uri = text_of(td, "uri")
+        version = number_of(td, "version", 0)
+        name = replace(method, "textDocument/", "")
+        // id เขียนกลับเหมือนที่ได้มา
+        asked = attempt(json_encode(item_of(message, "id")))
+        var result = ""
+        if method == "exit" { going = false } else if method == "" { } else if method == "initialize" { result = json_encode({"serverInfo": {"name": "Tai", "version": tai_version()}, "capabilities": abilities()}) } else if method == "shutdown" {
+            closing = true
+            result = "null"
+        } else if closing { } else if name == "didOpen" || name == "didChange" {
+            var holder = td
+            var fresh = true
+            if name == "didChange" {
+                changes = items_of(p, "contentChanges")
+                if len(changes) > 0 { holder = changes[len(changes) - 1] } else { holder = {} }
+                if has(docs, uri) {
+                    old: Document = docs[uri]
+                    fresh = old.version < version
+                }
+            }
+            if fresh && has_text(holder, "text") {
+                d = document(uri, text_of(holder, "text"), version, language)
+                send_message(json_encode(diagnostics(d, uri)))
+                docs[uri] = d
+            }
+        } else if name == "didClose" {
+            docs = without_key(docs, uri)
+            send_message(json_encode({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": []}}))
+        } else if contains(["hover", "definition", "completion", "formatting", "codeAction"], name) && name != method {
+            result = "null"
+            if has(docs, uri) { result = answer(docs[uri], name, uri, p) }
+        } else if asked.ok { send_message("{\"error\":{\"code\":-32601,\"message\":\"Unknown method\"},\"id\":" + asked.value + ",\"jsonrpc\":\"2.0\"}") }
+        if result != "" && asked.ok { send_message("{\"id\":" + asked.value + ",\"jsonrpc\":\"2.0\",\"result\":" + result + "}") }
+    }
+}
+fn return_from_editor() { low_exit(0) }
+fn without_key(d: Dict, name: String) -> Dict {
+    var out: Dict = {}
+    for n in keys(d) { if n != name { out[n] = d[n] } }
+    return out
+}
