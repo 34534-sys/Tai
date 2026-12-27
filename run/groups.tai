@@ -10,14 +10,21 @@ fn held_at(s: Int, k: Int) -> Int = word_at(s + 40 + k * 16)
 fn hold_at(s: Int, k: Int, x: Int) { put_word(s + 40 + k * 16, x) }
 // Array ปนที่มีสมาชิกเหล่านั้น รับสมาชิกไป
 fn holder(count: Int) -> Int {
-    out = list_new(0, count)
-    set_size(out, count)
+    out = list_made(0, count, count * 16 + 32)
+    return out
+}
+// Array ที่มี count ช่องซึ่งยังไม่มีค่า
+fn list_made(kind: Int, count: Int, size: Int) -> Int {
+    out = allocate(size)
+    put_word(out, 1)
+    put_word(out + 8, count)
+    put_word(out + 16, count)
+    put_word(out + 24, kind)
     return out
 }
 fn hold_new(s: Int, k: Int, tag: Int, x: Int) { list_write(s, k, tag, x) }
 fn words_list(count: Int) -> Int {
-    out = list_new(2, count)
-    set_size(out, count)
+    out = list_made(2, count, count * 8 + 32)
     clear_lane(out + 32, count)
     return out
 }

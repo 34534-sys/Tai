@@ -24,3 +24,136 @@ fn lanes_tile(w: Int, fast: Int) {}
 fn lanes_gemm(w: Int) {}
 fn lanes_narrow(to: Int, x: Int, count: Int) {}
 fn lanes_widen(to: Int, x: Int, count: Int) {}
+
+// ---- การฝึก ----
+
+fn lanes_more_apart(to: Int, x: Int, count: Int, by: Float64) { for i in 0..count { put_lane(to, i, lane(to, i) + lane(x, i) * by) } }
+fn lanes_sub_by_times(to: Int, x: Int, y: Int, count: Int, by: Float64) { for i in 0..count { put_lane(to, i, lane(x, i) - by * lane(y, i)) } }
+fn lanes_top(top: Int, x: Int, count: Int) { for i in 0..count { note_top(top, 0, lane(x, i)) } }
+fn lanes_positive_slope(to: Int, d: Int, x: Int, count: Int) { for i in 0..count { put_lane(to, i, pick(lane(x, i) <= 0.0, 0.0, lane(d, i))) } }
+fn lanes_sigmoid_slope(to: Int, d: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(d, i) * lane(y, i) * (1.0 - lane(y, i))) } }
+fn lanes_tanh_slope(to: Int, d: Int, y: Int, count: Int) { for i in 0..count { put_lane(to, i, lane(d, i) * (1.0 - lane(y, i) * lane(y, i))) } }
+fn lanes_softmax_slope(to: Int, d: Int, y: Int, count: Int, dot: Float64) { for i in 0..count { put_lane(to, i, lane(y, i) * (lane(d, i) - dot)) } }
+// e^x = 2^n e^r โดย r อยู่ระหว่าง -ln 2 / 2 กับ ln 2 / 2 ตัวเลขทั้งหมดมาจาก src/curves.rs ซึ่งบอกความแม่น
+fn lane_exp(x: Float64) -> Float64 = lane_exp_up(pick(x < -104.0, -104.0, x))
+// x ไม่น้อยกว่า -104
+fn lane_exp_up(x: Float64) -> Float64 = lane_exp_in(pick(89.0 < x, 89.0, x))
+// x อยู่ระหว่าง -104 กับ 89
+fn lane_exp_in(x: Float64) -> Float64 {
+    shifted = fused(12582912.0, x, 1.4426950408889634)
+    n = shifted - 12582912.0
+    r = fused(fused(x, n, -0.69314575), n, -0.0000014286068)
+    a = fused(0.008368717, 0.0013814599, r)
+    b = fused(0.04166839, a, r)
+    c = fused(0.16666521, b, r)
+    sum = fused(0.49999994, c, r)
+    y = 1.0 + fused(r, r * r, sum)
+    // สองขั้น เพราะกำลังของสองที่เล็กและใหญ่ที่สุดไม่พอในขั้นเดียว
+    whole = bits_sub(shifted, bits(1262485504))
+    half = bits_right(whole, 1)
+    // bits(1065353216) คือ 1.0 จึงใช้รีจิสเตอร์เดียวกัน
+    return y * bits_add(bits_left(half, 23), bits(1065353216)) * bits_add(bits_left(bits_sub(whole, half), 23), bits(1065353216))
+}
+// ไม่มีค่าใดมากกว่า most ผลจึงไม่เกิน 1
+fn lanes_exp(to: Int, x: Int, count: Int, fast: Int, most: Float64) {
+    for i in 0..count {
+        z = lane(x, i) - most
+        put_lane(to, i, lane_exp_in(pick(z < -104.0, -104.0, z)))
+    }
+}
+fn lanes_sigmoid(to: Int, x: Int, count: Int, fast: Int, top: Int) {
+    for i in 0..count {
+        y = 1.0 / (1.0 + lane_exp(-lane(x, i)))
+        put_lane(to, i, y)
+        note_top(top, 0, y)
+    }
+}
+fn lane_near_tanh(x: Float64) -> Float64 {
+    square = x * x
+    a = fused(0.020639088, -0.0057049873, square)
+    b = fused(-0.053739715, a, square)
+    c = fused(0.13331442, b, square)
+    sum = fused(-0.3333328, c, square)
+    return fused(x, x * square, sum)
+}
+fn lanes_tanh(to: Int, x: Int, count: Int, fast: Int, top: Int) {
+    for i in 0..count {
+        z = lane(x, i)
+        size = abs(z)
+        far = 1.0 - (1.0 + 1.0) / (1.0 + lane_exp_up(size + size))
+        y = pick(size < 0.625, lane_near_tanh(z), far)
+        put_lane(to, i, bits_or(abs(y), bits_and(z, bits(2147483648))))
+        note_top(top, 0, y)
+    }
+}
+fn lanes_most(top: Int, x: Int, count: Int) { for i in 0..count { note_most(top, 0, lane(x, i)) } }
+// หนึ่งก้าวของ Adam new มีอนุพันธ์และกลายเป็นค่าใหม่ top รับบิตที่มากที่สุดของอนุพันธ์ ความแปรปรวน และค่าใหม่
+fn lanes_adam(old: Int, new: Int, mean: Int, variance: Int, top: Int, count: Int, rate: Float64, scale: Float64) {
+    for i in 0..count {
+        d = lane(new, i)
+        m = 0.9 * lane(mean, i) + 0.1 * d
+        v = 0.999 * lane(variance, i) + 0.001 * d * d
+        x = lane(old, i) - rate * m / (sqrt(v * scale) + 0.00000001)
+        put_lane(mean, i, m)
+        put_lane(variance, i, v)
+        put_lane(new, i, x)
+        note_top(top, 0, d)
+        note_top(top, 1, v)
+        note_top(top, 2, x)
+    }
+}
+// ผลบวกตามลำดับของ x * y ใน Float32 เป็นบิต x ห่างกัน step ไบต์ และ y ห่างกัน by ไบต์ ทำทีละค่า เขียนด้วยมือใน code/lanes.tai
+fn lanes_line(x: Int, y: Int, count: Int, step: Int, by: Int) -> Int {}
+fn lanes_even(to: Int, x: Int, count: Int, middle: Float64, by: Float64) { for i in 0..count { put_lane(to, i, (lane(x, i) - middle) * by) } }
+fn lanes_line_of(to: Int, x: Int, count: Int, by: Float64, more: Float64) { for i in 0..count { put_lane(to, i, lane(x, i) * by + more) } }
+
+// ---- รูปภาพ ----
+
+fn lanes_from_bytes(to: Int, from: Int, count: Int) { for i in 0..count { put_lane(to, i, byte_lane(from, i) / 255.0) } }
+// ค่าจาก 0 ถึง 1 เป็นไบต์ที่ใกล้ที่สุด ครึ่งพอดีไปทางมาก ผลคูณปัดเป็น Float32 ก่อน
+fn lanes_to_bytes(to: Int, from: Int, count: Int) {
+    for i in 0..count {
+        x = pick(lane(from, i) < 1.0, lane(from, i), 1.0) * 255.0
+        near = x + 8388608.0 - 8388608.0
+        put_byte(to, i, pick(0.5 <= x - near, near + 1.0, near))
+    }
+}
+// ความสว่างกับสีหนึ่งช่องหรือสองช่อง ทุกค่าเป็นจำนวนเต็มที่ Float32 เก็บได้พอดี
+fn lanes_tint(to: Int, light: Int, color: Int, count: Int, by: Float64) {
+    for i in 0..count { put_byte(to, i, (byte_lane(light, i) * 16384.0 + 8191.0 + (byte_lane(color, i) - 128.0) * by) * 0.00006103515625) }
+}
+fn lanes_green(to: Int, light: Int, blue: Int, red: Int, count: Int) {
+    for i in 0..count { put_byte(to, i, (byte_lane(light, i) * 16384.0 + 8191.0 - (byte_lane(red, i) - 128.0) * 11700.0 - (byte_lane(blue, i) - 128.0) * 5638.0) * 0.00006103515625) }
+}
+// ตัวกรองของ PNG ขนาดของผลคือค่าสัมบูรณ์เมื่อดูเป็นเลขมีเครื่องหมาย
+fn lane_far(x: Float64) -> Float64 = lower_of(x, 0 - x)
+fn octets_less(to: Int, x: Int, y: Int, sum: Int, count: Int) {
+    for i in 0..count {
+        d = lane(x, i) - lane(y, i)
+        put_lane(to, i, d)
+        note_sum(sum, 0, lane_far(d))
+    }
+}
+fn octets_less_average(to: Int, x: Int, a: Int, b: Int, sum: Int, count: Int) {
+    for i in 0..count {
+        d = lane(x, i) - (middle_up(lane(a, i), lane(b, i)) - bits_and(bits_xor(lane(a, i), lane(b, i)), 1))
+        put_lane(to, i, d)
+        note_sum(sum, 0, lane_far(d))
+    }
+}
+// a ซ้าย b บน c มุม
+fn octets_less_paeth(to: Int, x: Int, a: Int, b: Int, c: Int, count: Int) {
+    for i in 0..count {
+        left = lane(a, i)
+        up = lane(b, i)
+        corner = lane(c, i)
+        high = upper_of(up, corner)
+        wide = upper_of(left, corner)
+        by_left = high - lower_of(up, corner)
+        by_up = wide - lower_of(left, corner)
+        by_corner = pick(same(same(high, up), same(wide, left)), added(by_left, by_up), upper_of(by_left, by_up) - lower_of(by_left, by_up))
+        rest = pick(same(lower_of(by_up, by_corner), by_up), up, corner)
+        put_lane(to, i, lane(x, i) - pick(same(lower_of(by_left, lower_of(by_up, by_corner)), by_left), left, rest))
+    }
+}
+fn octets_far(sum: Int, x: Int, count: Int) { for i in 0..count { note_sum(sum, 0, lane_far(lane(x, i))) } }

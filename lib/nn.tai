@@ -1,0 +1,493 @@
+// ชั้น โมเดล และการฝึก วงในอยู่ใน run/grad.tai และ run/layers.tai
+import low
+import tensor
+import grad
+import frame
+
+// kind คือเลขในไฟล์โมเดล: 0 dense 1 relu 2 sigmoid 3 tanh 4 softmax 5 conv 6 max_pool 7 batch_norm 8 dropout 9 flatten
+// sizes: ขนาดของชั้น ของ conv คือ [เข้า, ออก, ขนาด, ก้าว, ขอบ] ของ max_pool คือ [ขนาด, ก้าว]
+struct OwnLayer { shown: String, kind: Int, sizes: Array<Int>, rate: Float64 }
+// graph คือฟังก์ชันของโมเดลจาก ONNX ใน lib/onnx.tai หรือว่าง
+// held ของแต่ละชั้น: พารามิเตอร์สองตัวซึ่งมีกราฟ และของ batch_norm ตามด้วยค่าเฉลี่ยกับความแปรปรวนซึ่งแก้ในที่เดิม
+struct OwnModel { shown: String, layers: Array, held: Array, inputs: Int, outputs: Int, pictures: Bool, graph: Array }
+
+fn dense_layer(i: Int, o: Int) -> OwnLayer {
+    if i <= 0 || o <= 0 || i >= 67108864 || o > 67108864 || (i + 1) * o > 67108864 { fail("invalid dense dimensions or parameter limit exceeded") }
+    return OwnLayer(f"Dense({i}, {o})", 0, [i, o], 0.0)
+}
+fn own_dense(i: Int, o: Int) -> OwnLayer {
+    if i <= 0 || o <= 0 { fail("invalid arguments for dense") }
+    return dense_layer(i, o)
+}
+fn plain_layer(shown: String, kind: Int) -> OwnLayer = OwnLayer(shown, kind, [], 0.0)
+fn own_relu_0() -> OwnLayer = plain_layer("Relu", 1)
+fn own_sigmoid_0() -> OwnLayer = plain_layer("Sigmoid", 2)
+fn own_tanh_0() -> OwnLayer = plain_layer("Tanh", 3)
+fn own_softmax_0() -> OwnLayer = plain_layer("Softmax", 4)
+fn own_flatten_0() -> OwnLayer = plain_layer("Flatten", 9)
+fn layer_size(x: Int) -> Int {
+    if x < 0 { fail("a layer needs sizes from 0 up") }
+    return x
+}
+fn own_conv_3(i: Int, o: Int, size: Int) -> OwnLayer = conv_layer(1, 0, size, i, o)
+fn own_conv_4(i: Int, o: Int, size: Int, stride: Int) -> OwnLayer = conv_layer(stride, 0, size, i, o)
+fn own_conv(i: Int, o: Int, size: Int, stride: Int, padding: Int) -> OwnLayer = conv_layer(stride, padding, size, i, o)
+fn conv_layer(stride: Int, padding: Int, size: Int, i: Int, o: Int) -> OwnLayer {
+    for x in [stride, padding, size, i, o] { layer_size(x) }
+    var count = i
+    for x in [o, size, size] {
+        if count > 67108864 || x > 67108864 { count = 67108865 } else { count = count * x }
+    }
+    if i == 0 || o == 0 || count > 67108864 || size < 1 || size > 1024 || stride < 1 || stride > 1024 || padding >= size { fail("invalid conv: sizes and stride start at 1, padding is below the size") }
+    return OwnLayer(f"Conv({i}, {o}, size {size}, stride {stride}, padding {padding})", 5, [i, o, size, stride, padding], 0.0)
+}
+fn own_max_pool_1(size: Int) -> OwnLayer = pool_layer(size, size)
+fn own_max_pool(size: Int, stride: Int) -> OwnLayer = pool_layer(size, stride)
+fn pool_layer(size: Int, stride: Int) -> OwnLayer {
+    layer_size(size)
+    layer_size(stride)
+    if size < 1 || size > 1024 || stride < 1 || stride > 1024 { fail("max_pool needs a size and a stride from 1 to 1024") }
+    return OwnLayer(f"MaxPool(size {size}, stride {stride}, padding 0)", 6, [size, stride], 0.0)
+}
+fn own_batch_norm(n: Int) -> OwnLayer {
+    layer_size(n)
+    if n < 1 || n > 16777216 { fail("batch_norm needs the number of channels or columns") }
+    return OwnLayer(f"BatchNorm({n})", 7, [n], 0.0)
+}
+fn own_dropout(x) -> OwnLayer {
+    rate = f32(x)
+    if !(f64(rate) >= 0.0 && f64(rate) < 1.0) { fail("dropout needs a rate from 0 to below 1") }
+    return OwnLayer(f"Dropout({shown_real(rate)})", 8, [], f64(rate))
+}
+// 0 เป็น 0.0
+fn shown_real(x: Float32) -> String {
+    t = str(x)
+    if contains(t, ".") || contains(t, "e") { return t }
+    return t + ".0"
+}
+fn layer_name(kind: Int) -> String = ["dense", "relu", "sigmoid", "tanh", "softmax", "conv", "max_pool", "batch_norm", "dropout", "flatten"][kind]
+// ขนาดของตัวเลขในชั้น การฝึกด้วยอนุพันธ์แก้สองตัวแรก
+fn layer_shapes(l: OwnLayer) -> Array {
+    s = l.sizes
+    if l.kind == 0 { return [[s[0], s[1]], [s[1]]] }
+    if l.kind == 5 { return [[s[1], s[0], s[2], s[2]], [s[1]]] }
+    if l.kind == 7 { return [[s[0]], [s[0]], [s[0]], [s[0]]] }
+    return []
+}
+// ทุกชั้นต่อกันได้หรือไม่ ผล: [เข้า, ออก, จำนวนพารามิเตอร์, เป็นภาพหรือไม่]
+fn checked_layers(all: Array) -> Array<Int> {
+    var pictures = false
+    var width = 0
+    if len(all) > 0 {
+        first: OwnLayer = all[0]
+        if first.kind == 0 || first.kind == 5 {
+            width = first.sizes[0]
+            pictures = first.kind == 5
+        }
+    }
+    if width == 0 { fail("sequential must start with dense or conv") }
+    if len(all) > 128 { fail("maximum 128 layers") }
+    inputs = width
+    starts = pictures
+    // width เป็น -1 หลัง flatten เพราะขึ้นกับขนาดของภาพ
+    var count = 0
+    for x in all {
+        l: OwnLayer = x
+        n = layer_name(l.kind)
+        if l.kind == 0 {
+            if pictures { fail("dense needs flatten() between the pictures and it") }
+            if width >= 0 && width != l.sizes[0] { fail(f"dense expected {width} inputs, got {l.sizes[0]}") }
+            width = l.sizes[1]
+        } else if l.kind == 5 || l.kind == 6 {
+            if !pictures { fail(f"{n} needs pictures, the values before it are rows") }
+            if l.kind == 5 {
+                if width != l.sizes[0] { fail(f"conv expected {width} channels, got {l.sizes[0]}") }
+                width = l.sizes[1]
+            }
+        } else if l.kind == 9 {
+            if !pictures { fail("flatten() needs pictures, the values before it are rows") }
+            pictures = false
+            width = -1
+        } else if l.kind == 4 && pictures { fail("softmax needs flatten() between the pictures and it") } else if l.kind == 7 {
+            if width >= 0 && width != l.sizes[0] { fail(f"batch_norm expected {width}, got {l.sizes[0]}") }
+            width = l.sizes[0]
+        }
+        if l.kind == 4 && width >= 0 && width < 2 { fail("softmax needs at least two outputs") }
+        for i, s in layer_shapes(l) { if i < 2 { count += reduce(s, 1, fn(a, b) = a * b) } }
+        if count > 67108864 { fail("model exceeds 67108864 parameters") }
+    }
+    if pictures || width < 0 { fail("a model for pictures needs flatten() and dense after its last conv") }
+    return [inputs, width, count, flag(starts)]
+}
+// held มีค่าของทุกชั้นแล้ว
+fn made_model(all: Array, held: Array, plan: Array<Int>) -> OwnModel {
+    var kind = "inputs"
+    if plan[3] == 1 { kind = "channels" }
+    return OwnModel(f"Model({plan[0]} {kind}, {plan[1]} outputs, {len(all)} layers, {plan[2]} parameters)", all, held, plan[0], plan[1], plan[3] == 1, [])
+}
+fn own_sequential(all: Array) -> OwnModel {
+    if len(all) > 128 { fail("maximum 128 layers") }
+    for x in all { if low_type(x) != "Layer" { fail("expected Layer") } }
+    plan = checked_layers(all)
+    var held: Array = []
+    for x in all {
+        l: OwnLayer = x
+        var own: Array = []
+        for which, shape in layer_shapes(l) {
+            count = reduce(shape, 1, fn(a, b) = a * b)
+            // batch_norm ไม่เปลี่ยนอะไรตอนแรก
+            var data = low_singles(count, f64(flag(l.kind == 7 && (which == 0 || which == 3))))
+            if which == 0 && l.kind != 7 {
+                var around = l.sizes[0] + l.sizes[1]
+                if l.kind == 5 { around = around * l.sizes[2] * l.sizes[2] }
+                data = low_random_fill(count, sqrt(6.0 / f64(around)))
+            }
+            own = push(own, parameter_of(OwnTensor(shape, data)))
+        }
+        held = push(held, own)
+    }
+    return made_model(all, held, plan)
+}
+
+// ---- ข้อมูลเข้า ----
+
+fn matrix_in(x) -> OwnTensor {
+    var t = OwnTensor([], [])
+    if low_type(x) == "DataFrame" {
+        df: OwnDataFrame = x
+        n = len(df.rows)
+        k = len(df.columns)
+        if n == 0 || k == 0 || n * k > 67108864 { fail("expected nonempty numeric DataFrame within tensor limit") }
+        t = OwnTensor([n, k], low_frame_rows(df.columns, df.names, df.rows, [], 0, n))
+    } else if low_type(x) == "Array" { t = own_tensor(x) } else {
+        if !is_tensor(x) { fail("expected Tensor, numeric Array or DataFrame") }
+        t = plain(x)
+    }
+    low_finite(t.data)
+    if len(t.shape) == 1 { return OwnTensor([t.shape[0], 1], t.data) }
+    if len(t.shape) != 2 { fail("expected samples by features (rank 2)") }
+    return t
+}
+fn pictures_in(x) -> OwnTensor {
+    if !is_tensor(x) { fail("this model takes pictures: a Tensor of [count, channels, rows, columns]") }
+    t = plain(x)
+    low_finite(t.data)
+    if len(t.shape) == 4 { return t }
+    if len(t.shape) != 3 { fail(f"this model takes pictures of [count, channels, rows, columns], got {t.shape}") }
+    return OwnTensor([1, t.shape[0], t.shape[1], t.shape[2]], t.data)
+}
+
+// ---- คำนวณผ่านชั้น ----
+
+// known: Array ของ [ชั้น, ค่าเฉลี่ย, ความแปรปรวน] ที่ batch_norm พบ
+struct Passed { out: OwnTensor, known: Array }
+fn through_layer(l: OwnLayer, own: Array, x: OwnTensor, training: Bool) -> OwnTensor {
+    if l.kind == 0 {
+        if x.shape[1] != l.sizes[0] { fail(f"dense expected {x.shape[1]} inputs, got {l.sizes[0]}") }
+        w: OwnTensor = own[0]
+        b: OwnTensor = own[1]
+        if training { return tensor_math(1, tensor_product(x, w), b) }
+        return tensor_math(1, tensor_product(x, plain(w)), plain(b))
+    }
+    if l.kind == 1 { return own_relu(x) }
+    if l.kind == 2 { return activated(9, x, "sigmoid") }
+    if l.kind == 3 { return activated(10, x, "tanh") }
+    if l.kind == 4 { return activated(11, x, "softmax") }
+    if l.kind == 5 { return conv_through(l.sizes, own, x, training) }
+    if l.kind == 6 { return pool_through(push(l.sizes, 0), x) }
+    if l.kind == 8 {
+        if !training || l.rate == 0.0 { return x }
+        data = low_values(x.data)
+        mask = low_dropped(len(data), l.rate)
+        return traced(18, OwnTensor(x.shape, low_paired(3, data, mask)), [x], mask)
+    }
+    count = reduce(x.shape, 1, fn(a, b) = a * b)
+    return own_reshape(x, [x.shape[0], count / x.shape[0]])
+}
+// จำนวนช่องในหนึ่งแถวที่ยาว n
+fn squares(n: Int, size: Int, stride: Int, padding: Int) -> Int {
+    room = n + 2 * padding
+    if size > room { fail(f"the picture has {n} rows or columns, too few for a square of {size}") }
+    return (room - size) / stride + 1
+}
+fn need_pictures(x: OwnTensor, n: String) { if len(x.shape) != 4 { fail(f"{n} needs pictures of [count, channels, rows, columns], got {x.shape}") } }
+fn conv_through(sizes: Array<Int>, own: Array, x: OwnTensor, training: Bool) -> OwnTensor {
+    need_pictures(x, "conv")
+    if x.shape[1] != sizes[0] { fail(f"conv expected {sizes[0]} channels, got {x.shape[1]}") }
+    high = squares(x.shape[2], sizes[2], sizes[3], sizes[4])
+    wide = squares(x.shape[3], sizes[2], sizes[3], sizes[4])
+    shape = [x.shape[0], sizes[1], high, wide]
+    values_of(shape)
+    w: OwnTensor = own[0]
+    b: OwnTensor = own[1]
+    out = OwnTensor(shape, low_conv(low_values(x.data), x.shape, low_values(w.data), low_values(b.data), sizes, high, wide))
+    if training { return traced(15, out, [x, w, b], sizes) }
+    return out
+}
+// sizes: ขนาด ก้าว ขอบ
+fn pool_through(sizes: Array<Int>, x: OwnTensor) -> OwnTensor {
+    need_pictures(x, "max_pool")
+    high = squares(x.shape[2], sizes[0], sizes[1], sizes[2])
+    wide = squares(x.shape[3], sizes[0], sizes[1], sizes[2])
+    shape = [x.shape[0], x.shape[1], high, wide]
+    values_of(shape)
+    done = low_pool(low_values(x.data), x.shape, sizes, high, wide)
+    return traced(16, OwnTensor(shape, done[0]), [x], done[1])
+}
+// จำนวนค่าที่อยู่ติดกันในช่องเดียวกัน
+fn channel_plane(n: Int, x: OwnTensor) -> Int {
+    if !contains([2, 4], len(x.shape)) || x.shape[1] != n { fail(f"batch_norm({n}) cannot take a Tensor of {x.shape}") }
+    if len(x.shape) == 4 { return x.shape[2] * x.shape[3] }
+    return 1
+}
+fn norm_through(n: Int, own: Array, x: OwnTensor, training: Bool) -> Passed {
+    plane = channel_plane(n, x)
+    data = low_values(x.data)
+    scale: OwnTensor = own[0]
+    shift: OwnTensor = own[1]
+    old_mean: OwnTensor = own[2]
+    old_variance: OwnTensor = own[3]
+    var mean = low_values(old_mean.data)
+    var variance = low_values(old_variance.data)
+    var known: Array = []
+    if training && len(data) / n >= 2 {
+        found = low_moments(data, n, plane)
+        mean = found[0]
+        variance = found[1]
+        known = [found[0], found[2]]
+    }
+    done = low_norm(data, low_values(scale.data), low_values(shift.data), mean, variance, plane, 0.00001)
+    out = OwnTensor(x.shape, done[0])
+    if training { return Passed(traced(17, out, [x, scale, shift], [done[1], done[2], flag(len(known) > 0)]), known) }
+    return Passed(out, known)
+}
+fn forward(m: OwnModel, input: OwnTensor, training: Bool) -> Passed {
+    if input.shape[1] != m.inputs {
+        var kind = "columns"
+        if m.pictures { kind = "channels" }
+        fail(f"model expects {m.inputs} input {kind}, got {input.shape[1]}")
+    }
+    var x = input
+    var known: Array = []
+    for i, one in m.layers {
+        l: OwnLayer = one
+        if l.kind == 7 {
+            done = norm_through(l.sizes[0], m.held[i], x, training)
+            x = done.out
+            if len(done.known) > 0 { known = push(known, [i, done.known[0], done.known[1]]) }
+        } else { x = through_layer(l, m.held[i], x, training) }
+    }
+    return Passed(x, known)
+}
+fn own_predict(m, x) {
+    if low_type(m) != "Model" { return low_line_at(m, x) }
+    model: OwnModel = m
+    if len(model.graph) > 0 {
+        through = model.graph[0]
+        return through(x)
+    }
+    var input = OwnTensor([], [])
+    if model.pictures { input = pictures_in(x) } else { input = matrix_in(x) }
+    done = forward(model, input, false)
+    return done.out
+}
+fn own_accuracy(x, y) -> Float64 {
+    a = matrix_in(x)
+    b = matrix_in(y)
+    if a.shape != b.shape { fail("accuracy requires equal shapes") }
+    return low_hits(a.data, b.data, b.shape[1]) / f64(b.shape[0])
+}
+
+// ---- ฝึก ----
+
+// ตัวอย่างหนึ่งชุด ของตารางยังอยู่ทีละคอลัมน์ และแปลงเฉพาะชุดที่ใช้
+struct Samples { count: Int, shape: Array<Int>, wide: Int, data: Array, columns: Array, names: Array, rows: Array }
+fn samples_of(m: OwnModel, x, width: Int, features: Bool) -> Samples {
+    if features && m.pictures {
+        t = pictures_in(x)
+        if t.shape[1] != width { fail(f"model expects {width} input channels, got {t.shape[1]}") }
+        return Samples(t.shape[0], slice(t.shape, 1, 4), len(t.data) / t.shape[0], t.data, [], [], [])
+    }
+    if low_type(x) == "DataFrame" {
+        df: OwnDataFrame = x
+        if len(df.rows) == 0 || len(df.columns) != width { fail(f"expected nonempty DataFrame with {width} columns") }
+        low_check_frame(df.columns, df.names, df.rows)
+        return Samples(len(df.rows), [width], width, [], df.columns, df.names, df.rows)
+    }
+    t = matrix_in(x)
+    if t.shape[1] != width { fail(f"expected {width} columns, got {t.shape[1]}") }
+    return Samples(t.shape[0], [width], width, t.data, [], [], [])
+}
+fn batch_of(s: Samples, order: Array<Int>, from: Int, count: Int) -> OwnTensor {
+    var shape = [count]
+    for x in s.shape { shape = push(shape, x) }
+    if len(s.columns) == 0 && count == s.count && len(order) == 0 { return OwnTensor(shape, s.data) }
+    if count * s.wide > 67108864 { fail("batch too large, reduce batch_size") }
+    if len(s.columns) > 0 { return OwnTensor(shape, low_frame_rows(s.columns, s.names, s.rows, order, from, count)) }
+    return OwnTensor(shape, low_some_rows(s.data, order, from, count, s.wide))
+}
+fn own_train_3(m, x, y) -> Float64 = trained(m, x, y, {})
+fn own_train(m, x, y, options: Dict) -> Float64 = trained(m, x, y, options)
+fn trained(given, features, labels, options: Dict) -> Float64 {
+    if low_type(given) != "Model" { fail("invalid arguments for train") }
+    m: OwnModel = given
+    if len(m.graph) > 0 { fail("train cannot use a model from ONNX, it only predicts") }
+    x = samples_of(m, features, m.inputs, true)
+    y = samples_of(m, labels, m.outputs, false)
+    n = x.count
+    if y.count != n { fail("feature and target sample counts differ") }
+    var epochs = 100
+    var width = 32
+    var lr = f64(f32(0.01))
+    var adam = true
+    var shuffle = true
+    for name in keys(options) {
+        value = options[name]
+        t = low_type(value)
+        var good = true
+        if name == "epochs" && t == "Int" && value > 0 { epochs = whole_in(value) } else if name == "batch_size" && t == "Int" && value > 0 { width = whole_in(value) } else if name == "lr" { lr = f64(f32(value)) } else if name == "optimizer" && (value == "adam" || value == "sgd") { adam = value == "adam" } else if name == "shuffle" && t == "Bool" { shuffle = value == true } else if name == "device" && t == "String" { check_device(str(value)) } else { good = false }
+        if !good { fail(f"invalid training option '{name}'") }
+    }
+    if lr - lr != 0.0 || lr <= 0.0 { fail("lr must be finite and positive") }
+    width = min(width, n)
+    mixed = shuffle && width < n
+    var order: Array<Int> = []
+    if mixed { order = low_counted(n) }
+    var moments: Array = []
+    var steps = 0
+    var total = 0.0
+    for epoch in 0..epochs {
+        if mixed { low_shuffle(order) }
+        total = 0.0
+        var from = 0
+        while from < n {
+            count = min(width, n - from)
+            input = batch_of(x, order, from, count)
+            target = batch_of(y, order, from, count)
+            done = forward(m, input, true)
+            loss = own_mse(done.out, target)
+            total += f64(low_single(low_values(loss.data), 0)) * f64(count)
+            steps += 1
+            if adam { moments = adam_step(loss.data, moments, steps, lr) } else { low_install_all(low_slopes(loss.data, 1, lr)) }
+            // ตัวอย่างใหม่นับหนึ่งในสิบ
+            for one in done.known {
+                own = m.held[one[0]]
+                for k in 0..2 {
+                    t: OwnTensor = own[k + 2]
+                    low_put_slot(t.data, 0, low_blended(low_values(t.data), one[k + 1]))
+                }
+            }
+            from += count
+        }
+    }
+    return total / f64(n)
+}
+fn whole_in(x) -> Int {
+    n: Int = x
+    return n
+}
+fn check_device(mode: String) { if !contains(["auto", "cpu"], mode) { fail("this program has no Metal yet") } }
+// ค่าสะสมของพารามิเตอร์แต่ละตัว ในลำดับที่พบ ซึ่งเหมือนเดิมทุกก้าวเพราะโมเดลไม่เปลี่ยนรูป
+fn adam_step(root: Array, moments: Array, steps: Int, lr: Float64) -> Array {
+    changes = low_slopes(root, 2, 0.0)
+    var all = moments
+    if len(all) == 0 { for i in 0..len(changes) / 2 { for k in 0..2 { all = push(all, low_singles(len(changes[i * 2 + 1]), 0.0)) } } }
+    rate = f64(f32(lr / f64(f32(1.0 - pow(0.9, f64(steps))))))
+    scale = f64(f32(1.0 / f64(f32(1.0 - pow(0.999, f64(steps))))))
+    low_adam(changes, all, rate, scale)
+    return all
+}
+
+// ---- ไฟล์ ----
+
+// ข้อมูลล้วน ไบต์ต่ำก่อน: TAI-NN และศูนย์ รูปแบบ จำนวนชั้น ชั้นละเลขกับขนาด แล้ว Float32 ของทุกชั้น
+// ไฟล์ที่มีแต่ชั้นของ Tai 1.0 ใช้รูปแบบ 1 ซึ่งบอกขนาดชั้นละสองตัว อย่างอื่นใช้รูปแบบ 2 ชั้นละห้าตัว
+fn four_bytes(all: Array<Int>, x: Int) -> Array<Int> = push(push(push(push(all, x % 256), x / 256 % 256), x / 65536 % 256), x / 16777216)
+fn written_model(given, path: String, new: Int, n: String) {
+    if low_type(given) != "Model" { fail("invalid arguments for " + n) }
+    m: OwnModel = given
+    if len(m.graph) > 0 { fail(f"{n} cannot use a model from ONNX, it only predicts") }
+    var format = 1
+    for x in m.layers {
+        l: OwnLayer = x
+        if l.kind > 4 { format = 2 }
+    }
+    var head = four_bytes([84, 65, 73, 45, 78, 78, 0, format], len(m.layers))
+    var parts: Array = []
+    for i, x in m.layers {
+        l: OwnLayer = x
+        head = push(head, l.kind)
+        var sizes = l.sizes
+        if l.kind == 8 { sizes = [low_single_bits(l.rate)] }
+        for k in 0..format * 3 - 1 { if k < len(sizes) { head = four_bytes(head, sizes[k]) } else { head = four_bytes(head, 0) } }
+        for one in m.held[i] {
+            t: OwnTensor = one
+            parts = push(parts, low_values(t.data))
+        }
+    }
+    low_save_model(path, new, head, parts)
+}
+fn own_save(m, path: String) { written_model(m, path, 1, "save") }
+fn own_overwrite_model(m, path: String) { written_model(m, path, 0, "overwrite_model") }
+fn need_bytes(all: Array<Int>, end: Int) { if len(all) < end { fail("invalid model: failed to fill whole buffer") } }
+fn four_at(all: Array<Int>, at: Int) -> Int {
+    need_bytes(all, at + 4)
+    return all[at] + all[at + 1] * 256 + all[at + 2] * 65536 + all[at + 3] * 16777216
+}
+// ชั้นจากเลขและห้าขนาดในไฟล์ ช่องที่ชั้นนั้นไม่ใช้ต้องเป็นศูนย์
+fn read_layer(kind: Int, s: Array<Int>) -> OwnLayer {
+    if kind > 9 { fail("invalid layer") }
+    for i in [2, 0, 0, 0, 0, 5, 2, 1, 1, 0][kind]..5 { if s[i] != 0 { fail("invalid layer") } }
+    if kind == 0 { return dense_layer(s[0], s[1]) }
+    if kind == 5 { return conv_layer(s[3], s[4], s[2], s[0], s[1]) }
+    if kind == 6 { return pool_layer(s[0], s[1]) }
+    if kind == 7 { return own_batch_norm(s[0]) }
+    if kind == 8 { return own_dropout(low_from_bits(s[0])) }
+    return plain_layer(["", "Relu", "Sigmoid", "Tanh", "Softmax", "", "", "", "", "Flatten"][kind], kind)
+}
+fn own_load(path: String) -> OwnModel {
+    found = low_model_head(path, 2700)
+    size: Int = found[0]
+    all: Array<Int> = found[1]
+    if size >= 0 { need_bytes(all, 7) }
+    if size < 0 || slice(all, 0, 7) != [84, 65, 73, 45, 78, 78, 0] { fail(f"{path} is not a Tai model file") }
+    need_bytes(all, 8)
+    format = all[7]
+    if format != 1 && format != 2 { fail(f"{path} has model format {format}, this Tai reads formats 1 and 2. Use a newer Tai") }
+    n = four_at(all, 8)
+    if n < 1 || n > 128 { fail("invalid layer count") }
+    var at = 12
+    var layers: Array = []
+    for i in 0..n {
+        need_bytes(all, at + 1)
+        var sizes = [0, 0, 0, 0, 0]
+        for k in 0..format * 3 - 1 { sizes[k] = four_at(all, at + 1 + k * 4) }
+        layers = push(layers, read_layer(all[at], sizes))
+        at = at + format * 12 - 3
+    }
+    plan = checked_layers(layers)
+    var counts: Array<Int> = []
+    var numbers = 0
+    for x in layers { for shape in layer_shapes(x) {
+        count: Int = reduce(shape, 1, fn(a, b) = a * b)
+        counts = push(counts, count)
+        numbers = numbers + count
+    } }
+    if size != at + 4 * numbers { fail("invalid model length") }
+    values = low_model_numbers(path, at, counts)
+    var next = 0
+    var held: Array = []
+    for x in layers {
+        var own: Array = []
+        for shape in layer_shapes(x) {
+            own = push(own, parameter_of(OwnTensor(shape, values[next])))
+            next += 1
+        }
+        if len(own) == 4 {
+            variance: OwnTensor = own[3]
+            if low_least(low_values(variance.data)) < 0.0 { fail("invalid model: a variance is negative") }
+        }
+        held = push(held, own)
+    }
+    return made_model(layers, held, plan)
+}

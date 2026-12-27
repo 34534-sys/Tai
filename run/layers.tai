@@ -1,0 +1,472 @@
+// วงในของชั้นสำหรับภาพ batch_norm dropout และการฝึก กราฟอยู่ใน grad.tai
+
+// ผลบวกตามลำดับของ x[i * step] * y[i] ใน Float32 เริ่มที่ศูนย์
+fn line_sum(x: Int, step: Int, y: Int, count: Int) -> Float64 = memory_single(lanes_line(x, y, count, step * 4, 4))
+
+// ---- conv ----
+
+// ก้อน w ช่องละแปดไบต์: 0 ผล 1 ภาพ 2 ตัวกรอง 3 ค่าคงที่ของผลแต่ละช่อง 4 ช่องเข้า 5 ช่องออก 6 แถว 7 คอลัมน์ 8 แถวของผล 9 คอลัมน์ของผล
+// 10 ขนาด 11 ก้าว 12 ขอบ 13 งาน (0 ไปหน้า 1 อนุพันธ์ของภาพ 2 อนุพันธ์ของตัวกรอง) 14 จำนวนภาพ 15 อนุพันธ์ของผล
+fn conv_work(shape: Int, sizes: Int, out: Int, high: Int, wide: Int) -> Int {
+    w = allocate(128)
+    put_word(w, singles_at(out))
+    put_word(w + 32, word_at(sizes + 32))
+    put_word(w + 40, word_at(sizes + 40))
+    put_word(w + 48, word_at(shape + 48))
+    put_word(w + 56, word_at(shape + 56))
+    put_word(w + 64, high)
+    put_word(w + 72, wide)
+    put_word(w + 80, word_at(sizes + 48))
+    put_word(w + 88, word_at(sizes + 56))
+    put_word(w + 96, word_at(sizes + 64))
+    put_word(w + 112, word_at(shape + 32))
+    return w
+}
+fn conv_share(w: Int, parts: Int) {
+    kernel = word_at(w + 80) * word_at(w + 80)
+    work = word_at(w + 112) * word_at(w + 40) * word_at(w + 64) * word_at(w + 72) * word_at(w + 32) * kernel
+    if work >= 131072 && parts > 1 && worker_count() > 1 { share_out(parts, w, code_here("@conv_part")) } else { for i in 0..parts { conv_part(w, i) } }
+}
+fn low_conv(x: Int, shape: Int, filters: Int, shift: Int, sizes: Int, high: Int, wide: Int) -> Int {
+    outputs = word_at(sizes + 40)
+    out = singles_new(word_at(shape + 32) * outputs * high * wide)
+    w = conv_work(shape, sizes, out, high, wide)
+    put_word(w + 8, singles_at(x))
+    put_word(w + 16, singles_at(filters))
+    put_word(w + 24, singles_at(shift))
+    put_word(w + 104, 0)
+    conv_share(w, word_at(shape + 32) * outputs)
+    give_back(w, 128)
+    return give(5, out)
+}
+// side: 0 ภาพ 1 ตัวกรอง 2 ค่าคงที่
+fn conv_slope(side: Int, slope: Int, x: Int, shape: Int, filters: Int, sizes: Int, high: Int, wide: Int) -> Int {
+    outputs = word_at(sizes + 40)
+    if side == 2 {
+        out = singles_new(outputs)
+        square = high * wide
+        for o in 0..outputs {
+            var sum = 0.0
+            for n in 0..word_at(shape + 32) {
+                var part = memory_as_real(shift_left(1, 63))
+                for i in 0..square { part = part + single_in(singles_at(slope), (n * outputs + o) * square + i) }
+                sum = sum + part
+            }
+            put_single(singles_at(out), o, sum)
+        }
+        return out
+    }
+    var count = size_of(x)
+    var parts = word_at(shape + 32) * word_at(sizes + 32)
+    if side == 1 {
+        count = size_of(filters)
+        parts = outputs * word_at(sizes + 32)
+    }
+    out = singles_new(count)
+    w = conv_work(shape, sizes, out, high, wide)
+    put_word(w + 8, singles_at(x))
+    put_word(w + 16, singles_at(filters))
+    put_word(w + 104, side + 1)
+    put_word(w + 120, singles_at(slope))
+    conv_share(w, parts)
+    give_back(w, 128)
+    return out
+}
+fn up_div(a: Int, b: Int) -> Int = (a + b - 1) / b
+// ส่วนที่ i: หนึ่งระนาบของผล หนึ่งระนาบของภาพ หรือตัวกรองหนึ่งแผ่น
+fn conv_part(w: Int, i: Int) -> Int {
+    how = word_at(w + 104)
+    inputs = word_at(w + 32)
+    outputs = word_at(w + 40)
+    plane = word_at(w + 48) * word_at(w + 56) * 4
+    square = word_at(w + 64) * word_at(w + 72)
+    kernel = word_at(w + 80) * word_at(w + 80) * 4
+    if how == 0 {
+        n = i / outputs
+        o = i % outputs
+        to = word_at(w) + i * square * 4
+        lanes_set(to, square, single_in(word_at(w + 24), o))
+        for c in 0..inputs { conv_lines(w, word_at(w + 8) + (n * inputs + c) * plane, word_at(w + 16) + (o * inputs + c) * kernel, to) }
+    } else if how == 1 {
+        n = i / inputs
+        c = i % inputs
+        to = word_at(w) + i * plane
+        lanes_set(to, plane / 4, 0.0)
+        for o in 0..outputs { conv_lines(w, to, word_at(w + 16) + (o * inputs + c) * kernel, word_at(w + 120) + (n * outputs + o) * square * 4) }
+    } else { filter_lines(w, i / inputs, i % inputs) }
+    return 0
+}
+// ทุกแถวของตัวกรองหนึ่งแผ่นที่พบภาพหนึ่งระนาบ picture และผลหนึ่งระนาบ out ด้านใดถูกเขียนขึ้นกับงาน
+fn conv_lines(w: Int, picture: Int, filter: Int, out: Int) {
+    size = word_at(w + 80)
+    stride = word_at(w + 88)
+    padding = word_at(w + 96)
+    rows = word_at(w + 48)
+    columns = word_at(w + 56)
+    high = word_at(w + 64)
+    wide = word_at(w + 72)
+    how = word_at(w + 104)
+    for ky in 0..size {
+        top = least(up_div(greatest(padding - ky, 0), stride), high)
+        end = least(up_div(greatest(rows + padding - ky, 0), stride), high)
+        for kx in 0..size {
+            left = least(up_div(greatest(padding - kx, 0), stride), wide)
+            many = least(up_div(greatest(columns + padding - kx, 0), stride), wide) - left
+            by = single_in(filter, ky * size + kx)
+            if many > 0 { for oy in top..end {
+                x = picture + ((oy * stride + ky - padding) * columns + left * stride + kx - padding) * 4
+                y = out + (oy * wide + left) * 4
+                if stride == 1 { if how == 0 { lanes_more_apart(y, x, many, by) } else { lanes_more_apart(x, y, many, by) } } else if how == 0 { for k in 0..many { put_single(y, k, single_in(y, k) + single_near(by * single_in(x, k * stride))) } } else { for k in 0..many { put_single(x, k * stride, single_in(x, k * stride) + single_near(by * single_in(y, k))) } }
+            } }
+        }
+    }
+}
+// อนุพันธ์ของตัวกรองแผ่นที่ o, c ผลรวมข้ามแถวเป็น Float64
+fn filter_lines(w: Int, o: Int, c: Int) {
+    inputs = word_at(w + 32)
+    outputs = word_at(w + 40)
+    size = word_at(w + 80)
+    stride = word_at(w + 88)
+    padding = word_at(w + 96)
+    rows = word_at(w + 48)
+    columns = word_at(w + 56)
+    high = word_at(w + 64)
+    wide = word_at(w + 72)
+    to = word_at(w) + (o * inputs + c) * size * size * 4
+    for ky in 0..size {
+        top = least(up_div(greatest(padding - ky, 0), stride), high)
+        end = least(up_div(greatest(rows + padding - ky, 0), stride), high)
+        for kx in 0..size {
+            left = least(up_div(greatest(padding - kx, 0), stride), wide)
+            many = least(up_div(greatest(columns + padding - kx, 0), stride), wide) - left
+            var sum = 0.0
+            if many > 0 { for n in 0..word_at(w + 112) {
+                picture = word_at(w + 8) + (n * inputs + c) * rows * columns * 4
+                slope = word_at(w + 120) + (n * outputs + o) * high * wide * 4
+                for oy in top..end { sum = sum + line_sum(picture + ((oy * stride + ky - padding) * columns + left * stride + kx - padding) * 4, stride, slope + (oy * wide + left) * 4, many) }
+            } }
+            put_single(to, ky * size + kx, sum)
+        }
+    }
+}
+
+// ---- max_pool ----
+
+// [ค่าที่มากที่สุดของแต่ละช่อง, ที่มา] ตัวแรกชนะเมื่อเท่ากัน
+fn not_below(x: Int) -> Int {
+    if x < 0 { return 0 }
+    return x
+}
+// sizes: ขนาด ก้าว ขอบ ขอบไม่เป็นค่าที่มากที่สุด
+fn low_pool(x: Int, shape: Int, sizes: Int, high: Int, wide: Int) -> Int {
+    size = word_at(sizes + 32)
+    stride = word_at(sizes + 40)
+    padding = word_at(sizes + 48)
+    rows = word_at(shape + 48)
+    columns = word_at(shape + 56)
+    planes = word_at(shape + 32) * word_at(shape + 40)
+    count = planes * high * wide
+    out = singles_new(count)
+    from = singles_new(count)
+    var at = 0
+    for p in 0..planes {
+        start = p * rows * columns
+        for oy in 0..high { for ox in 0..wide {
+            top = not_below(oy * stride - padding)
+            left = not_below(ox * stride - padding)
+            right = least(ox * stride - padding + size, columns)
+            var best = start + top * columns + left
+            var most = single_in(singles_at(x), best)
+            for y in top..least(oy * stride - padding + size, rows) { for i in start + y * columns + left..start + y * columns + right {
+                v = single_in(singles_at(x), i)
+                if v > most {
+                    most = v
+                    best = i
+                }
+            } }
+            put_single(singles_at(out), at, most)
+            put_half(singles_at(from) + at * 4, best)
+            at = at + 1
+        } }
+    }
+    all = holder(2)
+    hold_new(all, 0, 5, out)
+    hold_new(all, 1, 5, from)
+    return give(5, all)
+}
+fn pool_slope(slope: Int, from: Int, count: Int) -> Int {
+    out = singles_new(count)
+    to = singles_at(out)
+    lanes_set(to, count, 0.0)
+    for i in 0..size_of(from) {
+        k = half_at(singles_at(from) + i * 4)
+        put_single(to, k, single_in(to, k) + single_in(singles_at(slope), i))
+    }
+    return out
+}
+
+// ---- batch_norm ----
+
+// [ค่าเฉลี่ย, ความแปรปรวนของชุดนี้, ความแปรปรวนที่ประมาณของทุกตัวอย่าง] ของแต่ละช่อง ช่องละ plane ค่าติดกัน
+fn low_moments(x: Int, channels: Int, plane: Int) -> Int {
+    many = size_of(x) / channels
+    mean = singles_new(channels)
+    own = singles_new(channels)
+    wider = singles_new(channels)
+    for c in 0..channels {
+        var sum = 0.0
+        for g in 0..many / plane { sum = sum + plane_sum(singles_at(x) + (g * channels + c) * plane * 4, plane) }
+        middle = sum / f64(many)
+        var squares = 0.0
+        for g in 0..many / plane {
+            at = singles_at(x) + (g * channels + c) * plane * 4
+            var part = memory_as_real(shift_left(1, 63))
+            for i in 0..plane {
+                d = single_in(at, i) - middle
+                part = part + d * d
+            }
+            squares = squares + part
+        }
+        put_single(singles_at(mean), c, middle)
+        put_single(singles_at(own), c, squares / f64(many))
+        put_single(singles_at(wider), c, squares / f64(many - 1))
+    }
+    all = holder(3)
+    hold_new(all, 0, 5, mean)
+    hold_new(all, 1, 5, own)
+    hold_new(all, 2, 5, wider)
+    return give(5, all)
+}
+fn plane_sum(at: Int, count: Int) -> Float64 {
+    var sum = memory_as_real(shift_left(1, 63))
+    for i in 0..count { sum = sum + single_in(at, i) }
+    return sum
+}
+// [ผล, ค่าที่มีค่าเฉลี่ย 0 และส่วนเบี่ยงเบน 1, หนึ่งหารส่วนเบี่ยงเบนของแต่ละช่อง]
+fn low_norm(x: Int, scale: Int, shift: Int, mean: Int, variance: Int, plane: Int, small: Float64) -> Int {
+    channels = size_of(scale)
+    out = singles_new(size_of(x))
+    even = singles_new(size_of(x))
+    inverse = singles_new(channels)
+    for c in 0..channels { put_single(singles_at(inverse), c, 1.0 / sqrt(single_in(singles_at(variance), c) + small)) }
+    for p in 0..size_of(x) / plane {
+        c = p % channels
+        at = p * plane * 4
+        lanes_even(singles_at(even) + at, singles_at(x) + at, plane, single_in(singles_at(mean), c), single_in(singles_at(inverse), c))
+        lanes_line_of(singles_at(out) + at, singles_at(even) + at, plane, single_in(singles_at(scale), c), single_in(singles_at(shift), c))
+    }
+    all = holder(3)
+    hold_new(all, 0, 5, out)
+    hold_new(all, 1, 5, even)
+    hold_new(all, 2, 5, inverse)
+    return give(5, all)
+}
+// อนุพันธ์ของด้าน side: 0 ค่าเข้า 1 ตัวคูณ 2 ตัวบวก own คือค่าเฉลี่ยมาจากชุดนี้เอง
+fn norm_slope(side: Int, slope: Int, even: Int, inverse: Int, scale: Int, plane: Int, own: Int) -> Int {
+    channels = size_of(scale)
+    many = size_of(slope) / channels
+    var out = 0
+    if side == 0 { out = singles_new(size_of(slope)) } else { out = singles_new(channels) }
+    for c in 0..channels {
+        var sum = 0.0
+        var products = 0.0
+        for g in 0..many / plane {
+            at = (g * channels + c) * plane * 4
+            sum = sum + plane_sum(singles_at(slope) + at, plane)
+            products = products + plane_dot(singles_at(slope) + at, singles_at(even) + at, plane)
+        }
+        if side == 1 { put_single(singles_at(out), c, products) }
+        if side == 2 { put_single(singles_at(out), c, sum) }
+        if side == 0 {
+            factor = single_in(singles_at(scale), c) * single_in(singles_at(inverse), c)
+            var middle = 0.0
+            var lean = 0.0
+            if own == 1 {
+                middle = sum / f64(many)
+                lean = products / f64(many)
+            }
+            for g in 0..many / plane {
+                at = (g * channels + c) * plane * 4
+                for i in 0..plane { put_single(singles_at(out) + at, i, (single_in(singles_at(slope) + at, i) - middle - single_in(singles_at(even) + at, i) * lean) * factor) }
+            }
+        }
+    }
+    return out
+}
+fn plane_dot(x: Int, y: Int, count: Int) -> Float64 {
+    var sum = memory_as_real(shift_left(1, 63))
+    for i in 0..count { sum = sum + single_in(x, i) * single_in(y, i) }
+    return sum
+}
+// ค่าใหม่นับหนึ่งในสิบ
+fn low_blended(old: Int, new: Int) -> Int {
+    out = singles_new(size_of(old))
+    for i in 0..size_of(old) { put_single(singles_at(out), i, 0.9 * single_in(singles_at(old), i) + 0.1 * single_in(singles_at(new), i)) }
+    return give(5, out)
+}
+
+// ---- สุ่ม ----
+
+fn low_dropped(count: Int, rate: Float64) -> Int {
+    out = singles_new(count)
+    keep = single_near(1.0 / single_near(1.0 - rate))
+    for i in 0..count { if random_next() < rate { put_single(singles_at(out), i, 0.0) } else { put_single(singles_at(out), i, keep) } }
+    return give(5, out)
+}
+fn low_random_fill(count: Int, scale: Float64) -> Int {
+    out = singles_new(count)
+    for i in 0..count { put_single(singles_at(out), i, (random_next() * 2.0 - 1.0) * scale) }
+    return give(5, out)
+}
+fn low_counted(count: Int) -> Int {
+    out = words_list(count)
+    for i in 0..count { put_word(out + 32 + i * 8, i) }
+    return give(5, out)
+}
+fn low_shuffle(order: Int) -> Int {
+    var i = size_of(order) - 1
+    while i > 0 {
+        j = int(random_next() * f64(i + 1))
+        x = word_at(order + 32 + i * 8)
+        put_word(order + 32 + i * 8, word_at(order + 32 + j * 8))
+        put_word(order + 32 + j * 8, x)
+        i = i - 1
+    }
+    return give(0, 0)
+}
+
+// ---- ตัวอย่างหนึ่งชุด ----
+
+// แถวที่ from ถึงก่อน from + count ตาม order ถ้ามี จากตาราง เรียงทีละแถว
+fn low_frame_rows(columns: Int, names: Int, rows: Int, order: Int, from: Int, count: Int) -> Int {
+    wide = size_of(columns)
+    out = singles_new(count * wide)
+    for j in 0..count {
+        var r = from + j
+        if size_of(order) > 0 { r = word_at(order + 32 + r * 8) }
+        row = list_item(rows, r)
+        for c in 0..wide {
+            column = list_item(columns, c)
+            kind = word_at(column + 24)
+            if kind == 2 { put_single(singles_at(out), j * wide + c, f64(word_at(column + 32 + row * 8))) } else {
+                what = frame_real(column, row, names, c)
+                if what != 0 {
+                    value_drop(5, out)
+                    return what
+                }
+                put_single(singles_at(out), j * wide + c, given_real())
+            }
+        }
+    }
+    return give(5, out)
+}
+fn frame_real(column: Int, row: Int, names: Int, c: Int) -> Int {
+    tag = list_tag(column, row)
+    what = value_real(tag, list_item(column, row))
+    if what != 0 {
+        return frame_wrong("expected number at source row ", row, names, c)
+    }
+    x = single_near(given_real())
+    if x - x != 0.0 { return frame_wrong("non-finite input at source row ", row, names, c) }
+    return 0
+}
+fn frame_wrong(start: Int, row: Int, names: Int, c: Int) -> Int = wrong_with(21, text_append(text_append(text_append(text_add_whole(text_start(start), row), ", column '"), list_item(names, c)), "'"))
+// ก่อนก้าวแรก ทีละคอลัมน์
+fn low_check_frame(columns: Int, names: Int, rows: Int) -> Int {
+    for c in 0..size_of(columns) {
+        column = list_item(columns, c)
+        if word_at(column + 24) != 2 { for r in 0..size_of(rows) {
+            what = frame_real(column, list_item(rows, r), names, c)
+            if what != 0 { return what }
+        } }
+    }
+    return give(0, 0)
+}
+fn low_some_rows(data: Int, order: Int, from: Int, count: Int, wide: Int) -> Int {
+    out = singles_new(count * wide)
+    if size_of(order) == 0 { copy_bytes(singles_at(out), singles_at(data) + from * wide * 4, count * wide * 4) } else { for j in 0..count { copy_bytes(singles_at(out) + j * wide * 4, singles_at(data) + word_at(order + 32 + (from + j) * 8) * wide * 4, wide * 4) } }
+    return give(5, out)
+}
+
+// ---- Adam และความแม่น ----
+
+// changes คือ [node, อนุพันธ์, ...] moments คือค่าสะสมสองก้อนของแต่ละตัว ซึ่งแก้ในที่เดิม ที่ล้มเหลวไม่แก้พารามิเตอร์ใดเลย
+fn low_adam(changes: Int, moments: Int, rate: Float64, scale: Float64) -> Int {
+    var bad = 0
+    var wrong = 0
+    new = list_new(0, size_of(changes))
+    for i in 0..size_of(changes) / 2 {
+        node = list_item(changes, i * 2)
+        slope = list_item(changes, i * 2 + 1)
+        out = slope_room(slope)
+        flags = adam_one(slot_at(node, 0), slope, out, list_item(moments, i * 2), list_item(moments, i * 2 + 1), rate, scale)
+        if out == slope { value_keep(5, out) }
+        value_keep(5, node)
+        list_push(list_push(new, 5, node), 5, out)
+        bad = bit_or(bad, bit_and(flags, 1))
+        if wrong == 0 { wrong = bit_and(flags, 6) }
+    }
+    if bad == 0 && wrong == 0 { low_install_all(new) }
+    value_drop(5, new)
+    if bad == 0 && wrong >= 4 { return wrong_with(21, text_start("Adam variance overflow")) }
+    if bad != 0 || wrong != 0 { return bad_training() }
+    return give(0, 0)
+}
+// 1 อนุพันธ์มี inf 2 ค่าใหม่มี inf 4 ความแปรปรวนล้น
+fn adam_one(old: Int, slope: Int, new: Int, mean: Int, variance: Int, rate: Float64, scale: Float64) -> Int {
+    count = size_of(old)
+    parts = 1 + (pieces_of(count) - 1) * memory_truth(count >= 131072)
+    at = allocate(72 + parts * 12)
+    put_word(at, singles_at(old))
+    put_word(at + 8, singles_at(slope))
+    put_word(at + 16, singles_at(new))
+    put_word(at + 24, singles_at(mean))
+    put_word(at + 32, singles_at(variance))
+    put_word(at + 40, count)
+    put_word(at + 48, parts)
+    put_real(at + 56, rate)
+    put_real(at + 64, scale)
+    if parts == 1 { adam_part(at, 0) } else { share_out(parts, at, code_here("@adam_part")) }
+    var flags = 0
+    for i in 0..parts {
+        top = at + 72 + i * 12
+        if half_at(top) >= 0x7f800000 { flags = bit_or(flags, 1) }
+        if half_at(top + 4) >= 0x7f800000 { flags = bit_or(flags, 4) }
+        if half_at(top + 8) >= 0x7f800000 { flags = bit_or(flags, 2) }
+    }
+    give_back(at, 72 + parts * 12)
+    return flags
+}
+fn adam_part(at: Int, part: Int) -> Int {
+    count = word_at(at + 40)
+    size = up_div(count, word_at(at + 48))
+    from = least(part * size, count)
+    many = least(size, count - from)
+    to = word_at(at + 16) + from * 4
+    if word_at(at + 8) != word_at(at + 16) { copy_bytes(to, word_at(at + 8) + from * 4, many * 4) }
+    lanes_adam(word_at(at) + from * 4, to, word_at(at + 24) + from * 4, word_at(at + 32) + from * 4, at + 72 + part * 12, many, real_in(at + 56), real_in(at + 64))
+    return 0
+}
+// จำนวนแถวของ a ที่ทายถูก เป็น Float64
+fn low_hits(a: Int, b: Int, wide: Int) -> Int {
+    var hits = 0
+    for r in 0..size_of(a) / wide {
+        x = singles_at(a) + r * wide * 4
+        y = singles_at(b) + r * wide * 4
+        var ones = 0
+        for i in 0..wide {
+            v = single_in(y, i)
+            if v == 1.0 { ones = ones + 1 } else if v != 0.0 { ones = -1000000000 }
+        }
+        if ones < 0 || wide > 1 && ones != 1 { return wrong_with(21, text_start("accuracy expects binary or one-hot targets")) }
+        if class_of(x, wide) == class_of(y, wide) { hits = hits + 1 }
+    }
+    return give(3, memory_bits(f64(hits)))
+}
+fn class_of(x: Int, wide: Int) -> Int {
+    if wide == 1 { return memory_truth(single_in(x, 0) >= 0.5) }
+    var best = 0
+    for j in 1..wide { if single_in(x, j) > single_in(x, best) { best = j } }
+    return best
+}
+fn low_line_at(tag: Int, d: Int, t: Int, x: Int) -> Int = stat_predict(tag, d, t, x)

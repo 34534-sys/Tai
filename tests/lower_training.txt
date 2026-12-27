@@ -1,0 +1,345 @@
+p = parameter(2.0)
+loss = p * p
+print(loss, p)
+print(step(loss, 0.25), p)
+print(attempt(step(loss, 0.25)))
+w = parameter([[0.5, -0.25], [1.0, 2.0]])
+b = parameter([0.1, 0.2])
+x = tensor([[1, 2], [3, 4], [5, 6]])
+fn net(x: Tensor, w: Tensor, b: Tensor) -> Tensor = tanh(x @ w + b)
+y = net(x, w, b)
+print(y)
+l = mse(y, tensor([[1, 0], [0, 1], [1, 1]]))
+print(l)
+backward(l)
+print(grad(w), grad(b))
+backward(l)
+print(grad(w))
+update(w, 0.1)
+print(w)
+print(attempt(grad(w)), attempt(grad(y)), attempt(update(w, 0.1)))
+print(attempt(backward(l)))
+zero_grad(b)
+print(attempt(grad(b)))
+fn all_of(w: Tensor, v: Tensor) -> Tensor {
+    a = sigmoid(w) - v * w
+    c = relu(a / (w + 3.5)) + softmax(w)
+    d = transpose(c) @ a - reshape(c, [2, 2])
+    return tensor_mean(d) + tensor_sum(w * 0.5) - tensor_mean(v / 3)
+}
+for i in 0..5 {
+    v = parameter([1.5, -0.5])
+    q = all_of(w, v)
+    print(q)
+    backward(q)
+    print(grad(w), grad(v))
+    update(w, 0.05)
+}
+k = parameter(tensor_fill([2, 1, 3], 0.5))
+m = tensor([[1, 2], [3, 4], [5, 6]])
+backward(tensor_sum(k @ m * tensor([[[1, 2]], [[3, 4]]])))
+print(grad(k))
+u = parameter([1, 2, 3])
+backward(tensor_sum(m @ parameter([1, 2]) * u))
+print(grad(u))
+backward(u @ u)
+print(grad(u))
+backward(tensor_mean((u @ m) * (m @ tensor([1, 2]) @ m)))
+print(grad(u))
+print(attempt(backward(u)), attempt(backward(tensor([1]))), attempt(step(tensor_sum(u), -1)), attempt(parameter([1e30, 1e39])))
+print(attempt(backward(tensor_sum(u * 1e30 * 1e30))))
+print(detach(u) == u, u == u, u == tensor([1, 2, 3]), shape(u), flatten(u), sum(u), tensor_at(u, [1]))
+s = u - u
+backward(tensor_sum(s * s + u))
+print(grad(u))
+var deep = u * 1
+for i in 0..1030 { deep = deep + 1 }
+----
+seed(7)
+fn made(n: Int) -> Tensor {
+    var a: Array = []
+    for i in 0..n { a = push(a, [random(), random() - 0.5]) }
+    return tensor(a)
+}
+x = made(50)
+var ys: Array = []
+for i in 0..50 { ys = push(ys, [f64(round(tensor_at(x, [i, 0])))]) }
+m = sequential([dense(2, 8), tanh(), dense(8, 4), relu(), dense(4, 1), sigmoid()])
+print(m, dense(2, 3), relu(), dropout(0), dropout(0.25), conv(1, 2, 3), conv(1, 2, 3, 2, 1), max_pool(2), batch_norm(3), flatten())
+print(predict(m, x))
+print(train(m, x, ys, {"epochs": 20, "lr": 0.02}))
+print(accuracy(predict(m, x), ys))
+print(train(m, x, ys, {"epochs": 20, "lr": 0.1, "optimizer": "sgd", "batch_size": 7}))
+print(predict(m, [[0.2, 0.1], [0.9, 0.3]]))
+print(m == m, dense(2, 3) == dense(2, 3), dense(2, 3) == dense(3, 2), [relu()] == [relu()], [m] == [m])
+df = dataframe({"a": [1, 2, 3, 4], "b": [0.5, 1.5, 2.5, 3.5]})
+n = sequential([dense(2, 3), softmax()])
+print(train(n, df, [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 0]], {"epochs": 5, "batch_size": 3}))
+print(predict(n, df), predict(n, filter(df, "a", ">", 2)))
+print(train(n, df, [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 0]], {"epochs": 5, "shuffle": false}))
+c = sequential([conv(1, 3, 3, 1, 1), batch_norm(3), relu(), max_pool(2), conv(3, 2, 2, 2, 1), flatten(), dropout(0.2), dense(18, 2), softmax()])
+print(c)
+var pics: Array = []
+for i in 0..6 {
+    var one: Array = []
+    for r in 0..8 {
+        var row: Array = []
+        for q in 0..8 { row = push(row, random() + f64(i % 2)) }
+        one = push(one, row)
+    }
+    pics = push(pics, [one])
+}
+z = tensor(pics)
+t = [[1, 0], [0, 1], [1, 0], [0, 1], [1, 0], [0, 1]]
+print(predict(c, z))
+print(train(c, z, t, {"epochs": 4, "batch_size": 4}))
+print(predict(c, z))
+print(accuracy(predict(c, z), t))
+print(attempt(train(m, x, [1, 2])), attempt(train(m, [[1, 2, 3]], [1])), attempt(train(m, x, ys, {"epoch": 3})), attempt(train(m, x, ys, {"epochs": 0})))
+print(attempt(sequential([relu()])), attempt(sequential([dense(2, 3), dense(2, 3)])), attempt(sequential([])), attempt(conv(1, 1, 0)), attempt(dropout(1)), attempt(sequential([conv(1, 2, 3), dense(3, 3)])))
+print(attempt(predict(m, [[1, 2, 3]])), attempt(predict(c, z @ tensor([[1], [1], [1], [1], [1], [1], [1], [1]]))), attempt(accuracy([[1, 2]], [[0, 0]])))
+print(predict(lm([1, 2, 3], [2, 4, 6]), 5))
+----
+x = tensor([-100, -3, -0.7, -0.3, 0, 0.3, 0.7, 3, 100])
+print(attempt(sigmoid(x)))
+print(attempt(softmax(x)))
+print(attempt(tanh(x)))
+print(attempt(tanh(tensor([0.1, 0.2, 0.3, 0.4]))))
+print(attempt(tanh(tensor([1, 2, 3, 4]))))
+----
+seed(4)
+set_workers(1)
+w0 = parameter([[0.0]])
+w1 = parameter([[-1.0, -1.0, -11.41, -1.0], [0.4234, -1.0107, -12.48, 1.5293], [1.0, 0.0, 1.13, 1.0], [-1.7342, -1.0, 0.0, 1.0]])
+v0 = w1 @ w1
+print(v0)
+v1 = relu(v0)
+v2 = tanh(v0)
+print(v2)
+v3 = v1 @ v0
+v4 = mse(v3, v3 * 0.5 + 0.7202)
+print(v4)
+v5 = reshape(v3, [16])
+loss = tensor_mean(v0)
+print(loss)
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+print(attempt(grad(w1)))
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+print(attempt(grad(w1)))
+zero_grad(w0)
+print(attempt(update(w0, 0.01)), w0, attempt(grad(w0)))
+print(attempt(update(w1, 0.1)), w1, attempt(grad(w1)))
+----
+seed(27)
+w0 = parameter([[-0.9824]])
+w1 = parameter([[-1.7147, 0.6169], [0.0, 1.0]])
+c0 = tensor([[-11.88, 0.0], [0.0, 1.0]])
+c1 = tensor([[-1.0], [-1.9493], [1.0], [-1.0]])
+v0 = reshape(w0, [1])
+v1 = w1 @ c0
+v2 = relu(w1)
+print(v2)
+v3 = v2 @ w1
+v4 = v2 / (v3 * v3 + 1.5)
+v5 = w1 + w0
+loss = tensor_mean(c1)
+print(loss)
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+print(attempt(grad(w1)))
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+print(attempt(grad(w1)))
+print(attempt(update(w0, 0.1)), w0, attempt(grad(w0)))
+print(attempt(update(w1, 0.1)), w1, attempt(grad(w1)))
+----
+seed(2)
+w0 = parameter([-1.0])
+c0 = tensor([[0.3248], [-1.0]])
+v0 = relu(w0)
+v1 = tanh(v0)
+v2 = tensor_sum(v1)
+v3 = v0 - w0
+v4 = tensor_mean(v1)
+v5 = w0 / (v1 * v1 + 1.5)
+v6 = mse(v4, v4 * 0.5 + 1.0)
+v7 = tanh(v6)
+loss = tensor_mean(v1)
+print(loss)
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+print(attempt(update(w0, 1)), w0, attempt(grad(w0)))
+----
+seed(3)
+set_workers(3)
+x = tensor([[1.1089, -1.0], [22.73, -0.2923], [0.0, -14.52], [0.5066, 1.3339], [0.0, 1.0], [-0.6944, 0.8553], [-1.08, 1.9592], [1.5884, 0.0]])
+y = tensor([[0.08], [0.1], [-0.21], [0.72], [-0.54], [-0.7], [0.85], [-0.22]])
+m = attempt(sequential([dense(2, 1), dropout(0.3), dense(1, 5), batch_norm(5), dense(5, 1)]))
+print(m)
+if m.ok {
+    n = m.value
+    print(attempt(train(n, x, y, {"epochs": 6, "lr": 0.5, "optimizer": "sgd", "shuffle": false})))
+    print(attempt(predict(n, x)))
+    print(attempt(train(n, x, y, {"epochs": 5, "lr": 0.01})))
+    print(attempt(predict(n, x)))
+    overwrite_model(n, "3.net")
+    k = load("3.net")
+    print(k == n, k, attempt(predict(k, x)), sum(read_bytes("3.net")))
+    print(attempt(accuracy(predict(n, x), y)))
+}
+----
+seed(5)
+w0 = parameter([[[0.5959, 1.0], [-1.9475, 1.1886], [0.0, 1.0]]])
+w1 = parameter([[-17.71, 0.0], [0.0, 1.2696]])
+w2 = parameter([[1.0, 0.0]])
+c0 = tensor([[0.0], [1.0], [-1.5239], [-0.6225]])
+c1 = tensor([0.0, 1.0, -1.0])
+v0 = c0 - w2
+v1 = sigmoid(c1)
+v2 = mse(c0, c0 * 0.5 + -0.3764)
+v3 = softmax(v1)
+print(v3)
+v4 = w1 * w2
+v5 = sigmoid(v2)
+loss = tensor_sum(v1)
+print(loss)
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+print(attempt(grad(w1)))
+print(attempt(grad(w2)))
+print(attempt(update(w0, 0.1)), w0, attempt(grad(w0)))
+print(attempt(update(w1, 0.1)), w1, attempt(grad(w1)))
+print(attempt(update(w2, 0.01)), w2, attempt(grad(w2)))
+print(attempt(step(loss, 0.1)), detach(v1), w0, w1, w2)
+----
+seed(8)
+set_workers(2)
+x = tensor([[[[1.0, 1.0, 0.0, -1.2246, 0.3375], [1.5123, 12.13, 1.0, -0.8626, 0.0], [-1.0, 1.0, 0.0, 0.0, -0.4782], [-0.2576, -25.80, -1.6590, 0.1091, 0.0], [0.0, 0.0, -0.0039, 1.8607, 0.0], [-1.6666, -23.49, -3.63, -1.0, 0.0], [0.9006, 0.6208, 1.8711, -1.0, 0.0], [-1.0, -1.0, 14.65, -1.0, 1.0]]]])
+y = tensor([[1, 0, 0]])
+m = attempt(sequential([conv(1, 4, 3, 1, 1), relu(), conv(4, 2, 2, 1, 1), tanh(), max_pool(2), flatten(), dense(24, 8), dropout(0.3), dense(8, 3), softmax()]))
+print(m)
+if m.ok {
+    n = m.value
+    print(attempt(train(n, x, y, {"epochs": 6, "lr": 0.1})))
+    print(attempt(predict(n, x)))
+    print(attempt(train(n, x, y, {"epochs": 5, "lr": 0.1, "shuffle": false, "batch_size": 4})))
+    print(attempt(predict(n, x)))
+    overwrite_model(n, "8.net")
+    k = load("8.net")
+    print(k == n, k, attempt(predict(k, x)), sum(read_bytes("8.net")))
+    print(attempt(accuracy(predict(n, x), y)))
+}
+----
+seed(11)
+w0 = parameter([[1.2156, 0.0, 1.5615, 1.8590], [0.0, 0.0, 1.0, -0.01], [0.6192, -1.0, 0.0515, 1.0652], [1.0, -1.80, 7.77, -0.9209]])
+w1 = parameter([-1.0144, 1.0])
+c0 = tensor([1.0, 1.4573, -0.7834, 0.0])
+c1 = tensor([-1.0, -17.48])
+v0 = mse(w0, w0 * 0.5 + 0.4886)
+v1 = w0 - c0
+v2 = v0 - v1
+v3 = sigmoid(v0)
+loss = tensor_mean(v2)
+print(loss)
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+print(attempt(grad(w1)))
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+print(attempt(grad(w1)))
+zero_grad(w0)
+print(attempt(update(w0, 0.1)), w0, attempt(grad(w0)))
+print(attempt(update(w1, 0.1)), w1, attempt(grad(w1)))
+print(attempt(step(loss, 0.1)), detach(v2), w0, w1)
+----
+seed(14)
+set_workers(3)
+w0 = parameter([[-1.0, 0.0, -1.0, 1.0, -20.10, -1.0, -1.1823], [0.0, 0.0, -1.0, -1.1272, -1.0, 0.0, -4.49]])
+w1 = parameter([[-0.0605, 1.3067, 1.0], [-3.52, -28.75, -1.0], [-1.0, 0.0, -1.0], [1.0, 1.0, -1.0]])
+w2 = parameter([[1.0, 0.0326, -1.0, -28.11]])
+c0 = tensor([[-17.96], [1.0], [-1.0]])
+v0 = reshape(w0, [14])
+v1 = v0 - c0
+v2 = c0 - w2
+v3 = -w2
+v4 = w2 @ w1
+v5 = -26.91 - w1
+print(v5)
+loss = tensor_sum(v0)
+print(loss)
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+print(attempt(grad(w1)))
+print(attempt(grad(w2)))
+print(attempt(update(w0, 1)), w0, attempt(grad(w0)))
+print(attempt(update(w1, 0.1)), w1, attempt(grad(w1)))
+print(attempt(update(w2, 0.1)), w2, attempt(grad(w2)))
+----
+seed(19)
+w0 = parameter([-0.6113, -1.0, -1.0, 1.0])
+w1 = parameter([0.0, -0.3422, 1.9568, 1.0])
+w2 = parameter([[[-21.69], [-0.0268], [0.3765], [1.0], [1.5621], [1.0], [1.0]], [[0.0], [-1.6909], [0.35], [0.0], [-1.6596], [-1.82], [1.0]], [[9.15], [-1.0], [-1.0], [-1.1577], [0.0116], [13.00], [-1.0]], [[0.0], [0.0], [0.0518], [1.0], [0.0], [0.6370], [-1.0]]])
+c0 = tensor([[-0.8169], [-1.81], [0.0]])
+v0 = sigmoid(w0)
+v1 = tensor_sum(w2)
+print(v1)
+v2 = c0 + c0
+v3 = v2 / (w0 * w0 + 1.5)
+v4 = mse(v3, v3 * 0.5 + 1.0)
+print(v4)
+v5 = transpose(v3)
+v6 = tensor_mean(v3)
+loss = tensor_mean(w0)
+print(loss)
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+print(attempt(grad(w1)))
+print(attempt(grad(w2)))
+print(attempt(update(w0, 1)), w0, attempt(grad(w0)))
+print(attempt(update(w1, 0.1)), w1, attempt(grad(w1)))
+print(attempt(update(w2, 0.01)), w2, attempt(grad(w2)))
+print(attempt(step(loss, 0.1)), detach(w0), w0, w1, w2)
+----
+seed(21)
+set_workers(3)
+x = tensor([[11.63, 0.0, 1.7118, -20.93], [1.0, 1.8751, -1.7163, -1.1957], [-0.3616, 0.0, 0.0, 1.0], [0.0, -1.0, 0.0, -1.3252], [10.55, 29.35, 0.3621, 1.7451]])
+y = tensor([[1, 0, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0], [0, 1, 0]])
+m = attempt(sequential([dense(4, 3), batch_norm(3), dense(3, 3), softmax()]))
+print(m)
+if m.ok {
+    n = m.value
+    print(attempt(train(n, x, y, {"epochs": 8, "lr": 0.1})))
+    print(attempt(predict(n, x)))
+    overwrite_model(n, "21.net")
+    k = load("21.net")
+    print(k == n, k, attempt(predict(k, x)), sum(read_bytes("21.net")))
+    print(attempt(accuracy(predict(n, x), y)))
+}
+----
+seed(23)
+w0 = parameter([-8.52, -1.2320, 1.6066, -1.0])
+v0 = mse(w0, w0 * 0.5 + -17.04)
+v1 = mse(v0, v0 * 0.5 + -0.8749)
+print(v1)
+v2 = mse(w0, w0 * 0.5 + 1.0)
+v3 = w0 + w0
+print(v3)
+loss = tensor_mean(w0)
+print(loss)
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+print(attempt(backward(loss)))
+print(attempt(grad(w0)))
+zero_grad(w0)
+print(attempt(update(w0, 0.1)), w0, attempt(grad(w0)))
+----
+x = 1
+m = sequential([dense(2, 3), dense(2, 3)])
+----
+fn work(m: Model) {
+    print(predict(m, [[1, 2, 3]]))
+}
+seed(1)
+work(sequential([dense(2, 1)]))

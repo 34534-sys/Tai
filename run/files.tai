@@ -66,14 +66,11 @@ fn text_add_own(t: Int, more: Int) -> Int {
     text_drop(more)
     return out
 }
-// read_text และ write_text ไม่บอกชื่อฟังก์ชัน และมีคำแนะนำของตัวเอง
+// read_text และ write_text ไม่บอกชื่อฟังก์ชัน
 fn text_wrong(path: Int, why: Int) -> Int {
     if why == 0 { return 0 }
     if why == 0 - 7 { return wrong_with(20, text_add_own(text_append(text_start(path), ": "), reason(why))) }
-    var help = ""
-    if why == 2 { help = " — help: Check the path. It starts at the folder where you run tai" }
-    if why == 17 { help = " — help: Choose another name, or replace the file with overwrite_text(path, text)" }
-    return wrong_with(21, text_append(text_add_own(text_append(text_start(path), ": "), reason(why)), help))
+    return wrong_with(21, text_add_own(text_append(text_start(path), ": "), reason(why)))
 }
 // ที่อยู่ไม่ว่าง และโปรแกรมมีสิทธิ์อ่านหรือเขียน
 fn asks_read(name: Int, path: Int) -> Int {
@@ -243,13 +240,13 @@ fn file_read_bytes(path: Int) -> Int {
 // ---- เขียน ----
 
 // ไฟล์ใหม่ที่มี body ห้ามมีชื่อนี้อยู่แล้ว mode คือสิทธิ์ หรือ -1 คือตามปกติของระบบ
-// body ที่เป็นลบคืองานเขียนตารางใน cells_out.tai ซึ่งเขียนทีละส่วน
+// body ที่เป็นลบคืองานเขียนตารางใน cells_out.tai หรือโมเดลใน models.tai ซึ่งขึ้นต้นด้วย -1
 fn new_file(path: Int, body: Int, mode: Int, safe: Bool) -> Int {
     file = system_call("fopen", path + 32, bytes_of("wxe"))
     if file == 0 { return system_wrong() }
     number = system_call("fileno", file)
     var why = 0
-    if body < 0 { why = table_out(number, 0 - body) } else { why = write_all(number, body + 32, size_of(body)) }
+    if body < 0 { if word_at(0 - body) < 0 { why = model_out(number, 0 - body) } else { why = table_out(number, 0 - body) } } else { why = write_all(number, body + 32, size_of(body)) }
     if why == 0 && mode >= 0 { why = system_done(system_call("fchmod", number, bit_and(mode, 4095))) }
     // ข้อความใหม่ต้องถึงดิสก์ก่อนได้ชื่อของไฟล์เดิม บางดิสก์รับได้เฉพาะแบบที่สอง
     if why == 0 && safe && is_minus(system_call("fcntl", number, 85)) { why = system_done(system_call("fsync", number)) }

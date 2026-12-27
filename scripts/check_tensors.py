@@ -3,16 +3,19 @@
 
 usage: check_tensors.py TAI [FIRST_SEED [SEEDS]]    with the same TAI_CPU, TAI_GUARD and TAI_ONLY
 
-A product adds with one rounding (fused) where the processor can. The core written in Rust always does,
-but Rosetta has no such instruction, so on x86_64 the values of a product are small whole numbers,
-whose sums are exact in either way.
+A product adds with one rounding (fused) where the processor can. The core written in Rust does that here,
+but Rosetta has no such instruction, so for x86_64 the core is told not to (TAI_FUSED=off). The library
+of the system, which does large products unless workers are set, adds in another order for each kind of
+processor, so for x86_64 workers are always set.
 """
 import os
 import random
 
 import check_lower
 
-EXACT = os.environ.get("TAI_CPU") == "x86_64"
+SPLIT = os.environ.get("TAI_CPU") == "x86_64"
+if SPLIT:
+    os.environ["TAI_FUSED"] = "off"
 
 
 class Program:
@@ -25,9 +28,9 @@ class Program:
         text = ["fn any(v) = [v, 1][0]", "fn mark(t: Tensor) -> Float64 {", "    var s = 0.0", "    for i, x in flatten(t) { s = s * 0.75 + x * f64(i % 7 + 1) }", "    return s", "}",
                 "fn work(op: Int, a, b) {", "    if op == 0 { return a + b }", "    if op == 1 { return a - b }", "    if op == 2 { return a * b }", "    if op == 3 { return a / b }", "    if op == 4 { return a @ b }", "    return a % b", "}",
                 "fn rough(dims: Array<Int>, count: Int, from: Int) -> Tensor {", "    var all: Array<Float64> = []", "    var x = from", "    for i in 0..count {", "        x = (x * 1103515245 + 12345) % 2147483648",
-                "        all = push(all, f64(x / 65536 % 15 - 7))" if EXACT else "        all = push(all, f64(x) / 1073741824.0 - 1.0)", "    }", "    return reshape(tensor(all), dims)", "}"]
-        if r.random() < 0.5:
-            text.append(f"set_workers({r.choice([0, 1, 2, 3, 5])})")
+                "        all = push(all, f64(x) / 1073741824.0 - 1.0)", "    }", "    return reshape(tensor(all), dims)", "}"]
+        if SPLIT or r.random() < 0.5:
+            text.append(f"set_workers({r.choice([0, 1, 2, 3, 5][SPLIT:])})")
         for i in range(r.randrange(2, 5)):
             shape = [r.choice([1, 1, 2, 3, 4, 5, 8]) for _ in range(r.randrange(0, 5))]
             text.append(f"t{i} = {self.made(shape)}")
@@ -77,7 +80,7 @@ class Program:
 
     def number(self):
         r = self.r
-        if EXACT or r.random() < 0.5:
+        if r.random() < 0.5:
             return str(r.randrange(-9, 10))
         return r.choice([f"{r.uniform(-9, 9):.3f}", f"{r.uniform(-1, 1) * 10 ** r.randrange(-12, 12):.6f}", "0.0", "-0.0", "f32(0.1)", "f32(16777217)", "1000000000000000000000.0", "16777217"])
 

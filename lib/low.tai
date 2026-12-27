@@ -70,10 +70,10 @@ fn low_has_zero(data: Array) -> Bool = true
 fn low_math(op: Int, x, y) = 0
 fn low_sum(x) -> Float64 = 0.0
 fn low_paired(op: Int, a: Array, b: Array) -> Array = a
-fn low_place(i: Int, shape: Array<Int>, out: Array<Int>) -> Int = 0
 fn low_broadcast(op: Int, a: Array, first: Array<Int>, b: Array, second: Array<Int>, shape: Array<Int>, count: Int) -> Array = a
 fn low_positive(data: Array) -> Array = data
 fn low_turned(data: Array, m: Int, n: Int) -> Array = data
+fn low_products(out: Array, a: Array, left: Array<Int>, b: Array, right: Array<Int>, shape: Array<Int>, size: Array<Int>) { }
 fn low_product(out: Array, to: Int, a: Array, left: Int, b: Array, right: Int, size: Array<Int>, alone: Int) { }
 fn low_reals(a: Array) -> Array<Float64> = []
 fn low_dot(a: Array<Float64>, b: Array<Float64>) -> Float64 = 0.0
@@ -90,3 +90,66 @@ fn low_page_knows(page: Array, which: Int, name: String) -> Bool = true
 fn low_page_learns(page: Array, which: Int, name: String) { }
 fn low_page_three(page: Array, before: String, name: String, after: String) { }
 fn low_node(x) -> Array = []
+
+// ---- run/grad.tai ----
+
+fn low_values(data: Array) -> Array = data
+fn low_tracked(data: Array) -> Bool = true
+fn low_record(op: Int, shape: Array<Int>, data: Array, inputs: Array, extra) -> Array = data
+fn low_linked(op: Int, shape: Array<Int>, data: Array, first: Array<Int>, a: Array) -> Array = data
+fn low_linked_two(op: Int, shape: Array<Int>, data: Array, first: Array<Int>, a: Array, second: Array<Int>, b: Array) -> Array = data
+fn low_slot(node: Array, k: Int) = node[k]
+fn low_put_slot(node: Array, k: Int, x) { }
+fn low_install(node: Array, data: Array) { }
+fn low_install_all(all: Array) { }
+fn low_slopes(root: Array, what: Int, rate: Float64) -> Array = root
+fn low_finite(data: Array) { }
+fn low_next(data: Array, slope: Array, rate: Float64) -> Array = data
+fn low_activated(op: Int, data: Array, wide: Int) -> Array = data
+fn low_square_gap(a: Array, b: Array) -> Float64 = 0.0
+
+// ---- run/layers.tai ----
+
+fn low_conv(x: Array, shape: Array<Int>, filters: Array, shift: Array, sizes: Array<Int>, high: Int, wide: Int) -> Array = x
+fn low_pool(x: Array, shape: Array<Int>, sizes: Array<Int>, high: Int, wide: Int) -> Array = x
+fn low_moments(x: Array, channels: Int, plane: Int) -> Array = x
+fn low_norm(x: Array, scale: Array, shift: Array, mean: Array, variance: Array, plane: Int, small: Float64) -> Array = x
+fn low_blended(old: Array, new: Array) -> Array = old
+fn low_dropped(count: Int, rate: Float64) -> Array = []
+fn low_random_fill(count: Int, scale: Float64) -> Array = []
+fn low_counted(count: Int) -> Array<Int> = []
+fn low_shuffle(order: Array<Int>) { }
+fn low_frame_rows(columns: Array<Array>, names: Array<String>, rows: Array, order: Array<Int>, from: Int, count: Int) -> Array = rows
+fn low_check_frame(columns: Array<Array>, names: Array<String>, rows: Array) { }
+fn low_some_rows(data: Array, order: Array<Int>, from: Int, count: Int, wide: Int) -> Array = data
+fn low_hits(a: Array, b: Array, wide: Int) -> Float64 = 0.0
+fn low_line_at(m, x) = [m][0]
+fn low_adam(changes: Array, moments: Array, rate: Float64, scale: Float64) { }
+
+// ---- run/models.tai ----
+
+fn low_save_model(path: String, new: Int, head: Array<Int>, parts: Array) { }
+fn low_model_head(path: String, most: Int) -> Array = []
+fn low_model_numbers(path: String, at: Int, counts: Array<Int>) -> Array<Array> = []
+fn low_single_bits(x: Float64) -> Int = 0
+fn low_from_bits(x: Int) -> Float64 = 0.0
+fn low_model_text(path: String) -> String = ""
+fn low_field(t: String, at: Int, end: Int) -> Array<Int> = []
+fn low_varints(t: String, at: Int, end: Int) = low_slot([], 0)
+fn low_wholes(t: String, at: Int, end: Int, wide: Int) -> Array<Int> = []
+fn low_text_singles(t: String, at: Int, end: Int) -> Array = []
+fn low_text_piece(t: String, at: Int, end: Int) = low_slot([], 0)
+fn low_chained(parts: Array, times: Int) -> Array = parts
+fn low_permuted(data: Array, sizes: Array<Int>, order: Array<Int>) -> Array = data
+fn low_cut(data: Array, sizes: Array<Int>, from: Array<Int>, wanted: Array<Int>) -> Array = data
+fn low_means(data: Array, plane: Int) -> Array = data
+fn low_is_finite(data: Array) -> Bool = true
+fn low_least(data: Array) -> Float64 = 0.0
+
+// ---- run/pictures.tai ----
+
+fn low_may_write(path: String) { }
+fn low_read_picture(path: String) -> Array = [0, 0, 0, []]
+fn low_has_nan(data: Array) -> Bool = false
+fn low_write_picture(path: String, new: Int, kind: Int, sides: Array<Int>, data: Array) { }
+fn low_resize(data: Array, sides: Array<Int>, high: Int, wide: Int) -> Array = data

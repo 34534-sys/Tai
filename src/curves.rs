@@ -66,6 +66,12 @@ fn tanh<const FUSED: bool>(x: f32) -> f32 {
     let y = if x.abs() < 0.625 { near } else { far };
     y.copysign(x)
 }
+/// For tests: TAI_FUSED=off rounds twice for `z + x * y`, as a processor without that
+/// instruction does. What such a processor gives can then be checked on any other.
+pub fn fuses() -> bool {
+    static FUSES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FUSES.get_or_init(|| std::env::var_os("TAI_FUSED").is_none_or(|x| x != "off"))
+}
 /// The values of an activation. Those of `softmax` belong together in rows.
 pub fn fill(op: &str, width: usize, x: &[f32], out: &mut [MaybeUninit<f32>]) {
     #[cfg(target_arch = "x86_64")]
@@ -74,12 +80,16 @@ pub fn fill(op: &str, width: usize, x: &[f32], out: &mut [MaybeUninit<f32>]) {
         fn wide(op: &str, width: usize, x: &[f32], out: &mut [MaybeUninit<f32>]) {
             choose::<true>(op, width, x, out)
         }
-        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        if fuses() && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
             // SAFETY: the processor has both.
             return unsafe { wide(op, width, x, out) };
         }
     }
-    choose::<{ cfg!(target_arch = "aarch64") }>(op, width, x, out)
+    if cfg!(target_arch = "aarch64") && fuses() {
+        choose::<true>(op, width, x, out)
+    } else {
+        choose::<false>(op, width, x, out)
+    }
 }
 #[inline(always)]
 fn choose<const FUSED: bool>(op: &str, width: usize, x: &[f32], out: &mut [MaybeUninit<f32>]) {

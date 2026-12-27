@@ -1,0 +1,1671 @@
+// JPEG: อ่านทั้งแบบแถวต่อแถวและแบบชัดขึ้นทีละรอบ และเขียนที่คุณภาพ 90
+//
+// ไฟล์ที่เสียหรือแปลกได้ผลเดียวกับที่ Tai ให้มาตลอด แถวที่อ่านไม่ได้เป็นสีเทากลาง จึงมีที่ที่ดูเหมือนควรเขียนง่ายกว่านี้
+//
+// ก้อน g:
+//   0 ที่อ่านถัดไป 8 ท้ายไฟล์ 16 แถว 24 คอลัมน์ 32 จำนวนส่วน 40 แบบสี (1 เทา 2 YCbCr 3 CMYK 4 YCCK 5 RGB 6 จำนวนส่วนไม่ตรงแบบ)
+//   48 ชัดขึ้นทีละรอบ 56 ระยะเริ่มใหม่ 64 เหลืออีกกี่ก้อนก่อนเริ่มใหม่ 72 ใช้ตารางมาตรฐานเมื่อไม่มี 80 จำนวนส่วนในรอบนี้
+//   88 สัมประสิทธิ์แรก 96 สุดท้าย 104 บิตก่อนหน้า 112 บิตนี้ 120 รอบนี้มีส่วนที่ย่อ 128 ย่อขวางมากสุด 136 ตั้งมากสุด
+//   144 กลุ่มต่อแถว 152 แถวของกลุ่ม 160 มีการย่อ 168 กับ 176 อัตราย่อของภาพ 184 Exif 192 ขนาด 200 ลำดับของส่วนในรอบนี้ (4 ช่อง)
+//   232 บิตที่ถืออยู่ 240 บิตเดียวกันชิดซ้าย 248 จำนวนบิต 256 เครื่องหมายที่เจอ 264 ก้อนว่างที่เหลือ 272 อ่านเลยท้ายไฟล์ 280 เจอจุดจบแล้ว 288 ค่าของบิตนี้
+//   296 ช่องสีของผล 304 ที่ของผล 312 แถวที่เขียนแล้ว 320 ความกว้างที่เติมเต็มกลุ่ม 328 ที่ทด 336 ขนาดของที่ทด
+//   512 ส่วนละ 256 ไบต์ 1536 ตารางหารละ 520 3616 ตารางหารของแต่ละส่วน 5664 ตารางรหัสละ 2600 (DC สี่ AC สี่)
+//   26464 ลำดับซิกแซกเป็นระยะไบต์ 80 ช่อง 27104 สัมประสิทธิ์ของก้อน 27616 ที่ทดของก้อน
+// ส่วน c:
+//   0 ชื่อ 8 ย่อขวาง 16 ย่อตั้ง 24 ตารางหาร 32 ตาราง DC 40 ตาราง AC 48 DC ก่อนหน้า 56 ความกว้างของแถว 64 กับ 72 ต้องขยายกี่เท่า
+//   80 วิธีขยาย (0 ไม่ขยาย 1 ขวาง 2 ตั้ง 3 ทั้งสอง 4 ซ้ำค่า) 88 ที่เผื่อเท่าไร 96 ต้องใช้ 104 แถวของกลุ่ม 112 ขนาด 120 ที่ขยายแล้ว 128 ขนาด
+//   136 แถวแรกของกลุ่มซึ่งรอค่าจากกลุ่มถัดไป 144 ขนาด 152 แถวสุดท้าย 160 แถวก่อนนั้น 168 ขนาด 176 ทั้งภาพ 184 ไบต์ 192 จำนวนค่า
+
+fn jpeg_read(w: Int, at: Int, size: Int) -> Int {
+    g = allocate(28128)
+    clear_lane(g, 3516)
+    put_word(g, at)
+    put_word(g + 8, at + size)
+    put_word(g + 40, 2)
+    put_word(g + 64, 0x7fffffff)
+    jpeg_order(g + 26464)
+    var out = 1
+    if jpeg_heads(g) {
+        put_word(g + 296, 3)
+        if word_at(g + 40) == 1 { put_word(g + 296, 1) }
+        out = picture_size(word_at(g + 296), word_at(g + 16), word_at(g + 24))
+    }
+    if out == 0 {
+        rows = word_at(g + 16)
+        columns = word_at(g + 24)
+        channels = word_at(g + 296)
+        if word_at(g + 184) != 0 { put_word(w + 40, exif_turn(word_at(g + 184), word_at(g + 192))) }
+        to = picture_room(w, rows * columns * channels)
+        clear_bytes(to, rows * columns * channels)
+        put_word(g + 304, to)
+        if !jpeg_decode(g) { out = 1 } else if word_at(g + 40) == 2 && word_at(g + 32) >= 3 { jpeg_tints(to, rows * columns, columns, word_at(g + 312)) }
+        jpeg_free(g)
+        put_word(w, rows)
+        put_word(w + 8, columns)
+        put_word(w + 16, 1)
+        put_word(w + 24, 1)
+        put_word(w + 32, channels)
+        put_word(w + 48, to)
+        put_word(w + 56, columns)
+        put_word(w + 80, rows * columns)
+    }
+    give_back(g, 28128)
+    return out
+}
+// ความสว่างกับสองสีในสามช่องของผลกลายเป็นแดง เขียว น้ำเงิน ทีละแถวในที่เดิม
+fn jpeg_tints(to: Int, plane: Int, wide: Int, rows: Int) {
+    parts = parts_for(rows * wide)
+    at = allocate(48)
+    room = parts * wide * 3
+    put_word(at, to)
+    put_word(at + 8, plane)
+    put_word(at + 16, wide)
+    put_word(at + 24, rows)
+    put_word(at + 32, parts)
+    put_word(at + 40, allocate(room))
+    if parts == 1 { tint_part(at, 0) } else { share_out(parts, at, code_here("@tint_part")) }
+    give_back(word_at(at + 40), room)
+    give_back(at, 48)
+}
+fn tint_part(at: Int, part: Int) -> Int {
+    plane = word_at(at + 8)
+    wide = word_at(at + 16)
+    rows = word_at(at + 24)
+    parts = word_at(at + 32)
+    red = word_at(at + 40) + part * wide * 3
+    green = red + wide
+    blue = green + wide
+    for r in rows * part / parts..rows * (part + 1) / parts {
+        light = word_at(at) + r * wide
+        lanes_tint(red, light, light + plane * 2, wide, 22970.0)
+        lanes_green(green, light, light + plane, light + plane * 2, wide)
+        lanes_tint(blue, light, light + plane, wide, 29032.0)
+        copy_bytes(light, red, wide)
+        copy_bytes(light + plane, green, wide)
+        copy_bytes(light + plane * 2, blue, wide)
+    }
+    return 0
+}
+fn clear_bytes(at: Int, count: Int) {
+    clear_lane(at, count / 8)
+    for i in count - count % 8..count { put_byte_at(at + i, 0) }
+}
+fn fill_bytes(at: Int, count: Int, x: Int) { for i in 0..count { put_byte_at(at + i, x) } }
+fn jpeg_order(to: Int) {
+    for i in 0..64 { put_word(to + i * 8, hex_byte("000108100902030a11182019120b04050c131a21283029221b140d06070e151c232a313839322b241d160f171e252c333a3b342d261f272e353c3d362f373e3f", i) * 8) }
+    for i in 64..80 { put_word(to + i * 8, 504) }
+}
+fn jpeg_part(g: Int, k: Int) -> Int = g + 512 + k * 256
+fn jpeg_code(g: Int, kind: Int, k: Int) -> Int = g + 5664 + (kind * 4 + k) * 2600
+
+// ---- ส่วนหัว ----
+
+// ไบต์ถัดไป หรือ -1 เมื่อหมด
+fn jpeg_byte(g: Int) -> Int {
+    p = word_at(g)
+    if p >= word_at(g + 8) { return 0 - 1 }
+    put_word(g, p + 1)
+    return byte_at(p)
+}
+fn jpeg_has(g: Int, count: Int) -> Bool = word_at(g) + count <= word_at(g + 8)
+// สองไบต์ถัดไป หรือ -1
+fn jpeg_pair(g: Int) -> Int {
+    if !jpeg_has(g, 2) { return 0 - 1 }
+    put_word(g, word_at(g) + 2)
+    return big_pair(word_at(g) - 2)
+}
+fn jpeg_heads(g: Int) -> Bool {
+    put_word(g, word_at(g) + 2)
+    var last = 0
+    while true {
+        var m = jpeg_byte(g)
+        if last == 255 { while m == 255 || m == 0 {
+            last = m
+            m = jpeg_byte(g)
+        } }
+        if m < 0 { return false }
+        if last == 255 {
+            if !jpeg_piece(g, m) { return false }
+            if m == 0xda {
+                if word_at(g + 32) == 3 && word_at(g + 512) == 82 && word_at(g + 768) == 71 && word_at(g + 1024) == 66 { put_word(g + 40, 5) }
+                return true
+            }
+        }
+        last = m
+    }
+    return false
+}
+fn same_bytes(p: Int, t: Int) -> Bool {
+    for i in 0..size_of(t) { if byte_at(p + i) != byte_of(t, i) { return false } }
+    return true
+}
+// ส่วนหนึ่งของไฟล์ที่ขึ้นต้นด้วยเครื่องหมาย m
+fn jpeg_piece(g: Int, m: Int) -> Bool {
+    // จุดจบ ความสูงที่บอกทีหลัง และรหัสเลขคณิต
+    if m == 0xd9 || m == 0xdc || m == 0xcc { return false }
+    count = jpeg_pair(g)
+    if count < 2 { return false }
+    p = word_at(g)
+    size = count - 2
+    if m >= 0xc0 && m <= 0xc2 { return jpeg_frame(g, m, count) }
+    if m == 0xda { return jpeg_scan(g, count) }
+    if m == 0xc4 { return jpeg_codes(g, size) }
+    if m == 0xdb { return jpeg_divisors(g, size) }
+    if m == 0xdd {
+        every = jpeg_pair(g)
+        if count != 4 || every < 0 { return false }
+        put_word(g + 56, every)
+        put_word(g + 64, every)
+        return true
+    }
+    if m == 0xe0 && count > 5 {
+        if !jpeg_has(g, 5) { return false }
+        if half_at(p) == 0x31495641 && byte_at(p + 4) == 0 { put_word(g + 72, 1) }
+    }
+    if m == 0xe1 && !jpeg_noted(g, p, size) { return false }
+    if m == 0xe2 {
+        if size > 14 && !jpeg_has(g, 12) || size > 28 && !jpeg_has(g, 28) || size > 4 && !jpeg_has(g, 4) { return false }
+        if size > 14 && same_bytes(p, "ICC_PROFILE") && byte_at(p + 11) == 0 {
+            if !jpeg_has(g, size) { return false }
+        } else if size > 28 && same_bytes(p, "urn:iso:std:iso:ts:21496:-1") && byte_at(p + 27) == 0 {
+            if size > 32 && !jpeg_has(g, size) { return false }
+        } else if size > 4 && half_at(p) == 0x0046504d {
+            if !jpeg_has(g, size) { return false }
+        }
+    }
+    if m == 0xed && size > 14 {
+        if !jpeg_has(g, 14) { return false }
+        if same_bytes(p, "Photoshop 3.0") && byte_at(p + 13) == 0 && !jpeg_has(g, size) { return false }
+    }
+    if m == 0xee {
+        if !jpeg_has(g, 5) { return false }
+        if same_bytes(p, "Adobe") {
+            if count < 14 || !jpeg_has(g, 12) || byte_at(p + 11) > 2 { return false }
+            put_word(g + 40, 2)
+            if byte_at(p + 11) == 0 { put_word(g + 40, 3) }
+            if byte_at(p + 11) == 2 { put_word(g + 40, 4) }
+        }
+    }
+    put_word(g, p + size)
+    return true
+}
+// Exif และ XMP ของ APP1
+fn jpeg_noted(g: Int, p: Int, size: Int) -> Bool {
+    if size > 6 {
+        if !jpeg_has(g, 6) { return false }
+        if half_at(p) == 0x66697845 && pair_at(p + 4) == 0 {
+            put_word(g + 184, p + 6)
+            put_word(g + 192, size - 6)
+            return jpeg_has(g, size)
+        }
+    }
+    if size > 29 {
+        if !jpeg_has(g, 29) { return false }
+        if same_bytes(p, "http://ns.adobe.com/xap/1.0/") && byte_at(p + 28) == 0 { return jpeg_has(g, size) }
+    }
+    if size > 35 {
+        if !jpeg_has(g, 35) { return false }
+        if same_bytes(p, "http://ns.adobe.com/xmp/extension/") && byte_at(p + 34) == 0 { return size >= 75 && jpeg_has(g, size) }
+    }
+    return true
+}
+fn jpeg_frame(g: Int, m: Int, count: Int) -> Bool {
+    p = word_at(g)
+    if word_at(g + 32) != 0 || !jpeg_has(g, 6) { return false }
+    parts = byte_at(p + 5)
+    if byte_at(p) != 8 || big_pair(p + 1) == 0 || big_pair(p + 3) == 0 || parts == 0 || parts > 4 { return false }
+    if count != 8 + parts * 3 || !jpeg_has(g, 6 + parts * 3) { return false }
+    if m == 0xc2 { put_word(g + 48, 1) }
+    put_word(g + 16, big_pair(p + 1))
+    put_word(g + 24, big_pair(p + 3))
+    put_word(g + 32, parts)
+    if parts == 1 { put_word(g + 40, 1) }
+    if parts == 4 && word_at(g + 40) == 2 { put_word(g + 40, 3) }
+    var wide = 1
+    var high = 1
+    for k in 0..parts {
+        q = p + 6 + k * 3
+        c = jpeg_part(g, k)
+        across = shift_right(byte_at(q + 1), 4)
+        down = bit_and(byte_at(q + 1), 15)
+        if across != 1 && across != 2 && across != 4 || down < 1 || down > 4 || byte_at(q + 2) > 3 { return false }
+        put_word(c, byte_at(q))
+        put_word(c + 8, across)
+        put_word(c + 16, down)
+        put_word(c + 24, byte_at(q + 2))
+        put_word(c + 56, across)
+        put_word(c + 88, 1)
+        wide = greatest(wide, across)
+        high = greatest(high, down)
+    }
+    put_word(g + 168, wide)
+    put_word(g + 176, high)
+    put_word(g, p + 6 + parts * 3)
+    return true
+}
+fn jpeg_scan(g: Int, count: Int) -> Bool {
+    p = word_at(g)
+    if !jpeg_has(g, 1) { return false }
+    parts = byte_at(p)
+    if count != 6 + parts * 2 || parts < 1 || parts > 4 || word_at(g + 32) == 0 || !jpeg_has(g, 4 + parts * 2) { return false }
+    put_word(g + 80, parts)
+    put_word(g + 120, 0)
+    for i in 0..parts {
+        id = byte_at(p + 1 + i * 2)
+        for k in 0..i { if byte_at(p + 1 + k * 2) == id { return false } }
+        var k = 0
+        while k < word_at(g + 32) && word_at(jpeg_part(g, k)) != id { k = k + 1 }
+        if k == word_at(g + 32) { return false }
+        c = jpeg_part(g, k)
+        put_word(c + 32, shift_right(byte_at(p + 2 + i * 2), 4))
+        put_word(c + 40, bit_and(byte_at(p + 2 + i * 2), 15))
+        put_word(g + 200 + i * 8, k)
+        if word_at(c + 8) != 1 || word_at(c + 16) != 1 { put_word(g + 120, 1) }
+    }
+    q = p + 1 + parts * 2
+    high = shift_right(byte_at(q + 2), 4)
+    low = bit_and(byte_at(q + 2), 15)
+    if byte_at(q) > 63 || byte_at(q + 1) > 63 || high > 13 || low > 13 { return false }
+    put_word(g + 88, byte_at(q))
+    put_word(g + 96, byte_at(q + 1))
+    put_word(g + 104, high)
+    put_word(g + 112, low)
+    put_word(g, q + 3)
+    return true
+}
+fn jpeg_divisors(g: Int, size: Int) -> Bool {
+    var left = size
+    while left > 0 {
+        head = jpeg_byte(g)
+        if head < 0 { return false }
+        wide = shift_right(head, 4) + 1
+        if wide > 2 || bit_and(head, 15) > 3 || 64 * wide + 1 > left || !jpeg_has(g, 64 * wide) { return false }
+        q = g + 1536 + bit_and(head, 15) * 520
+        p = word_at(g)
+        put_word(q, 1)
+        for i in 0..64 {
+            var x = byte_at(p + i)
+            if wide == 2 { x = big_pair(p + i * 2) }
+            put_word(q + 8 + word_at(g + 26464 + i * 8), x)
+        }
+        put_word(g, p + 64 * wide)
+        left = left - 64 * wide - 1
+    }
+    return true
+}
+fn jpeg_codes(g: Int, size: Int) -> Bool {
+    var left = size
+    while left > 16 {
+        if !jpeg_has(g, 17) { return false }
+        p = word_at(g)
+        head = byte_at(p)
+        if head > 31 || bit_and(head, 15) > 3 { return false }
+        var count = 0
+        for i in 1..17 { count = count + byte_at(p + i) }
+        left = left - 17
+        if count > 256 || count > left || !jpeg_has(g, 17 + count) { return false }
+        left = left - count
+        if !jpeg_table(jpeg_code(g, shift_right(head, 4), bit_and(head, 15)), p + 1, p + 17, shift_right(head, 4) == 0) { return false }
+        put_word(g, p + 17 + count)
+    }
+    return left == 0
+}
+// ตาราง h: 0 มีแล้ว 8 เลขแรกที่เกินรหัสยาวเท่านี้เมื่อชิดซ้าย 16 บิต 152 ระยะจากรหัสถึงตัวที่ 296 ตัวของแต่ละรหัส
+//   552 เก้าบิตแรกบอกความยาวกับตัว 1576 เก้าบิตแรกบอกทั้งค่า (สำหรับ AC): ค่า * 256 + ศูนย์ที่ข้าม * 16 + ความยาว
+fn jpeg_table(h: Int, counts: Int, symbols: Int, first: Bool) -> Bool {
+    clear_lane(h, 325)
+    put_word(h, 1)
+    var total = 0
+    for i in 0..16 { total = total + byte_at(counts + i) }
+    for i in 0..total {
+        put_byte_at(h + 296 + i, byte_at(symbols + i))
+        if first && byte_at(symbols + i) > 15 { return false }
+    }
+    for i in 0..18 { put_word(h + 8 + i * 8, 0 - 1) }
+    for i in 0..512 { put_pair(h + 552 + i * 2, 5120) }
+    var code = 0
+    var at = 0
+    for l in 1..17 {
+        count = byte_at(counts + l - 1)
+        if count > 0 {
+            put_word(h + 152 + l * 8, at - code)
+            if l < 10 { for i in 0..count {
+                symbol = byte_at(symbols + at + i)
+                size = shift_left(1, 9 - l)
+                from = (code + i) * size
+                // รหัสเกินเป็นตารางที่เสีย ตรวจข้างล่าง
+                if from + size <= 512 { for k in from..from + size {
+                    put_pair(h + 552 + k * 2, l * 512 + symbol)
+                    bits = bit_and(symbol, 15)
+                    if !first && bits > 0 && l + bits < 10 && at + i < 255 {
+                        var x = shift_right(bit_and(shift_left(k, l), 511), 9 - bits)
+                        if x < shift_left(1, bits - 1) { x = x + 1 - shift_left(1, bits) }
+                        if x > 0 - 129 && x < 128 { put_pair(h + 1576 + k * 2, x * 256 + bit_and(symbol, 240) + l + bits) }
+                    }
+                } }
+            } }
+            at = at + count
+            code = code + count
+            put_word(h + 8 + l * 8, shift_left(code, 16 - l))
+            if code >= shift_left(1, l) { return false }
+        }
+        code = code * 2
+    }
+    return true
+}
+
+// ---- บิตของข้อมูลภาพ ----
+
+// ให้มีอย่างน้อย 32 บิต เท็จเมื่อข้อมูลเสีย หลังเครื่องหมายได้บิตศูนย์
+fn jpeg_refill(g: Int) -> Bool {
+    var have = word_at(g + 248)
+    if have > 31 { return true }
+    var held = word_at(g + 232)
+    if word_at(g + 256) != 0 || word_at(g + 280) != 0 {
+        put_word(g + 232, shift_left(held, 32))
+        put_word(g + 248, have + 32)
+        put_word(g + 240, shift_left(shift_left(held, 32), 32 - have))
+        return true
+    }
+    if word_at(g + 272) > 0 { return have != 0 }
+    p = word_at(g)
+    if p + 4 <= word_at(g + 8) && without_ff(half_at(p)) {
+        held = bit_or(shift_left(held, 32), big_half(p))
+        put_word(g, p + 4)
+        put_word(g + 232, held)
+        put_word(g + 248, have + 32)
+        put_word(g + 240, shift_left(held, 32 - have))
+        return true
+    }
+    for i in 0..4 {
+        x = jpeg_next(g)
+        if word_at(g) >= word_at(g + 8) { put_word(g + 272, word_at(g + 272) + 1) }
+        if x == 255 {
+            var m = jpeg_next(g)
+            while m == 255 { m = jpeg_next(g) }
+            if m != 0 {
+                put_word(g + 232, held)
+                put_word(g + 248, have)
+                if have != 0 { put_word(g + 240, shift_left(held, 64 - have)) }
+                put_word(g + 256, m)
+                if !jpeg_known(m) { return false }
+                if m == 0xd9 {
+                    put_word(g + 232, shift_left(held, 8))
+                    put_word(g + 248, have + 8)
+                    put_word(g + 240, shift_left(shift_left(held, 8), 56 - have))
+                }
+                return true
+            }
+        }
+        held = bit_or(shift_left(held, 8), x)
+        have = have + 8
+    }
+    put_word(g + 232, held)
+    put_word(g + 248, have)
+    put_word(g + 240, shift_left(held, 64 - have))
+    return true
+}
+fn jpeg_next(g: Int) -> Int {
+    x = jpeg_byte(g)
+    if x < 0 { return 0 }
+    return x
+}
+fn jpeg_known(m: Int) -> Bool = m >= 0xc0 && m <= 0xc2 || m == 0xc4 || m == 0xcc || m >= 0xd0 && m <= 0xe2 && m != 0xde && m != 0xdf || m == 0xed || m == 0xee || m == 0xfe
+fn without_ff(x: Int) -> Bool = bit_and(bit_and(bit_xor(x, 0xffffffff) - 0x01010101, x), 0x80808080) == 0
+fn jpeg_drop(g: Int, count: Int) {
+    put_word(g + 240, shift_left(word_at(g + 240), count))
+    put_word(g + 248, greatest(word_at(g + 248) - count, 0))
+}
+// count บิตแรกของ at ซึ่งชิดซ้าย
+fn top_bits(at: Int, count: Int) -> Int = shift_right(bit_and(shift_right(at, 1), 0x7fffffffffffffff), 63 - count)
+fn jpeg_take(g: Int, count: Int) -> Int {
+    at = word_at(g + 240)
+    x = top_bits(at, count)
+    put_word(g + 240, bit_or(shift_left(at, count), x))
+    put_word(g + 248, bit_and(word_at(g + 248) - count, 255))
+    return x
+}
+// ค่าที่เก็บด้วย size บิต ครึ่งล่างเป็นค่าลบ
+fn jpeg_value(x: Int, size: Int) -> Int {
+    if x < shift_left(1, size - 1) { return x + 1 - shift_left(1, size) }
+    return x
+}
+// รหัสที่ยาวกว่าเก้าบิต: ความยาว * 512 + ตัว หรือ 0
+fn jpeg_long(h: Int, at: Int) -> Int {
+    x = top_bits(at, 16)
+    for l in 10..17 { if x < word_at(h + 8 + l * 8) { return l * 512 + byte_at(h + 296 + bit_and(shift_right(x, 16 - l) + word_at(h + 152 + l * 8), 255)) } }
+    return 0
+}
+// ตัวถัดไป หรือ -1
+fn jpeg_symbol(g: Int, h: Int) -> Int {
+    at = word_at(g + 240)
+    var e = pair_at(h + 552 + top_bits(at, 9) * 2)
+    if e >= 5120 { e = jpeg_long(h, at) }
+    if e == 0 || shift_right(e, 9) > word_at(g + 248) { return 0 - 1 }
+    jpeg_drop(g, shift_right(e, 9))
+    return bit_and(e, 511)
+}
+
+// ---- ก้อนแปดคูณแปด ----
+
+// อ่านก้อนหนึ่ง คูณตารางหารแล้ว คืนจำนวนสัมประสิทธิ์ที่ต้องดู หรือ 0 เมื่อเสีย
+fn jpeg_block(g: Int, c: Int, dc: Int, ac: Int, qt: Int) -> Int {
+    if word_at(g + 248) < 1 && word_at(g + 256) != 0 { return 0 }
+    if !jpeg_refill(g) { return 0 }
+    size = jpeg_symbol(g, dc)
+    if size < 0 { return 0 }
+    if size > 0 { put_word(c + 48, word_at(c + 48) + jpeg_value(jpeg_take(g, size), size)) }
+    block = g + 27104
+    order = g + 26464
+    put_word(block, word_at(c + 48) * word_at(qt))
+    end = word_at(g + 8) - 4
+    var p = word_at(g)
+    var held = word_at(g + 232)
+    var at = word_at(g + 240)
+    var have = word_at(g + 248)
+    var quiet = word_at(g + 256) == 0 && word_at(g + 280) == 0 && word_at(g + 272) == 0
+    var pos = 1
+    var out = 64
+    while pos < 64 {
+        if have < 32 {
+            if quiet && p <= end && without_ff(half_at(p)) {
+                held = bit_or(shift_left(held, 32), big_half(p))
+                p = p + 4
+                at = shift_left(held, 32 - have)
+                have = have + 32
+            } else {
+                put_word(g, p)
+                put_word(g + 232, held)
+                put_word(g + 240, at)
+                put_word(g + 248, have)
+                if !jpeg_refill(g) { return 0 }
+                p = word_at(g)
+                held = word_at(g + 232)
+                at = word_at(g + 240)
+                have = word_at(g + 248)
+                quiet = word_at(g + 256) == 0 && word_at(g + 280) == 0 && word_at(g + 272) == 0
+            }
+        }
+        seen = bit_and(shift_right(at, 55), 511) * 2
+        fast = pair_at(ac + 1576 + seen)
+        if fast != 0 {
+            pos = pos + bit_and(shift_right(fast, 4), 15)
+            to = word_at(order + pos * 8)
+            put_word(block + to, shift_right(shift_left(fast, 48), 56) * word_at(qt + to))
+            at = shift_left(at, bit_and(fast, 15))
+            have = have - bit_and(fast, 15)
+            if have < 0 { have = 0 }
+            pos = pos + 1
+        } else {
+            var e = pair_at(ac + 552 + seen)
+            if e >= 5120 { e = jpeg_long(ac, at) }
+            long = shift_right(e, 9)
+            if e == 0 || long > have {
+                put_word(g, p)
+                put_word(g + 232, held)
+                put_word(g + 240, at)
+                put_word(g + 248, have)
+                return 0
+            }
+            at = shift_left(at, long)
+            have = have - long
+            bits = bit_and(e, 15)
+            run = shift_right(bit_and(e, 240), 4)
+            if bits != 0 {
+                pos = pos + run
+                x = top_bits(at, bits)
+                at = bit_or(shift_left(at, bits), x)
+                have = bit_and(have - bits, 255)
+                to = word_at(order + bit_and(pos, 63) * 8)
+                put_word(block + to, jpeg_value(x, bits) * word_at(qt + to))
+                pos = pos + 1
+            } else if run != 15 {
+                out = pos
+                pos = 64
+            } else { pos = pos + 16 }
+        }
+    }
+    put_word(g, p)
+    put_word(g + 232, held)
+    put_word(g + 240, at)
+    put_word(g + 248, have)
+    return out
+}
+fn wrapped(x: Int, by: Int) -> Int = shift_right(shift_left(x, 32), 32 + by)
+fn to_byte(x: Int) -> Int {
+    if bit_and(x, 0 - 256) == 0 { return x }
+    if x < 0 { return 0 }
+    return 255
+}
+// จากสัมประสิทธิ์เป็นค่าของจุด ผลบวกคิดในเลข 32 บิตที่วนกลับ แล้วล้างก้อนให้ก้อนถัดไป
+fn jpeg_points(g: Int, count: Int, to: Int, line: Int) {
+    if count < 2 { jpeg_flat(g + 27104, to, line) } else { jpeg_waved(g + 27104, g + 27616, to, line) }
+}
+fn jpeg_flat(block: Int, to: Int, line: Int) {
+    x = to_byte(wrapped(word_at(block) + 1028, 3)) * 0x01010101
+    put_word(block, 0)
+    for r in 0..8 {
+        put_half(to + r * line, x)
+        put_half(to + r * line + 4, x)
+    }
+}
+fn jpeg_waved(block: Int, work: Int, to: Int, line: Int) {
+    for k in 0..8 {
+        q = block + k * 8
+        a1 = word_at(q + 64)
+        a2 = word_at(q + 128)
+        a3 = word_at(q + 192)
+        a4 = word_at(q + 256)
+        a5 = word_at(q + 320)
+        a6 = word_at(q + 384)
+        a7 = word_at(q + 448)
+        o = work + k * 64
+        if bit_or(bit_or(bit_or(a1, a2), bit_or(a3, a4)), bit_or(bit_or(a5, a6), a7)) == 0 {
+            x = wrapped(word_at(q) * 4096 + 512, 10)
+            for i in 0..8 { put_word(o + i * 8, x) }
+        } else {
+            a0 = word_at(q)
+            p1 = (a2 + a6) * 2217
+            t2 = p1 - a6 * 7567
+            t3 = p1 + a2 * 3135
+            t0 = (a0 + a4) * 4096 + 512
+            t1 = (a0 - a4) * 4096 + 512
+            p5 = (a7 + a3 + a5 + a1) * 4816
+            q1 = p5 - (a7 + a1) * 3685
+            q2 = p5 - (a5 + a3) * 10497
+            q3 = (a7 + a3) * 8034
+            q4 = (a5 + a1) * 1597
+            u3 = a1 * 6149 + q1 - q4
+            u2 = a3 * 12586 + q2 - q3
+            u1 = a5 * 8410 + q2 - q4
+            u0 = a7 * 1223 + q1 - q3
+            put_word(o, wrapped(t0 + t3 + u3, 10))
+            put_word(o + 8, wrapped(t1 + t2 + u2, 10))
+            put_word(o + 16, wrapped(t1 - t2 + u1, 10))
+            put_word(o + 24, wrapped(t0 - t3 + u0, 10))
+            put_word(o + 32, wrapped(t0 - t3 - u0, 10))
+            put_word(o + 40, wrapped(t1 - t2 - u1, 10))
+            put_word(o + 48, wrapped(t1 + t2 - u2, 10))
+            put_word(o + 56, wrapped(t0 + t3 - u3, 10))
+        }
+    }
+    clear_lane(block, 64)
+    // work เก็บผลของแต่ละคอลัมน์ติดกัน แถวที่ k จึงห่างกันหกสิบสี่ไบต์
+    var o = to
+    for k in 0..8 {
+        q = work + k * 8
+        a0 = word_at(q)
+        a1 = word_at(q + 64)
+        a2 = word_at(q + 128)
+        a3 = word_at(q + 192)
+        a4 = word_at(q + 256)
+        a5 = word_at(q + 320)
+        a6 = word_at(q + 384)
+        a7 = word_at(q + 448)
+        p1 = (a2 + a6) * 2217
+        t2 = p1 - a6 * 7567
+        t3 = p1 + a2 * 3135
+        t0 = (a0 + a4) * 4096 + 16843264
+        t1 = (a0 - a4) * 4096 + 16843264
+        p5 = (a7 + a3 + a5 + a1) * 4816
+        q1 = p5 - (a7 + a1) * 3685
+        q2 = p5 - (a5 + a3) * 10497
+        q3 = (a7 + a3) * 8034
+        q4 = (a5 + a1) * 1597
+        u3 = a1 * 6149 + q1 - q4
+        u2 = a3 * 12586 + q2 - q3
+        u1 = a5 * 8410 + q2 - q4
+        u0 = a7 * 1223 + q1 - q3
+        put_byte_at(o, to_byte(wrapped(t0 + t3 + u3, 17)))
+        put_byte_at(o + 1, to_byte(wrapped(t1 + t2 + u2, 17)))
+        put_byte_at(o + 2, to_byte(wrapped(t1 - t2 + u1, 17)))
+        put_byte_at(o + 3, to_byte(wrapped(t0 - t3 + u0, 17)))
+        put_byte_at(o + 4, to_byte(wrapped(t0 - t3 - u0, 17)))
+        put_byte_at(o + 5, to_byte(wrapped(t1 - t2 - u1, 17)))
+        put_byte_at(o + 6, to_byte(wrapped(t1 + t2 - u2, 17)))
+        put_byte_at(o + 7, to_byte(wrapped(t0 + t3 - u3, 17)))
+        o = o + line
+    }
+}
+
+// ---- ทั้งภาพ ----
+
+fn jpeg_decode(g: Int) -> Bool {
+    if !jpeg_sizes(g) { return false }
+    if word_at(g + 48) == 1 { return jpeg_rounds(g) }
+    return jpeg_plain(g)
+}
+fn blocks_for(size: Int) -> Int = (size + 7) / 8
+fn jpeg_sizes(g: Int) -> Bool {
+    parts = word_at(g + 32)
+    if parts == 3 && word_at(g + 40) == 3 { put_word(g + 40, 5) }
+    var wide = 1
+    var high = 1
+    for k in 0..parts {
+        c = jpeg_part(g, k)
+        wide = greatest(wide, word_at(c + 8))
+        high = greatest(high, word_at(c + 16))
+        put_word(g + 144, (word_at(g + 24) + wide * 8 - 1) / (wide * 8))
+        put_word(g + 152, (word_at(g + 16) + high * 8 - 1) / (high * 8))
+        // ความกว้างใช้การย่อมากสุดเท่าที่เห็นถึงส่วนนี้
+        put_word(c + 56, word_at(c + 8) * word_at(g + 144) * 8)
+        q = g + 1536 + word_at(c + 24) * 520
+        if word_at(q) == 0 { return false }
+        copy_bytes(g + 3616 + k * 512, q + 8, 512)
+    }
+    put_word(g + 128, wide)
+    put_word(g + 136, high)
+    if wide != 1 || high != 1 { put_word(g + 160, 1) }
+    if word_at(g + 520) == 2 || word_at(g + 528) == 2 { for k in 1..parts {
+        c = jpeg_part(g, k)
+        if word_at(c + 8) != 1 || word_at(c + 16) != 1 { put_word(c + 88, 2) }
+    } }
+    if word_at(g + 72) == 1 { jpeg_usual(g) }
+    wanted = word_at(g + 40)
+    if jpeg_wants(wanted, parts) > parts { if wanted == 4 { put_word(g + 40, 2) } else { put_word(g + 40, 6) } }
+    return true
+}
+fn jpeg_wants(color: Int, parts: Int) -> Int {
+    if color == 1 { return 1 }
+    if color == 3 || color == 4 { return 4 }
+    if color == 6 { return parts }
+    return 3
+}
+// ตารางมาตรฐานแทนที่ไม่มีในไฟล์
+fn jpeg_usual(g: Int) {
+    t = allocate(178)
+    for k in 0..4 {
+        size = usual_codes(k, t)
+        h = jpeg_code(g, k / 2, k % 2)
+        if word_at(h) == 0 { jpeg_table(h, t, t + 16, k < 2) }
+    }
+    give_back(t, 178)
+}
+// 0 DC ความสว่าง 1 DC สี 2 AC ความสว่าง 3 AC สี: จำนวนรหัสแต่ละความยาวแล้วตัวของรหัส คืนจำนวนไบต์
+fn usual_codes(k: Int, to: Int) -> Int {
+    if k == 0 { return put_hex(to, "00010501010101010100000000000000000102030405060708090a0b") - to }
+    if k == 1 { return put_hex(to, "00030101010101010101010000000000000102030405060708090a0b") - to }
+    if k == 2 { return put_hex(to, "0002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9fa") - to }
+    return put_hex(to, "00020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9fa") - to
+}
+// วิธีขยายของแต่ละส่วนและที่ที่ต้องใช้
+fn jpeg_grow(g: Int) {
+    for k in 0..word_at(g + 32) {
+        c = jpeg_part(g, k)
+        across = word_at(g + 128) / word_at(c + 8)
+        down = word_at(g + 136) / word_at(c + 16)
+        put_word(c + 64, across)
+        put_word(c + 72, down)
+        var kind = 4
+        if across == 1 && down == 1 { kind = 0 }
+        if across == 2 && down == 1 { kind = 1 }
+        if across == 1 && down == 2 { kind = 2 }
+        if across == 2 && down == 2 { kind = 3 }
+        put_word(c + 80, kind)
+        line = word_at(c + 56)
+        size = line * word_at(c + 16)
+        jpeg_own(c + 152, size)
+        put_word(c + 168, size)
+        jpeg_own(c + 160, size)
+        put_word(c + 144, size * across * down)
+        jpeg_own(c + 136, word_at(c + 144))
+        fill_bytes(word_at(c + 136), word_at(c + 144), 128)
+        put_word(c + 128, line * across * down * word_at(c + 88) * 8)
+        if kind == 1 { put_word(c + 128, size * 16) }
+        jpeg_own(c + 120, word_at(c + 128))
+    }
+}
+fn jpeg_own(at: Int, size: Int) {
+    p = allocate(size)
+    clear_bytes(p, size)
+    put_word(at, p)
+}
+fn jpeg_free(g: Int) {
+    for k in 0..4 {
+        c = jpeg_part(g, k)
+        jpeg_drop_room(c + 104, word_at(c + 112))
+        jpeg_drop_room(c + 120, word_at(c + 128))
+        jpeg_drop_room(c + 136, word_at(c + 144))
+        jpeg_drop_room(c + 152, word_at(c + 168))
+        jpeg_drop_room(c + 160, word_at(c + 168))
+        jpeg_drop_room(c + 176, word_at(c + 184))
+    }
+    jpeg_drop_room(g + 328, word_at(g + 336))
+}
+fn jpeg_drop_room(at: Int, size: Int) { if word_at(at) != 0 { give_back(word_at(at), size) } }
+// ภาพเทาที่บอกว่าย่ออ่านเหมือนไม่ย่อ
+fn jpeg_gray(g: Int) {
+    c = g + 512
+    put_word(g + 128, 1)
+    put_word(g + 136, 1)
+    put_word(g + 168, 1)
+    put_word(g + 176, 1)
+    put_word(g + 160, 0)
+    put_word(c + 8, 1)
+    put_word(c + 16, 1)
+    put_word(c + 56, blocks_for(word_at(g + 24)) * 8)
+}
+fn jpeg_width(g: Int) {
+    group = word_at(g + 168) * 8
+    put_word(g + 320, (word_at(g + 24) + group - 1) / group * group)
+    var most = 0
+    for k in 0..word_at(g + 32) { most = greatest(most, word_at(jpeg_part(g, k) + 56)) }
+    put_word(g + 336, most)
+    put_word(g + 328, allocate(most))
+}
+fn jpeg_raw(g: Int, k: Int) {
+    c = jpeg_part(g, k)
+    put_word(c + 112, word_at(c + 56) * word_at(c + 16) * 8)
+    jpeg_own(c + 104, word_at(c + 112))
+}
+
+// ---- แถวต่อแถว ----
+
+fn jpeg_plain(g: Int) -> Bool {
+    parts = word_at(g + 32)
+    for k in 0..parts {
+        c = jpeg_part(g, k)
+        if word_at(c + 32) > 3 || word_at(c + 40) > 3 { return false }
+        if word_at(jpeg_code(g, 0, word_at(c + 32))) == 0 || word_at(jpeg_code(g, 1, word_at(c + 40))) == 0 { return false }
+    }
+    var wide = blocks_for(word_at(g + 24))
+    var high = blocks_for(word_at(g + 16))
+    if word_at(g + 160) == 1 {
+        jpeg_grow(g)
+        wide = word_at(g + 144)
+        high = word_at(g + 152)
+        if word_at(g + 40) == 1 {
+            jpeg_gray(g)
+            wide = blocks_for(word_at(g + 24))
+            high = blocks_for(word_at(g + 16))
+        }
+    }
+    jpeg_width(g)
+    for k in 0..parts { jpeg_raw(g, k) }
+    // เมื่อรอบแรกมีไม่ครบทุกส่วน ต้องเก็บทั้งภาพไว้ก่อน
+    whole = word_at(g + 80) != parts
+    if whole { for k in 0..parts {
+        c = jpeg_part(g, k)
+        put_word(c + 184, wide * word_at(c + 8) * word_at(c + 16) * high * 64)
+        jpeg_own(c + 176, word_at(c + 184))
+    } }
+    var again = true
+    while again {
+        again = false
+        var i = 0
+        while i < high {
+            if word_at(g + 272) > 0 {
+                jpeg_rest(g)
+                break
+            }
+            // 0 ต่อ 1 จบ 2 เสีย 3 เจอรอบใหม่ เกินนั้นคือเครื่องหมายอื่น
+            state = jpeg_line(g, i, wide, whole)
+            if state == 2 { return false }
+            if !whole && !jpeg_show(g, i, high) { return false }
+            i = i + 1
+            if state == 1 {
+                jpeg_rest(g)
+                return true
+            }
+            if state == 3 && !whole { return true }
+            if state == 3 { again = true }
+            if state > 3 {
+                next = jpeg_to_scan(g, state)
+                if next == 2 { return false }
+                if next == 1 { again = true }
+            }
+            if state > 2 { i = high }
+        }
+    }
+    if !whole { return true }
+    for i in 0..word_at(g + 152) {
+        for k in 0..parts {
+            c = jpeg_part(g, k)
+            size = word_at(c + 184) / word_at(g + 152)
+            copy_bytes(word_at(c + 104), word_at(c + 176) + i * size, least(size, word_at(c + 112)))
+        }
+        if !jpeg_show(g, i, word_at(g + 152)) { return false }
+    }
+    return true
+}
+// แถวที่ยังไม่ได้เขียนเป็นสีเทากลาง
+fn jpeg_rest(g: Int) {
+    line = word_at(g + 24)
+    done = word_at(g + 312)
+    plane = word_at(g + 16) * line
+    for c in 0..word_at(g + 296) { fill_bytes(word_at(g + 304) + c * plane + done * line, plane - done * line, 128) }
+}
+fn jpeg_line(g: Int, i: Int, wide: Int, whole: Bool) -> Int {
+    scans = word_at(g + 80)
+    var count = wide
+    if whole {
+        first = jpeg_part(g, word_at(g + 200))
+        group = word_at(g + 128) * 8
+        count = (word_at(g + 24) * word_at(first + 8) + group - 1) / group
+        if scans > 1 { for n in 0..scans { count = least(count, word_at(jpeg_part(g, word_at(g + 200 + n * 8)) + 56) / 8) } }
+    }
+    for j in 0..count {
+        for n in 0..scans {
+            k = word_at(g + 200 + n * 8)
+            c = jpeg_part(g, k)
+            dc = jpeg_code(g, 0, word_at(c + 32) % 4)
+            ac = jpeg_code(g, 1, word_at(c + 40) % 4)
+            if word_at(dc) == 0 || word_at(ac) == 0 { return 2 }
+            line = word_at(c + 56)
+            if whole {
+                at = i * line * 8 * word_at(c + 16) + j * 8
+                if i * line * 8 * word_at(c + 16) >= word_at(c + 184) { return 2 }
+                size = jpeg_block(g, c, dc, ac, g + 3616 + k * 512)
+                if size == 0 { return 1 }
+                if at + line * 7 + 8 > word_at(c + 184) { jpeg_edge(g, size, c, at, line) } else { jpeg_points(g, size, word_at(c + 176) + at, line) }
+            } else { for y in 0..word_at(c + 16) { for x in 0..word_at(c + 8) {
+                size = jpeg_block(g, c, dc, ac, g + 3616 + k * 512)
+                if size == 0 { return 1 }
+                jpeg_points(g, size, word_at(c + 104) + line * y * 8 + (j * word_at(c + 8) + x) * 8, line)
+            } } }
+        }
+        put_word(g + 64, word_at(g + 64) - 1)
+        if word_at(g + 64) == 0 {
+            if !jpeg_restart(g) { return 2 }
+        } else if word_at(g + 256) != 0 && word_at(g + 248) == 0 { break }
+    }
+    m = word_at(g + 256)
+    if m == 0 { return 0 }
+    if m == 0xd9 {
+        put_word(g + 256, 0)
+        put_word(g + 280, 1)
+        return 0
+    }
+    if m >= 0xd0 && m <= 0xd7 {
+        if word_at(g + 64) == 0 { jpeg_begin(g) }
+        return 0
+    }
+    if m == 0xc4 || m == 0xdb || m == 0xdd || m == 0xfe || m >= 0xe0 && m <= 0xef {
+        put_word(g + 256, 0)
+        return m
+    }
+    if !jpeg_piece(g, m) { return 2 }
+    jpeg_empty(g)
+    if m == 0xda { return 3 }
+    return 1
+}
+// ก้อนที่บางแถวเลยที่ที่มี เพราะความกว้างของแถวมาจากการย่อที่ประกาศไม่เรียงกัน
+fn jpeg_edge(g: Int, count: Int, c: Int, at: Int, line: Int) {
+    points = allocate(64)
+    jpeg_points(g, count, points, 8)
+    for r in 0..8 { if at + r * line + 8 <= word_at(c + 184) { copy_bytes(word_at(c + 176) + at + r * line, points + r * 8, 8) } }
+    give_back(points, 64)
+}
+fn jpeg_empty(g: Int) {
+    put_word(g + 232, 0)
+    put_word(g + 240, 0)
+    put_word(g + 248, 0)
+    put_word(g + 256, 0)
+    put_word(g + 264, 0)
+}
+// เครื่องหมายถัดไป หรือ 0 เมื่อหมดไฟล์
+fn jpeg_mark(g: Int) -> Int {
+    m = word_at(g + 256)
+    if m != 0 {
+        put_word(g + 256, 0)
+        return m
+    }
+    while word_at(g) < word_at(g + 8) {
+        if jpeg_byte(g) == 255 {
+            var x = jpeg_byte(g)
+            while x == 255 { x = jpeg_byte(g) }
+            if x < 0 { return 0 }
+            if x != 0 { return x }
+        }
+    }
+    return 0
+}
+// อ่านต่อจนถึงรอบใหม่ 1 เจอ 0 จบภาพ 2 เสีย
+fn jpeg_to_scan(g: Int, first: Int) -> Int {
+    if !jpeg_piece(g, first) { return 2 }
+    jpeg_empty(g)
+    for i in 0..64 {
+        m = jpeg_mark(g)
+        if m == 0 { return 2 }
+        if m == 0xd9 {
+            put_word(g + 280, 1)
+            return 0
+        }
+        if m == 0xda || m == 0xc4 || m == 0xdb || m == 0xdd || m == 0xfe || m >= 0xe0 && m <= 0xe2 || m == 0xed || m == 0xee {
+            if !jpeg_piece(g, m) { return 2 }
+            if m == 0xda {
+                jpeg_empty(g)
+                return 1
+            }
+        } else {
+            count = jpeg_pair(g)
+            if count < 0 { return 2 }
+            if count > 2 { put_word(g, word_at(g) + count - 2) }
+        }
+    }
+    return 2
+}
+fn jpeg_begin(g: Int) {
+    put_word(g + 64, word_at(g + 56))
+    m = word_at(g + 256)
+    if m >= 0xd0 && m <= 0xd7 {
+        jpeg_empty(g)
+        for k in 0..4 { put_word(jpeg_part(g, k) + 48, 0) }
+    }
+}
+// ครบระยะเริ่มใหม่แล้ว
+fn jpeg_restart(g: Int) -> Bool {
+    if !jpeg_refill(g) { return false }
+    if word_at(g + 56) != 0 && word_at(g + 256) == 0 && word_at(g + 280) == 0 { put_word(g + 256, jpeg_mark(g)) }
+    jpeg_begin(g)
+    return true
+}
+
+// ---- ชัดขึ้นทีละรอบ ----
+
+fn jpeg_rounds(g: Int) -> Bool {
+    if word_at(g + 160) == 1 && word_at(g + 40) == 1 { jpeg_gray(g) }
+    var wide = blocks_for(word_at(g + 24))
+    var high = blocks_for(word_at(g + 16))
+    if word_at(g + 160) == 1 {
+        jpeg_grow(g)
+        wide = word_at(g + 144)
+        high = word_at(g + 152)
+    }
+    jpeg_width(g)
+    parts = least(jpeg_wants(word_at(g + 40), word_at(g + 32)), word_at(g + 32))
+    for k in 0..parts {
+        c = jpeg_part(g, k)
+        put_word(c + 192, wide * word_at(c + 8) * word_at(c + 16) * high * 64)
+        put_word(c + 184, word_at(c + 192) * 2)
+        jpeg_own(c + 176, word_at(c + 184))
+        jpeg_raw(g, k)
+    }
+    put_word(g + 288, shift_left(1, word_at(g + 112)))
+    if jpeg_round(g, parts) {
+        var m = word_at(g + 256)
+        put_word(g + 256, 0)
+        if m == 0 { return false }
+        var scans = 1
+        while m != 0xd9 && m != 0 {
+            var fine = true
+            if m >= 0xd0 && m <= 0xd7 { jpeg_begin(g) } else {
+                if !jpeg_piece(g, m) { return false }
+                if m == 0xda {
+                    put_word(g + 288, shift_left(1, word_at(g + 112)))
+                    fine = jpeg_round(g, parts)
+                }
+            }
+            if fine {
+                last = m
+                m = jpeg_mark(g)
+                if last == 0xda && m != 0 {
+                    scans = scans + 1
+                    if scans > 100 { return false }
+                    jpeg_empty(g)
+                }
+            } else { m = 0 }
+        }
+    }
+    return jpeg_finish(g, high)
+}
+fn jpeg_finish(g: Int, high: Int) -> Bool {
+    block = g + 27104
+    for i in 0..high {
+        for k in 0..word_at(g + 32) {
+            c = jpeg_part(g, k)
+            if word_at(c + 176) != 0 {
+                qt = g + 3616 + k * 512
+                line = word_at(c + 56)
+                size = word_at(c + 192) / high
+                for y in 0..word_at(c + 16) { for j in 0..line / 8 {
+                    from = j * 64 + y * 8 * line
+                    if from + 64 > size { return false }
+                    p = word_at(c + 176) + (i * size + from) * 2
+                    var any = 0
+                    for n in 0..16 { any = bit_or(any, word_at(p + n * 8)) }
+                    if any == 0 { jpeg_points(g, 1, word_at(c + 104) + y * 8 * line + j * 8, line) } else {
+                        for n in 0..64 { put_word(block + n * 8, (bit_xor(pair_at(p + n * 2), 32768) - 32768) * word_at(qt + n * 8)) }
+                        jpeg_points(g, 64, word_at(c + 104) + y * 8 * line + j * 8, line)
+                    }
+                } }
+            }
+        }
+        if !jpeg_show(g, i, high) { return false }
+    }
+    return true
+}
+// อ่านรอบหนึ่ง เท็จเมื่อเสีย ซึ่งได้ภาพเท่าที่อ่านมาแล้ว
+fn jpeg_round(g: Int, parts: Int) -> Bool {
+    jpeg_empty(g)
+    for k in 0..4 { put_word(jpeg_part(g, k) + 48, 0) }
+    put_word(g + 64, word_at(g + 56))
+    if word_at(g + 56) == 0 { put_word(g + 64, 0x7fffffffffffffff) }
+    scans = word_at(g + 80)
+    if scans > parts { return false }
+    from = word_at(g + 88)
+    end = word_at(g + 96)
+    refine = word_at(g + 104) != 0
+    if scans > 1 {
+        if end != 0 { return false }
+        for n in 0..scans {
+            c = jpeg_part(g, word_at(g + 200 + n * 8))
+            if word_at(c + 32) > 3 { return false }
+            if word_at(jpeg_code(g, 0, word_at(c + 32))) == 0 { return false }
+        }
+        for i in 0..word_at(g + 152) { for j in 0..word_at(g + 144) {
+            for n in 0..scans {
+                c = jpeg_part(g, word_at(g + 200 + n * 8))
+                h = jpeg_code(g, 0, word_at(c + 32))
+                for y in 0..word_at(c + 16) { for x in 0..word_at(c + 8) {
+                    at = 64 * (j * word_at(c + 8) + x + (i * word_at(c + 16) + y) * word_at(c + 56) / 8)
+                    if at >= word_at(c + 192) { return false }
+                    if !jpeg_first(g, c, h, word_at(c + 176) + at * 2, refine) { return false }
+                } }
+            }
+            if !jpeg_counted(g) { return false }
+        } }
+        return true
+    }
+    if end != 0 && from == 0 { return false }
+    c = jpeg_part(g, word_at(g + 200))
+    wide = word_at(g + 128) * 8
+    high = word_at(g + 136) * 8
+    across = (word_at(g + 24) * word_at(c + 8) + wide - 1) / wide
+    down = (word_at(g + 16) * word_at(c + 16) + high - 1) / high
+    var h = jpeg_code(g, 0, word_at(c + 32) % 4)
+    if from != 0 { h = jpeg_code(g, 1, word_at(c + 40) % 4) }
+    // ตารางที่ไม่มีเป็นความผิดเมื่อถึงก้อนแรก
+    if from != 0 && word_at(c + 40) > 3 || word_at(h) == 0 { return false }
+    for i in 0..down { for j in 0..across {
+        if from != 0 && !refine && word_at(g + 264) > 0 { put_word(g + 264, word_at(g + 264) - 1) } else {
+            at = 64 * (j + i * (word_at(c + 56) / 8))
+            if at + 64 > word_at(c + 192) { return false }
+            p = word_at(c + 176) + at * 2
+            if from == 0 { if !jpeg_first(g, c, h, p, refine) { return false } } else if refine { if !jpeg_sharper(g, h, p) { return false } } else { if !jpeg_later(g, h, p) { return false } }
+        }
+        if !jpeg_counted(g) { return false }
+    } }
+    return true
+}
+fn jpeg_counted(g: Int) -> Bool {
+    put_word(g + 64, word_at(g + 64) - 1)
+    if word_at(g + 64) == 0 { return jpeg_restart(g) }
+    return true
+}
+fn jpeg_first(g: Int, c: Int, h: Int, p: Int, refine: Bool) -> Bool {
+    if refine {
+        if word_at(g + 248) < 1 {
+            if !jpeg_refill(g) { return false }
+            if word_at(g + 248) < 1 { return false }
+        }
+        if jpeg_bit(g) == 1 { put_pair(p, pair_at(p) + word_at(g + 288)) }
+        return true
+    }
+    if !jpeg_refill(g) { return false }
+    size = jpeg_symbol(g, h)
+    if size < 0 { return false }
+    if size > 0 { put_word(c + 48, word_at(c + 48) + jpeg_value(jpeg_take(g, size), size)) }
+    put_pair(p, word_at(c + 48) * word_at(g + 288))
+    return true
+}
+fn jpeg_bit(g: Int) -> Int {
+    x = bit_and(shift_right(word_at(g + 240), 63), 1)
+    jpeg_drop(g, 1)
+    return x
+}
+fn jpeg_later(g: Int, h: Int, p: Int) -> Bool {
+    bit = word_at(g + 288)
+    order = g + 26464
+    end = word_at(g + 96)
+    var k = word_at(g + 88)
+    while true {
+        if !jpeg_refill(g) { return false }
+        seen = top_bits(word_at(g + 240), 9) * 2
+        fast = pair_at(h + 1576 + seen)
+        if fast != 0 {
+            k = k + bit_and(shift_right(fast, 4), 15)
+            put_pair(p + word_at(order + k * 8) / 4, shift_right(bit_xor(fast, 32768) - 32768, 8) * bit)
+            jpeg_drop(g, bit_and(fast, 15))
+            k = k + 1
+        } else {
+            e = jpeg_symbol(g, h)
+            if e < 0 { return false }
+            run = shift_right(e, 4)
+            size = bit_and(e, 15)
+            if size != 0 {
+                k = k + run
+                put_pair(p + word_at(order + bit_and(k, 63) * 8) / 4, jpeg_value(jpeg_take(g, size), size) * bit)
+                k = k + 1
+            } else if run != 15 {
+                put_word(g + 264, shift_left(1, run) + jpeg_take(g, run) - 1)
+                return true
+            } else { k = k + 16 }
+        }
+        if k > end { return true }
+    }
+    return true
+}
+// บิตถัดไปของค่าที่ไม่ใช่ศูนย์ที่ at
+// ขนาดของค่าเดิมเพิ่ม bit เมื่อบิตแรกของ held เป็นหนึ่งและ bit ยังไม่อยู่ในค่า บิตเหล่านี้เดาไม่ได้ จึงไม่มีทางแยก
+fn sharper(old: Int, bit: Int, held: Int) -> Int {
+    sign = shift_right(shift_left(old, 48), 63)
+    absent = shift_right(bit_and(bit_xor(old, 32768) - 32768, bit) - 1, 63)
+    return old + bit_and(bit_xor(bit, sign) - sign, bit_and(shift_right(held, 63), absent))
+}
+fn jpeg_sharper(g: Int, h: Int, p: Int) -> Bool {
+    bit = word_at(g + 288)
+    order = g + 26464
+    end = word_at(g + 96)
+    var k = word_at(g + 88)
+    // บิตที่ถืออยู่ออกจากก้อนระหว่างที่เดิน แล้วเก็บกลับก่อนเรียกตัวอื่น
+    var held = 0
+    var have = 0
+    if word_at(g + 264) == 0 { while true {
+        if !jpeg_refill(g) { return false }
+        e = jpeg_symbol(g, h)
+        if e < 0 { return false }
+        var run = shift_right(e, 4)
+        var x = 0
+        if bit_and(e, 15) == 0 {
+            if run != 15 {
+                put_word(g + 264, shift_left(1, run) + jpeg_take(g, run))
+                break
+            }
+        } else if jpeg_bit(g) == 1 { x = bit } else { x = 0 - bit }
+        held = word_at(g + 240)
+        have = word_at(g + 248)
+        while k <= end {
+            at = p + shift_right(word_at(order + k * 8), 2)
+            old = pair_at(at)
+            if old != 0 {
+                if have < 1 {
+                    put_word(g + 240, held)
+                    put_word(g + 248, have)
+                    if !jpeg_refill(g) { return false }
+                    held = word_at(g + 240)
+                    have = word_at(g + 248)
+                    if have < 1 && word_at(g + 256) != 0 { return false }
+                }
+                put_pair(at, sharper(old, bit, held))
+                held = shift_left(held, 1)
+                have = greatest(have - 1, 0)
+            } else {
+                run = run - 1
+                if run < 0 { break }
+            }
+            if k == end { break }
+            k = k + 1
+        }
+        put_word(g + 240, held)
+        put_word(g + 248, have)
+        if x != 0 { put_pair(p + word_at(order + bit_and(k, 63) * 8) / 4, x) }
+        k = k + 1
+        if k > end { break }
+    } }
+    if word_at(g + 264) > 0 {
+        var any = shift_right(word_at(p), 16)
+        for n in 1..16 { any = bit_or(any, word_at(p + n * 8)) }
+        if any != 0 {
+            if !jpeg_refill(g) { return false }
+            held = word_at(g + 240)
+            have = word_at(g + 248)
+            while k <= end {
+                at = p + shift_right(word_at(order + k * 8), 2)
+                old = pair_at(at)
+                if old != 0 {
+                    put_pair(at, sharper(old, bit, held))
+                    held = shift_left(held, 1)
+                    have = greatest(have - 1, 0)
+                }
+                if have < 1 {
+                    put_word(g + 240, held)
+                    put_word(g + 248, have)
+                    if !jpeg_refill(g) { return false }
+                    held = word_at(g + 240)
+                    have = word_at(g + 248)
+                }
+                k = k + 1
+            }
+            put_word(g + 240, held)
+            put_word(g + 248, have)
+        }
+        put_word(g + 264, word_at(g + 264) - 1)
+    }
+    return true
+}
+
+// ---- ขยายส่วนที่ย่อและแปลงสี ----
+
+// เขียนแถวของกลุ่มที่ i แถวสุดท้ายของกลุ่มที่ย่อตามตั้งต้องรอกลุ่มถัดไป
+fn jpeg_show(g: Int, i: Int, high: Int) -> Bool {
+    parts = word_at(g + 32)
+    down = word_at(g + 136)
+    if word_at(g + 160) == 0 { return jpeg_colors(g, 0, 8 * word_at(g + 176)) }
+    var waits = false
+    for k in 0..parts {
+        kind = word_at(jpeg_part(g, k) + 80)
+        if kind == 2 || kind == 3 { waits = true }
+    }
+    for k in 0..parts { if !jpeg_wider(g, jpeg_part(g, k), i, high, waits) { return false } }
+    if waits {
+        if i > 0 && !jpeg_colors(g, 2, down) { return false }
+        for k in 0..parts {
+            c = jpeg_part(g, k)
+            size = word_at(c + 144)
+            if word_at(c + 80) != 1 {
+                if size > word_at(c + 112) { return false }
+                copy_bytes(word_at(c + 136), word_at(c + 104) + word_at(c + 112) - size, size)
+            }
+        }
+    }
+    var rows = 8 * down
+    if waits && i != high - 1 { rows = 7 * down }
+    return jpeg_colors(g, 1, rows)
+}
+fn jpeg_wider(g: Int, c: Int, i: Int, high: Int, waits: Bool) -> Bool {
+    kind = word_at(c + 80)
+    line = word_at(c + 56)
+    raw = word_at(c + 104)
+    size = word_at(c + 112)
+    to = word_at(c + 120)
+    if size == 0 { return false }
+    if kind == 1 {
+        long = word_at(c + 144)
+        if waits { copy_bytes(word_at(c + 136), to + size * 2 - long, long) }
+        for r in 0..size / line { row_wider(raw + r * line, line, to + r * line * 2) }
+    }
+    if kind == 4 {
+        across = word_at(c + 64)
+        long = line * across
+        rows = least(size / line, 8 * word_at(c + 88))
+        for r in 0..rows { for n in 0..word_at(c + 72) { for x in 0..long { put_byte_at(to + (r * word_at(c + 72) + n) * long + x, byte_at(raw + r * line + x / across)) } } }
+    }
+    if kind == 2 || kind == 3 {
+        if word_at(c + 16) != 1 { return false }
+        step = line * word_at(c + 64) * 2
+        row = word_at(c + 152)
+        before = word_at(c + 160)
+        if i > 0 { row_taller(g, c, row, before, raw, word_at(c + 136)) }
+        var out = to
+        for r in 0..8 {
+            here = raw + r * line
+            var up = here - line
+            var under = here + line
+            if r == 0 { up = pick_whole(i == 0, raw, row) }
+            if r == 7 { under = here }
+            if r < 7 || i == high - 1 { row_taller(g, c, here, up, under, out) } else {
+                copy_bytes(before, up, line)
+                copy_bytes(row, here, line)
+            }
+            out = out + step
+        }
+    }
+    return true
+}
+// สองแถวจากแถวเดียว ค่าสามส่วนจากแถวนี้และหนึ่งส่วนจากแถวข้าง
+fn row_taller(g: Int, c: Int, here: Int, up: Int, under: Int, to: Int) {
+    line = word_at(c + 56)
+    if word_at(c + 80) == 2 {
+        row_between(here, up, line, to)
+        row_between(here, under, line, to + line)
+    } else {
+        work = word_at(g + 328)
+        row_between(here, up, line, work)
+        row_wider(work, line, to)
+        row_between(here, under, line, work)
+        row_wider(work, line, to + line * 2)
+    }
+}
+// ทีละแปดไบต์: ช่องละสองไบต์ในคำเดียว ค่าไม่เกิน 1022
+fn row_between(here: Int, far: Int, count: Int, to: Int) {
+    var i = 0
+    while i < count {
+        a = word_at(here + i)
+        b = word_at(far + i)
+        low = bit_and(a, 0x00ff00ff00ff00ff) * 3 + bit_and(b, 0x00ff00ff00ff00ff) + 0x0002000200020002
+        high = bit_and(shift_right(a, 8), 0x00ff00ff00ff00ff) * 3 + bit_and(shift_right(b, 8), 0x00ff00ff00ff00ff) + 0x0002000200020002
+        put_word(to + i, bit_or(bit_and(shift_right(low, 2), 0x00ff00ff00ff00ff), shift_left(bit_and(shift_right(high, 2), 0x00ff00ff00ff00ff), 8)))
+        i = i + 8
+    }
+}
+// ไบต์คู่ของ here กับข้างซ้ายและข้างขวา: ผลสองไบต์ต่อค่า
+fn row_pairs(here: Int, left: Int, right: Int) -> Int {
+    main = bit_and(here, 0x00ff00ff00ff00ff) * 3 + 0x0002000200020002
+    a = bit_and(shift_right(main + bit_and(left, 0x00ff00ff00ff00ff), 2), 0x00ff00ff00ff00ff)
+    b = bit_and(shift_right(main + bit_and(right, 0x00ff00ff00ff00ff), 2), 0x00ff00ff00ff00ff)
+    return bit_or(a, shift_left(b, 8))
+}
+fn half_spread(x: Int) -> Int = bit_and(bit_or(bit_and(x, 0xffffffff), shift_left(x, 16)), 0x0000ffff0000ffff)
+// แถวกว้างสองเท่า ปลายทั้งสองเป็นค่าเดิม
+fn row_wider(from: Int, count: Int, start: Int) {
+    var to = start
+    var before = byte_at(from)
+    var here = before
+    end = from + count - 1
+    put_byte_at(to, here)
+    var p = from
+    if count > 9 {
+        put_byte_at(to + 1, shift_right(here * 3 + byte_at(p + 1) + 2, 2))
+        p = p + 1
+        to = to + 2
+        while p + 8 <= end {
+            pairs = row_pairs(word_at(p), word_at(p - 1), word_at(p + 1))
+            fours = row_pairs(shift_right(word_at(p), 8), word_at(p), shift_right(word_at(p + 1), 8))
+            put_word(to, bit_or(half_spread(pairs), shift_left(half_spread(fours), 16)))
+            put_word(to + 8, bit_or(half_spread(shift_right(pairs, 32)), shift_left(half_spread(shift_right(fours, 32)), 16)))
+            p = p + 8
+            to = to + 16
+        }
+        before = byte_at(p - 1)
+        here = byte_at(p)
+    }
+    while p < end {
+        next = byte_at(p + 1)
+        if p != from { put_byte_at(to, shift_right(here * 3 + before + 2, 2)) }
+        put_byte_at(to + 1, shift_right(here * 3 + next + 2, 2))
+        before = here
+        here = next
+        p = p + 1
+        to = to + 2
+    }
+    put_byte_at(to, shift_right(here * 3 + before + 2, 2))
+    put_byte_at(to + 1, here)
+}
+// จำนวนแถวจากที่เก็บแบบ which: 0 ไม่ขยาย 1 ขยายแล้ว 2 แถวที่รอ
+fn jpeg_colors(g: Int, which: Int, count: Int) -> Bool {
+    wide = word_at(g + 24)
+    line = word_at(g + 320)
+    color = word_at(g + 40)
+    channels = word_at(g + 296)
+    parts = word_at(g + 32)
+    rows = least(count, word_at(g + 16) - word_at(g + 312))
+    if rows <= 0 { return true }
+    if color == 6 && parts != 2 { return false }
+    for k in 0..parts { if rows * line > word_at(jpeg_kept(g, k, which) + 8) { return false } }
+    // สีสามช่องที่มีมาไม่ครบสามไม่มีแถวใดให้เขียน
+    if color == 2 && parts < 3 {
+        put_word(g + 312, word_at(g + 312) + rows)
+        return true
+    }
+    // ช่องสีของผลอยู่แยกกัน ห่างกัน plane
+    plane = word_at(g + 16) * wide
+    var to = word_at(g + 304) + word_at(g + 312) * wide
+    var a = word_at(jpeg_kept(g, 0, which))
+    var b = 0
+    var c = 0
+    var d = 0
+    if parts > 1 { b = word_at(jpeg_kept(g, 1, which)) }
+    if parts > 2 { c = word_at(jpeg_kept(g, 2, which)) }
+    if parts > 3 { d = word_at(jpeg_kept(g, 3, which)) }
+    for r in 0..rows {
+        if color == 1 { copy_bytes(to, a, wide) } else if color == 4 {
+            lanes_tint(to, a, c, wide, 22970.0)
+            lanes_green(to + plane, a, b, c, wide)
+            lanes_tint(to + plane * 2, a, b, wide, 29032.0)
+            for k in 0..3 { row_darker(to + k * plane, d, wide, 255) }
+        } else if color == 2 || color == 3 || color == 5 {
+            // YCbCr เป็นสีเมื่อได้ครบทุกแถวแล้ว
+            copy_bytes(to, a, wide)
+            copy_bytes(to + plane, b, wide)
+            copy_bytes(to + plane * 2, c, wide)
+            if color == 3 { for k in 0..3 { row_darker(to + k * plane, d, wide, 0) } }
+        } else {
+            // สองช่องวางติดกันในแถวที่กว้างสามช่อง
+            start = word_at(g + 304)
+            for i in 0..wide { for k in 0..2 {
+                at = (to - start) * 3 + i * 2 + k
+                put_byte_at(start + at % 3 * plane + at / 3, byte_at(pick_whole(k == 0, a, b) + i))
+            } }
+        }
+        a = a + line
+        b = b + line
+        c = c + line
+        d = d + line
+        to = to + wide
+    }
+    put_word(g + 312, word_at(g + 312) + rows)
+    return true
+}
+// คูณด้วยความดำ other เป็น 255 เมื่อต้องกลับสีก่อน
+fn row_darker(to: Int, black: Int, count: Int, other: Int) { for i in 0..count { put_byte_at(to + i, by_byte(bit_xor(byte_at(to + i), other), byte_at(black + i))) } }
+// ที่ของคู่ที่อยู่กับขนาด
+fn jpeg_kept(g: Int, k: Int, which: Int) -> Int {
+    c = jpeg_part(g, k)
+    if which == 2 { return c + 136 }
+    if which == 1 && word_at(c + 80) != 0 { return c + 120 }
+    return c + 104
+}
+fn by_byte(a: Int, b: Int) -> Int {
+    t = a * b + 128
+    return shift_right(t + shift_right(t, 8), 8)
+}
+
+// ---- เขียน ----
+//
+// ก้อน e: 0 ที่เขียนถัดไป 8 บิตที่ค้าง 16 จำนวน 24 DC ก่อนหน้าสามส่วน 64 ตารางหารสองตารางละ 512 1088 รหัสสี่ตารางละ 1024 5184 ลำดับซิกแซก 80 ช่อง
+//   5824 สามก้อนละ 512
+
+fn jpeg_text(bytes: Int, rows: Int, columns: Int, channels: Int) -> Int {
+    e = allocate(7360)
+    clear_lane(e, 920)
+    jpeg_order(e + 5184)
+    var t = text_new(2048)
+    var to = put_hex(t + 32, "ffd8ffe000104a46494600010200000100010000ffc0")
+    put_big_pair(to, 8 + channels * 3)
+    put_byte_at(to + 2, 8)
+    put_big_pair(to + 3, rows)
+    put_big_pair(to + 5, columns)
+    put_byte_at(to + 7, channels)
+    to = to + 8
+    for k in 0..channels {
+        put_byte_at(to, k + 1)
+        put_byte_at(to + 1, 17)
+        put_byte_at(to + 2, least(k, 1))
+        to = to + 3
+    }
+    for k in 0..(channels + 1) / 2 {
+        put_big_pair(to, 0xffdb)
+        put_big_pair(to + 2, 67)
+        put_byte_at(to + 4, k)
+        for i in 0..64 {
+            put_word(e + 64 + k * 512 + i * 8, jpeg_divisor(k, i))
+        }
+        for i in 0..64 { put_byte_at(to + 5 + i, word_at(e + 64 + k * 512 + word_at(e + 5184 + i * 8))) }
+        to = to + 69
+    }
+    for k in 0..channels + 1 { if k < 2 || channels == 3 {
+        // DC แล้ว AC ของความสว่าง แล้วของสี
+        size = usual_codes(k % 2 * 2 + k / 2, to + 5)
+        put_big_pair(to, 0xffc4)
+        put_big_pair(to + 2, size + 3)
+        put_byte_at(to + 4, k % 2 * 16 + k / 2)
+        usual_ready(e + 1088 + k * 1024, to + 5)
+        to = to + 5 + size
+    } }
+    put_big_pair(to, 0xffda)
+    put_big_pair(to + 2, 6 + channels * 2)
+    put_byte_at(to + 4, channels)
+    to = to + 5
+    for k in 0..channels {
+        put_byte_at(to, k + 1)
+        put_byte_at(to + 1, least(k, 1) * 17)
+        to = to + 2
+    }
+    put_byte_at(to, 0)
+    put_byte_at(to + 1, 63)
+    put_byte_at(to + 2, 0)
+    t = text_until(t, to + 3)
+    // ก้อนหนึ่งไม่เกิน 64 ค่า ค่าละไม่เกิน 27 บิต และทุกไบต์อาจต้องมีศูนย์ตาม
+    more = (columns + 7) / 8 * channels * 448 + 64
+    var y = 0
+    while y < rows {
+        t = text_room(t, more)
+        put_word(e, t + 32 + size_of(t))
+        var x = 0
+        while x < columns {
+            jpeg_gather(e + 5824, bytes, rows, columns, channels, y, x)
+            for k in 0..channels { jpeg_put_block(e, e + 5824 + k * 512, e + 24 + k * 8, e + 64 + least(k, 1) * 512, e + 1088 + least(k, 1) * 2048) }
+            x = x + 8
+        }
+        t = text_until(t, word_at(e))
+        y = y + 8
+    }
+    t = text_room(t, 64)
+    put_word(e, t + 32 + size_of(t))
+    // บิตที่เหลือเป็นหนึ่ง
+    var acc = shift_left(word_at(e + 8), 7) + 127
+    var left = word_at(e + 16) + 7
+    while left >= 8 {
+        left = left - 8
+        jpeg_put_byte(e, bit_and(shift_right(acc, left), 255))
+    }
+    put_big_pair(word_at(e), 0xffd9)
+    end = word_at(e) + 2
+    give_back(e, 7360)
+    return text_until(t, end)
+}
+fn jpeg_put_byte(e: Int, x: Int) {
+    p = word_at(e)
+    put_pair(p, x)
+    put_word(e, p + 1)
+    if x == 255 { put_word(e, p + 2) }
+}
+// ตารางมาตรฐานที่คุณภาพ 90
+fn jpeg_divisor(k: Int, i: Int) -> Int {
+    var x = 0
+    if k == 0 { x = hex_byte("100b0a101828333d0c0c0e131a3a3c370e0d1018283945380e11161d3357503e12162538446d674d182337405168715c31404e5767797865485c5f6270646763", i) } else { x = hex_byte("1112182f6363636312151a4263636363181a3863636363632f426363636363636363636363636363636363636363636363636363636363636363636363636363", i) }
+    return greatest((x * 20 + 50) / 100, 1)
+}
+// รหัส * 32 + ความยาว ของแต่ละตัว
+fn usual_ready(to: Int, from: Int) {
+    var code = 0
+    var at = from + 16
+    for l in 1..17 {
+        for i in 0..byte_at(from + l - 1) {
+            put_half(to + byte_at(at) * 4, code * 32 + l)
+            code = code + 1
+            at = at + 1
+        }
+        code = code * 2
+    }
+}
+// ก้อนแปดคูณแปดของแต่ละส่วน จุดนอกภาพใช้จุดที่ขอบ
+fn jpeg_gather(to: Int, bytes: Int, rows: Int, columns: Int, channels: Int, y: Int, x: Int) {
+    for r in 0..8 {
+        line = bytes + least(y + r, rows - 1) * columns * channels
+        for k in 0..8 {
+            p = line + least(x + k, columns - 1) * channels
+            q = to + (r * 8 + k) * 8
+            if channels == 1 { put_word(q, byte_at(p)) } else {
+                red = byte_at(p)
+                green = byte_at(p + 1)
+                blue = byte_at(p + 2)
+                put_word(q, shift_right(red * 19595 + green * 38469 + blue * 7471 + 32767, 16))
+                put_word(q + 512, shift_right(blue * 32768 - red * 11059 - green * 21709 + 8421375, 16))
+                put_word(q + 1024, shift_right(red * 32768 - green * 27439 - blue * 5329 + 8421375, 16))
+            }
+        }
+    }
+}
+// แปดค่าที่ห่างกัน step ไบต์ รอบแรกเก็บทศนิยมไว้สองบิต รอบสองปัดออก
+fn jpeg_waves(q: Int, step: Int, add: Int, by: Int) {
+    a0 = word_at(q)
+    a1 = word_at(q + step)
+    a2 = word_at(q + step * 2)
+    a3 = word_at(q + step * 3)
+    a4 = word_at(q + step * 4)
+    a5 = word_at(q + step * 5)
+    a6 = word_at(q + step * 6)
+    a7 = word_at(q + step * 7)
+    s0 = a0 + a7 + a3 + a4
+    d0 = a0 + a7 - a3 - a4
+    s1 = a1 + a6 + a2 + a5
+    d1 = a1 + a6 - a2 - a5
+    if by == 11 {
+        put_word(q, (s0 + s1 - 1024) * 4)
+        put_word(q + step * 4, (s0 - s1) * 4)
+    } else {
+        put_word(q, shift_right(s0 + 2 + s1, 2))
+        put_word(q + step * 4, shift_right(s0 + 2 - s1, 2))
+    }
+    z = (d0 + d1) * 4433 + add
+    put_word(q + step * 2, shift_right(z + d0 * 6270, by))
+    put_word(q + step * 6, shift_right(z - d1 * 15137, by))
+    t0 = a0 - a7
+    t1 = a1 - a6
+    t2 = a2 - a5
+    t3 = a3 - a4
+    o = (t0 + t2 + t1 + t3) * 9633 + 1024
+    m = o - (t0 + t2) * 3196
+    n = o - (t1 + t3) * 16069
+    u = (t0 + t3) * 7373
+    v = (t1 + t2) * 20995
+    put_word(q + step, shift_right(t0 * 12299 - u + m, by))
+    put_word(q + step * 3, shift_right(t1 * 25172 - v + n, by))
+    put_word(q + step * 5, shift_right(t2 * 16819 - v + m, by))
+    put_word(q + step * 7, shift_right(t3 * 2446 - u + n, by))
+}
+fn jpeg_put_block(e: Int, block: Int, before: Int, qt: Int, codes: Int) {
+    for r in 0..8 { jpeg_waves(block + r * 64, 8, 1024, 11) }
+    for k in 0..8 { jpeg_waves(block + k * 8, 64, 16384, 15) }
+    var acc = word_at(e + 8)
+    var left = word_at(e + 16)
+    var run = 0
+    order = e + 5184
+    for i in 0..64 {
+        at = word_at(order + i * 8)
+        x = word_at(block + at)
+        q = word_at(qt + at)
+        size = shift_right(away(x), 3)
+        var y = 0
+        if size * 2 >= q {
+            y = (size * 2 + q) / (q * 2)
+            if x < 0 { y = 0 - y }
+        }
+        if i == 0 {
+            now = y
+            y = y - word_at(before)
+            put_word(before, now)
+        }
+        if y == 0 && i > 0 { run = run + 1 } else {
+            while run > 15 {
+                f = half_at(codes + 1024 + 960)
+                acc = bit_or(shift_left(acc, bit_and(f, 31)), shift_right(f, 5))
+                left = left + bit_and(f, 31)
+                run = run - 16
+                if left >= 32 { left = jpeg_flush(e, acc, left) }
+            }
+            var bits = 0
+            m = away(y)
+            while shift_right(m, bits) != 0 { bits = bits + 1 }
+            var table = codes
+            if i > 0 { table = codes + 1024 }
+            f = half_at(table + (run * 16 + bits) * 4)
+            acc = bit_or(shift_left(acc, bit_and(f, 31)), shift_right(f, 5))
+            if y < 0 { y = y + shift_left(1, bits) - 1 }
+            acc = bit_or(shift_left(acc, bits), y)
+            left = left + bit_and(f, 31) + bits
+            run = 0
+            if left >= 32 { left = jpeg_flush(e, acc, left) }
+        }
+    }
+    if run > 0 {
+        f = half_at(codes + 1024)
+        acc = bit_or(shift_left(acc, bit_and(f, 31)), shift_right(f, 5))
+        left = left + bit_and(f, 31)
+        if left >= 32 { left = jpeg_flush(e, acc, left) }
+    }
+    put_word(e + 8, bit_and(acc, shift_left(1, left) - 1))
+    put_word(e + 16, left)
+}
+// เขียนสี่ไบต์บนสุดของบิตที่ค้าง
+fn jpeg_flush(e: Int, acc: Int, left: Int) -> Int {
+    x = shift_right(acc, left - 32)
+    p = word_at(e)
+    if without_ff(bit_and(x, 0xffffffff)) {
+        put_big_half(p, x)
+        put_word(e, p + 4)
+    } else { for i in 0..4 { jpeg_put_byte(e, bit_and(shift_right(x, 24 - i * 8), 255)) } }
+    return left - 32
+}

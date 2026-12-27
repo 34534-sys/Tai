@@ -376,12 +376,19 @@ mod kernel {
                 fn wide(sides: &Sides, first: usize, out: &mut [f32]) {
                     sides.choose::<true>(first, out)
                 }
-                if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+                if crate::curves::fuses()
+                    && is_x86_feature_detected!("avx2")
+                    && is_x86_feature_detected!("fma")
+                {
                     // SAFETY: the processor has both.
                     return unsafe { wide(self, first, out) };
                 }
             }
-            self.choose::<{ cfg!(target_arch = "aarch64") }>(first, out)
+            if cfg!(target_arch = "aarch64") && crate::curves::fuses() {
+                self.choose::<true>(first, out)
+            } else {
+                self.choose::<false>(first, out)
+            }
         }
         #[inline(always)]
         fn choose<const FUSED: bool>(&self, first: usize, out: &mut [f32]) {

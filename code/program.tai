@@ -186,9 +186,16 @@ fn helps_of(lines: Array<String>, marks: Array<Int>) -> Array {
         tokens = lex(codes(line_text(lines, marks[i])))
         if marks[i + 1] == 2 || marks[i + 1] < 0 { if has_pair(tokens.texts, "[", "-") { out = push(out, Help(marks[i], 2, "The last item is items[len(items) - 1]")) } }
         if marks[i + 1] < 0 { for x in line_helps(tokens.texts) { out = push(out, Help(marks[i], x.what, x.text)) } }
+        for x in word_helps(line_text(lines, marks[i]), tokens.texts) { out = push(out, Help(marks[i], x.what, x.text)) }
         i += 2
     }
     for x in [
+        Help(0, 1001, "Choose another name, or replace the file with overwrite_text(path, text)"),
+        Help(0, 1002, "Check the path. It starts at the folder where you run tai"),
+        Help(0, 1004, "The options are epochs, batch_size, lr, optimizer and shuffle"),
+        Help(0, 1005, "Read both the same way, e.g. read_csv_as(\"a.csv\", {\"id\": \"String\", \"price\": \"Float64\"})"),
+        Help(0, 1006, "For a table, encode its columns, e.g. json_encode({\"price\": df.price})"),
+        Help(0, 1007, "Give one column of the table, e.g. mean(df.price)"),
         Help(0, 0, "Keep each Int operation within -9223372036854775808 to 9223372036854775807"),
         Help(0, 1, "Check the divisor first, e.g. if n != 0 { print(total / n) }"),
         Help(0, 2, "Check 0 <= i && i < len(items) before reading items[i]"),
@@ -217,6 +224,16 @@ fn has_pair(words: Array<String>, a: String, b: String) -> Bool {
     for i in 1..len(words) { if words[i - 1] == a && words[i] == b { return true } }
     return false
 }
+// ของข้อความผิดที่ kind_of_words ใน run/system.tai รู้จัก
+fn word_helps(text: String, words: Array<String>) -> Array {
+    var out: Array = []
+    if contains(text, "write_csv") { out = push(out, Help(0, 1001, "Choose another name, or replace the file with overwrite_csv(df, path)")) } else if contains(text, "save") {
+        out = push(out, Help(0, 1001, "Choose another name, or replace the file with overwrite_model(model, path)"))
+    }
+    if contains(words, "predict") { out = push(out, Help(0, 1003, "Give a list of rows, also for one row, e.g. predict(model, [[1, 2]])")) }
+    if len(words) > 0 && words[0] == "for" { out = push(out, Help(0, 1007, "Go through one column, e.g. for x in df.price { ... }")) }
+    return out
+}
 fn line_helps(words: Array<String>) -> Array {
     var out: Array = []
     if len(words) < 2 { return out }
@@ -229,6 +246,7 @@ fn line_helps(words: Array<String>) -> Array {
         out = push(out, Help(0, expected(5, 4), "Write for c in split(text, \"\") { ... } for each character"))
     }
     if contains(words, "+") { out = push(out, Help(0, expected(0, 5), "Add one item with items = push(items, value), numbers with vadd(a, b)")) }
+    if contains(words, "mutate") { out = push(out, Help(0, expected(0, 4), "The column holds text. Read it as numbers with read_csv_as(path, {\"price\": \"Float64\"})")) }
     if contains(words, "*") || contains(words, "+") || contains(words, "-") || contains(words, "/") {
         out = push(out, Help(0, expected(0, 4), "Make a number of text with parse_int(\"12\") or parse_float(\"1.5\")"))
     }
@@ -407,7 +425,7 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, li
     var i = 0
     while i < len(shared.queue) {
         n = shared.queue[i]
-        if starts_with(n, "@lanes_") || starts_with(n, "@doubles_") {
+        if starts_with(n, "@lanes_") || starts_with(n, "@doubles_") || starts_with(n, "@octets_") {
             part = lanes_code(cpu, all, n)
             if part.error != "" { return Built([], f"{n}: {part.error}") }
             while len(code) % 16 != 0 { code = push(code, 0) }

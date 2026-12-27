@@ -5,10 +5,27 @@ import low
 struct OwnTensor { shape: Array<Int>, data: Array }
 struct OwnMatrix { rows: Int, cols: Int, data: Array }
 
+fn flag(yes: Bool) -> Int {
+    if yes { return 1 }
+    return 0
+}
 fn is_tensor(x) -> Bool = low_type(x) == "Tensor"
 fn tensor_in(x, n: String) -> OwnTensor {
     if !is_tensor(x) { fail("invalid arguments for " + n) }
     return x
+}
+// Tensor ที่มีกราฟเก็บ node ไว้ในช่องค่า ตัวนี้คือค่าของมันโดยไม่มีกราฟ
+fn plain(t: OwnTensor) -> OwnTensor {
+    if low_tracked(t.data) { return OwnTensor(t.shape, low_values(t.data)) }
+    return t
+}
+// ผล out ของการคำนวณที่ op ซึ่งจำที่มาไว้เมื่อตัวใดตัวหนึ่งมีกราฟ เลขของ op อยู่ใน lib/grad.tai
+fn traced(op: Int, out: OwnTensor, inputs: Array, extra) -> OwnTensor {
+    for x in inputs {
+        t: OwnTensor = x
+        if low_tracked(t.data) { return OwnTensor(out.shape, low_record(op, out.shape, out.data, inputs, extra)) }
+    }
+    return out
 }
 fn values_of(shape: Array<Int>) -> Int {
     if len(shape) > 16 { fail("tensor rank exceeds 16") }
@@ -103,11 +120,11 @@ fn own_shape(x) -> Array<Int> {
     return t.shape
 }
 fn own_flatten(x) -> Array<Float64> {
-    t = tensor_in(x, "flatten")
+    t = plain(tensor_in(x, "flatten"))
     return low_flat(t.data)
 }
 fn own_tensor_at(x, dims) -> Float32 {
-    t = tensor_in(x, "tensor_at")
+    t = plain(tensor_in(x, "tensor_at"))
     coords = whole_dims(dims, "tensor_at")
     if len(coords) != len(t.shape) { fail("tensor index rank mismatch") }
     var p = 0
@@ -121,7 +138,7 @@ fn own_tensor_at(x, dims) -> Float32 {
 fn any_sum(x) -> Float64 {
     if is_tensor(x) {
         t: OwnTensor = x
-        return low_added(t.data)
+        return low_added(low_values(t.data))
     }
     if low_type(x) == "Matrix" {
         m: OwnMatrix = x
@@ -135,8 +152,9 @@ fn any_sum(x) -> Float64 {
 fn own_reshape(x, dims) -> OwnTensor {
     t = tensor_in(x, "reshape")
     shape = whole_dims(dims, "reshape")
-    if values_of(shape) != len(t.data) { fail("reshape changes element count") }
-    return OwnTensor(shape, t.data)
+    data = low_values(t.data)
+    if values_of(shape) != len(data) { fail("reshape changes element count") }
+    return OwnTensor(shape, low_linked(6, shape, data, t.shape, t.data))
 }
 fn own_transpose(x) -> OwnTensor {
     t = tensor_in(x, "transpose")
@@ -144,11 +162,12 @@ fn own_transpose(x) -> OwnTensor {
     if rank < 2 { fail("transpose needs at least two axes") }
     m = t.shape[rank - 2]
     n = t.shape[rank - 1]
-    return OwnTensor(set_at(set_at(t.shape, rank - 2, n), rank - 1, m), low_turned(t.data, m, n))
+    shape = set_at(set_at(t.shape, rank - 2, n), rank - 1, m)
+    return OwnTensor(shape, low_linked(7, shape, low_turned(t.data, m, n), t.shape, t.data))
 }
 fn own_relu(x) -> OwnTensor {
     t = tensor_in(x, "relu")
-    return OwnTensor(t.shape, low_positive(t.data))
+    return OwnTensor(t.shape, low_linked(8, t.shape, low_positive(t.data), t.shape, t.data))
 }
 
 // ---- + - * / ----
@@ -177,12 +196,15 @@ fn tensor_math(op: Int, x, y) -> OwnTensor {
     a = as_tensor(x)
     b = as_tensor(y)
     // ขนาดเท่ากันพบบ่อยที่สุด
-    if op < 4 && a.shape == b.shape { return OwnTensor(a.shape, low_paired(op, a.data, b.data)) }
+    if op < 4 && a.shape == b.shape { return OwnTensor(a.shape, low_linked_two(op, a.shape, low_paired(op, a.data, b.data), a.shape, a.data, b.shape, b.data)) }
     shape = spread(a.shape, b.shape)
-    if op == 4 && low_has_zero(b.data) { fail("division by zero") }
+    p = low_values(a.data)
+    q = low_values(b.data)
+    if op == 4 && low_has_zero(q) { fail("division by zero") }
     if op > 4 { fail("invalid tensor operator") }
-    if len(a.data) == 1 || len(b.data) == 1 || ends_as(a.shape, b.shape) || ends_as(b.shape, a.shape) { return OwnTensor(shape, low_paired(op, a.data, b.data)) }
-    return OwnTensor(shape, low_broadcast(op, a.data, a.shape, b.data, b.shape, shape, values_of(shape)))
+    var out = p
+    if len(p) == 1 || len(q) == 1 || ends_as(a.shape, b.shape) || ends_as(b.shape, a.shape) { out = low_paired(op, p, q) } else { out = low_broadcast(op, p, a.shape, q, b.shape, shape, values_of(shape)) }
+    return OwnTensor(shape, low_linked_two(op, shape, out, a.shape, a.data, b.shape, b.data))
 }
 // op ของค่าที่ไม่รู้ชนิด ตามที่ run/value.tai บอก
 fn any_math(op: Int, x, y) {
@@ -218,8 +240,8 @@ fn tensor_product(a: OwnTensor, b: OwnTensor) -> OwnTensor {
     if first == 2 && second == 2 {
         flat = [m, n]
         whole = low_unset(values_of(flat))
-        low_product(whole, 0, a.data, 0, b.data, 0, [m, k, n, 0], 0)
-        return OwnTensor(flat, whole)
+        low_product(whole, 0, low_values(a.data), 0, low_values(b.data), 0, [m, k, n, 0], 0)
+        return OwnTensor(flat, low_linked_two(5, flat, whole, a.shape, a.data, b.shape, b.data))
     }
     left = slice(a.shape, 0, max(first - 2, 0))
     right = slice(b.shape, 0, max(second - 2, 0))
@@ -229,6 +251,6 @@ fn tensor_product(a: OwnTensor, b: OwnTensor) -> OwnTensor {
     if second > 1 { shape = push(shape, n) }
     count = values_of(shape)
     out = low_unset(count)
-    for i in 0..count / (m * n) { low_product(out, i * m * n, a.data, low_place(i, left, batch) * m * k, b.data, low_place(i, right, batch) * k * n, [m, k, n, 0], 0) }
-    return OwnTensor(shape, out)
+    low_products(out, low_values(a.data), left, low_values(b.data), right, batch, [m, k, n])
+    return OwnTensor(shape, low_linked_two(5, shape, out, a.shape, a.data, b.shape, b.data))
 }

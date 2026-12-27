@@ -1,0 +1,40 @@
+// รูปภาพเป็น Tensor ของ [ช่องสี, แถว, คอลัมน์] ค่าจาก 0 ถึง 1 เฉพาะ PNG และ JPEG
+import low
+import tensor
+
+fn picture_in(x) -> OwnTensor {
+    if low_type(x) != "Tensor" { fail(f"expected Tensor, got {low_type(x)}") }
+    return plain(x)
+}
+fn need_sides(t: OwnTensor, before: String) {
+    if len(t.shape) != 3 { fail(f"{before}a picture is a Tensor of [channels, rows, columns], got {t.shape}") }
+}
+fn own_read_image(path: String) -> OwnTensor {
+    found = low_read_picture(path)
+    return OwnTensor(slice(found, 0, 3), found[3])
+}
+fn put_picture(path: String, x, new: Int) {
+    t: OwnTensor = picture_in(x)
+    low_may_write(path)
+    before = path + ": "
+    need_sides(t, before)
+    if t.shape[1] > 16384 || t.shape[2] > 16384 { fail(f"{before}the picture is {t.shape[2]} x {t.shape[1]}, no side may be longer than 16384") }
+    if t.shape[0] != 1 && t.shape[0] != 3 { fail(f"{before}a picture has 1 or 3 channels, got {t.shape[0]}") }
+    if low_has_nan(t.data) { fail(before + "the picture has a value that is not a number") }
+    parts = split(path, ".")
+    end = lower(parts[len(parts) - 1])
+    var kind = 0
+    if end == "jpg" || end == "jpeg" { kind = 1 } else if end != "png" { fail(before + "the name of a picture ends in .png, .jpg or .jpeg") }
+    low_write_picture(path, new, kind, t.shape, t.data)
+}
+fn own_write_image(path: String, x) { put_picture(path, x, 1) }
+fn own_overwrite_image(path: String, x) { put_picture(path, x, 0) }
+fn own_resize_image(x, high: Int, wide: Int) -> OwnTensor {
+    t: OwnTensor = picture_in(x)
+    need_sides(t, "")
+    if high < 1 || high > 16384 || wide < 1 || wide > 16384 { fail("a side of a picture is from 1 to 16384") }
+    made = [t.shape[0], high, wide]
+    values_of(made)
+    values_of([t.shape[0], t.shape[1], wide])
+    return OwnTensor(made, low_resize(t.data, t.shape, high, wide))
+}

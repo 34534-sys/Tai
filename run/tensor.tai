@@ -5,11 +5,7 @@ fn single_in(at: Int, i: Int) -> Float64 = memory_single(half_at(at + i * 4))
 fn put_single(at: Int, i: Int, x: Float64) { put_half(at + i * 4, memory_single_bits(x)) }
 // ก้อนที่ใหญ่กว่า 1,008 ไบต์ของระบบเริ่มที่ผลคูณของ 512 ค่าที่ 128 จึงลงตัวกับ cache line ซึ่งหน่วยคำนวณเมทริกซ์ของแมคทำเร็วกว่าหลายเท่า
 fn singles_at(x: Int) -> Int = x + 128
-fn singles_new(count: Int) -> Int {
-    out = list_new(25, count)
-    set_size(out, count)
-    return out
-}
+fn singles_new(count: Int) -> Int = list_made(25, count, count * 4 + 128)
 fn low_unset(count: Int) -> Int = give(5, singles_new(count))
 fn low_singles(count: Int, x: Float64) -> Int {
     out = singles_new(count)
@@ -44,7 +40,8 @@ fn low_flat(data: Int) -> Int {
     return give(5, out)
 }
 // บวกตามลำดับ ผลรวมของศูนย์ที่ติดลบล้วนยังติดลบ
-fn low_added(data: Int) -> Int {
+fn low_added(node: Int) -> Int {
+    data = singles_of(node)
     var sum = memory_as_real(shift_left(1, 63))
     for i in 0..size_of(data) { sum = sum + single_in(singles_at(data), i) }
     return give(3, memory_bits(sum))
@@ -87,7 +84,9 @@ fn low_math(op: Int, t: Int, x: Int, u: Int, y: Int) -> Int = value_math(op, t, 
 fn low_sum(tag: Int, x: Int) -> Int = value_sum(tag, x)
 
 // op: 1 + 2 - 3 * 4 / ด้านที่สั้นกว่าเริ่มใหม่เมื่อหมด และยาวหารด้านที่ยาวลงตัว
-fn low_paired(op: Int, a: Int, b: Int) -> Int {
+fn low_paired(op: Int, x: Int, y: Int) -> Int {
+    a = singles_of(x)
+    b = singles_of(y)
     count = greatest(size_of(a), size_of(b))
     out = singles_new(count)
     at = allocate(48)
@@ -149,7 +148,6 @@ fn spread_place(start: Int, shape: Int, out: Int) -> Int {
     }
     return p
 }
-fn low_place(i: Int, shape: Int, out: Int) -> Int = give(2, spread_place(i, shape, out))
 fn low_broadcast(op: Int, a: Int, first: Int, b: Int, second: Int, shape: Int, count: Int) -> Int {
     out = singles_new(count)
     for i in 0..count {
@@ -163,13 +161,15 @@ fn low_broadcast(op: Int, a: Int, first: Int, b: Int, second: Int, shape: Int, c
     }
     return give(5, out)
 }
-fn low_positive(data: Int) -> Int {
+fn low_positive(node: Int) -> Int {
+    data = singles_of(node)
     out = singles_new(size_of(data))
     lanes_positive(singles_at(out), singles_at(data), size_of(data))
     return give(5, out)
 }
 // สลับสองแกนสุดท้ายซึ่งยาว m และ n ทีละช่อง 32 x 32 ทั้งสองฝั่งจึงอยู่ใกล้กัน
-fn low_turned(data: Int, m: Int, n: Int) -> Int {
+fn low_turned(node: Int, m: Int, n: Int) -> Int {
+    data = singles_of(node)
     count = size_of(data)
     out = singles_new(count)
     var from = 0
@@ -209,7 +209,7 @@ fn singles_same(a: Int, b: Int) -> Bool {
 }
 fn tensor_same(x: Int, y: Int) -> Bool {
     if is_matrix(x) { return shape_item(x, 0) == shape_item(y, 0) && shape_item(x, 1) == shape_item(y, 1) && singles_same(shape_item(x, 2), shape_item(y, 2)) }
-    return list_same(shape_item(x, 0), shape_item(y, 0)) && singles_same(shape_item(x, 1), shape_item(y, 1))
+    return list_same(shape_item(x, 0), shape_item(y, 0)) && singles_same(singles_of(shape_item(x, 1)), singles_of(shape_item(y, 1)))
 }
 fn tensor_text(start: Int, x: Int) -> Int {
     if is_matrix(x) {
@@ -217,7 +217,7 @@ fn tensor_text(start: Int, x: Int) -> Int {
         return text_append(text_add_whole(t, shape_item(x, 1)), ")")
     }
     shape = shape_item(x, 0)
-    data = shape_item(x, 1)
+    data = singles_of(shape_item(x, 1))
     var t = text_append(text_add_list(text_append(start, "Tensor"), shape), " ")
     if size_of(data) > 64 {
         for i in 0..8 {

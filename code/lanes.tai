@@ -1,6 +1,7 @@
 // วงที่คิดหลายค่าพร้อมกันด้วยรีจิสเตอร์กว้าง 16 ไบต์
 //
-// ฟังก์ชันใน run/lanes.tai ที่ชื่อขึ้นต้นด้วย lanes_ (ค่าละสี่ไบต์ ครั้งละสี่ค่า) หรือ doubles_ (ค่าละแปดไบต์ ครั้งละสองค่า)
+// ฟังก์ชันใน run/lanes.tai ที่ชื่อขึ้นต้นด้วย lanes_ (ค่าละสี่ไบต์ ครั้งละสี่ค่า) doubles_ (ค่าละแปดไบต์ ครั้งละสองค่า)
+// หรือ octets_ (จำนวนเต็ม 0 ถึง 255 ครั้งละสิบหกค่า บวกและลบวนรอบ)
 // ไม่ผ่านตัวแปลงปกติ ทั้งฟังก์ชันคือ for i in 0..count วงเดียว และแต่ละรอบไม่ขึ้นกับรอบอื่น จึงคิดพร้อมกันได้
 // พารามิเตอร์ Int คือที่อยู่หรือจำนวน พารามิเตอร์ Float64 คือค่าเดียวที่ใช้ทุกรอบ ปัดเป็นขนาดของค่าก่อนเริ่ม
 //
@@ -11,6 +12,16 @@
 //   sqrt(x) abs(x)
 //   bits(n)                 จำนวนเต็มในบิตของค่า bits_add bits_sub bits_and bits_or bits_left bits_right ทำกับบิต
 //   note_top(p, j, x)       หลังจบวง ช่องสี่ไบต์ที่ j จาก p คือบิตที่มากที่สุดของทุก abs(x) ตั้งต้นที่ศูนย์
+//   note_most(p, j, x)      หลังจบวง ช่องสี่ไบต์ที่ j จาก p คือค่า x ที่มากที่สุด ตั้งต้นที่ -inf
+// ใน lanes_ อีกสองอย่าง
+//   byte_lane(p, i)         ไบต์ที่ i จากที่อยู่ p เป็น Float32
+//   put_byte(p, i, x)       ส่วนเต็มของ x เป็นไบต์ที่ i ต่ำกว่า 0 เป็น 0 เกิน 255 เป็น 255
+// ใน octets_ มี + - lane put_lane bits_and bits_or bits_xor pick กับ
+//   lower_of(a, b) upper_of(a, b)  ค่าน้อย ค่ามาก
+//   middle_up(a, b)         (a + b + 1) / 2
+//   added(a, b)             a + b ไม่เกิน 255
+//   same(a, b)              ทุกบิตเป็น 1 เมื่อเท่ากัน ใช้กับ pick
+//   note_sum(p, j, x)       หลังจบวง ช่องสี่ไบต์ที่ j จาก p คือผลบวกของทุก x
 //   lane_...(x)             ฟังก์ชันอื่นในไฟล์ ใส่ลงไปทั้งตัว
 import tree
 import arm64
@@ -22,6 +33,9 @@ import lower
 struct Lane { op: Int, a: Int, b: Int, c: Int, by: Int }
 // op ที่มีค่าเดิมตลอดวง: 1 ตัวเลข 2 พารามิเตอร์ทศนิยมที่ by 3 ค่ามากที่สุดของช่อง by จากที่อยู่ a
 //   10 อ่านจาก a 11 เขียน b ที่ a 12 บวก 13 ลบ 14 คูณ 15 หาร 16 ราก 17 ค่าสัมบูรณ์ 18 กลับเครื่องหมาย 19 a + b * c
+//   4 ค่ามากที่สุดแบบทศนิยมของช่อง by จากที่อยู่ a 30 ค่าน้อย 31 ค่ามากของ a กับ b 32 รวมเข้าค่ามากที่สุดแบบทศนิยม
+//   5 ผลบวกของช่อง by จากที่อยู่ a 41 รวมไบต์ของ b เข้าผลบวก c คือศูนย์ 42 อ่านไบต์จาก a 43 เขียนไบต์ b ที่ a
+//   ทีละไบต์: 33 บวก 34 ลบ 35 ค่ากลาง 37 ค่าน้อย 38 ค่ามาก 39 เท่ากัน 40 บวกไม่เกิน 255 ส่วน 36 คือ xor
 //   20 น้อยกว่า 21 ไม่มากกว่า 22 เลือก 23 บวกบิต 24 ลบบิต 25 เลื่อนซ้าย by 26 เลื่อนขวา by 27 and 28 or 29 ค่ามากที่สุดของ a กับ b
 struct Lanes { all: Array, names: Dict<Int>, ints: Dict<Int>, routines: Dict, size: Int, got: Int, error: String }
 
@@ -71,7 +85,13 @@ fn double_bits(x: Float64) -> Int {
     }
     return (exponent + 1022) * 4503599627370496 + int(m * 4503599627370496.0)
 }
+fn is_load(op: Int) -> Bool = op == 10 || op == 42
+fn is_store(op: Int) -> Bool = op == 11 || op == 43
+// ค่าที่สะสมทุกรอบอยู่ในรีจิสเตอร์ของตัวมันเอง
+fn is_noted(op: Int) -> Bool = op == 29 || op == 32 || op == 41
+fn starts_at_zero(op: Int) -> Bool = op == 3 || op == 5
 fn number_lane(s: Lanes, x: Float64) -> Lanes {
+    if s.size == 1 { return with_lane(s, 1, -1, -1, -1, int(x) * 16843009) }
     if s.size == 4 { return with_lane(s, 1, -1, -1, -1, single_bits(x)) }
     return with_lane(s, 1, -1, -1, -1, double_bits(x))
 }
@@ -114,6 +134,11 @@ fn lane_of(s: Lanes, x: Expr) -> Lanes {
             }
         }
         Both(op, a, b) {
+            if s.size == 1 {
+                if op == "+" { return one_lane(s, 33, [a, b], 0) }
+                if op == "-" { return one_lane(s, 34, [a, b], 0) }
+                return lanes_wrong(s, "no such operator on many bytes: " + op)
+            }
             for i, n in ["+", "-", "*", "/"] { if n == op { return one_lane(s, 12 + i, [a, b], 0) } }
             if op == "<" { return one_lane(s, 20, [a, b], 0) }
             if op == "<=" { return one_lane(s, 21, [a, b], 0) }
@@ -131,10 +156,16 @@ fn called_lane(s: Lanes, n: String, args: Array) -> Lanes {
         if p < 0 { return lanes_wrong(s, "lane needs a parameter") }
         return with_lane(s, 10, p, -1, -1, 0)
     }
+    if s.size == 1 { for i, name in ["middle_up", "bits_xor", "lower_of", "upper_of", "same", "added"] { if n == name { return one_lane(s, 35 + i, args, 0) } } }
+    if n == "byte_lane" && s.size == 4 {
+        p = pointer_of(s, args[0])
+        if p < 0 { return lanes_wrong(s, "byte_lane needs a parameter") }
+        return with_lane(s, 42, p, -1, -1, 0)
+    }
     if n == "sqrt" { return one_lane(s, 16, args, 0) }
     if n == "abs" { return one_lane(s, 17, args, 0) }
     if n == "fused" { return one_lane(s, 19, args, 0) }
-    if n == "pick" { return one_lane(s, 22, args, 0) }
+    if n == "pick" { return limited(s, args) }
     if n == "bits" { return with_lane(s, 1, -1, -1, -1, whole_of(args[0])) }
     if n == "bits_add" { return one_lane(s, 23, args, 0) }
     if n == "bits_sub" { return one_lane(s, 24, args, 0) }
@@ -155,6 +186,27 @@ fn called_lane(s: Lanes, n: String, args: Array) -> Lanes {
     }
     return lanes_wrong(s, "cannot call it for many values: " + n)
 }
+// pick(p < q, q, p) และ pick(p < q, p, q) คือค่ามากและค่าน้อย เมื่อตัวหนึ่งเป็นตัวเลขที่ไม่ใช่ศูนย์ ซึ่งศูนย์สองแบบทำให้ต่าง
+fn limited(start: Lanes, args: Array) -> Lanes {
+    match args[0] {
+        Both(op, p, q) { if op == "<" {
+            var s = start
+            var got: Array<Int> = []
+            for x in [p, q, args[1], args[2]] {
+                s = lane_of(s, x)
+                got = push(got, s.got)
+            }
+            if s.error != "" { return s }
+            var way = 0
+            if got[2] == got[1] && got[3] == got[0] { way = 31 }
+            if got[2] == got[0] && got[3] == got[1] { way = 30 }
+            limit = s.all[got[2]]
+            if way != 0 && limit.op == 1 && limit.by != 0 { return with_lane(s, way, got[2], got[3], -1, 0) }
+        } }
+        else {}
+    }
+    return one_lane(start, 22, args, 0)
+}
 fn lane_steps(start: Lanes, body: Array) -> Lanes {
     var s = start
     for one in body { if s.error == "" { match one.step {
@@ -170,12 +222,27 @@ fn lane_steps(start: Lanes, body: Array) -> Lanes {
                 if n == "put_lane" {
                     s = lane_of(s, args[2])
                     s = with_lane(s, 11, p, s.got, -1, 0)
+                } else if n == "put_byte" && s.size == 4 {
+                    s = lane_of(s, args[2])
+                    s = with_lane(s, 43, p, s.got, -1, 0)
+                } else if n == "note_sum" && s.size == 1 {
+                    s = lane_of(s, args[2])
+                    value = s.got
+                    s = with_lane(s, 1, -1, -1, -1, 0)
+                    zero = s.got
+                    s = with_lane(s, 5, p, -1, -1, whole_of(args[1]))
+                    s = with_lane(s, 41, s.got, value, zero, 0)
                 } else if n == "note_top" {
                     s = lane_of(s, args[2])
                     s = with_lane(s, 17, s.got, -1, -1, 0)
                     value = s.got
                     s = with_lane(s, 3, p, -1, -1, whole_of(args[1]))
                     s = with_lane(s, 29, s.got, value, -1, 0)
+                } else if n == "note_most" {
+                    s = lane_of(s, args[2])
+                    value = s.got
+                    s = with_lane(s, 4, p, -1, -1, whole_of(args[1]))
+                    s = with_lane(s, 32, s.got, value, -1, 0)
                 } else { s = lanes_wrong(s, "cannot do it for many values: " + n) }
             }
             else { s = lanes_wrong(s, "cannot do it for many values") }
@@ -184,7 +251,7 @@ fn lane_steps(start: Lanes, body: Array) -> Lanes {
     } } }
     return s
 }
-// รีจิสเตอร์ของทุกค่า held คือค่าที่เหมือนเดิมตลอดวงตามลำดับ registers ที่เป็นลบคือที่ในหน่วยความจำ: -1 คือก้อนแรกใต้ stack
+// รีจิสเตอร์ของทุกค่า held คือค่าที่เหมือนเดิมตลอดวงตามลำดับ registers ที่เป็นลบคือก้อนใน stack
 struct Seats { registers: Array<Int>, held: Array<Int>, error: String }
 fn seats_of(all: Array, cpu: Int) -> Seats {
     var registers: Array<Int> = []
@@ -194,13 +261,13 @@ fn seats_of(all: Array, cpu: Int) -> Seats {
         registers = push(registers, 0)
         last = push(last, i)
         if x.op >= 11 {
-            if x.op != 11 && x.a >= 0 { last[x.a] = i }
+            if !is_store(x.op) && x.op != 42 && x.a >= 0 { last[x.a] = i }
             if x.b >= 0 { last[x.b] = i }
             if x.c >= 0 { last[x.c] = i }
         }
     }
     // ค่ามากที่สุดถูกเขียนทุกรอบ จึงได้รีจิสเตอร์ก่อนค่าอื่น
-    for i, x in all { if x.op == 3 { held = push(held, i) } }
+    for i, x in all { if x.op >= 3 && x.op <= 5 { held = push(held, i) } }
     for i, x in all { if x.op < 3 { held = push(held, i) } }
     var free: Array<Bool> = []
     for r in 0..32 { free = push(free, cpu == 0 && (r < 7 || r >= 16) || cpu == 1 && r < 8) }
@@ -210,27 +277,29 @@ fn seats_of(all: Array, cpu: Int) -> Seats {
     for v in held {
         if cpu == 1 && next < 8 {
             below += 1
-            if below > 7 { return Seats([], [], "too many values that stay the same") }
+            if below > 24 { return Seats([], [], "too many values that stay the same") }
             registers[v] = -below
         } else {
-            if next < 18 && cpu == 0 { return Seats([], [], "too many values that stay the same") }
+            if next < 8 && cpu == 0 { return Seats([], [], "too many values that stay the same") }
             registers[v] = next
             free[next] = false
             next -= 1
         }
     }
-    for i, x in all { if x.op == 29 { registers[i] = registers[x.a] } else if x.op >= 10 {
+    // บน x86-64 รีจิสเตอร์ที่ค่าเดิมไม่ได้ใช้ยังว่าง
+    if cpu == 1 { for v in 8..next + 1 { free[v] = true } }
+    for i, x in all { if is_noted(x.op) { registers[i] = registers[x.a] } else if x.op >= 10 {
         var taken = -1
         uses = [x.a, x.b, x.c]
-        if x.op != 10 {
-            for k, v in uses { if v >= 0 && !(k == 0 && x.op == 11) { if last[v] == i && all[v].op >= 10 && all[v].op != 29 {
+        if !is_load(x.op) {
+            for k, v in uses { if v >= 0 && !(k == 0 && is_store(x.op)) { if last[v] == i && all[v].op >= 10 && !is_noted(all[v].op) {
                 if !free[registers[v]] {
                     free[registers[v]] = true
                     if taken < 0 && k == 0 { taken = registers[v] }
                 }
             } } }
         }
-        if x.op != 11 {
+        if !is_store(x.op) {
             if taken < 0 { for r in 0..32 { if taken < 0 && free[r] { taken = r } } }
             if taken < 0 { return Seats([], [], "too many values at once") }
             registers[i] = taken
@@ -247,12 +316,23 @@ fn a_all(d: Int, n: Int) -> Int = three(0x4ea01c00, d, n, n)
 fn arm_lane(x: Lane, i: Int, r: Array<Int>, size: Int, part: Int, whole: Bool) -> Array<Int> {
     d = r[i]
     if x.op < 10 { return [] }
+    if x.op == 42 {
+        if whole { return [0xbd400000 + part * 1024 + x.a * 32 + d, 0x2f08a400 + d * 33, 0x2f10a400 + d * 33, 0x6e21d800 + d * 33] }
+        return [0x3d400000 + x.a * 32 + d, 0x7e21d800 + d * 33]
+    }
+    if x.op == 43 {
+        packed = [0x4ea1b800 + r[x.b] * 32 + 7, 0x0e6148e7, 0x2e2128e7]
+        if whole { return push(packed, 0xbd000000 + part * 1024 + x.a * 32 + 7) }
+        return push(packed, 0x3d000000 + x.a * 32 + 7)
+    }
     if x.op == 10 {
         if whole { return [0x3dc00000 + part * 1024 + x.a * 32 + d] }
+        if size == 1 { return [0x3d400000 + x.a * 32 + d] }
         return [0xbd400000 + (size / 4 - 1) * 0x40000000 + x.a * 32 + d]
     }
     if x.op == 11 {
         if whole { return [0x3d800000 + part * 1024 + x.a * 32 + r[x.b]] }
+        if size == 1 { return [0x3d000000 + x.a * 32 + r[x.b]] }
         return [0xbd000000 + (size / 4 - 1) * 0x40000000 + x.a * 32 + r[x.b]]
     }
     a = r[x.a]
@@ -262,6 +342,12 @@ fn arm_lane(x: Lane, i: Int, r: Array<Int>, size: Int, part: Int, whole: Bool) -
     if x.op == 25 { return [0x4f205400 + x.by * 65536 + a * 32 + d] }
     if x.op == 26 { return [0x4f000400 + (64 - x.by) * 65536 + a * 32 + d] }
     b = r[x.b]
+    if x.op >= 33 && x.op <= 40 { return [three([0x4e208400, 0x6e208400, 0x6e201400, 0x6e201c00, 0x6e206c00, 0x6e206400, 0x6e208c00, 0x6e200c00][x.op - 33], d, a, b)] }
+    if x.op == 41 {
+        // บวกคู่ติดกันเป็นสิบหกบิต แล้วรวมเข้าสี่ช่องของผลบวก
+        if whole { return [0x6e202800 + b * 32 + 7, 0x6e606800 + 7 * 32 + d] }
+        return [0x5e010400 + b * 32 + 7, 0x6e202800 + 7 * 33, 0x6e606800 + 7 * 32 + d]
+    }
     if x.op == 12 { return [a_wide(0x4e20d400, size, d, a, b)] }
     if x.op == 13 { return [a_wide(0x4ea0d400, size, d, a, b)] }
     if x.op == 14 { return [a_wide(0x6e20dc00, size, d, a, b)] }
@@ -271,6 +357,12 @@ fn arm_lane(x: Lane, i: Int, r: Array<Int>, size: Int, part: Int, whole: Bool) -
     if x.op == 23 { return [three(0x4ea08400, d, a, b)] }
     if x.op == 24 { return [three(0x6ea08400, d, a, b)] }
     if x.op == 27 { return [three(0x4e201c00, d, a, b)] }
+    if x.op == 30 { return [a_wide(0x4ea0f400, size, d, a, b)] }
+    if x.op == 31 { return [a_wide(0x4e20f400, size, d, a, b)] }
+    if x.op == 32 {
+        if whole { return [three(0x4e20f400, d, d, b)] }
+        return [0x4e040400 + b * 32 + 7, three(0x4e20f400, d, d, 7)]
+    }
     if x.op == 28 { return [three(0x4ea01c00, d, a, b)] }
     if x.op == 29 {
         if whole { return [three(0x6ea06400, d, d, b)] }
@@ -289,19 +381,29 @@ fn arm_round(all: Array, r: Array<Int>, size: Int, times: Int, whole: Bool, poin
     for part in 0..times { for i, x in all { for w in arm_lane(x, i, r, size, part, whole) { out = push(out, w) } } }
     var by = size
     if whole { by = times * 16 }
-    for p in pointers { out = push(out, a_add_by(1, p, p, by)) }
+    for p in pointers {
+        var step = by
+        for x in all { if (x.op == 42 || x.op == 43) && x.a == p { step = by / 4 } }
+        out = push(out, a_add_by(1, p, p, step))
+    }
     return out
 }
 fn arm_lanes(all: Array, seats: Seats, size: Int, count: Int, pointers: Array<Int>) -> Array<Int> {
     r = seats.registers
-    var out: Array<Int> = [a_mov(1, 9, count)]
+    var out: Array<Int> = []
+    // v8 ถึง v15 ของผู้เรียกต้องเหมือนเดิม
+    many = len(seats.held) > 16
+    if many { out = [0x6dbc27e8, 0x6d012fea, 0x6d0237ec, 0x6d033fee] }
+    out = push(out, a_mov(1, 9, count))
     for v in seats.held {
         x = all[v]
-        if x.op == 3 { out = push(out, three(0x6e201c00, r[v], r[v], r[v])) } else if x.op == 2 {
+        if starts_at_zero(x.op) { out = push(out, three(0x6e201c00, r[v], r[v], r[v])) } else if x.op == 2 {
             if size == 4 { out = push(push(out, 0x1e624000 + x.by * 32 + r[v]), 0x4e040400 + r[v] * 32 + r[v]) } else { out = push(out, 0x4e080400 + x.by * 32 + r[v]) }
         } else {
-            for w in a_constant(10, x.by) { out = push(out, w) }
-            out = push(out, 0x4e040c00 + (size / 4 - 1) * 0x40000 + 10 * 32 + r[v])
+            var bits = x.by
+            if x.op == 4 { bits = 0xff800000 }
+            for w in a_constant(10, bits) { out = push(out, w) }
+            out = push(out, 0x4e040c00 + size / 8 * 0x40000 + 10 * 32 + r[v])
         }
     }
     four = arm_round(all, r, size, 4, true, pointers)
@@ -324,23 +426,26 @@ fn arm_lanes(all: Array, seats: Seats, size: Int, count: Int, pointers: Array<In
     }
     for v in seats.held {
         x = all[v]
+        if x.op == 4 { out = push(push(out, 0x6e30f800 + r[v] * 32 + 7), 0xbd000000 + x.by * 1024 + x.a * 32 + 7) }
+        if x.op == 5 { out = push(push(out, 0x4eb1b800 + r[v] * 32 + 7), 0xbd000000 + x.by * 1024 + x.a * 32 + 7) }
         if x.op == 3 { out = push(push(out, 0x6eb0a800 + r[v] * 32 + 7), 0xbd000000 + x.by * 1024 + x.a * 32 + 7) } }
+    if many { for w in [0x6d412fea, 0x6d4237ec, 0x6d433fee, 0x6cc427e8] { out = push(out, w) } }
     return push(out, a_ret())
 }
 
 // ---- x86-64: xmm15 เป็นที่พัก rax คือลำดับของค่าแรกในรอบ r10 คือรอบที่เหลือ ----
 
-// m ที่เป็นลบคือก้อนใต้ stack ซึ่งหารด้วย 16 ลงตัว
+// m ที่เป็นลบคือก้อนที่ -m จากท้ายของ stack 392 ไบต์ที่ฟังก์ชันขอไว้ ที่อยู่หารด้วย 16 ลงตัว
 fn x_all(first: Int, ops: Array<Int>, d: Int, m: Int) -> Array<Int> {
     if m >= 0 { return x_pair(first, 0, ops, d, m) }
-    return x_memory(first, 0, ops, d, 4, -1, 0, m * 16 - 8, false)
+    return x_memory(first, 0, ops, d, 4, -1, 0, m * 16 + 384, false)
 }
 fn x_move(d: Int, m: Int) -> Array<Int> {
     if d == m { return [] }
     return x_all(-1, [0x0f, 0x28], d, m)
 }
 fn x_first(size: Int) -> Int {
-    if size == 4 { return -1 }
+    if size < 8 { return -1 }
     return 0x66
 }
 // d = a op b เมื่อคำสั่งเขียนทับตัวแรก end คือตัวเลขท้ายคำสั่ง
@@ -363,14 +468,31 @@ fn x_fma(size: Int, d: Int, b: Int, c: Int) -> Array<Int> {
     if c >= 0 { base = c }
     out = [0xc4, (1 - d / 8) * 128 + 64 + (1 - base / 8) * 32 + 2, wide * 128 + (15 - b) * 8 + 1, 0xb8]
     if c >= 0 { return push(out, 192 + d % 8 * 8 + c % 8) }
-    return after(push(push(out, 128 + d % 8 * 8 + 4), 0x24), some_bytes(c * 16 - 8, 4))
+    return after(push(push(out, 128 + d % 8 * 8 + 4), 0x24), some_bytes(c * 16 + 384, 4))
+}
+// อ่านและเขียนทีละไบต์ กับการแปลงไบต์เป็น Float32 ผ่าน r11
+fn x_bytes(x: Lane, d: Int, r: Array<Int>, size: Int, part: Int, whole: Bool) -> Array<Int> {
+    base = [7, 6, 2, 1, 8, 9][x.a]
+    if is_load(x.op) {
+        var got = x_memory(0x66, 0, [0x0f, 0x6e], d, base, 0, 0, part * 4, false)
+        if !whole { got = after(x_memory(-1, 0, [0x0f, 0xb6], 11, base, 0, 0, 0, false), x_pair(0x66, 0, [0x0f, 0x6e], d, 11)) }
+        if x.op == 10 { return got }
+        zero = x_pair(-1, 0, [0x0f, 0x57], 15, 15)
+        return all_of([got, zero, x_pair(0x66, 0, [0x0f, 0x60], d, 15), x_pair(0x66, 0, [0x0f, 0x61], d, 15), x_pair(-1, 0, [0x0f, 0x5b], d, d)])
+    }
+    var ready = x_move(15, r[x.b])
+    if x.op == 43 { ready = all_of([x_all(0xf3, [0x0f, 0x5b], 15, r[x.b]), x_pair(0x66, 0, [0x0f, 0x6b], 15, 15), x_pair(0x66, 0, [0x0f, 0x67], 15, 15)]) }
+    if whole { return after(ready, x_memory(0x66, 0, [0x0f, 0x7e], 15, base, 0, 0, part * 4, false)) }
+    return all_of([ready, x_pair(0x66, 0, [0x0f, 0x7e], 15, 11), x_memory(-1, 0, [0x88], 11, base, 0, 0, 0, false)])
 }
 fn x_lane(x: Lane, i: Int, r: Array<Int>, size: Int, part: Int, whole: Bool, fused: Bool) -> Array<Int> {
     d = r[i]
     if x.op < 10 { return [] }
     first = x_first(size)
+    if x.op == 42 || x.op == 43 || size == 1 && !whole && (x.op == 10 || x.op == 11) { return x_bytes(x, d, r, size, part, whole) }
     var times = 2
     if size == 8 { times = 3 }
+    if size == 1 { times = 0 }
     var one = 0xf3
     if size == 8 { one = 0xf2 }
     if whole { one = -1 }
@@ -386,6 +508,13 @@ fn x_lane(x: Lane, i: Int, r: Array<Int>, size: Int, part: Int, whole: Bool, fus
     if x.op == 25 { return all_of([x_move(d, a), x_slide(6, 4, d, x.by)]) }
     if x.op == 26 { return all_of([x_move(d, a), x_slide(4, 4, d, x.by)]) }
     b = r[x.b]
+    if x.op == 36 { return x_three(-1, [0x0f, 0x57], d, a, b, []) }
+    if x.op >= 33 && x.op <= 40 { return x_three(0x66, [0x0f, [0xfc, 0xf8, 0xe0, 0, 0xda, 0xde, 0x74, 0xdc][x.op - 33]], d, a, b, []) }
+    if x.op == 41 {
+        var alone: Array<Int> = []
+        if !whole { alone = after(x_slide(7, 8, 15, 15), x_slide(3, 8, 15, 15)) }
+        return all_of([x_move(15, b), alone, x_all(0x66, [0x0f, 0xf6], 15, r[x.c]), x_all(0x66, [0x0f, 0xd4], d, 15)])
+    }
     if x.op == 12 { return x_three(first, [0x0f, 0x58], d, a, b, []) }
     if x.op == 13 { return x_three(first, [0x0f, 0x5c], d, a, b, []) }
     if x.op == 14 { return x_three(first, [0x0f, 0x59], d, a, b, []) }
@@ -395,6 +524,13 @@ fn x_lane(x: Lane, i: Int, r: Array<Int>, size: Int, part: Int, whole: Bool, fus
     if x.op == 23 { return x_three(0x66, [0x0f, 0xfe], d, a, b, []) }
     if x.op == 24 { return x_three(0x66, [0x0f, 0xfa], d, a, b, []) }
     if x.op == 27 { return x_three(first, [0x0f, 0x54], d, a, b, []) }
+    // เมื่อไม่ใช่ตัวเลข คำสั่งนี้ให้ตัวหลัง ซึ่งคือค่าที่ไม่ใช่ขอบ
+    if x.op == 30 { return x_three(first, [0x0f, 0x5d], d, a, b, []) }
+    if x.op == 31 { return x_three(first, [0x0f, 0x5f], d, a, b, []) }
+    if x.op == 32 {
+        if whole { return x_all(-1, [0x0f, 0x5f], d, b) }
+        return all_of([x_move(15, b), x_pair(-1, 0, [0x0f, 0xc6], 15, 15), [0], x_all(-1, [0x0f, 0x5f], d, 15)])
+    }
     if x.op == 28 { return x_three(first, [0x0f, 0x56], d, a, b, []) }
     if x.op == 29 {
         if whole { return x_all(0x66, [0x0f, 0x38, 0x3d], d, b) }
@@ -428,16 +564,22 @@ fn x_round(all: Array, r: Array<Int>, size: Int, times: Int, whole: Bool, fused:
 fn x_lanes(all: Array, seats: Seats, size: Int, count: Int, fused: Bool) -> Array<Int> {
     r = seats.registers
     var out = all_of([x_mov(1, 10, [7, 6, 2, 1, 8, 9][count]), x_xor(0, 0, 0)])
+    deep = len(seats.held) > 7
+    if deep { out = after(out, x_by(5, 1, 4, 392)) }
     first = x_first(size)
     for v in seats.held {
         x = all[v]
         var d = r[v]
         if d < 0 { d = 15 }
-        if x.op == 3 { out = after(out, x_pair(-1, 0, [0x0f, 0x57], d, d)) } else {
+        if starts_at_zero(x.op) { out = after(out, x_pair(-1, 0, [0x0f, 0x57], d, d)) } else {
             if x.op == 2 {
                 if size == 4 { out = after(out, x_pair(0xf2, 0, [0x0f, 0x5a], d, x.by)) } else { out = after(out, x_move(d, x.by)) }
-            } else { out = all_of([out, x_constant(11, x.by), x_movq_from(d, 11)]) }
-            if size == 4 { out = push(after(out, x_pair(-1, 0, [0x0f, 0xc6], d, d)), 0) } else { out = after(out, x_pair(0x66, 0, [0x0f, 0x14], d, d)) }
+            } else {
+                var bits = x.by
+                if x.op == 4 { bits = 0xff800000 }
+                out = all_of([out, x_constant(11, bits), x_movq_from(d, 11)])
+            }
+            if size < 8 { out = push(after(out, x_pair(-1, 0, [0x0f, 0xc6], d, d)), 0) } else { out = after(out, x_pair(0x66, 0, [0x0f, 0x14], d, d)) }
         }
         if r[v] < 0 { out = after(out, x_all(-1, [0x0f, 0x29], 15, r[v])) }
     }
@@ -457,21 +599,32 @@ fn x_lanes(all: Array, seats: Seats, size: Int, count: Int, fused: Bool) -> Arra
     }
     for v in seats.held {
         x = all[v]
-        if x.op == 3 {
+        if x.op == 5 {
+            // ผลบวกอยู่ในสองช่องแปดไบต์
+            out = all_of([out, x_move(15, r[v]), x_slide(3, 8, 15, 8), x_all(0x66, [0x0f, 0xd4], r[v], 15)])
+            out = after(out, x_memory(0xf3, 0, [0x0f, 0x11], r[v], [7, 6, 2, 1, 8, 9][x.a], -1, 0, x.by * 4, false))
+        }
+        if x.op == 3 || x.op == 4 {
         d = r[v]
-        for by in [8, 4] { out = all_of([out, x_move(15, d), x_slide(3, 8, 15, by), x_all(0x66, [0x0f, 0x38, 0x3d], d, 15)]) }
+        for by in [8, 4] {
+            out = all_of([out, x_move(15, d), x_slide(3, 8, 15, by)])
+            if x.op == 3 { out = after(out, x_all(0x66, [0x0f, 0x38, 0x3d], d, 15)) } else { out = after(out, x_all(-1, [0x0f, 0x5f], d, 15)) }
+        }
         out = after(out, x_memory(0xf3, 0, [0x0f, 0x11], d, [7, 6, 2, 1, 8, 9][x.a], -1, 0, x.by * 4, false))
     } }
+    if deep { out = after(out, x_by(0, 1, 4, 392)) }
     return push(out, 0xc3)
 }
 struct LaneCode { bytes: Array<Int>, error: String }
 fn lanes_code(cpu: Int, routines: Dict, n: String) -> LaneCode {
     if n == "@lanes_tile" { return LaneCode(tile_code(cpu), "") }
+    if n == "@lanes_line" { return LaneCode(line_code(cpu), "") }
     if n == "@lanes_gemm" { return LaneCode(gemm_code(cpu), "") }
     if n == "@lanes_narrow" || n == "@lanes_widen" { return LaneCode(resize_code(cpu, n == "@lanes_widen"), "") }
     f: Routine = routines[n]
     var size = 4
     if starts_with(n, "@doubles_") { size = 8 }
+    if starts_with(n, "@octets_") { size = 1 }
     var ints: Dict<Int> = {}
     var names: Dict<Int> = {}
     var s = Lanes([], {}, {}, routines, size, 0, "")
@@ -500,7 +653,7 @@ fn lanes_code(cpu: Int, routines: Dict, n: String) -> LaneCode {
     if seats.error != "" { return LaneCode([], seats.error) }
     if cpu == 0 {
         var used: Array<Int> = []
-        for x in s.all { if (x.op == 10 || x.op == 11) && !contains(used, x.a) { used = push(used, x.a) } }
+        for x in s.all { if (is_load(x.op) || is_store(x.op)) && !contains(used, x.a) { used = push(used, x.a) } }
         return LaneCode(fours(arm_lanes(s.all, seats, size, count, used)), "")
     }
     plain = x_lanes(s.all, seats, size, count, false)
@@ -605,6 +758,12 @@ fn resize_code(cpu: Int, widen: Bool) -> Array<Int> {
     back = [0x48, 0x83, 0xc2, 2, 0x74, 8]
     if widen { return all_of([less, [0x7c, 21], [0x0f, 0x5a, 6, 0x66, 0x0f, 0x11, 7, 0x48, 0x83, 0xc6, 8, 0x48, 0x83, 0xc7, 16], less, [0x7d, 0xeb], back, [0xf3, 0x0f, 0x5a, 6, 0xf2, 0x0f, 0x11, 7], x_ret()]) }
     return all_of([less, [0x7c, 25], [0x66, 0x0f, 0x10, 6, 0x66, 0x0f, 0x5a, 0xc0, 0x0f, 0x13, 7, 0x48, 0x83, 0xc6, 16, 0x48, 0x83, 0xc7, 8], less, [0x7d, 0xe7], back, [0xf2, 0x0f, 0x5a, 6, 0xf3, 0x0f, 0x11, 7], x_ret()])
+}
+
+// lanes_line(x, y, count, step, by) บวก x * y ทีละค่าตามลำดับ ปัดเป็น Float32 ทุกครั้ง เริ่มที่ -0.0 ผลคือบิตของผลบวก
+fn line_code(cpu: Int) -> Array<Int> {
+    if cpu == 0 { return fours([0x0f046400, 0xb4000122, 0xbd400001, a_add(1, 0, 0, 3, 0), 0xbd400022, a_add(1, 1, 1, 4, 0), 0x1e220821, a_subs_by(1, 2, 2, 1), 0x1e212800, a_b_if(1, -7), 0x1e260000, a_ret()]) }
+    return all_of([[0xb8, 0, 0, 0, 0x80, 0x66, 0x0f, 0x6e, 0xc0, 0x48, 0x85, 0xd2, 0x74, 23], [0xf3, 0x0f, 0x10, 0x0f, 0xf3, 0x0f, 0x59, 0x0e, 0xf3, 0x0f, 0x58, 0xc1], [0x48, 1, 0xcf, 0x4c, 1, 0xc6, 0x48, 0xff, 0xca, 0x75, 0xe9], [0x66, 0x0f, 0x7e, 0xc0], x_ret()])
 }
 
 // ---- เรียก cblas_sgemm ----

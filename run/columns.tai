@@ -39,7 +39,7 @@ fn numbers_in(a: Int, rows: Int) -> Int {
     }
     return out
 }
-fn clear_lane(at: Int, count: Int) { for i in 0..count { put_word(at + i * 8, 0) } }
+fn clear_lane(at: Int, count: Int) { if count > 12 { lanes_set(at, count * 2, 0.0) } else { for i in 0..count { put_word(at + i * 8, 0) } } }
 fn has_gap(a: Int, rows: Int) -> Bool {
     kind = word_at(a + 24)
     if kind < 20 { return false }

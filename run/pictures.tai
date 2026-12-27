@@ -1,0 +1,322 @@
+// รูปภาพ: จากไฟล์เป็น Float32 ทีละช่องสี จาก Float32 เป็นไฟล์ และย่อขยาย
+// png.tai กับ jpeg.tai อ่านไฟล์ลงก้อนของรูป:
+//   0 แถว 8 คอลัมน์ 16 ค่าต่อจุด 24 ไบต์ต่อค่า (2 คือไบต์สูงก่อน) 32 ช่องสีของผล 40 ด้านที่หันตาม Exif (1 ถึง 8)
+//   48 ที่ของจุดแรก 56 ไบต์จากแถวหนึ่งถึงแถวถัดไป 64 ก้อนที่ต้องคืน 72 ขนาดของก้อนนั้น
+//   80 ไบต์จากช่องสีหนึ่งถึงช่องถัดไป (0 เมื่อช่องสีของจุดเดียวกันอยู่ติดกัน)
+// ผลของการอ่าน: 0 ได้ 1 ไฟล์เสีย 2 ใหญ่เกินไป 3 ค่ามากกว่าที่ Tensor มีได้ 4 ไม่ใช่รูป
+
+fn picture_wrong(path: Int, why: Int) -> Int = wrong_with(21, text_append(text_append(text_append(text_new(0), path), ": "), why))
+fn low_may_write(path: Int) -> Int {
+    no = may_write(path)
+    if no != 0 { return no }
+    return give(0, 0)
+}
+// [ช่องสี, แถว, คอลัมน์, ค่าทั้งหมด]
+fn low_read_picture(path: Int) -> Int {
+    no = may_read(path)
+    if no != 0 { return no }
+    file = open_to_read(path)
+    if file < 0 { return model_wrong("", path, why_of(file)) }
+    close(file)
+    if !path_is_file(path) { return picture_wrong(path, "is not a file") }
+    t = whole_file(path)
+    if t < 0 { return model_wrong("", path, why_of(t)) }
+    w = allocate(96)
+    clear_lane(w, 12)
+    put_word(w + 40, 1)
+    var code = 4
+    if size_of(t) >= 8 && word_at(t + 32) == 0x0a1a0a0d474e5089 { code = png_read(w, t + 32, size_of(t)) } else if size_of(t) >= 3 && bit_and(half_at(t + 32), 0xffffff) == 0xffd8ff { code = jpeg_read(w, t + 32, size_of(t)) }
+    text_drop(t)
+    var out = 0
+    if code == 0 {
+        turned = word_at(w + 40) > 4
+        out = holder(4)
+        hold_new(out, 0, 2, word_at(w + 32))
+        hold_new(out, 1, 2, word_at(w + pick_whole(turned, 8, 0)))
+        hold_new(out, 2, 2, word_at(w + pick_whole(turned, 0, 8)))
+        hold_new(out, 3, 5, picture_values(w))
+    }
+    if word_at(w + 64) != 0 { give_back(word_at(w + 64), word_at(w + 72)) }
+    give_back(w, 96)
+    if code == 0 { return give(5, out) }
+    if code == 1 { return picture_wrong(path, "the picture is damaged or uses something Tai cannot read") }
+    if code == 2 { return picture_wrong(path, "the picture is too large") }
+    if code == 3 { return picture_wrong(path, "tensor needs positive dimensions and at most 67108864 elements") }
+    return picture_wrong(path, "is not a PNG or JPEG picture")
+}
+fn pick_whole(yes: Bool, a: Int, b: Int) -> Int {
+    if yes { return a }
+    return b
+}
+// 0 เมื่อขนาดนี้อ่านได้
+fn picture_size(channels: Int, rows: Int, columns: Int) -> Int {
+    if rows > 16384 || columns > 16384 { return 2 }
+    if channels * rows * columns > 67108864 { return 3 }
+    return 0
+}
+// ก้อนที่ว่างเปล่าสำหรับจุดทั้งหมด คืนพร้อมก้อนของรูป
+fn picture_room(w: Int, size: Int) -> Int {
+    at = allocate(size)
+    put_word(w + 64, at)
+    put_word(w + 72, size)
+    return at
+}
+fn picture_values(w: Int) -> Int {
+    rows = word_at(w)
+    columns = word_at(w + 8)
+    wide = word_at(w + 24)
+    step = word_at(w + 16) * wide
+    line = word_at(w + 56)
+    channels = word_at(w + 32)
+    turn = word_at(w + 40)
+    out = singles_new(channels * rows * columns)
+    // ค่าที่แถว r คอลัมน์ k ของผลอยู่ที่ start + r * down + k * across
+    var start = word_at(w + 48)
+    var down = line
+    var across = step
+    var high = rows
+    var many = columns
+    if turn == 2 || turn == 3 || turn == 7 || turn == 8 { start = start + (columns - 1) * step }
+    if turn == 3 || turn == 4 || turn == 6 || turn == 7 { start = start + (rows - 1) * line }
+    if turn == 2 || turn == 3 { across = 0 - step }
+    if turn == 3 || turn == 4 { down = 0 - line }
+    if turn > 4 {
+        high = columns
+        many = rows
+        down = step
+        across = line
+        if turn == 7 || turn == 8 { down = 0 - step }
+        if turn == 6 || turn == 7 { across = 0 - line }
+    }
+    var apart = word_at(w + 80)
+    if apart == 0 { apart = wide }
+    table = allocate(1024)
+    for i in 0..256 { put_single(table, i, f64(i) / 255.0) }
+    parts = parts_for(size_of(out))
+    at = allocate(80)
+    put_word(at, singles_at(out))
+    put_word(at + 8, start)
+    put_word(at + 16, down)
+    put_word(at + 24, across)
+    put_word(at + 32, high)
+    put_word(at + 40, many)
+    put_word(at + 48, wide)
+    put_word(at + 56, apart)
+    put_word(at + 64, table)
+    put_word(at + 72, channels * high)
+    if parts == 1 { value_rows(at, 0, channels * high) } else { share_out(parts, at, code_here("@value_part")) }
+    give_back(at, 80)
+    give_back(table, 1024)
+    return out
+}
+fn value_part(at: Int, part: Int) -> Int {
+    rows = word_at(at + 72)
+    parts = parts_for(rows * word_at(at + 40))
+    value_rows(at, rows * part / parts, rows * (part + 1) / parts)
+    return 0
+}
+fn value_rows(at: Int, first: Int, end: Int) {
+    across = word_at(at + 24)
+    high = word_at(at + 32)
+    many = word_at(at + 40)
+    wide = word_at(at + 48)
+    table = word_at(at + 64)
+    for n in first..end {
+        to = word_at(at) + n * many * 4
+        from = word_at(at + 8) + n / high * word_at(at + 56) + n % high * word_at(at + 16)
+        if wide == 1 && across == 1 { lanes_from_bytes(to, from, many) } else if wide == 1 { bytes_to_singles(to, from, across, many, table) } else { for k in 0..many { put_single(to, k, f64(byte_at(from + k * across) * 256 + byte_at(from + k * across + 1)) / 65535.0) } }
+    }
+}
+fn bytes_to_singles(start: Int, first: Int, step: Int, count: Int, table: Int) {
+    var to = start
+    var from = first
+    end = start + count * 4
+    while to < end {
+        put_half(to, half_at(table + byte_at(from) * 4))
+        from = from + step
+        to = to + 4
+    }
+}
+// ด้านที่หันจากก้อน Exif ซึ่งขึ้นต้นด้วย II หรือ MM
+fn exif_turn(p: Int, n: Int) -> Int {
+    if n < 8 { return 1 }
+    kind = half_at(p)
+    if kind != 0x002a4949 && kind != 0x2a004d4d { return 1 }
+    big = kind == 0x2a004d4d
+    var at = exif_number(p + 4, 4, big)
+    if at + 2 > n { return 1 }
+    count = exif_number(p + at, 2, big)
+    at = at + 2
+    for i in 0..count {
+        if at + 12 > n { return 1 }
+        if exif_number(p + at, 2, big) == 0x112 && exif_number(p + at + 2, 2, big) == 3 && exif_number(p + at + 4, 4, big) == 1 {
+            turn = exif_number(p + at + 8, 2, big)
+            if turn >= 1 && turn <= 8 { return turn }
+            return 1
+        }
+        at = at + 12
+    }
+    return 1
+}
+fn exif_number(p: Int, count: Int, big: Bool) -> Int {
+    var x = 0
+    for i in 0..count { if big { x = x * 256 + byte_at(p + i) } else { x = x + shift_left(byte_at(p + i), i * 8) } }
+    return x
+}
+fn big_pair(p: Int) -> Int = byte_at(p) * 256 + byte_at(p + 1)
+fn big_half(p: Int) -> Int = big_pair(p) * 65536 + big_pair(p + 2)
+fn put_big_pair(p: Int, x: Int) {
+    put_byte_at(p, shift_right(x, 8))
+    put_byte_at(p + 1, x)
+}
+fn put_big_half(p: Int, x: Int) {
+    put_big_pair(p, shift_right(x, 16))
+    put_big_pair(p + 2, x)
+}
+// ไบต์ที่เขียนเป็นเลขฐานสิบหกในข้อความคงที่
+fn hex_byte(t: Int, i: Int) -> Int = hex_at(t + 32 + i * 2, 2)
+fn put_hex(to: Int, t: Int) -> Int {
+    for i in 0..size_of(t) / 2 { put_byte_at(to + i, hex_byte(t, i)) }
+    return to + size_of(t) / 2
+}
+
+// ---- เขียน ----
+
+fn low_has_nan(data: Int) -> Int {
+    top = allocate(8)
+    lanes_top(top, singles_at(data), size_of(data))
+    yes = half_at(top) > 0x7f800000
+    give_back(top, 8)
+    return give(1, flag_of(yes))
+}
+// kind 0 คือ PNG 1 คือ JPEG lib/pictures.tai ตรวจขนาดและค่าแล้ว
+fn low_write_picture(path: Int, new: Int, kind: Int, sides: Int, data: Int) -> Int {
+    channels = list_item(sides, 0)
+    rows = list_item(sides, 1)
+    columns = list_item(sides, 2)
+    size = size_of(data)
+    bytes = allocate(size + 8)
+    plane = rows * columns
+    if channels == 1 { lanes_to_bytes(bytes, singles_at(data), size) } else {
+        planes = allocate(size)
+        lanes_to_bytes(planes, singles_at(data), size)
+        joined_colors(bytes, planes, plane)
+        give_back(planes, size)
+    }
+    var body = 0
+    if kind == 0 { body = png_text(bytes, rows, columns, channels) } else { body = jpeg_text(bytes, rows, columns, channels) }
+    give_back(bytes, size + 8)
+    var why = 0
+    if new == 0 { why = replaced_file(path, body) } else { why = write_new(path, body) }
+    text_drop(body)
+    if why != 0 { return model_wrong("", path, why) }
+    return give(0, 0)
+}
+// สามช่องสีที่แยกกันเป็นจุดละสามไบต์ เขียนเลยท้ายหนึ่งไบต์
+fn joined_colors(to: Int, planes: Int, count: Int) {
+    green = planes + count
+    blue = green + count
+    var at = to
+    for i in 0..count {
+        put_half(at, byte_at(planes + i) + shift_left(byte_at(green + i), 8) + shift_left(byte_at(blue + i), 16))
+        at = at + 3
+    }
+}
+
+// ---- ย่อและขยาย ----
+
+// น้ำหนักของค่าเดิมที่ทำให้เกิดแต่ละค่าใหม่: ช่องละ [ตัวแรก, จำนวน, ที่ของน้ำหนัก] แล้วน้ำหนักเป็น Float32
+fn weight_most(old: Int, new: Int) -> Int = old / new * 2 + 5
+fn weight_room(old: Int, new: Int) -> Int = new * (24 + weight_most(old, new) * 4)
+fn weights_for(old: Int, new: Int) -> Int {
+    at = allocate(weight_room(old, new))
+    parts = allocate(weight_most(old, new) * 8)
+    scale = f64(old) / f64(new)
+    var reach = scale
+    if reach < 1.0 { reach = 1.0 }
+    for i in 0..new {
+        middle = (f64(i) + 0.5) * scale
+        var first = 0
+        if middle - reach + 0.5 > 0.0 { first = int(middle - reach + 0.5) }
+        end = least(int(middle + reach + 0.5), old)
+        var sum = 0.0
+        for k in first..end {
+            var far = (f64(k) + 0.5 - middle) / reach
+            if far < 0.0 { far = 0.0 - far }
+            var near = 1.0 - far
+            if near < 0.0 { near = 0.0 }
+            put_real(parts + (k - first) * 8, near)
+            sum = sum + near
+        }
+        to = at + new * 24 + i * weight_most(old, new) * 4
+        for k in 0..end - first { put_single(to, k, real_in(parts + k * 8) / sum) }
+        put_word(at + i * 24, first)
+        put_word(at + i * 24 + 8, end - first)
+        put_word(at + i * 24 + 16, to)
+    }
+    give_back(parts, weight_most(old, new) * 8)
+    return at
+}
+fn low_resize(data: Int, sides: Int, high: Int, wide: Int) -> Int {
+    channels = list_item(sides, 0)
+    rows = list_item(sides, 1)
+    columns = list_item(sides, 2)
+    size = channels * rows * wide * 4
+    narrow = allocate(size)
+    across = weights_for(columns, wide)
+    down = weights_for(rows, high)
+    out = singles_new(channels * high * wide)
+    lanes_set(singles_at(out), size_of(out), 0.0)
+    at = allocate(88)
+    put_word(at, singles_at(data))
+    put_word(at + 8, narrow)
+    put_word(at + 16, singles_at(out))
+    put_word(at + 24, across)
+    put_word(at + 32, down)
+    put_word(at + 40, rows)
+    put_word(at + 48, columns)
+    put_word(at + 56, high)
+    put_word(at + 64, wide)
+    put_word(at + 72, channels)
+    put_word(at + 80, parts_for(greatest(size_of(data), size_of(out))))
+    parts = word_at(at + 80)
+    if parts == 1 {
+        narrow_part(at, 0)
+        lower_part(at, 0)
+    } else {
+        share_out(parts, at, code_here("@narrow_part"))
+        share_out(parts, at, code_here("@lower_part"))
+    }
+    give_back(at, 88)
+    give_back(across, weight_room(columns, wide))
+    give_back(down, weight_room(rows, high))
+    give_back(narrow, size)
+    return give(5, out)
+}
+// ก้อน at: 0 ค่าเดิม 8 ค่าที่ย่อทางขวางแล้ว 16 ผล 24 น้ำหนักทางขวาง 32 ทางตั้ง 40 แถว 48 คอลัมน์ 56 แถวใหม่ 64 คอลัมน์ใหม่ 72 ช่องสี 80 จำนวนงาน
+fn narrow_part(at: Int, part: Int) -> Int {
+    all = word_at(at + 72) * word_at(at + 40)
+    wide = word_at(at + 64)
+    parts = word_at(at + 80)
+    for r in all * part / parts..all * (part + 1) / parts {
+        from = word_at(at) + r * word_at(at + 48) * 4
+        to = word_at(at + 8) + r * wide * 4
+        for i in 0..wide {
+            w = word_at(at + 24) + i * 24
+            put_half(to + i * 4, lanes_line(word_at(w + 16), from + word_at(w) * 4, word_at(w + 8), 4, 4))
+        }
+    }
+    return 0
+}
+fn lower_part(at: Int, part: Int) -> Int {
+    high = word_at(at + 56)
+    wide = word_at(at + 64)
+    parts = word_at(at + 80)
+    all = word_at(at + 72) * high
+    for r in all * part / parts..all * (part + 1) / parts {
+        w = word_at(at + 32) + r % high * 24
+        from = word_at(at + 8) + (r / high * word_at(at + 40) + word_at(w)) * wide * 4
+        for k in 0..word_at(w + 8) { lanes_more_apart(word_at(at + 16) + r * wide * 4, from + k * wide * 4, wide, single_in(word_at(w + 16), k)) }
+    }
+    return 0
+}

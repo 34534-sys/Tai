@@ -35,7 +35,7 @@ fn value_drop(tag: Int, x: Int) {
 // คืนก้อนที่ไม่มีเจ้าของแล้วและทุกอย่างที่มันเป็นเจ้าของคนเดียว ก้อนที่รอคืนต่อกันผ่านช่องของจำนวนเจ้าของ
 // จึงไม่ใช้ stack ลึกตามโครงของข้อมูล
 fn release(tag: Int, x: Int) {
-    if tag == 4 { give_back(x, word_at(x + 16) + 32) } else {
+    if tag == 4 { give_back(x, word_at(x + 16) + 32) } else if tag == 5 && word_at(x + 24) == 25 { give_back(x, word_at(x + 16) * 4 + 128) } else if tag == 5 && word_at(x + 24) == 2 { give_back(x, word_at(x + 16) * 8 + 32) } else {
         put_word(x, word_at(memory_here(96)))
         // ที่อยู่หารด้วย 8 ลงตัว สามบิตล่างจึงเก็บชนิดได้
         put_word(memory_here(96), x + bit_and(tag, 7))
@@ -54,8 +54,17 @@ fn release(tag: Int, x: Int) {
     }
 }
 fn list_free(a: Int) {
-    kind = memory_get(3, a + 24)
-    if kind == 0 || kind == 4 { for i in 0..size_of(a) { value_drop(list_tag(a, i), list_item(a, i)) } }
+    kind = word_at(a + 24)
+    if kind == 25 { return give_back(a, word_at(a + 16) * 4 + 128) }
+    if kind == 26 { return node_free(a) }
+    if kind == 0 {
+        for i in 0..size_of(a) {
+            tag = word_at(a + 32 + i * 16)
+            if tag >= 4 { value_drop(tag, word_at(a + 40 + i * 16)) }
+        }
+        return give_back(a, word_at(a + 16) * 16 + 32)
+    }
+    if kind == 4 { for i in 0..size_of(a) { value_drop(4, word_at(a + 32 + i * 8)) } }
     if kind == 23 { value_drop(5, word_at(a + 32)) }
     give_back(a, memory_get(3, a + 16) * list_size(kind) + list_head(kind))
 }
@@ -92,7 +101,7 @@ fn value_fits(tag: Int, x: Int, wanted: Int, family: Int, name: Int) -> Int {
         if tag == wanted { return 0 }
         return misfit(wanted, tag, x)
     }
-    if tag == 7 && memory_get(3, shape_of(x)) == family { return 0 }
+    if tag == 7 && word_at(shape_of(x)) == family { return 0 }
     return wrong_with(20, text_append(text_append(text_append(text_start("expected "), name), ", got "), type_name(tag, x)))
 }
 fn cannot(before: Int, tag: Int, x: Int) -> Int = wrong_with(21, text_append(text_start(before), type_name(tag, x)))
@@ -251,7 +260,7 @@ fn value_take(tag: Int, x: Int, k: Int) -> Int {
     // ก้อนที่ค่าข้างในเป็นก้อนปนกันเสมอ
     own = list_own(x)
     give(list_tag(own, k), list_item(own, k))
-    if memory_get(3, own + 24) == 0 { list_write(own, k, 0, 0) }
+    if word_at(own + 24) == 0 { list_write(own, k, 0, 0) }
     return own
 }
 fn value_has(tag: Int, x: Int, t: Int, k: Int) -> Int {
@@ -280,7 +289,7 @@ fn value_real(tag: Int, x: Int) -> Int {
     if is_real(tag) { return give(3, x) }
     return no_real_of(tag, x)
 }
-fn is_struct(tag: Int, x: Int) -> Bool = tag == 7 && memory_get(3, shape_of(x) + 32) == 0
+fn is_struct(tag: Int, x: Int) -> Bool = tag == 7 && word_at(shape_of(x) + 32) == 0
 fn value_len(tag: Int, x: Int) -> Int {
     if tag == 4 { return give(2, text_len(x)) }
     if tag == 5 || tag == 6 { return give(2, size_of(x)) }

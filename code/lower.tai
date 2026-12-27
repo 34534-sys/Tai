@@ -89,7 +89,7 @@ fn code_of(t: String) -> Int {
 }
 // Float32 อยู่ในรีจิสเตอร์เป็น Float64 ที่มีค่าเท่ากัน ผลของทุกการคำนวณปัดกลับ
 fn is_real(t: String) -> Bool = t == "Float64" || t == "Float32"
-fn has_value(t: String) -> Bool = !in_words(base_of(t), " Unit Model Layer Database ")
+fn has_value(t: String) -> Bool = !in_words(base_of(t), " Unit Database ")
 // ชนิด fn f คือรู้แล้วว่าเป็นฟังก์ชัน f จึงเรียกได้ตรง ๆ ส่วน fn รู้เมื่อรัน
 fn is_fn(t: String) -> Bool = t == "fn" || starts_with(t, "fn ")
 fn is_plain(t: String) -> Bool = t == "Int" || is_real(t) || t == "Bool"
@@ -436,6 +436,8 @@ fn with_shape(w: Around, b: Body, n: String) -> Body {
     if n == "CsvScan" { is_case = 3 }
     if n == "Tensor" { is_case = 4 }
     if n == "Matrix" { is_case = 5 }
+    if n == "Layer" { is_case = 6 }
+    if n == "Model" { is_case = 7 }
     var all = [c.shared.known[kind], c.shared.known[kind], c.shared.known[shown_name(n)], len(f.keys), is_case]
     var order: Array<Int> = []
     for i, k in f.keys {
@@ -800,7 +802,8 @@ fn maybe_whole(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
     if truth { c = set_slot(slow.b, slot, slow.v) } else { c = into_slot(slow.b, slot, boxed(w, slow)) }
     c = start(jump(c, after), after)
     if truth { return plain(c, c.now[slot], "Bool") }
-    return in_slot(c, slot, op == "+")
+    // Tensor ก็เป็นของที่ต้องคืน
+    return in_slot(c, slot, op == "+" || has(w.all, "&any_math"))
 }
 fn any_value(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
     left = boxed(w, Got(b, p.v, p.type, p.own, p.tag, p.parts))
@@ -821,6 +824,8 @@ fn any_value(w: Around, b: Body, op: String, p: Got, q: Got) -> Got {
         got = with_values(w, wait(wait(c, left), right), "&any_math", [Whole(number)], [Kept(left.v, "", left.own, left.tag, []), Kept(right.v, "", right.own, right.tag, [])])
         c = got.b
         if p.type == "Tensor" || q.type == "Tensor" { return Got(c, got.v, "Tensor", got.own, -1, []) }
+        // ตัวเลขกับค่าที่ไม่รู้ชนิดอาจได้ Tensor
+        if how < 0 && p.type != "String" && q.type != "String" { return Got(c, got.v, "", got.own, got.tag, []) }
     } else {
         what = whole(c, number)
         code = low_call(w, wait(wait(what.b, left), right), "@value_math", [what.v, left.tag, left.v, right.tag, right.v])
@@ -1284,10 +1289,65 @@ fn low_call(w: Around, b: Body, name: String, args: Array<Int>) -> Got {
         }
         else {}
     } }
-    f: Routine = w.all[name]
+    if b.low && w.base > -3 && is_short(r) { return written_here(w, b, r, args) }
     to = number_of(b, name)
     v = long_count(to.b.types)
-    return plain(called(to.b, to.v, args, result_codes(f.result)), v, f.result)
+    return plain(called(to.b, to.v, args, result_codes(r.result)), v, r.result)
+}
+// ฟังก์ชันของตัวรันที่ไม่มีลูปและมีไม่เกินสิบสองชิ้นเขียนลงตรงที่เรียกทั้งตัว ตัวที่ว่างเขียนเป็นคำสั่งเครื่องที่อื่น
+fn is_short(r: Routine) -> Bool = len(r.body) > 0 && len(r.body) <= 6 && pieces_in(r.body) <= 12 && (r.result == "Unit" || has_end(r.body))
+fn has_end(body: Array) -> Bool {
+    if len(body) == 0 { return false }
+    match body[len(body) - 1].step {
+        Give(_) { return true }
+        Choose(_, yes, no) { return has_end(yes) && has_end(no) }
+        else { return false }
+    }
+}
+fn pieces_in(body: Array) -> Int {
+    var sum = 0
+    for one in body { match one.step {
+        Put(_, _, _, _, x) { sum += pieces_of(x) }
+        Change(_, x) { sum += pieces_of(x) }
+        Do(x) { sum += pieces_of(x) }
+        Give(x) { sum += pieces_of(x) }
+        Choose(test, yes, no) { sum += pieces_of(test) + pieces_in(yes) + pieces_in(no) }
+        else { sum += 1000 }
+    } }
+    return sum
+}
+fn pieces_of(x: Expr) -> Int {
+    var sum = 0
+    match x {
+        Both(_, p, q) { sum = 1 + pieces_of(p) + pieces_of(q) }
+        Invoke(_, args) {
+            sum = 1
+            for one in args { sum += pieces_of(one) }
+        }
+        Opposite(p) { sum = 1 + pieces_of(p) }
+        else {}
+    }
+    return sum
+}
+fn written_here(w: Around, b: Body, r: Routine, args: Array<Int>) -> Got {
+    var c = as_low(b, true)
+    var in_it: Dict<Int> = {}
+    for i, n in r.params {
+        in_it[n] = len(c.now)
+        c = with_now(c, push(c.now, args[i]), push(c.kinds, r.types[i]))
+    }
+    // ทุก return ไปที่ช่องเดียว ซึ่งรับผลเป็นตัวแปรที่ slot
+    slot = len(c.now)
+    end = To(next_label(c), [slot])
+    none = whole(c, 0)
+    var kind = r.result
+    if kind == "Unit" { kind = "Int" }
+    c = label(with_now(none.b, push(none.b.now, none.v), push(none.b.kinds, kind)), [slot], 0)
+    in_it["return"] = slot
+    c = start(jump(steps_of(Around(w.all, in_it, r.result, end, w.next, min(w.base, 0) - 1, -1), c, r.body), end), end)
+    v = c.now[slot]
+    c = with_held(at_line_of(c, b.line), b.care.held)
+    return plain(as_low(with_now(c, slice(c.now, 0, len(b.now)), slice(c.kinds, 0, len(b.now))), b.low), v, r.result)
 }
 // ฟังก์ชันที่ไม่บอกชนิดของพารามิเตอร์มีโค้ดแยกตามชนิดที่ผู้เรียกรู้ ชื่อในตารางตามด้วยชนิดเหล่านั้น
 fn is_loose(wanted: String, type: String) -> Bool {
@@ -1391,6 +1451,8 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     if has(w.all, "%" + n) { return shape_made(w, b, n, args) }
     // สามฟังก์ชันของหน้าเว็บเว้นตัวกลางได้
     if len(args) == 2 && has(w.all, "&own_" + n + "_in") { return of_library(w, b, n, n + "_in", args) }
+    // ฟังก์ชันที่รับได้หลายจำนวนมีตัวหนึ่งต่อจำนวน
+    if has(w.all, f"&own_{n}_{len(args)}") { return of_library(w, b, n, f"{n}_{len(args)}", args) }
     if in_library(w, n, len(args)) { return of_library(w, b, n, n, args) }
     if is_formula(w, n, args) { return of_library(w, b, n, n + "_by", args) }
     if n == "na" && len(args) == 0 {
@@ -1678,6 +1740,8 @@ fn of_library(w: Around, b: Body, n: String, own: String, args: Array) -> Got {
     var key = f"{n}/*"
     if has(table, f"{n}/{len(args)}") { key = f"{n}/{len(args)}" }
     var takes: Takes = table[key]
+    // โมเดลหรือเส้นตรงของ lm
+    if own == "predict" { takes = Takes(["", ""], "") }
     if own == "filter_by" { takes = Takes(["DataFrame", "Array"], "") }
     if own == "mutate_by" { takes = Takes(["DataFrame", "String", "Array"], "") }
     // เกิดเมื่อเรียกผ่านค่าที่เป็นฟังก์ชันเท่านั้น ที่เรียกตรงถูกตรวจแล้ว
@@ -1696,7 +1760,7 @@ fn of_library(w: Around, b: Body, n: String, own: String, args: Array) -> Got {
         // ชนิดของ lib/ ตรวจในนั้น เพราะบางฟังก์ชันรับได้สองชนิด
         // arrange, group_by และการรวมตารางรับชื่อเดียวหรือหลายชื่อ
         several = i == 1 && (n == "arrange" || n == "group_by") || i == 2 && ends_with(n, "_join")
-        if !several && !in_words(takes.types[i], " number DataFrame CsvScan Tensor Matrix ") && !in_words(n, " tensor tensor_fill tensor_at reshape ") && takes.types[i] != "" { got = must_be(w, got, takes.types[i], n) }
+        if !several && !in_words(takes.types[i], " number DataFrame CsvScan Tensor Matrix Model Layer ") && !in_words(n, " tensor tensor_fill tensor_at reshape ") && takes.types[i] != "" { got = must_be(w, got, takes.types[i], n) }
         c = wait(no_wait(got.b, x.v), got)
         ready = push(ready, Kept(got.v, got.type, got.own, got.tag, got.parts))
     }
@@ -1964,7 +2028,9 @@ fn applied(w: Around, b: Body, of: Expr, name: String, args: Array) -> Got {
             c = start(branch(c, test.v, To(first, []), To(first + 1, [])), To(first, []))
             wrong_text = f"unknown function '{name}'"
             text = constant_text(c, wrong_text)
-            c = noted(text.b, f"word {b.line} {text.b.shared.known[wrong_text]} {name}", 0)
+            c = text.b
+            // ใน lib/ ไม่มีบรรทัดของตัวเอง ที่ผิดเป็นของบรรทัดที่เรียก
+            if b.line > 0 { c = noted(c, f"word {b.line} {c.shared.known[wrong_text]} {name}", 0) }
             place = made(c, 42, 3, -1, -1, -1, 48)
             to = fault_label(act(place.b, 19, 3, -1, text.v, place.v, -1, 0, -1), 25)
             c = start(jump(to.b, To(to.v, [])), To(first + 1, []))
@@ -2890,6 +2956,12 @@ fn step_of(w: Around, b: Body, step: Step) -> Body {
             given = evaluate(w, b, x)
             // return fail(...) ไม่มีค่า
             if given.b.at < 0 { return given.b }
+            if b.low && has(w.names, "return") {
+                // เขียนอยู่ตรงที่เรียก
+                if w.result == "Unit" { return jump(given.b, w.end) }
+                got = as_type(w, given, w.result)
+                return jump(into_slot(got.b, w.names["return"], got), w.end)
+            }
             got = kept(w, as_type(w, given, w.result))
             if w.result == "Unit" { return leave(dropped_after(w, got.b, 0), []) }
             return leave(dropped_after(w, got.b, 0), values_of(got))

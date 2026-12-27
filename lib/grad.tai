@@ -1,0 +1,97 @@
+// อนุพันธ์ย้อนกลับของ Tensor กราฟอยู่ใน run/grad.tai เลขของการคำนวณ:
+//   0 พารามิเตอร์ 1 + 2 - 3 * 4 / 5 matmul 6 reshape 7 transpose 8 relu 9 sigmoid 10 tanh 11 softmax
+//   12 tensor_mean 13 tensor_sum 14 mse 15 conv 16 max_pool 17 batch_norm 18 dropout
+import low
+import tensor
+
+fn own_parameter(x) -> OwnTensor {
+    var t = OwnTensor([], [])
+    if low_type(x) == "Array" { t = own_tensor(x) } else { t = as_tensor(x) }
+    return parameter_of(plain(t))
+}
+fn parameter_of(t: OwnTensor) -> OwnTensor {
+    low_finite(t.data)
+    return OwnTensor(t.shape, low_record(0, t.shape, t.data, [], 0))
+}
+fn own_detach(x) -> OwnTensor = plain(as_tensor(x))
+fn leaf_of(x) -> Array {
+    if is_tensor(x) {
+        t: OwnTensor = x
+        if low_tracked(t.data) {
+            op: Int = low_slot(t.data, 1)
+            if op == 0 { return t.data }
+        }
+    }
+    fail("expected a trainable parameter")
+    return []
+}
+fn step_size(rate) -> Float64 {
+    x = f64(f32(rate))
+    if x - x != 0.0 || x <= 0.0 { fail("learning rate must be finite and positive") }
+    return x
+}
+fn slope_of(node: Array) -> Array {
+    x = low_slot(node, 4)
+    if low_type(x) != "Array" { fail("no gradient, run backward first") }
+    return x
+}
+fn own_grad(x) -> OwnTensor {
+    node = leaf_of(x)
+    return OwnTensor(low_slot(node, 5), slope_of(node))
+}
+fn own_zero_grad(x) { low_put_slot(leaf_of(x), 4, 0) }
+fn own_update(x, rate) {
+    node = leaf_of(x)
+    by = step_size(rate)
+    low_install(node, low_next(low_values(node), slope_of(node), by))
+}
+fn root_of(x) -> Array {
+    if is_tensor(x) {
+        t: OwnTensor = x
+        if low_tracked(t.data) { return t.data }
+    }
+    fail("loss has no gradient graph")
+    return []
+}
+fn own_backward(x) {
+    all = low_slopes(root_of(x), 0, 0.0)
+    for i in 0..len(all) / 2 { low_put_slot(all[i * 2], 4, all[i * 2 + 1]) }
+}
+fn own_step(x, rate) -> Float64 {
+    root = root_of(x)
+    before = f64(low_single(low_values(root), 0))
+    // ที่ล้มเหลวไม่แก้พารามิเตอร์ใดเลย
+    low_install_all(low_slopes(root, 1, step_size(rate)))
+    return before
+}
+fn one_tensor(x, n: String) -> OwnTensor {
+    if !is_tensor(x) { fail("invalid arguments for " + n) }
+    return x
+}
+fn own_tensor_sum(x) -> OwnTensor {
+    t = one_tensor(x, "tensor_sum")
+    data = low_singles(1, low_added(t.data))
+    return OwnTensor([], low_linked(13, [], data, t.shape, t.data))
+}
+fn own_tensor_mean(x) -> OwnTensor {
+    t = one_tensor(x, "tensor_mean")
+    data = low_singles(1, low_added(t.data) / f64(len(low_values(t.data))))
+    return OwnTensor([], low_linked(12, [], data, t.shape, t.data))
+}
+fn own_mse(x, y) -> OwnTensor {
+    if !is_tensor(x) || !is_tensor(y) { fail("invalid arguments for mse") }
+    a: OwnTensor = x
+    b: OwnTensor = y
+    if a.shape != b.shape { fail("mse requires equal shapes") }
+    data = low_singles(1, low_square_gap(a.data, b.data) / f64(len(low_values(a.data))))
+    return OwnTensor([], low_linked_two(14, [], data, a.shape, a.data, b.shape, b.data))
+}
+fn activated(op: Int, x, n: String) -> OwnTensor {
+    t = one_tensor(x, n)
+    var wide = 1
+    if len(t.shape) > 0 { wide = t.shape[len(t.shape) - 1] }
+    return OwnTensor(t.shape, low_linked(op, t.shape, low_activated(op, low_values(t.data), wide), t.shape, t.data))
+}
+fn own_sigmoid(x) -> OwnTensor = activated(9, x, "sigmoid")
+fn own_tanh(x) -> OwnTensor = activated(10, x, "tanh")
+fn own_softmax(x) -> OwnTensor = activated(11, x, "softmax")

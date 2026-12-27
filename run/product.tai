@@ -19,21 +19,35 @@ fn product(out: Int, a: Int, b: Int, m: Int, k: Int, n: Int, turned: Int, alone:
     rows_product(out, a, b, m, k, n, turned, work, alone)
 }
 fn rows_product(out: Int, a: Int, b: Int, m: Int, k: Int, n: Int, turned: Int, work: Int, alone: Int) {
-    simple = turned != 2 && n > 1 && (k <= 2 || m <= 2)
     // การปลุกแกนอื่นใช้เวลาราวหนึ่งล้านผลคูณ
     var workers = 1
     if work >= 2000000 && alone == 0 { workers = worker_count() }
     if work < 32000000 { workers = least(workers, 4) }
+    room = product_room(m, k, n, workers)
+    at = allocate(room)
+    product_ready(at, out, a, b, m, k, n, turned, workers)
+    panels = word_at(at + 96)
+    parts = word_at(at + 104)
+    if workers > 1 && panels * k > 2048 { share_out(panels, at, code_here("@panel_part")) } else { for i in 0..panels { panel_part(at, i) } }
+    if workers > 1 { share_out(parts, at, code_here("@product_part")) } else { for i in 0..parts { product_part(at, i) } }
+    give_back(at, room)
+}
+// แถวที่แต่ละส่วนทำ
+fn product_rows(m: Int, workers: Int) -> Int {
     var size = m
     if workers > 1 { size = (m + 4 * workers - 1) / (4 * workers) }
-    size = least((size + 7) / 8 * 8, 64)
-    parts = (m + size - 1) / size
+    return least((size + 7) / 8 * 8, 64)
+}
+// ที่ของผลคูณหนึ่งครั้ง: 112 ไบต์แรก แล้วที่พักของแต่ละส่วน แล้วคอลัมน์ที่เรียงใกล้กัน
+fn product_room(m: Int, k: Int, n: Int, workers: Int) -> Int = 112 + (m + product_rows(m, workers) - 1) / product_rows(m, workers) * 336 + (n + 15) / 16 * k * 64
+fn product_ready(at: Int, out: Int, a: Int, b: Int, m: Int, k: Int, n: Int, turned: Int, workers: Int) {
+    simple = turned != 2 && n > 1 && (k <= 2 || m <= 2)
     // คอลัมน์ที่ไม่เต็มสิบหก หรืออยู่ไกลกัน นำมาเรียงใกล้กันก่อนครั้งเดียวสำหรับทุกแถว
     var from = n / 16 * 16
     if n == 1 || turned == 2 || n > 64 && m >= 16 { from = 0 }
     if simple { from = n }
-    panels = (n - from + 15) / 16
-    at = allocate(104 + parts * 336)
+    size = product_rows(m, workers)
+    parts = (m + size - 1) / size
     put_word(at, out)
     put_word(at + 8, a)
     put_word(at + 16, b)
@@ -42,16 +56,59 @@ fn rows_product(out: Int, a: Int, b: Int, m: Int, k: Int, n: Int, turned: Int, w
     put_word(at + 40, n)
     put_word(at + 48, turned)
     put_word(at + 56, from)
+    put_word(at + 64, at + 112 + parts * 336)
     put_word(at + 72, size)
     put_word(at + 80, processor_fuses())
     put_word(at + 88, memory_truth(simple))
-    var near = 0
-    if panels > 0 { near = allocate(panels * k * 64) }
-    put_word(at + 64, near)
-    if workers > 1 && panels * k > 2048 { share_out(panels, at, code_here("@panel_part")) } else { for i in 0..panels { panel_part(at, i) } }
-    if workers > 1 { share_out(parts, at, code_here("@product_part")) } else { for i in 0..parts { product_part(at, i) } }
-    if panels > 0 { give_back(near, panels * k * 64) }
-    give_back(at, 104 + parts * 336)
+    put_word(at + 96, (n - from + 15) / 16)
+    put_word(at + 104, parts)
+}
+// ผลคูณทุกคู่ของชุด shape คือขนาดของชุด ด้านที่ชุดสั้นกว่าใช้ซ้ำ งานใหญ่แบ่งเป็นชุดให้แต่ละแกน
+fn low_products(out: Int, a: Int, left: Int, b: Int, right: Int, shape: Int, size: Int) -> Int {
+    m = word_at(size + 32)
+    k = word_at(size + 40)
+    n = word_at(size + 48)
+    count = size_of(out) / (m * n)
+    jobs = least(worker_count(), count)
+    if jobs == 1 || size_of(out) * k < 2000000 || cell_at(560) == 0 && m * n * k >= 2000000 {
+        for i in 0..count { product(singles_at(out) + i * m * n * 4, singles_at(a) + spread_place(i, left, shape) * m * k * 4, singles_at(b) + spread_place(i, right, shape) * k * n * 4, m, k, n, 0, 0) }
+        return give(0, 0)
+    }
+    room = product_room(m, k, n, 1)
+    at = allocate(72 + jobs * room)
+    put_word(at, singles_at(out))
+    put_word(at + 8, singles_at(a))
+    put_word(at + 16, singles_at(b))
+    put_word(at + 24, left)
+    put_word(at + 32, right)
+    put_word(at + 40, shape)
+    put_word(at + 48, size)
+    put_word(at + 56, count)
+    put_word(at + 64, (count + jobs - 1) / jobs)
+    processor_fuses()
+    share_out(jobs, at, code_here("@products_part"))
+    give_back(at, 72 + jobs * room)
+    return give(0, 0)
+}
+fn products_part(at: Int, part: Int) -> Int {
+    size = word_at(at + 48)
+    m = word_at(size + 32)
+    k = word_at(size + 40)
+    n = word_at(size + 48)
+    shape = word_at(at + 40)
+    room = at + 72 + part * product_room(m, k, n, 1)
+    each = word_at(at + 64)
+    for i in part * each..least(part * each + each, word_at(at + 56)) {
+        out = word_at(at) + i * m * n * 4
+        a = word_at(at + 8) + spread_place(i, word_at(at + 24), shape) * m * k * 4
+        b = word_at(at + 16) + spread_place(i, word_at(at + 32), shape) * k * n * 4
+        if k == 1 { for r in 0..m { lanes_outer(out + r * n * 4, b, n, single_in(a, r)) } } else {
+            product_ready(room, out, a, b, m, k, n, 0, 1)
+            for p in 0..word_at(room + 96) { panel_part(room, p) }
+            for p in 0..word_at(room + 104) { product_part(room, p) }
+        }
+    }
+    return 0
 }
 // สิบหกคอลัมน์ของด้านขวาวางติดกัน ที่ไม่มีเป็นศูนย์ และผลของมันไม่ถูกใช้
 fn panel_part(at: Int, part: Int) -> Int {
@@ -92,7 +149,7 @@ fn product_part(at: Int, part: Int) -> Int {
         }
         return 0
     }
-    w = at + 104 + part * 336
+    w = at + 112 + part * 336
     extra = w + 80
     from = word_at(at + 56)
     put_word(w + 32, step)

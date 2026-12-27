@@ -11,6 +11,7 @@
 
 //   512 ตัวล็อกของที่พัก, 520 ส่งแล้วถึงไหน, 528 บรรทัดที่จบแล้วถึงไหน, 536 มีเธรดที่ส่งให้, 544 เลขข้อผิดพลาดของการพิมพ์
 //   552 จำนวนบรรทัดที่ส่งทีละบรรทัดแล้ว, 560 set_workers, 568 งานอ่านไฟล์ที่ยังไม่มีใครรับ, 576 เธรดที่ส่งให้
+//   632 ก้อนที่รอใช้ซ้ำ ดู memory.tai
 //   600 บรรทัดในไฟล์หลักที่เรียกโมดูลที่ผิด
 //   584 ที่ถัดไปของ CSV, 592 ข้อความผิดของ CSV
 
@@ -116,6 +117,18 @@ fn code_of_words(t: Int) -> Int {
     text_drop(last)
     return code
 }
+// ข้อความที่มีคำแนะนำของตัวเอง เลขเดียวกับใน helps_of ของ code/program.tai
+fn kind_of_words(what: Int, more: Int) -> Int {
+    if what == 89 && text_same(more, "DataFrame") { return 1007 }
+    if what != 11 && what != 20 { return 0 }
+    if text_ends(more, "already exists") { return 1001 }
+    if text_ends(more, "no such file or folder") { return 1002 }
+    if text_starts(more, "model expects ") { return 1003 }
+    if text_starts(more, "invalid training option") { return 1004 }
+    if text_starts(more, "column '") && text_ends(more, " in the second") { return 1005 }
+    if text_starts(more, "JSON cannot encode a task") { return 1006 }
+    return 0
+}
 fn say_line(line: Int) {
     from = scratch()
     write_all(2, from, write_whole(from, line) - from)
@@ -149,11 +162,15 @@ fn explain(what: Int, line: Int) {
         code = code_of_words(more)
         if byte_of(code, 3) == 50 && byte_of(code, 5) <= 51 { alike = (51 - byte_of(code, 5)) }
     }
+    if more != 0 {
+        kind = kind_of_words(what, more)
+        if kind > 0 { alike = kind }
+    }
     helps = memory_here(0) + word_at(table + 32)
     var found = false
     for i in 0..word_at(helps) {
         at = helps + 8 + i * 32
-        if !found && word_at(at + 8) == alike && (word_at(at) == line && what != 11 || word_at(at) == 0) {
+        if !found && word_at(at + 8) == alike && (word_at(at) == line && (what != 11 || alike > 1000) || word_at(at) == 0) {
             say_text(" — help: ")
             say(at + 16)
             found = true

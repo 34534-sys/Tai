@@ -1,0 +1,600 @@
+// โมเดลจากไฟล์ ONNX ใช้ทำนายเท่านั้น ไฟล์เป็นข้อมูลล้วน: ลำดับการคำนวณที่ไฟล์นี้รู้จัก กับตัวเลข
+//
+// ค่าระหว่างการคำนวณเป็น Tensor, Array ของ Int (เช่นขนาด) หรือ 0 เมื่อไม่มี
+import low
+import tensor
+import grad
+import nn
+
+// held: ตัวเลขหนึ่งชุด หรือขนาดของแต่ละแกน
+struct Named { name: String, held: Array }
+// choices คือ Array ของ Choice ตัวหลังชนะเมื่อชื่อซ้ำ
+struct Choice { name: String, whole: Array<Int>, real: Array<Float64>, word: Array<String>, held: Array }
+struct Piece { op: String, name: String, takes: Array<String>, gives: String, choices: Array }
+// takes และ gives คือที่ในค่าทั้งหมด -1 คือไม่ให้ done คือค่าที่ไม่มีใครใช้อีก
+struct Work { op: String, name: String, takes: Array<Int>, gives: Int, choices: Array, done: Array<Int> }
+struct Plan { shown: String, works: Array, constants: Array, values: Int, input: Int, sides: Array<Int>, output: Int, version: Int }
+
+fn cut() { fail("the file is damaged") }
+// [เลข, ชนิด, ค่า, ที่สิ้นสุด, ช่องถัดไป] ชนิด 0 จำนวนเต็ม 2 ก้อนไบต์ 5 บิตของ Float32 1 อย่างอื่น
+fn field_at(t: String, at: Int, end: Int) -> Array<Int> {
+    f = low_field(t, at, end)
+    if f[1] < 0 { cut() }
+    return f
+}
+fn piece_text(t: String, f: Array<Int>) -> String {
+    x = low_text_piece(t, f[2], f[3])
+    if low_type(x) != "String" { cut() }
+    return x
+}
+// Int ที่เก็บจำนวนเต็มไม่ติดลบ 64 บิต
+fn unsigned(x: Int) -> String {
+    if x >= 0 { return str(x) }
+    var high = 1844674407370955161 + x / 10
+    var low = 6 + x % 10
+    if low < 0 {
+        high -= 1
+        low += 10
+    }
+    return f"{high}{low}"
+}
+// ทีละตัว หรือหลายตัวในก้อนเดียว
+fn more_whole(t: String, f: Array<Int>, all: Array<Int>) -> Array<Int> {
+    if f[1] == 0 { return push(all, f[2]) }
+    if f[1] != 2 { cut() }
+    more = low_varints(t, f[2], f[3])
+    if low_type(more) != "Array" { cut() }
+    if len(all) == 0 { return more }
+    var out = all
+    for x in more { out = push(out, x) }
+    return out
+}
+fn singles_in(t: String, f: Array<Int>) -> Array {
+    if (f[3] - f[2]) % 4 != 0 { cut() }
+    return low_text_singles(t, f[2], f[3])
+}
+fn constant_in(t: String, from: Int, end: Int) -> Named {
+    var name = ""
+    var kind = 0
+    var raw = [0, 0, 0, 0, 0]
+    var dims: Array<Int> = []
+    var reals: Array = []
+    var count = 0
+    var whole: Array<Int> = []
+    var at = from
+    while at < end {
+        f = field_at(t, at, end)
+        n = f[0]
+        if n == 1 { dims = more_whole(t, f, dims) }
+        if n == 2 && f[1] == 0 { kind = f[2] }
+        if n == 4 {
+            var part: Array = []
+            if f[1] == 5 { part = low_singles(1, low_from_bits(f[2])) } else {
+                if f[1] != 2 { cut() }
+                part = singles_in(t, f)
+            }
+            reals = push(reals, part)
+            count += len(part)
+        }
+        if n == 5 || n == 7 { whole = more_whole(t, f, whole) }
+        if n == 8 && f[1] == 2 { name = piece_text(t, f) }
+        if n == 9 && f[1] == 2 { raw = f }
+        if n == 13 || n == 14 && f[1] == 0 && f[2] != 0 { fail("the numbers of the model are in another file") }
+        at = f[4]
+    }
+    for x in dims { if x < 0 { cut() } }
+    size = values_of(dims)
+    if kind == 1 {
+        if raw[1] == 2 {
+            data = singles_in(t, raw)
+            if len(data) != size { cut() }
+            return Named(name, [OwnTensor(dims, data)])
+        }
+        if count != size { cut() }
+        return Named(name, [OwnTensor(dims, low_chained(reals, 1))])
+    }
+    if kind != 6 && kind != 7 { fail(f"the model has numbers of type {unsigned(kind)}, Tai reads Float32") }
+    if raw[1] == 2 {
+        wide = kind * 4 - 20
+        if (raw[3] - raw[2]) % wide != 0 { cut() }
+        whole = low_wholes(t, raw[2], raw[3], wide)
+    }
+    if len(whole) != size || len(dims) > 1 { fail("the model has whole numbers where Tai expects decimals") }
+    return Named(name, [whole])
+}
+fn choice_in(t: String, from: Int, end: Int) -> Choice {
+    var name = ""
+    var one: Array<Int> = []
+    var many: Array<Int> = []
+    var real: Array<Float64> = []
+    var word: Array<String> = []
+    var held: Array = []
+    var at = from
+    while at < end {
+        f = field_at(t, at, end)
+        n = f[0]
+        if n == 1 && f[1] == 2 { name = piece_text(t, f) }
+        if n == 2 && f[1] == 5 { real = [low_from_bits(f[2])] }
+        if n == 3 && f[1] == 0 { one = [f[2]] }
+        if n == 4 && f[1] == 2 {
+            x = low_text_piece(t, f[2], f[3])
+            if low_type(x) == "String" { word = [x] } else { word = ["?"] }
+        }
+        if n == 5 && f[1] == 2 {
+            c = constant_in(t, f[2], f[3])
+            held = c.held
+        }
+        if n == 8 { many = more_whole(t, f, many) }
+        at = f[4]
+    }
+    if len(one) > 0 { many = push(many, one[0]) }
+    return Choice(name, many, real, word, held)
+}
+fn own_domain(t: String, f: Array<Int>) -> Bool = contains(["", "ai.onnx"], low_text_piece(t, f[2], f[3]))
+fn piece_in(t: String, from: Int, end: Int) -> Piece {
+    var op = ""
+    var name = ""
+    var takes: Array<String> = []
+    var gives: Array<String> = []
+    var choices: Array = []
+    var at = from
+    while at < end {
+        f = field_at(t, at, end)
+        n = f[0]
+        if f[1] == 2 {
+            if n == 1 { takes = push(takes, piece_text(t, f)) }
+            if n == 2 { gives = push(gives, piece_text(t, f)) }
+            if n == 3 { name = piece_text(t, f) }
+            if n == 4 { op = piece_text(t, f) }
+            if n == 5 { choices = push(choices, choice_in(t, f[2], f[3])) }
+            if n == 7 && !own_domain(t, f) { op = op + " (not of ONNX itself)" }
+        }
+        at = f[4]
+    }
+    if len(gives) == 0 { cut() }
+    return Piece(op, name, takes, gives[0], choices)
+}
+// ก้อนแรกของช่องที่ wanted
+fn inner(t: String, part: Array<Int>, wanted: Int) -> Array<Int> {
+    var at = part[2]
+    while at < part[3] {
+        f = field_at(t, at, part[3])
+        if f[0] == wanted && f[1] == 2 { return f }
+        at = f[4]
+    }
+    return [wanted, 2, 0, 0, 0]
+}
+// ชื่อของค่าเข้าหรือผล และขนาดของแต่ละแกน 0 คือไฟล์ไม่กำหนด
+fn about(t: String, part: Array<Int>) -> Named {
+    name = piece_text(t, inner(t, part, 1))
+    sizes = inner(t, inner(t, inner(t, part, 2), 1), 2)
+    var sides: Array<Int> = []
+    var at = sizes[2]
+    while at < sizes[3] {
+        f = field_at(t, at, sizes[3])
+        if f[0] == 1 && f[1] == 2 {
+            var known = 0
+            var place = f[2]
+            while place < f[3] {
+                g = field_at(t, place, f[3])
+                if g[0] == 1 && g[1] == 0 { known = g[2] }
+                place = g[4]
+            }
+            sides = push(sides, known)
+        }
+        at = f[4]
+    }
+    return Named(name, sides)
+}
+fn known_op(n: String) -> Bool = contains(["Add", "Sub", "Mul", "Div", "MatMul", "Gemm", "Conv", "MaxPool", "GlobalAveragePool", "BatchNormalization", "Relu", "Sigmoid", "Tanh", "Softmax", "Flatten", "Reshape", "Transpose", "Concat", "Identity", "Dropout", "Constant", "Shape", "Slice"], n)
+fn plan_in(t: String) -> Plan {
+    end = low_bytes(t)
+    var graph: Array<Int> = []
+    var version = 0
+    var at = 0
+    while at < end {
+        f = field_at(t, at, end)
+        if f[0] == 7 && f[1] == 2 { graph = f }
+        if f[0] == 8 && f[1] == 2 {
+            var own = true
+            var number = 0
+            var place = f[2]
+            while place < f[3] {
+                g = field_at(t, place, f[3])
+                if g[0] == 1 && g[1] == 2 { own = own_domain(t, g) }
+                if g[0] == 2 && g[1] == 0 { number = g[2] }
+                place = g[4]
+            }
+            if own { version = number }
+        }
+        at = f[4]
+    }
+    if len(graph) == 0 { fail("is not an ONNX model") }
+    if version < 7 || version > 25 { fail(f"the model uses version {unsigned(version)} of ONNX, Tai reads 7 to 25") }
+    return graph_in(t, graph, version)
+}
+fn graph_in(t: String, graph: Array<Int>, version: Int) -> Plan {
+    var names: Dict<Int> = {}
+    var works: Array = []
+    var constants: Array = []
+    var fixed: Dict<Bool> = {}
+    var inputs: Array = []
+    var outputs: Array = []
+    var strange: Array<String> = []
+    var count = 0
+    var at = graph[2]
+    while at < graph[3] {
+        f = field_at(t, at, graph[3])
+        if f[1] == 2 {
+            if f[0] == 1 {
+                if len(works) == 20000 { fail("the model has too many operations") }
+                p = piece_in(t, f[2], f[3])
+                var takes: Array<Int> = []
+                for x in p.takes {
+                    if x == "" { takes = push(takes, -1) } else {
+                        if !has(names, x) { names[x] = len(names) }
+                        takes = push(takes, names[x])
+                    }
+                }
+                if !has(names, p.gives) { names[p.gives] = len(names) }
+                if known_op(p.op) { works = push(works, Work(p.op, p.name, takes, names[p.gives], p.choices, [])) } else if !contains(strange, p.op) { strange = push(strange, p.op) }
+            }
+            if f[0] == 5 {
+                c = constant_in(t, f[2], f[3])
+                if low_type(c.held[0]) == "Tensor" { count += size_in(c.held[0]) }
+                if !has(names, c.name) { names[c.name] = len(names) }
+                constants = push(constants, [names[c.name], c.held[0]])
+                fixed[c.name] = true
+            }
+            if f[0] == 11 { inputs = push(inputs, about(t, f)) }
+            if f[0] == 12 { outputs = push(outputs, about(t, f)) }
+        }
+        at = f[4]
+    }
+    needed = join(strange, ", ")
+    if len(strange) > 0 { fail(f"the model needs {needed}, which Tai cannot do yet") }
+    // ไฟล์รุ่นเก่าบอกค่าคงที่เป็นค่าเข้าด้วย
+    var open: Array = []
+    for x in inputs {
+        one: Named = x
+        if !has(names, one.name) { names[one.name] = len(names) }
+        if !has(fixed, one.name) { open = push(open, one) }
+    }
+    if len(open) != 1 { fail(f"the model has {len(open)} inputs, Tai reads models with one") }
+    if len(outputs) != 1 { fail(f"the model has {len(outputs)} outputs, Tai reads models with one") }
+    input: Named = open[0]
+    output: Named = outputs[0]
+    if !has(names, output.name) { names[output.name] = len(names) }
+    var known: Array<Bool> = []
+    for i in 0..len(names) { known = push(known, false) }
+    var seen = known
+    known[names[input.name]] = true
+    for c in constants { known[c[0]] = true }
+    for x in works {
+        w: Work = x
+        for i in w.takes { if i >= 0 && !known[i] { fail("the operations of the model are not in order") } }
+        if known[w.gives] { fail("the operations of the model are not in order") }
+        known[w.gives] = true
+    }
+    if !known[names[output.name]] { cut() }
+    seen[names[output.name]] = true
+    var back: Array = []
+    for k in 1..len(works) + 1 {
+        w: Work = works[len(works) - k]
+        var done: Array<Int> = []
+        for i in push(w.takes, w.gives) { if i >= 0 && !seen[i] {
+            seen[i] = true
+            done = push(done, i)
+        } }
+        back = push(back, Work(w.op, w.name, w.takes, w.gives, w.choices, done))
+    }
+    var ready: Array = []
+    for k in 1..len(back) + 1 { ready = push(ready, back[len(back) - k]) }
+    var sides: Array<String> = []
+    for x in input.held { if x == 0 { sides = push(sides, "?") } else { sides = push(sides, unsigned(x)) } }
+    shape = join(sides, ", ")
+    shown = f"Model(ONNX, input [{shape}], {len(ready)} operations, {count} parameters)"
+    return Plan(shown, ready, constants, len(names), names[input.name], input.held, names[output.name], version)
+}
+fn own_load_onnx(path: String) -> OwnModel {
+    t = low_model_text(path)
+    read = attempt(plan_in(t))
+    if !read.ok { fail(f"{path}: {read.error}") }
+    p: Plan = read.value
+    return OwnModel(p.shown, [], [], 0, 0, false, [fn(x) = foretold(p, x)])
+}
+
+// ---- ทำนาย ----
+
+fn size_in(x) -> Int {
+    if low_type(x) == "Tensor" {
+        t: OwnTensor = x
+        return len(t.data)
+    }
+    if low_type(x) == "Array" { return len(x) }
+    return 0
+}
+fn foretold(p: Plan, given) -> OwnTensor {
+    if low_type(given) != "Array" && !is_tensor(given) { fail("expected Tensor or numeric Array") }
+    var x = OwnTensor([], [])
+    if is_tensor(given) { x = plain(given) } else { x = own_tensor(given) }
+    if len(p.sides) > 0 {
+        var fits = len(p.sides) == len(x.shape)
+        if fits { for i, side in p.sides { if side != 0 && side != x.shape[i] { fits = false } } }
+        if !fits { fail(f"{p.shown} cannot take a Tensor of {x.shape}") }
+    }
+    var all: Array = []
+    for i in 0..p.values { all = push(all, 0) }
+    for c in p.constants { all[c[0]] = c[1] }
+    all[p.input] = x
+    var held = 0
+    for one in p.works {
+        w: Work = one
+        var takes: Array = []
+        for i in w.takes { if i < 0 { takes = push(takes, 0) } else { takes = push(takes, all[i]) } }
+        out = attempt(worked(w.op, w.choices, takes, p.version))
+        if !out.ok { fail(f"{w.op} '{w.name}' in the model: {out.error}") }
+        all[w.gives] = out.value
+        held += size_in(out.value)
+        if held > 536870912 { fail("the model needs more than 2 GB for its values") }
+        for i in w.done {
+            held = max(held - size_in(all[i]), 0)
+            all[i] = 0
+        }
+    }
+    if low_type(all[p.output]) != "Tensor" { fail("the model gives no decimals") }
+    out: OwnTensor = all[p.output]
+    if !low_is_finite(out.data) { fail("the model gives a value that is not finite") }
+    return out
+}
+fn data_of(takes: Array, i: Int) {
+    if i >= len(takes) || low_type(takes[i]) == "Int" { fail("an input is missing") }
+    return takes[i]
+}
+fn real_of(takes: Array, i: Int) -> OwnTensor {
+    x = data_of(takes, i)
+    if low_type(x) != "Tensor" { fail("whole numbers instead of decimals") }
+    return x
+}
+fn is_given(takes: Array, i: Int) -> Bool = i < len(takes) && low_type(takes[i]) != "Int"
+// แกนที่ติดลบนับจากท้าย
+fn axis_of(x: Int, rank: Int) -> Int {
+    var at = x
+    if x < 0 { at = x + rank }
+    if at < 0 || at > rank { fail("an axis that the values lack") }
+    return at
+}
+fn wholes_of(choices: Array, n: String) -> Array {
+    var out: Array = []
+    for x in choices {
+        c: Choice = x
+        if c.name == n { out = [c.whole] }
+    }
+    return out
+}
+fn one_of(choices: Array, n: String, other: Int) -> Int {
+    for x in wholes_of(choices, n) { if len(x) > 0 { return x[0] } }
+    return other
+}
+fn real_choice(choices: Array, n: String, other: Float64) -> Float64 {
+    var out = other
+    for x in choices {
+        c: Choice = x
+        if c.name == n && len(c.real) > 0 { out = c.real[0] }
+    }
+    return out
+}
+fn word_choice(choices: Array, n: String, other: String) -> String {
+    var out = other
+    for x in choices {
+        c: Choice = x
+        if c.name == n && len(c.word) > 0 { out = c.word[0] }
+    }
+    return out
+}
+// ค่าเดียวของรายการที่ทุกตัวเท่ากัน
+fn same_of(choices: Array, n: String, other: Int) -> Int {
+    var all: Array<Int> = []
+    for x in wholes_of(choices, n) { all = x }
+    var first = other
+    if len(all) > 0 { first = all[0] }
+    for x in all { if x != first { fail(f"Tai needs the same {n} on all sides, got {all}") } }
+    if first < 0 { cut() }
+    return first
+}
+// [ก้าว, ขอบ]
+fn window_of(choices: Array, size: Int) -> Array<Int> {
+    if same_of(choices, "dilations", 1) != 1 || !contains(["NOTSET", "VALID"], word_choice(choices, "auto_pad", "NOTSET")) { fail("Tai cannot do dilations or auto_pad") }
+    stride = same_of(choices, "strides", 1)
+    padding = same_of(choices, "pads", 0)
+    if size == 0 || stride == 0 || padding >= size { fail("invalid sizes") }
+    return [stride, padding]
+}
+fn product_of(all: Array<Int>) -> Int = reduce(all, 1, fn(a, b) = a * b)
+fn with_shape(x: OwnTensor, shape: Array<Int>) -> OwnTensor {
+    if values_of(shape) != len(x.data) { fail("the shape does not fit") }
+    return OwnTensor(shape, x.data)
+}
+fn worked(op: String, choices: Array, takes: Array, version: Int) {
+    if op == "Identity" || op == "Dropout" { return data_of(takes, 0) }
+    if op == "Shape" {
+        if len(wholes_of(choices, "start")) > 0 || len(wholes_of(choices, "end")) > 0 { fail("Tai cannot do start or end") }
+        x = real_of(takes, 0)
+        return x.shape
+    }
+    if op == "Slice" { return part_of(takes) }
+    if op == "Concat" { return joined_of(choices, takes) }
+    if op == "Constant" {
+        var out: Array = []
+        for x in choices {
+            c: Choice = x
+            if len(c.held) > 0 { out = c.held }
+        }
+        if len(out) == 0 { fail("has no Tensor") }
+        return out[0]
+    }
+    if op == "Reshape" { return shaped(choices, takes) }
+    x = real_of(takes, 0)
+    if op == "Add" { return tensor_math(1, x, real_of(takes, 1)) }
+    if op == "Sub" { return tensor_math(2, x, real_of(takes, 1)) }
+    if op == "Mul" { return tensor_math(3, x, real_of(takes, 1)) }
+    if op == "Div" { return tensor_math(4, x, real_of(takes, 1)) }
+    if op == "Relu" { return own_relu(x) }
+    if op == "Sigmoid" { return activated(9, x, "sigmoid") }
+    if op == "Tanh" { return activated(10, x, "tanh") }
+    if op == "MatMul" { return tensor_product(x, real_of(takes, 1)) }
+    rank = len(x.shape)
+    if op == "Softmax" {
+        var usual = -1
+        if version < 13 { usual = 1 }
+        if axis_of(one_of(choices, "axis", usual), rank) + 1 != rank { fail("Tai needs the last axis") }
+        return activated(11, x, "softmax")
+    }
+    if op == "Flatten" {
+        at = axis_of(one_of(choices, "axis", 1), rank)
+        return with_shape(x, [product_of(slice(x.shape, 0, at)), product_of(slice(x.shape, at, rank))])
+    }
+    if op == "GlobalAveragePool" {
+        need_pictures(x, "it")
+        return OwnTensor([x.shape[0], x.shape[1], 1, 1], low_means(x.data, x.shape[2] * x.shape[3]))
+    }
+    if op == "Transpose" {
+        var order: Array<Int> = []
+        for i in 0..rank { order = push(order, rank - 1 - i) }
+        for all in wholes_of(choices, "perm") { order = all }
+        var shape: Array<Int> = []
+        if len(order) != rank { cut() }
+        for i in 0..rank { if !contains(order, i) { cut() } }
+        for i in order { shape = push(shape, x.shape[i]) }
+        return OwnTensor(shape, low_permuted(x.data, x.shape, order))
+    }
+    return layered(op, choices, takes, x)
+}
+fn layered(op: String, choices: Array, takes: Array, x: OwnTensor) -> OwnTensor {
+    if op == "MaxPool" {
+        if one_of(choices, "ceil_mode", 0) != 0 { fail("Tai cannot do ceil_mode") }
+        size = same_of(choices, "kernel_shape", 0)
+        window = window_of(choices, size)
+        return pool_through([size, window[0], window[1]], x)
+    }
+    w = real_of(takes, 1)
+    if op == "Gemm" {
+        if one_of(choices, "transA", 0) != 0 || real_choice(choices, "alpha", 1.0) != 1.0 || real_choice(choices, "beta", 1.0) != 1.0 { fail("Tai cannot do transA, alpha or beta") }
+        var side = w
+        if one_of(choices, "transB", 0) != 0 { side = own_transpose(w) }
+        out = tensor_product(x, side)
+        if is_given(takes, 2) { return tensor_math(1, out, real_of(takes, 2)) }
+        return out
+    }
+    if op == "Conv" {
+        if len(w.shape) != 4 { fail("Tai needs a kernel with two sides") }
+        size = w.shape[2]
+        if size != w.shape[3] || one_of(choices, "group", 1) != 1 { fail("Tai needs a square kernel and one group") }
+        var shift = OwnTensor([w.shape[0]], [])
+        if is_given(takes, 2) { shift = real_of(takes, 2) } else { shift = OwnTensor([w.shape[0]], low_singles(w.shape[0], 0.0)) }
+        if len(shift.data) != w.shape[0] { cut() }
+        window = window_of(choices, size)
+        return conv_through([w.shape[1], w.shape[0], size, window[0], window[1]], [w, shift], x, false)
+    }
+    // BatchNormalization
+    shift = real_of(takes, 2)
+    mean = real_of(takes, 3)
+    variance = real_of(takes, 4)
+    n = len(w.data)
+    if len(shift.data) != n || len(mean.data) != n || len(variance.data) != n || one_of(choices, "training_mode", 0) != 0 { cut() }
+    small = real_choice(choices, "epsilon", f64(f32(0.00001)))
+    plane = channel_plane(n, x)
+    done = low_norm(x.data, w.data, shift.data, mean.data, variance.data, plane, small)
+    return OwnTensor(x.shape, done[0])
+}
+fn shaped(choices: Array, takes: Array) -> OwnTensor {
+    x = real_of(takes, 0)
+    wanted = data_of(takes, 1)
+    if low_type(wanted) != "Array" { fail("a shape needs whole numbers") }
+    if one_of(choices, "allowzero", 0) != 0 { fail("Tai cannot do allowzero") }
+    var shape: Array<Int> = []
+    var free = -1
+    for i, side in wanted {
+        n: Int = side
+        if n == 0 {
+            if i >= len(x.shape) { fail("the shape does not fit") }
+            shape = push(shape, x.shape[i])
+        } else if n == -1 && free < 0 {
+            free = i
+            shape = push(shape, 1)
+        } else {
+            if n < 0 { fail("the shape does not fit") }
+            shape = push(shape, n)
+        }
+    }
+    if free >= 0 { shape[free] = len(x.data) / values_of(shape) }
+    return with_shape(x, shape)
+}
+fn joined_of(choices: Array, takes: Array) {
+    if low_type(data_of(takes, 0)) == "Array" {
+        var out: Array<Int> = []
+        for i in 0..len(takes) {
+            part = data_of(takes, i)
+            if low_type(part) != "Array" { fail("whole numbers and decimals") }
+            for x in part { out = push(out, x) }
+        }
+        return out
+    }
+    first = real_of(takes, 0)
+    rank = len(first.shape)
+    at = axis_of(one_of(choices, "axis", 0), rank)
+    if at == rank { fail("an axis that the values lack") }
+    var parts: Array = []
+    for i in 0..len(takes) { parts = push(parts, real_of(takes, i)) }
+    var shape = first.shape
+    shape[at] = 0
+    var datas: Array = []
+    for part in parts {
+        x: OwnTensor = part
+        if len(x.shape) != rank || set_at(x.shape, at, 0) != set_at(first.shape, at, 0) { fail("the shapes do not fit together") }
+        shape[at] += x.shape[at]
+        datas = push(datas, x.data)
+    }
+    values_of(shape)
+    return OwnTensor(shape, low_chained(datas, product_of(slice(shape, 0, at))))
+}
+// ที่ i ของ Slice เป็น [Array] หรือว่างเมื่อไม่ให้
+fn places_of(takes: Array, i: Int) -> Array {
+    if is_given(takes, i) { if low_type(takes[i]) == "Array" { return [takes[i]] } } else if i > 2 || i >= len(takes) { return [] }
+    fail("Tai needs whole numbers for the places")
+    return []
+}
+fn part_of(takes: Array) {
+    x = data_of(takes, 0)
+    if len(places_of(takes, 1)) == 0 || len(places_of(takes, 2)) == 0 { fail("Tai needs the places as inputs") }
+    starts: Array<Int> = takes[1]
+    ends: Array<Int> = takes[2]
+    var sizes: Array<Int> = [size_in(x)]
+    if low_type(x) == "Tensor" { sizes = shape_in(x) }
+    rank = len(sizes)
+    var axes: Array<Int> = []
+    if len(places_of(takes, 3)) > 0 { axes = takes[3] } else { for i in 0..len(starts) { axes = push(axes, i) } }
+    if len(starts) != len(ends) || len(starts) != len(axes) { cut() }
+    for all in places_of(takes, 4) { for step in all { if step != 1 { fail("Tai needs steps of 1") } } }
+    var wanted = sizes
+    var from: Array<Int> = []
+    for i in 0..rank { from = push(from, 0) }
+    for i, start in starts {
+        axis = axis_of(axes[i], rank)
+        if axis == rank { fail("an axis that the values lack") }
+        first = place_in(start, wanted[axis])
+        last = place_in(ends[i], wanted[axis])
+        if last <= first || from[axis] != 0 { fail("nothing is left") }
+        from[axis] = first
+        wanted[axis] = last - first
+    }
+    if low_type(x) == "Array" { return slice(x, from[0], from[0] + wanted[0]) }
+    if rank == 0 { return x }
+    t: OwnTensor = x
+    return OwnTensor(wanted, low_cut(t.data, sizes, from, wanted))
+}
+fn shape_in(t: OwnTensor) -> Array<Int> = t.shape
+fn place_in(x: Int, side: Int) -> Int {
+    if x < 0 { return max(x + side, 0) }
+    return min(x, side)
+}

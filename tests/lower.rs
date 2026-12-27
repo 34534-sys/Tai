@@ -301,14 +301,39 @@ fn tables() {
 fn pages() {
     on_both_cpus("pages", include_str!("lower_pages.txt"))
 }
-/// Tensor, Matrix and Float32. The products are exact in these programs, as Rosetta cannot add and
-/// multiply with one rounding.
+/// Tensor, Matrix and Float32.
 #[test]
 fn tensors() {
     on_both_cpus("tensors", include_str!("lower_tensors.txt"));
-    if cfg!(target_arch = "aarch64") {
-        same_on("products", "arm64", &[include_str!("lower_products.tai")])
-    }
+    // The library of the system does large products unless workers are set, and it adds in another
+    // order for each kind of processor. So the core on ARM is no measure for those on x86-64.
+    let all = include_str!("lower_products.tai");
+    let ours = all.replace("try_all(0)\n", "");
+    assert_ne!(ours, all);
+    same_with_files("products-arm64", "arm64", &[all]);
+    on_both_cpus("products", &ours)
+}
+/// Gradients and networks. Some of the programs come from scripts/check_training.py.
+#[test]
+fn training() {
+    on_both_cpus("training", include_str!("lower_training.txt"))
+}
+/// The advice after a mistake that ends the program, with the line of the program although the
+/// mistake is in lib/.
+#[test]
+fn advice() {
+    on_both_cpus("advice", include_str!("lower_advice.txt"))
+}
+/// Models in files, right and damaged. Those in tests/models/strange come from
+/// scripts/check_onnx_files.py.
+#[test]
+fn models_in_files() {
+    on_both_cpus("models", include_str!("lower_models.txt"))
+}
+/// PNG and JPEG. Those in tests/pictures come from scripts/check_pictures.py, some of them damaged.
+#[test]
+fn pictures() {
+    on_both_cpus("pictures", include_str!("lower_pictures.txt"))
 }
 fn on_both_cpus(name: &str, all: &str) {
     let all: Vec<_> = all
@@ -354,6 +379,10 @@ fn same_with_files(name: &str, cpu: &str, all: &[&str]) {
         let file = format!("{i}.tai");
         let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
         c.args(["run", &file]);
+        if cpu == "x86_64" {
+            // Rosetta cannot add and multiply with one rounding.
+            c.env("TAI_FUSED", "off");
+        }
         let known = in_place(&d, &file, src, c);
         let mut c = Command::new(d.0.join("load"));
         c.arg(d.0.join(i.to_string()));
@@ -371,6 +400,17 @@ fn in_place(d: &Dir, file: &str, src: &str, mut c: Command) -> (String, Option<i
     use std::{io::Write as _, process::Stdio};
     let place = d.0.join("place");
     files(&place);
+    for given in ["models", "models/strange", "pictures"] {
+        if src.contains(&format!("\"{given}")) {
+            fs::create_dir_all(place.join(given)).unwrap();
+            for f in fs::read_dir(home().join("tests").join(given)).unwrap() {
+                let f = f.unwrap().path();
+                if f.is_file() {
+                    fs::copy(&f, place.join(given).join(f.file_name().unwrap())).unwrap();
+                }
+            }
+        }
+    }
     fs::write(place.join(file), src).unwrap();
     if let Some(toml) = rules_of(src) {
         fs::write(place.join("tai.toml"), toml).unwrap()
@@ -875,8 +915,7 @@ fn what_does_not_work_yet_is_said() {
     let d = dir("refused");
     let o = build(&d, "arm64", &["x = 1\nd = db_open(\"a.db\")\n"]);
     assert_eq!(o.status.code(), Some(1));
-    let wanted =
-        "0.tai: line 2: db_open of text does not work in the runner written in Tai yet";
+    let wanted = "0.tai: line 2: db_open of text does not work in the runner written in Tai yet";
     assert!(text(&o).contains(wanted), "{}", text(&o));
     assert!(!d.0.join("0").exists());
     // A function given by name to something of the language that is not there yet.

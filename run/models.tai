@@ -1,0 +1,328 @@
+// ไฟล์ของโมเดล: รูปแบบของ Tai และ ONNX lib/nn.tai กับ lib/onnx.tai บอกว่าอยู่ตรงไหนและตรวจก่อนขอที่
+//
+// ไบต์ของไฟล์อยู่ในข้อความที่ยังไม่ตรวจ ซึ่งโปรแกรมไม่เห็น
+
+fn invalid_model() -> Int = wrong_with(21, text_start("invalid model: failed to fill whole buffer"))
+fn model_wrong(before: Int, path: Int, why: Int) -> Int = wrong_with(21, text_add_own(text_append(text_append(text_start(before), path), ": "), reason(why)))
+// ตัวเลขไฟล์ หรือลบเลขข้อผิดพลาดที่ why_of เข้าใจ
+fn open_to_read(path: Int) -> Int {
+    if has_zero(path) { return 0 - 1 - 1000 }
+    p = for_system(path)
+    file = system_call("open", p + 32, 0x1000000)
+    text_drop(p)
+    if is_minus(file) { return 0 - system_wrong() }
+    return file
+}
+fn path_is_file(path: Int) -> Bool {
+    p = for_system(path)
+    mode = mode_of(p, false)
+    text_drop(p)
+    return is_file(mode)
+}
+// จำนวนไบต์ที่อ่านได้จริง หรือลบเลขข้อผิดพลาด
+fn read_into(file: Int, to: Int, count: Int) -> Int {
+    var done = 0
+    while done < count {
+        got = system_call("read", file, to + done, least(count - done, 0x40000000))
+        if got == 0 { return done }
+        if got < 0 {
+            why = system_wrong()
+            if why != 4 { return 0 - why }
+        } else { done = done + got }
+    }
+    return done
+}
+
+// ---- โมเดลของ Tai ----
+
+// ไบต์ head แล้ว Float32 ของทุก Array ใน parts new เป็น 0 คือแทนไฟล์เดิม
+fn low_save_model(path: Int, new: Int, head: Int, parts: Int) -> Int {
+    no = may_write(path)
+    if no != 0 { return no }
+    code = text_of_bytes(head)
+    if code != 0 { return code }
+    body = given_item()
+    work = allocate(24)
+    put_word(work, 0 - 1)
+    put_word(work + 8, body)
+    put_word(work + 16, parts)
+    var why = 0
+    if new == 0 { why = replaced_file(path, 0 - work) } else { why = new_model(path, 0 - work) }
+    give_back(work, 24)
+    text_drop(body)
+    if why == 0 { return give(0, 0) }
+    if new == 0 { return model_wrong("", path, why) }
+    return model_wrong("save ", path, why)
+}
+// ได้ชื่อเมื่อเขียนครบแล้ว และไม่ทับของเดิม
+fn new_model(path: Int, body: Int) -> Int {
+    if has_zero(path) { return 0 - 1 }
+    target = for_system(path)
+    folder = new_scratch(target)
+    var why = 0
+    if folder < 0 { why = 0 - folder } else {
+        file = scratch_file(folder)
+        why = new_file(file, body, 0 - 1, true)
+        if why == 0 { why = system_done(system_call("link", file + 32, target + 32)) }
+        no_scratch(folder, file)
+    }
+    text_drop(target)
+    return why
+}
+fn model_out(file: Int, work: Int) -> Int {
+    body = word_at(work + 8)
+    parts = word_at(work + 16)
+    var why = write_all(file, body + 32, size_of(body))
+    for i in 0..size_of(parts) { if why == 0 { why = write_all(file, singles_at(list_item(parts, i)), size_of(list_item(parts, i)) * 4) } }
+    return why
+}
+// [ขนาดของไฟล์ หรือ -1 เมื่อไม่ใช่ไฟล์ปกติ, ไบต์แรก ๆ ไม่เกิน most]
+fn low_model_head(path: Int, most: Int) -> Int {
+    no = may_read(path)
+    if no != 0 { return no }
+    file = open_to_read(path)
+    if file < 0 { return model_wrong("load ", path, why_of(file)) }
+    var size = 0 - 1
+    var t = text_new(most)
+    if path_is_file(path) {
+        size = file_seek(file, 0, 2)
+        file_seek(file, 0, 0)
+        got = read_into(file, t + 32, most)
+        if got < 0 {
+            close(file)
+            text_drop(t)
+            return model_wrong("load ", path, 0 - got)
+        }
+        set_size(t, got)
+    }
+    close(file)
+    bytes = text_to_bytes(t)
+    text_drop(t)
+    all = holder(2)
+    hold_new(all, 0, 2, size)
+    hold_new(all, 1, 5, bytes)
+    return give(5, all)
+}
+// Float32 ที่อยู่ติดกันตั้งแต่ไบต์ที่ at ก้อนละ counts ผู้เรียกตรวจขนาดของไฟล์แล้ว
+fn low_model_numbers(path: Int, at: Int, counts: Int) -> Int {
+    file = open_to_read(path)
+    if file < 0 { return model_wrong("load ", path, why_of(file)) }
+    file_seek(file, at, 0)
+    var all = list_new(0, size_of(counts))
+    for i in 0..size_of(counts) {
+        out = singles_new(list_item(counts, i))
+        all = list_push(all, 5, out)
+        if read_into(file, singles_at(out), size_of(out) * 4) != size_of(out) * 4 {
+            close(file)
+            value_drop(5, all)
+            return invalid_model()
+        }
+    }
+    close(file)
+    return give(5, all)
+}
+fn low_single_bits(x: Float64) -> Int = give(2, memory_single_bits(x))
+fn low_from_bits(x: Int) -> Int = give(3, memory_bits(memory_single(x)))
+
+// ---- ไฟล์ ONNX ----
+
+fn low_model_text(path: Int) -> Int {
+    no = may_read(path)
+    if no != 0 { return no }
+    file = open_to_read(path)
+    if file < 0 { return model_wrong("", path, why_of(file)) }
+    size = file_seek(file, 0, 2)
+    close(file)
+    if !path_is_file(path) { return wrong_with(21, text_append(text_append(text_new(0), path), ": is not a file")) }
+    if size > 536870912 { return wrong_with(21, text_append(text_append(text_new(0), path), ": the model is larger than 512 MB")) }
+    t = whole_file(path)
+    if t < 0 { return model_wrong("", path, why_of(t)) }
+    return give(4, t)
+}
+// ช่องที่ at ของ Protocol Buffers: [เลข, ชนิด, ค่า, ที่สิ้นสุด, ช่องถัดไป]
+// ชนิด 0 จำนวนเต็ม 1 อย่างอื่น 2 ก้อนไบต์ตั้งแต่ค่าถึงที่สิ้นสุด 5 บิตของ Float32 และ -1 คือไฟล์เสีย
+fn low_field(t: Int, at: Int, end: Int) -> Int {
+    out = words_list(5)
+    to = out + 32
+    put_word(to + 8, 0 - 1)
+    where = allocate(16)
+    put_word(where, at)
+    if varint(t, where, end) {
+        key = word_at(where + 8)
+        kind = bit_and(key, 7)
+        put_word(to, bit_and(shift_right(key, 3), 0x1fffffffffffffff))
+        if kind == 0 { if varint(t, where, end) { field_is(to, 0, word_at(where + 8), 0, word_at(where)) } }
+        from = word_at(where)
+        if kind == 1 && end - from >= 8 { field_is(to, 1, 0, 0, from + 8) }
+        if kind == 5 && end - from >= 4 { field_is(to, 5, half_at(t + 32 + from), 0, from + 4) }
+        if kind == 2 { if varint(t, where, end) {
+            size = word_at(where + 8)
+            start = word_at(where)
+            if size >= 0 && size <= end - start { field_is(to, 2, start, start + size, start + size) }
+        } }
+    }
+    give_back(where, 16)
+    return give(5, out)
+}
+fn field_is(to: Int, kind: Int, x: Int, end: Int, next: Int) {
+    put_word(to + 8, kind)
+    put_word(to + 16, x)
+    put_word(to + 24, end)
+    put_word(to + 32, next)
+}
+// where: ที่อ่านถึง แล้วค่าที่ได้
+fn varint(t: Int, where: Int, end: Int) -> Bool {
+    var at = word_at(where)
+    var out = 0
+    for i in 0..10 {
+        if at >= end { return false }
+        x = byte_of(t, at)
+        at = at + 1
+        out = bit_or(out, shift_left(bit_and(x, 127), i * 7))
+        if x < 128 {
+            put_word(where, at)
+            put_word(where + 8, out)
+            return true
+        }
+    }
+    return false
+}
+// จำนวนเต็มที่เรียงกัน หรือ () เมื่อไฟล์เสีย
+fn low_varints(t: Int, at: Int, end: Int) -> Int {
+    var count = 0
+    for i in at..end { if byte_of(t, i) < 128 { count = count + 1 } }
+    out = words_list(count)
+    where = allocate(16)
+    put_word(where, at)
+    var good = true
+    for i in 0..count { if good {
+        good = varint(t, where, end)
+        put_word(out + 32 + i * 8, word_at(where + 8))
+    } }
+    good = good && word_at(where) == end
+    give_back(where, 16)
+    if good { return give(5, out) }
+    value_drop(5, out)
+    return give(0, 0)
+}
+// จำนวนเต็มตัวละ wide ไบต์ (4 หรือ 8)
+fn low_wholes(t: Int, at: Int, end: Int, wide: Int) -> Int {
+    out = words_list((end - at) / wide)
+    for i in 0..size_of(out) {
+        if wide == 8 { put_word(out + 32 + i * 8, word_at(t + 32 + at + i * 8)) } else {
+            x = half_at(t + 32 + at + i * 4)
+            put_word(out + 32 + i * 8, x - shift_left(bit_and(x, 0x80000000), 1))
+        }
+    }
+    return give(5, out)
+}
+fn low_text_singles(t: Int, at: Int, end: Int) -> Int {
+    out = singles_new((end - at) / 4)
+    copy_bytes(singles_at(out), t + 32 + at, end - at)
+    return give(5, out)
+}
+// () เมื่อไม่ใช่ UTF-8
+fn low_text_piece(t: Int, at: Int, end: Int) -> Int {
+    if text_valid(t + 32 + at, end - at) >= 0 { return give(0, 0) }
+    return give(4, text_from(t + 32 + at, t + 32 + end))
+}
+
+// ---- การคำนวณที่มีเฉพาะใน ONNX ----
+
+// ต่อกันทีละท่อน times รอบ แต่ละรอบเอาจากทุก Array เท่า ๆ กัน
+fn low_chained(parts: Int, times: Int) -> Int {
+    var count = 0
+    for i in 0..size_of(parts) { count = count + size_of(list_item(parts, i)) }
+    out = singles_new(count)
+    var to = singles_at(out)
+    for k in 0..times { for i in 0..size_of(parts) {
+        many = size_of(list_item(parts, i)) / times * 4
+        copy_bytes(to, singles_at(list_item(parts, i)) + k * many, many)
+        to = to + many
+    } }
+    return give(5, out)
+}
+// สลับแกนตาม order
+fn low_permuted(data: Int, sizes: Int, order: Int) -> Int {
+    rank = size_of(sizes)
+    out = singles_new(size_of(data))
+    if rank == 0 {
+        copy_bytes(singles_at(out), singles_at(data), 4)
+        return give(5, out)
+    }
+    // แกนละสามช่อง: ขนาดของผล ระยะในของเดิม และอยู่ที่เท่าไร
+    at = allocate(rank * 24)
+    for i in 0..rank {
+        axis = list_item(order, i)
+        var step = 1
+        for k in axis + 1..rank { step = step * list_item(sizes, k) }
+        put_word(at + i * 24, list_item(sizes, axis))
+        put_word(at + i * 24 + 8, step)
+        put_word(at + i * 24 + 16, 0)
+    }
+    last = at + rank * 24 - 24
+    wide = word_at(last)
+    step = word_at(last + 8)
+    var from = 0
+    var to = singles_at(out)
+    for row in 0..size_of(data) / wide {
+        for i in 0..wide { put_half(to + i * 4, half_at(singles_at(data) + (from + i * step) * 4)) }
+        to = to + wide * 4
+        from = turned_on(at, rank - 1, from)
+    }
+    give_back(at, rank * 24)
+    return give(5, out)
+}
+// แถวถัดไปของ count แกนแรก
+fn turned_on(at: Int, count: Int, from: Int) -> Int {
+    var place = from
+    var i = count - 1
+    while i >= 0 {
+        a = at + i * 24
+        put_word(a + 16, word_at(a + 16) + 1)
+        place = place + word_at(a + 8)
+        if word_at(a + 16) < word_at(a) { return place }
+        place = place - word_at(a + 8) * word_at(a)
+        put_word(a + 16, 0)
+        i = i - 1
+    }
+    return place
+}
+// ส่วนที่เริ่มที่ from ของแต่ละแกน และมีขนาด wanted
+fn low_cut(data: Int, sizes: Int, from: Int, wanted: Int) -> Int {
+    rank = size_of(sizes)
+    var count = 1
+    for i in 0..rank { count = count * list_item(wanted, i) }
+    out = singles_new(count)
+    at = allocate(rank * 24)
+    var start = 0
+    var step = 1
+    var k = rank - 1
+    while k >= 0 {
+        put_word(at + k * 24, list_item(wanted, k))
+        put_word(at + k * 24 + 8, step)
+        put_word(at + k * 24 + 16, 0)
+        start = start + list_item(from, k) * step
+        step = step * list_item(sizes, k)
+        k = k - 1
+    }
+    wide = list_item(wanted, rank - 1)
+    for row in 0..count / wide {
+        copy_bytes(singles_at(out) + row * wide * 4, singles_at(data) + start * 4, wide * 4)
+        start = turned_on(at, rank - 1, start)
+    }
+    give_back(at, rank * 24)
+    return give(5, out)
+}
+// ค่าเฉลี่ยของทุก plane ค่าที่ติดกัน
+fn low_means(data: Int, plane: Int) -> Int {
+    out = singles_new(size_of(data) / plane)
+    for i in 0..size_of(out) { put_single(singles_at(out), i, plane_sum(singles_at(data) + i * plane * 4, plane) / f64(plane)) }
+    return give(5, out)
+}
+fn low_is_finite(data: Int) -> Int = give(1, memory_truth(all_finite(data)))
+fn low_least(data: Int) -> Int {
+    var least = single_in(singles_at(data), 0)
+    for i in 0..size_of(data) { if single_in(singles_at(data), i) < least { least = single_in(singles_at(data), i) } }
+    return give(3, memory_bits(least))
+}

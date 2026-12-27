@@ -1,0 +1,987 @@
+// PNG: ก้อนย่อยของไฟล์ คลายข้อมูล ย้อนตัวกรองของแต่ละแถว และเขียนกลับ
+// ก้อน h ระหว่างอ่าน: 0 คอลัมน์ 8 แถว 16 บิตต่อค่า 24 แบบสี 32 สลับแถว 40 ที่ของจานสี 48 ขนาดจานสี
+//   56 ที่ของข้อมูลที่บีบไว้ 64 ขนาด 72 ก้อนที่ต่อกันแล้วซึ่งต้องคืน (ใหญ่กว่า 64 อยู่ 16) 80 เลขภาพเคลื่อนไหวล่าสุด 88 ที่ของ Exif 96 ขนาด Exif
+//   104 เคยมี cICP 112 เคยมี bKGD 120 ก้อนข้อมูลแรกในไฟล์เมื่อมีหลายก้อน
+
+fn png_read(w: Int, at: Int, size: Int) -> Int {
+    crc = crc_table()
+    h = allocate(128)
+    clear_lane(h, 16)
+    put_word(h + 80, 0 - 1)
+    var out = png_heads(h, crc, at, at + size)
+    if out == 0 { out = picture_size(png_colors(h), word_at(h + 8), word_at(h)) }
+    if out == 0 {
+        if word_at(h + 88) != 0 { put_word(w + 40, exif_turn(word_at(h + 88), word_at(h + 96))) }
+        if !png_joined(h, crc, at + size) || !png_pixels(w, h) { out = 1 }
+        if word_at(h + 72) != 0 { give_back(word_at(h + 72), word_at(h + 64) + 16) }
+    }
+    give_back(h, 128)
+    give_back(crc, 8192)
+    return out
+}
+fn png_colors(h: Int) -> Int {
+    if bit_and(word_at(h + 24), 2) != 0 { return 3 }
+    return 1
+}
+fn png_parts(h: Int) -> Int {
+    kind = word_at(h + 24)
+    if kind == 2 { return 3 }
+    if kind == 4 { return 2 }
+    if kind == 6 { return 4 }
+    return 1
+}
+
+// ---- ตรวจผลรวม ----
+
+fn crc_table() -> Int {
+    t = allocate(8192)
+    for i in 0..256 {
+        var c = i
+        for k in 0..8 { if bit_and(c, 1) != 0 { c = bit_xor(shift_right(c, 1), 0xedb88320) } else { c = shift_right(c, 1) } }
+        put_half(t + i * 4, c)
+    }
+    for i in 0..1792 {
+        c = half_at(t + i * 4)
+        put_half(t + 1024 + i * 4, bit_xor(shift_right(c, 8), half_at(t + bit_and(c, 255) * 4)))
+    }
+    return t
+}
+fn crc_of(t: Int, from: Int, count: Int) -> Int {
+    var c = 0xffffffff
+    var p = from
+    end = from + count
+    while p + 8 <= end {
+        x = bit_xor(word_at(p), c)
+        high = shift_right(x, 32)
+        c = bit_xor(half_at(t + 7168 + bit_and(x, 255) * 4), half_at(t + 6144 + bit_and(shift_right(x, 8), 255) * 4))
+        c = bit_xor(c, half_at(t + 5120 + bit_and(shift_right(x, 16), 255) * 4))
+        c = bit_xor(c, half_at(t + 4096 + bit_and(shift_right(x, 24), 255) * 4))
+        c = bit_xor(c, half_at(t + 3072 + bit_and(high, 255) * 4))
+        c = bit_xor(c, half_at(t + 2048 + bit_and(shift_right(high, 8), 255) * 4))
+        c = bit_xor(c, half_at(t + 1024 + bit_and(shift_right(high, 16), 255) * 4))
+        c = bit_xor(c, half_at(t + bit_and(shift_right(high, 24), 255) * 4))
+        p = p + 8
+    }
+    while p < end {
+        c = bit_xor(shift_right(c, 8), half_at(t + bit_and(bit_xor(c, byte_at(p)), 255) * 4))
+        p = p + 1
+    }
+    return bit_xor(c, 0xffffffff)
+}
+
+// ---- ก้อนย่อยก่อนข้อมูลภาพ ----
+
+fn png_heads(h: Int, crc: Int, at: Int, end: Int) -> Int {
+    var p = at + 8
+    var first = true
+    while true {
+        if p + 8 > end { return 1 }
+        count = big_half(p)
+        kind = big_half(p + 4)
+        data = p + 8
+        if first && kind != 0x49484452 { return 1 }
+        // IDAT
+        if kind == 0x49444154 {
+            put_word(h + 56, p)
+            if word_at(h + 24) == 3 && word_at(h + 40) == 0 { return 1 }
+            return 0
+        }
+        if data + count + 4 > end { return 1 }
+        // fdAT และ IEND มาก่อนข้อมูลภาพไม่ได้
+        if kind == 0x66644154 || kind == 0x49454e44 { return 1 }
+        must = bit_and(byte_at(p + 4), 32) == 0
+        if big_half(data + count) == crc_of(crc, p + 4, count + 4) {
+            no = png_piece(h, kind, data, count, first, must)
+            if no != 0 { return no }
+        } else if must || first { return 1 } else if kind == 0x6663544c && count != 26 { return 1 }
+        first = false
+        p = data + count + 4
+    }
+    return 1
+}
+fn png_piece(h: Int, kind: Int, data: Int, count: Int, first: Bool, must: Bool) -> Int {
+    if first { return png_start(h, data, count) }
+    // PLTE
+    if kind == 0x504c5445 {
+        if count < 3 || count > 768 || word_at(h + 40) != 0 { return 1 }
+        put_word(h + 40, data)
+        put_word(h + 48, count)
+        return 0
+    }
+    if must { return 1 }
+    // fcTL
+    if kind == 0x6663544c {
+        if count != 26 || big_half(data) != word_at(h + 80) + 1 { return 1 }
+        put_word(h + 80, word_at(h + 80) + 1)
+        if big_half(data + 4) != word_at(h) || big_half(data + 8) != word_at(h + 8) { return 1 }
+        if big_half(data + 12) != 0 || big_half(data + 16) != 0 || byte_at(data + 24) > 2 || byte_at(data + 25) > 1 { return 1 }
+    }
+    // cICP
+    if kind == 0x63494350 && count == 4 && word_at(h + 104) == 0 && word_at(h + 40) == 0 {
+        if byte_at(data + 3) > 1 || byte_at(data + 2) != 0 { return 1 }
+        put_word(h + 104, 1)
+    }
+    // bKGD
+    if kind == 0x624b4744 && count >= 1 && count <= 6 && word_at(h + 112) == 0 {
+        if word_at(h + 24) == 3 && word_at(h + 40) == 0 { return 1 }
+        put_word(h + 112, 1)
+    }
+    // eXIf
+    if kind == 0x65584966 && word_at(h + 88) == 0 {
+        put_word(h + 88, data)
+        put_word(h + 96, count)
+    }
+    return 0
+}
+fn png_start(h: Int, data: Int, count: Int) -> Int {
+    if count != 13 { return 1 }
+    columns = big_half(data)
+    rows = big_half(data + 4)
+    depth = byte_at(data + 8)
+    color = byte_at(data + 9)
+    if columns == 0 || rows == 0 { return 1 }
+    if depth != 1 && depth != 2 && depth != 4 && depth != 8 && depth != 16 { return 1 }
+    if color != 0 && color != 2 && color != 3 && color != 4 && color != 6 { return 1 }
+    if color == 3 && depth == 16 || color != 0 && color != 3 && depth < 8 { return 1 }
+    if byte_at(data + 10) != 0 || byte_at(data + 11) != 0 || byte_at(data + 12) > 1 { return 1 }
+    put_word(h, columns)
+    put_word(h + 8, rows)
+    put_word(h + 16, depth)
+    put_word(h + 24, color)
+    put_word(h + 32, byte_at(data + 12))
+    if rows > 16384 || columns > 16384 { return 2 }
+    return 0
+}
+// ข้อมูลภาพจากทุกก้อนที่ติดกัน หลังก้อนเดียวในไฟล์มีอีกอย่างน้อยสิบสองไบต์เสมอ ก้อนที่ต่อกันจึงมีที่ว่างท้ายด้วย
+fn png_joined(h: Int, crc: Int, end: Int) -> Bool {
+    start = word_at(h + 56)
+    var p = start
+    var total = 0
+    var pieces = 0
+    while true {
+        if p + 8 > end { return false }
+        if big_half(p + 4) != 0x49444154 { break }
+        count = big_half(p)
+        if p + 12 + count > end { return false }
+        if big_half(p + 8 + count) != crc_of(crc, p + 4, count + 4) { return false }
+        total = total + count
+        pieces = pieces + 1
+        p = p + 12 + count
+    }
+    put_word(h + 56, start + 8)
+    put_word(h + 64, total)
+    if pieces == 1 { return true }
+    all = allocate(total + 16)
+    put_word(h + 72, all)
+    put_word(h + 120, start)
+    put_word(h + 56, all)
+    var to = all
+    var from = start
+    for i in 0..pieces {
+        count = big_half(from)
+        copy_bytes(to, from + 8, count)
+        to = to + count
+        from = from + 12 + count
+    }
+    clear_lane(to, 2)
+    return true
+}
+
+// ---- คลายข้อมูล ----
+//
+// ก้อน s: 0 ที่อ่านถัดไป 8 บิตที่ถืออยู่ 16 จำนวนบิต 24 ที่สิ้นสุดข้อมูล 32 ที่เขียนถัดไป 40 ต้นของผล 48 ที่สิ้นสุดของผล 56 ก้อนจบแล้ว (2 ข้อมูลหมดก่อน)
+//   64 ตารางตัวอักษรและความยาว (2048 ช่อง) 8256 ตารางระยะ (1024 ช่อง) 12352 กับ 13632 ลำดับของรหัสที่ยาวกว่าตาราง 14912 ความยาวรหัส
+// ช่องของตาราง: บิต 0-3 ความยาวรหัส 16 ตัวอักษร 32 จบก้อน 64 ใช้ไม่ได้ บิต 8-15 บิตเพิ่ม 16 ขึ้นไปคือค่า ช่องที่เป็น 0 ต้องหาทีละบิต ช่องตัวอักษรมีได้สองตัว
+
+// to มีที่ว่างหลัง room อีก 288 ไบต์ from อ่านเลยท้ายได้แปดไบต์
+// need คือจำนวนที่พอใช้ ได้น้อยกว่า room ก็ใช้ได้เมื่อข้อมูลจบครบถึงผลรวมตรวจ
+// pieces คือก้อนแรกในไฟล์เมื่อ from ต่อมาจากหลายก้อน ไม่อย่างนั้นเป็น 0
+fn inflate(from: Int, size: Int, to: Int, room: Int, need: Int, pieces: Int) -> Bool {
+    if size < 2 { return false }
+    head = big_pair(from)
+    if bit_and(head, 0x0f20) != 0x0800 || head > 0x7fff || head % 31 != 0 { return false }
+    s = allocate(15248)
+    put_word(s, from + 2)
+    put_word(s + 8, 0)
+    put_word(s + 16, 0)
+    put_word(s + 24, from + size)
+    put_word(s + 32, to)
+    put_word(s + 40, to)
+    put_word(s + 48, to + room)
+    put_word(s + 15232, pieces)
+    put_word(s + 15240, from)
+    var last = 0
+    var fine = true
+    var got = false
+    var going = true
+    while going && last == 0 {
+        put_word(s + 56, 0)
+        last = inflate_bits(s, 1)
+        kind = inflate_bits(s, 2)
+        if kind == 0 { fine = inflate_stored(s) } else if kind == 3 { fine = false } else {
+            if kind == 1 { inflate_fixed(s) } else { fine = inflate_trees(s) }
+            if fine { fine = inflate_codes(s) }
+        }
+        short = word_at(s + 56) == 2 || word_at(s) * 8 - word_at(s + 16) > word_at(s + 24) * 8
+        if got {
+            // ได้ครบแล้ว ก้อนถัดไปผิดได้เฉพาะเมื่อมีข้อมูลพอจะรู้
+            if short { fine = true }
+            going = fine && !short && word_at(s + 56) == 1
+        } else {
+            if short { fine = false }
+            got = fine && word_at(s + 32) >= to + room
+            going = fine && (!got || word_at(s + 56) == 1)
+        }
+    }
+    if !got {
+        ended = last == 1 && word_at(s + 56) == 1 && word_at(s) - shift_right(word_at(s + 16), 3) + 4 <= from + size
+        fine = fine && ended && word_at(s + 32) >= to + need
+    }
+    give_back(s, 15248)
+    return fine
+}
+// ได้ครบแล้ว: ข้อมูลที่ยังมองเห็นคือถึงท้ายก้อนของไฟล์ที่ให้ค่าสุดท้ายเท่านั้น
+fn inflate_filled(s: Int) {
+    var p = word_at(s + 15232)
+    if p != 0 {
+        from = word_at(s + 15240)
+        used = least(shift_right(word_at(s) * 8 - word_at(s + 16) + 7, 3), word_at(s + 24)) - from
+        var size = big_half(p)
+        while size < used {
+            p = p + 12 + big_half(p)
+            size = size + big_half(p)
+        }
+        put_word(s + 24, from + size)
+        put_word(s + 15232, 0)
+    }
+}
+fn inflate_bits(s: Int, count: Int) -> Int {
+    if word_at(s + 16) < count { inflate_more(s) }
+    bits = word_at(s + 8)
+    put_word(s + 8, shift_right(bits, count))
+    put_word(s + 16, word_at(s + 16) - count)
+    return bit_and(bits, shift_left(1, count) - 1)
+}
+fn inflate_stored(s: Int) -> Bool {
+    p = word_at(s) - shift_right(word_at(s + 16), 3)
+    end = word_at(s + 24)
+    if word_at(s + 16) < 0 || p + 4 > end {
+        put_word(s + 56, 2)
+        return false
+    }
+    count = pair_at(p)
+    if pair_at(p + 2) != 65535 - count { return false }
+    out = word_at(s + 32)
+    taken = least(count, word_at(s + 48) - out)
+    if p + 4 + taken > end { return false }
+    copy_bytes(out, p + 4, taken)
+    put_word(s, p + 4 + count)
+    put_word(s + 8, 0)
+    put_word(s + 16, 0)
+    put_word(s + 32, out + taken)
+    put_word(s + 56, flag_of(taken == count))
+    if out + taken >= word_at(s + 48) { inflate_filled(s) }
+    return true
+}
+fn inflate_fixed(s: Int) {
+    lengths = s + 14912
+    for i in 0..288 { put_byte_at(lengths + i, 8) }
+    for i in 144..256 { put_byte_at(lengths + i, 9) }
+    for i in 256..280 { put_byte_at(lengths + i, 7) }
+    tree_make(lengths, 288, 0, s + 64, 11, s + 12352)
+    for i in 0..32 { put_byte_at(lengths + i, 5) }
+    tree_make(lengths, 32, 1, s + 8256, 10, s + 13632)
+}
+fn inflate_trees(s: Int) -> Bool {
+    many = inflate_bits(s, 5) + 257
+    far = inflate_bits(s, 5) + 1
+    short = inflate_bits(s, 4) + 4
+    if many > 286 || far > 30 { return false }
+    lengths = s + 14912
+    for i in 0..19 { put_byte_at(lengths + i, 0) }
+    for i in 0..short { put_byte_at(lengths + byte_of("qrsaihjgkflemdncobp", i) - 97, inflate_bits(s, 3)) }
+    if !tree_make(lengths, 19, 2, s + 64, 7, s + 12352) { return false }
+    var i = 0
+    while i < many + far {
+        // ดูเจ็ดบิตก่อน แล้วรับเท่าที่รหัสยาว
+        if word_at(s + 16) < 7 { inflate_more(s) }
+        e = half_at(s + 64 + bit_and(word_at(s + 8), 127) * 4)
+        inflate_bits(s, bit_and(e, 15))
+        x = shift_right(e, 16)
+        if x < 16 {
+            put_byte_at(lengths + i, x)
+            i = i + 1
+        } else {
+            var again = 0
+            var times = 0
+            if x == 16 {
+                if i == 0 { return false }
+                again = byte_at(lengths + i - 1)
+                times = 3 + inflate_bits(s, 2)
+            } else if x == 17 { times = 3 + inflate_bits(s, 3) } else { times = 11 + inflate_bits(s, 7) }
+            if i + times > many + far { return false }
+            for k in 0..times { put_byte_at(lengths + i + k, again) }
+            i = i + times
+        }
+    }
+    if word_at(s + 16) < 0 || byte_at(lengths + 256) == 0 { return false }
+    return tree_make(lengths, many, 0, s + 64, 11, s + 12352) && tree_make(lengths + many, far, 1, s + 8256, 10, s + 13632)
+}
+// บิตที่ 63 ไม่ใช้ การเลื่อนขวาจึงไม่พาเครื่องหมายลงมา
+fn inflate_more(s: Int) {
+    have = word_at(s + 16)
+    p = word_at(s)
+    if p <= word_at(s + 24) {
+        put_word(s + 8, bit_and(bit_or(word_at(s + 8), shift_left(word_at(p), have)), 0x7fffffffffffffff))
+        put_word(s, p + shift_right(63 - have, 3))
+        put_word(s + 16, bit_or(have, 56))
+    }
+}
+// kind 0 ตัวอักษรและความยาว 1 ระยะ 2 ความยาวของรหัส walk: 0 kind 8 ถึง 120 จำนวนรหัสของแต่ละความยาว 128 รหัสเรียงตามความยาว
+fn tree_make(lengths: Int, count: Int, kind: Int, table: Int, wide: Int, walk: Int) -> Bool {
+    clear_lane(walk, 16)
+    for i in 0..count {
+        c = walk + byte_at(lengths + i) * 8
+        put_word(c, word_at(c) + 1)
+    }
+    put_word(walk, kind)
+    var sum = 0
+    for l in 1..16 { sum = sum + shift_left(word_at(walk + l * 8), 15 - l) }
+    if sum != 32768 { if kind != 1 || sum != 0 && (sum != 16384 || word_at(walk + 8) != 1) { return false } }
+    size = shift_left(1, wide)
+    clear_lane(table, size / 2)
+    var code = 0
+    var at = walk + 128
+    for l in 1..16 {
+        if word_at(walk + l * 8) != 0 { for i in 0..count { if byte_at(lengths + i) == l {
+            put_half(at, i)
+            at = at + 4
+            if l <= wide {
+                e = tree_entry(kind, i) + l
+                var k = code
+                while k < size {
+                    put_half(table + k * 4, e)
+                    k = k + shift_left(1, l)
+                }
+            }
+            // บวกหนึ่งโดยบิตแรกของรหัสอยู่ล่างสุด
+            var bit = shift_left(1, l - 1)
+            while bit_and(code, bit) != 0 {
+                code = code - bit
+                bit = shift_right(bit, 1)
+            }
+            code = code + bit
+        } } }
+    }
+    if kind == 0 && wide == 11 { tree_pairs(table) }
+    return true
+}
+// ช่องที่มีตัวอักษรสองตัวพอดีในสิบเอ็ดบิตให้ทั้งสองตัว บิต 8-15 ของช่องตัวอักษรคือจำนวนตัว
+fn tree_pairs(table: Int) {
+    // ช่องที่ดูต่อมีเลขน้อยกว่า จึงเดินจากท้ายเพื่อให้ยังเป็นตัวเดียว
+    var k = 2047
+    while k >= 0 {
+        e = half_at(table + k * 4)
+        if bit_and(e, 16) != 0 {
+            size = bit_and(e, 15)
+            f = half_at(table + shift_right(k, size) * 4)
+            if bit_and(f, 16) != 0 && size + bit_and(f, 15) <= 11 { put_half(table + k * 4, e + bit_and(f, 15) + 256 + shift_left(shift_right(f, 16), 24)) }
+        }
+        k = k - 1
+    }
+}
+fn tree_entry(kind: Int, i: Int) -> Int {
+    if kind == 2 { return i * 65536 }
+    if kind == 1 {
+        if i < 4 { return (i + 1) * 65536 }
+        if i > 29 { return 64 }
+        more = i / 2 - 1
+        return (shift_left(2 + i % 2, more) + 1) * 65536 + more * 256
+    }
+    if i < 256 { return i * 65536 + 256 + 16 }
+    if i == 256 { return 32 }
+    if i > 285 { return 64 }
+    n = i - 257
+    if n < 8 { return (n + 3) * 65536 }
+    if n == 28 { return 258 * 65536 }
+    more = n / 4 - 1
+    return (shift_left(4 + n % 4, more) + 3) * 65536 + more * 256
+}
+// ช่องของรหัสที่ยาวกว่าตาราง 0 เมื่อไม่มีรหัสนั้น
+fn tree_walk(walk: Int, held: Int) -> Int {
+    var bits = held
+    var code = 0
+    var first = 0
+    var at = 0
+    for l in 1..16 {
+        code = code + bit_and(bits, 1)
+        bits = shift_right(bits, 1)
+        count = word_at(walk + l * 8)
+        if code - count < first { return tree_entry(word_at(walk), half_at(walk + 128 + (at + code - first) * 4)) + l }
+        at = at + count
+        first = (first + count) * 2
+        code = code * 2
+    }
+    return 0
+}
+// จนจบก้อนหรือได้ผลครบ
+fn inflate_codes(s: Int) -> Bool {
+    var p = word_at(s)
+    var bits = word_at(s + 8)
+    var have = word_at(s + 16)
+    end = word_at(s + 24)
+    var out = word_at(s + 32)
+    start = word_at(s + 40)
+    stop = word_at(s + 48)
+    table = s + 64
+    var going = out < stop
+    while going {
+        if p <= end {
+            bits = bit_and(bit_or(bits, shift_left(word_at(p), have)), 0x7fffffffffffffff)
+            p = p + shift_right(63 - have, 3)
+            have = bit_or(have, 56)
+        } else if have < 0 { return false }
+        var e = half_at(table + bit_and(bits, 2047) * 4)
+        if e == 0 {
+            e = tree_walk(s + 12352, bits)
+            if e == 0 { return false }
+        }
+        bits = shift_right(bits, bit_and(e, 15))
+        have = have - bit_and(e, 15)
+        if bit_and(e, 16) != 0 {
+            put_pair(out, shift_right(e, 16))
+            out = out + bit_and(shift_right(e, 8), 3)
+            // ห้าสิบหกบิตพอสำหรับตัวอักษรในตารางอีกสองช่อง
+            e = half_at(table + bit_and(bits, 2047) * 4)
+            if bit_and(e, 16) != 0 {
+                put_pair(out, shift_right(e, 16))
+                out = out + bit_and(shift_right(e, 8), 3)
+                bits = shift_right(bits, bit_and(e, 15))
+                have = have - bit_and(e, 15)
+                e = half_at(table + bit_and(bits, 2047) * 4)
+                if bit_and(e, 16) != 0 {
+                    put_pair(out, shift_right(e, 16))
+                    out = out + bit_and(shift_right(e, 8), 3)
+                    bits = shift_right(bits, bit_and(e, 15))
+                    have = have - bit_and(e, 15)
+                }
+            }
+            if out >= stop { going = false }
+        } else if bit_and(e, 96) != 0 {
+            if bit_and(e, 64) != 0 { return false }
+            put_word(s + 56, 1)
+            going = false
+        } else {
+            var more = shift_right(e, 8) % 256
+            count = shift_right(e, 16) + bit_and(bits, shift_left(1, more) - 1)
+            bits = shift_right(bits, more)
+            have = have - more
+            var f = half_at(s + 8256 + bit_and(bits, 1023) * 4)
+            if f == 0 {
+                f = tree_walk(s + 13632, bits)
+                if f == 0 { return false }
+            }
+            if bit_and(f, 64) != 0 { return false }
+            bits = shift_right(bits, bit_and(f, 15))
+            more = shift_right(f, 8) % 256
+            far = shift_right(f, 16) + bit_and(bits, shift_left(1, more) - 1)
+            bits = shift_right(bits, more)
+            have = have - more - bit_and(f, 15)
+            if out - far < start { return false }
+            copy_again(out, far, count)
+            out = out + count
+            if out >= stop { going = false }
+        }
+    }
+    put_word(s, p)
+    put_word(s + 8, bits)
+    put_word(s + 16, have)
+    put_word(s + 32, out)
+    if out >= stop { inflate_filled(s) }
+    if out == stop && word_at(s + 56) == 0 {
+        // รหัสจบก้อนที่ตามมาทันที
+        if have < 15 { inflate_more(s) }
+        bits = word_at(s + 8)
+        have = word_at(s + 16)
+        var e = half_at(table + bit_and(bits, 2047) * 4)
+        if e == 0 { e = tree_walk(s + 12352, bits) }
+        if bit_and(e, 32) != 0 && word_at(s) * 8 - have + 15 <= word_at(s + 24) * 8 {
+            inflate_bits(s, bit_and(e, 15))
+            put_word(s + 56, 1)
+        }
+    }
+    return true
+}
+// ทำซ้ำสิ่งที่อยู่ก่อนหน้า far ไบต์ เขียนเลยท้ายได้เจ็ดไบต์
+fn copy_again(at: Int, far: Int, count: Int) {
+    var to = at
+    end = at + count
+    var by = far
+    if by < 8 {
+        for i in 0..8 { put_byte_at(to + i, byte_at(to + i - by)) }
+        to = to + 8
+        while by < 8 { by = by + far }
+    }
+    while to < end {
+        put_word(to, word_at(to - by))
+        to = to + 8
+    }
+}
+
+// ---- แถวของภาพ ----
+
+fn png_pixels(w: Int, h: Int) -> Bool {
+    columns = word_at(h)
+    rows = word_at(h + 8)
+    each = png_parts(h) * word_at(h + 16)
+    plain = word_at(h + 16) >= 8 && word_at(h + 24) != 3
+    var raw = rows * (1 + (columns * each + 7) / 8)
+    var spare = 0
+    if word_at(h + 32) == 1 {
+        // รอบที่ไม่มีช่องยังถูกนับแถวละหนึ่งไบต์
+        raw = 0
+        for pass in 0..7 {
+            wide = pass_count(columns, pass, 0)
+            high = pass_count(rows, pass, 2)
+            raw = raw + high * (1 + (wide * each + 7) / 8)
+            if wide == 0 { spare = spare + high }
+        }
+    }
+    bytes = allocate(raw + 288)
+    if !inflate(word_at(h + 56), word_at(h + 64), bytes, raw, raw - spare, word_at(h + 120)) {
+        give_back(bytes, raw + 288)
+        return false
+    }
+    put_word(w, rows)
+    put_word(w + 8, columns)
+    put_word(w + 16, png_parts(h))
+    put_word(w + 24, greatest(word_at(h + 16) / 8, 1))
+    put_word(w + 32, png_colors(h))
+    if plain && word_at(h + 32) == 0 {
+        put_word(w + 48, bytes + 1)
+        put_word(w + 56, 1 + columns * each / 8)
+        put_word(w + 64, bytes)
+        put_word(w + 72, raw + 288)
+        return png_rows(bytes, columns * each / 8, rows, each / 8)
+    }
+    // ค่าที่เล็กกว่าไบต์และจานสีได้หนึ่งไบต์ต่อช่องสี
+    if !plain { put_word(w + 16, png_colors(h)) }
+    step = word_at(w + 16) * word_at(w + 24)
+    to = picture_room(w, rows * columns * step)
+    put_word(w + 48, to)
+    put_word(w + 56, columns * step)
+    colors = png_palette(h)
+    var fine = colors != 0
+    if fine && word_at(h + 32) == 0 {
+        line = (columns * each + 7) / 8
+        fine = png_rows(bytes, line, rows, greatest(each / 8, 1))
+        if fine { for r in 0..rows { png_spread(h, colors, bytes + r * (line + 1) + 1, columns, to + r * columns * step, step) } }
+    } else if fine {
+        var at = bytes
+        for pass in 0..7 {
+            wide = pass_count(columns, pass, 0)
+            high = pass_count(rows, pass, 2)
+            line = (wide * each + 7) / 8
+            if wide > 0 && high > 0 && fine {
+                fine = png_rows(at, line, high, greatest(each / 8, 1))
+                gap = pass_part(pass, 0) * step
+                if fine { for r in 0..high { png_spread(h, colors, at + r * (line + 1) + 1, wide, to + ((r * pass_part(pass, 2) + pass_part(pass, 3)) * columns + pass_part(pass, 1)) * step, gap) } }
+                at = at + high * (line + 1)
+            }
+        }
+    }
+    if colors != 0 { give_back(colors, 1024) }
+    give_back(bytes, raw + 288)
+    return fine
+}
+// ระยะและที่เริ่มของคอลัมน์ แล้วของแถว ในแต่ละรอบของภาพที่สลับแถว
+fn pass_part(pass: Int, which: Int) -> Int = byte_of("8080848040844240204221201021", pass * 4 + which) - 48
+fn pass_count(all: Int, pass: Int, which: Int) -> Int {
+    step = pass_part(pass, which)
+    first = pass_part(pass, which + 1)
+    if all <= first { return 0 }
+    return (all - first + step - 1) / step
+}
+// สีของแต่ละเลข ช่องละสี่ไบต์ เลขที่เกินจานสีเป็นสีดำ สำหรับสีเทาคือค่าที่ขยายเต็มไบต์ 0 เมื่อจานสีเสีย
+fn png_palette(h: Int) -> Int {
+    if word_at(h + 24) == 3 && word_at(h + 48) % 3 != 0 { return 0 }
+    t = allocate(1024)
+    clear_lane(t, 128)
+    if word_at(h + 24) == 3 {
+        from = word_at(h + 40)
+        for i in 0..word_at(h + 48) / 3 { for c in 0..3 { put_byte_at(t + i * 4 + c, byte_at(from + i * 3 + c)) } }
+    } else if word_at(h + 16) < 8 {
+        most = shift_left(1, word_at(h + 16)) - 1
+        for i in 0..most + 1 { put_byte_at(t + i * 4, i * (255 / most)) }
+    }
+    return t
+}
+// count จุดจากแถวหนึ่ง ไปที่ to ห่างกัน gap ไบต์
+fn png_spread(h: Int, colors: Int, from: Int, count: Int, start: Int, gap: Int) {
+    depth = word_at(h + 16)
+    three = word_at(h + 24) == 3
+    var to = start
+    if depth >= 8 && !three {
+        step = png_parts(h) * depth / 8
+        for i in 0..count {
+            for k in 0..step { put_byte_at(to + k, byte_at(from + i * step + k)) }
+            to = to + gap
+        }
+    } else { for i in 0..count {
+        x = bit_and(shift_right(byte_at(from + i * depth / 8), 8 - depth - i * depth % 8), shift_left(1, depth) - 1)
+        c = half_at(colors + x * 4)
+        put_byte_at(to, c)
+        if three {
+            put_byte_at(to + 1, shift_right(c, 8))
+            put_byte_at(to + 2, shift_right(c, 16))
+        }
+        to = to + gap
+    } }
+}
+// แต่ละแถวมีเลขตัวกรองนำหน้าหนึ่งไบต์
+fn png_rows(at: Int, line: Int, rows: Int, step: Int) -> Bool {
+    zeros = allocate(line + 16)
+    clear_lane(zeros, line / 8 + 1)
+    var before = zeros
+    var row = at + 1
+    var fine = true
+    for r in 0..rows {
+        kind = byte_at(row - 1)
+        if kind == 1 { undo_sub(row, line, step) } else if kind == 2 { undo_up(row, before, line) } else if kind == 3 { undo_average(row, before, line, step) } else if kind == 4 { undo_paeth(row, before, line, step) } else if kind != 0 { fine = false }
+        before = row
+        row = row + line + 1
+    }
+    give_back(zeros, line + 16)
+    return fine
+}
+fn undo_sub(row: Int, line: Int, step: Int) {
+    for i in step..line { put_byte_at(row + i, byte_at(row + i) + byte_at(row + i - step)) }
+}
+// บวกทีละแปดไบต์โดยไม่ให้ทดข้ามไบต์
+fn undo_up(row: Int, before: Int, line: Int) {
+    var i = 0
+    while i + 8 <= line {
+        a = word_at(row + i)
+        b = word_at(before + i)
+        put_word(row + i, bit_xor(bit_and(a, 0x7f7f7f7f7f7f7f7f) + bit_and(b, 0x7f7f7f7f7f7f7f7f), bit_and(bit_xor(a, b), 0 - 0x7f7f7f7f7f7f7f80)))
+        i = i + 8
+    }
+    while i < line {
+        put_byte_at(row + i, byte_at(row + i) + byte_at(before + i))
+        i = i + 1
+    }
+}
+fn undo_average(row: Int, before: Int, line: Int, step: Int) {
+    for i in 0..least(step, line) { put_byte_at(row + i, byte_at(row + i) + shift_right(byte_at(before + i), 1)) }
+    for i in step..line { put_byte_at(row + i, byte_at(row + i) + shift_right(byte_at(row + i - step) + byte_at(before + i), 1)) }
+}
+// ไม่มีทางแยก: ค่าที่ใกล้ที่สุดหาจากค่าน้อยและค่ามากของสองข้าง ทุกช่องของจุดเดินไปด้วยกัน
+fn undo_paeth(row: Int, before: Int, line: Int, step: Int) {
+    for i in 0..least(step, line) { put_byte_at(row + i, byte_at(row + i) + byte_at(before + i)) }
+    if step == 3 { undo_paeth_three(row, before, line) } else { for i in step..line { put_byte_at(row + i, byte_at(row + i) + nearest(byte_at(row + i - step), byte_at(before + i), byte_at(before + i - step))) } }
+}
+fn undo_paeth_three(row: Int, before: Int, line: Int) {
+    var a0 = byte_at(row + 0)
+    var c0 = byte_at(before + 0)
+    var a1 = byte_at(row + 1)
+    var c1 = byte_at(before + 1)
+    var a2 = byte_at(row + 2)
+    var c2 = byte_at(before + 2)
+    var i = 3
+    while i < line {
+        b0 = byte_at(before + i + 0)
+        d0 = bit_and(a0 - b0, shift_right(a0 - b0, 63))
+        low0 = b0 + d0
+        high0 = a0 - d0
+        mark0 = c0 * 3 - a0 - b0
+        near0 = low0 + bit_and(c0 - low0, shift_right(mark0 - high0, 63))
+        a0 = bit_and(byte_at(row + i + 0) + high0 + bit_and(near0 - high0, shift_right(low0 - mark0, 63)), 255)
+        put_byte_at(row + i + 0, a0)
+        c0 = b0
+        b1 = byte_at(before + i + 1)
+        d1 = bit_and(a1 - b1, shift_right(a1 - b1, 63))
+        low1 = b1 + d1
+        high1 = a1 - d1
+        mark1 = c1 * 3 - a1 - b1
+        near1 = low1 + bit_and(c1 - low1, shift_right(mark1 - high1, 63))
+        a1 = bit_and(byte_at(row + i + 1) + high1 + bit_and(near1 - high1, shift_right(low1 - mark1, 63)), 255)
+        put_byte_at(row + i + 1, a1)
+        c1 = b1
+        b2 = byte_at(before + i + 2)
+        d2 = bit_and(a2 - b2, shift_right(a2 - b2, 63))
+        low2 = b2 + d2
+        high2 = a2 - d2
+        mark2 = c2 * 3 - a2 - b2
+        near2 = low2 + bit_and(c2 - low2, shift_right(mark2 - high2, 63))
+        a2 = bit_and(byte_at(row + i + 2) + high2 + bit_and(near2 - high2, shift_right(low2 - mark2, 63)), 255)
+        put_byte_at(row + i + 2, a2)
+        c2 = b2
+        i = i + 3
+    }
+}
+fn nearest(a: Int, b: Int, c: Int) -> Int {
+    d = bit_and(a - b, shift_right(a - b, 63))
+    low = b + d
+    high = a - d
+    mark = c * 3 - a - b
+    // มุม เว้นแต่ขอบใดขอบหนึ่งใกล้กว่า
+    first = low + bit_and(c - low, shift_right(mark - high, 63))
+    return high + bit_and(first - high, shift_right(low - mark, 63))
+}
+// ซ้าย บน หรือบนซ้าย ตัวที่ใกล้ ซ้าย + บน - บนซ้าย ที่สุด
+fn away(x: Int) -> Int = bit_xor(x, shift_right(x, 63)) - shift_right(x, 63)
+
+// ---- เขียน ----
+//
+// รหัสของข้อมูลคงที่สำหรับทุกภาพ: ความยาวเป็นตัวอักษร a คือ 0 ข้อมูลที่บีบแล้วใหญ่กว่าเดิมเก็บโดยไม่บีบ
+
+fn png_text(bytes: Int, rows: Int, columns: Int, channels: Int) -> Int {
+    line = columns * channels
+    raw = rows * (line + 1)
+    stored = (raw - 1) / 65535 * 65540 + (raw - 1) % 65535 + 1 + 5 + 6
+    room = raw + raw / 2 + 1024
+    packed = allocate(room)
+    var size = png_packed(packed, bytes, rows, line, channels)
+    if size > stored { size = png_stored(packed, bytes, rows, line) }
+    t = text_new(size + 57)
+    var to = put_hex(t + 32, "89504e470d0a1a0a0000000d49484452")
+    put_big_half(to, columns)
+    put_big_half(to + 4, rows)
+    put_byte_at(to + 8, 8)
+    put_byte_at(to + 9, channels - 1)
+    put_byte_at(to + 10, 0)
+    put_byte_at(to + 11, 0)
+    put_byte_at(to + 12, 0)
+    crc = crc_table()
+    put_big_half(to + 13, crc_of(crc, to - 4, 17))
+    to = to + 17
+    put_big_half(to, size)
+    put_big_half(to + 4, 0x49444154)
+    copy_bytes(to + 8, packed, size)
+    put_big_half(to + 8 + size, crc_of(crc, to + 4, size + 4))
+    give_back(crc, 8192)
+    give_back(packed, room)
+    return text_until(t, put_hex(to + 12 + size, "0000000049454e44ae426082"))
+}
+fn adler_more(sum: Int, from: Int, count: Int) -> Int {
+    var a = sum % 65536
+    var b = shift_right(sum, 16)
+    for i in 0..count {
+        a = a + byte_at(from + i)
+        b = b + a
+    }
+    return b % 65521 * 65536 + a % 65521
+}
+fn png_stored(to: Int, bytes: Int, rows: Int, line: Int) -> Int {
+    put_big_pair(to, 0x7801)
+    var out = to + 2
+    var left = rows * (line + 1)
+    var room = 0
+    var sum = 1
+    zero = allocate(8)
+    put_word(zero, 0)
+    for r in 0..rows * 2 {
+        var from = zero
+        var count = 1
+        if r % 2 == 1 {
+            from = bytes + r / 2 * line
+            count = line
+        }
+        sum = adler_more(sum, from, count)
+        while count > 0 {
+            if room == 0 {
+                room = least(left, 65535)
+                put_byte_at(out, flag_of(room == left))
+                put_pair(out + 1, room)
+                put_pair(out + 3, 65535 - room)
+                left = left - room
+                out = out + 5
+            }
+            n = least(count, room)
+            copy_bytes(out, from, n)
+            out = out + n
+            from = from + n
+            count = count - n
+            room = room - n
+        }
+    }
+    give_back(zero, 8)
+    put_big_half(out, sum)
+    return out + 4 - to
+}
+fn flag_of(yes: Bool) -> Int {
+    if yes { return 1 }
+    return 0
+}
+// รหัสของแต่ละตัว: รหัส * 16 + ความยาว
+fn png_codes() -> Int {
+    lengths = bytes_of("cdeffgghhhiiiiijjjjjjjkkkkkkkkkllllllllllllmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmllllllllllklkkkkkkkkkjjjjjijiiiiihhhgggfedmmmjjlkllkllllllmlmmmmmmmmmmmj")
+    codes = allocate(1144)
+    var code = 0
+    for l in 1..13 { for i in 0..286 { if byte_at(lengths + i) - 97 == l {
+        put_half(codes + i * 4, code * 16 + l)
+        var bit = shift_left(1, l - 1)
+        while bit_and(code, bit) != 0 {
+            code = code - bit
+            bit = shift_right(bit, 1)
+        }
+        code = code + bit
+    } } }
+    return codes
+}
+// c: 0 ที่เขียนถัดไป 8 บิตที่ค้าง 16 จำนวนบิต (น้อยกว่า 8)
+fn pack_bits(c: Int, x: Int, count: Int) {
+    have = word_at(c + 16) + count
+    bits = bit_or(word_at(c + 8), shift_left(x, word_at(c + 16)))
+    put_word(word_at(c), bits)
+    put_word(c, word_at(c) + shift_right(have, 3))
+    put_word(c + 8, shift_right(bits, bit_and(have, 56)))
+    put_word(c + 16, bit_and(have, 7))
+}
+fn pack_code(c: Int, e: Int) { pack_bits(c, shift_right(e, 4), bit_and(e, 15)) }
+fn pack_bytes(c: Int, codes: Int, from: Int, count: Int) {
+    var p = from
+    end = from + count
+    var bits = word_at(c + 8)
+    var have = word_at(c + 16)
+    var out = word_at(c)
+    while p < end {
+        e = half_at(codes + byte_at(p) * 4)
+        bits = bit_or(bits, shift_left(shift_right(e, 4), have))
+        have = have + bit_and(e, 15)
+        p = p + 1
+        if have >= 48 {
+            put_word(out, bits)
+            out = out + 6
+            bits = shift_right(bits, 48)
+            have = have - 48
+        }
+    }
+    put_word(out, bits)
+    put_word(c, out + shift_right(have, 3))
+    put_word(c + 8, shift_right(bits, bit_and(have, 56)))
+    put_word(c + 16, bit_and(have, 7))
+}
+fn pack_run(c: Int, codes: Int, count: Int) {
+    pack_code(c, half_at(codes))
+    var run = count - 1
+    while run >= 258 {
+        e = half_at(codes + 1140)
+        pack_bits(c, shift_right(e, 4), bit_and(e, 15) + 1)
+        run = run - 258
+    }
+    if run > 4 {
+        x = run - 3
+        var more = 0
+        while shift_right(x, more) > 7 { more = more + 1 }
+        pack_code(c, half_at(codes + (257 + more * 4 + shift_right(x, more)) * 4))
+        pack_bits(c, bit_and(x, shift_left(1, more) - 1), more + 1)
+    } else { pack_bits(c, 0, run * bit_and(half_at(codes), 15)) }
+}
+fn zeros_first(x: Int) -> Int {
+    var n = 0
+    while n < 8 && bit_and(shift_right(x, n * 8), 255) == 0 { n = n + 1 }
+    return n
+}
+fn zeros_last(x: Int) -> Int {
+    var n = 0
+    while n < 8 && bit_and(shift_right(x, 56 - n * 8), 255) == 0 { n = n + 1 }
+    return n
+}
+// ทีละแปดไบต์ ศูนย์ที่ติดกันรวมเป็นช่วงเฉพาะที่ต่อจากแปดไบต์ก่อนหน้าหรือยาวถึงท้ายแปดไบต์
+fn pack_row(c: Int, codes: Int, from: Int, count: Int) {
+    var run = 0
+    var p = from
+    end = from + count
+    while p + 8 <= end {
+        x = word_at(p)
+        if x == 0 { run = run + 8 } else {
+            var first = 0
+            if run > 0 {
+                first = zeros_first(x)
+                pack_run(c, codes, run + first)
+            }
+            run = 0
+            if shift_right(x, 56) == 0 { run = zeros_last(x) }
+            pack_bytes(c, codes, p + first, 8 - run - first)
+        }
+        p = p + 8
+    }
+    if run > 0 { pack_run(c, codes, run) }
+    pack_bytes(c, codes, p, end - p)
+}
+fn png_packed(to: Int, bytes: Int, rows: Int, line: Int, step: Int) -> Int {
+    codes = png_codes()
+    room = line + 16
+    tries = allocate(room * 5)
+    clear_lane(tries, room * 5 / 8)
+    c = allocate(24)
+    put_word(c, put_hex(to, "7801edc003a0245996c6f1ff77ee8dc8cca7724b63ae6ddbb66ddbb66ddbb66d698c9e964aaf9e323322eef976b76a7aa6873b6bd5"))
+    put_word(c + 8, 15)
+    put_word(c + 16, 5)
+    var before = tries + 8
+    var sum = 1
+    for r in 0..rows {
+        row = bytes + r * line
+        best = tries + room * best_filter(tries, room, row, before, line, step)
+        sum = adler_more(sum, best + 7, line + 1)
+        pack_row(c, codes, best + 7, line + 1)
+        before = row
+    }
+    pack_code(c, half_at(codes + 1024))
+    if word_at(c + 16) > 0 { pack_bits(c, 0, 8 - word_at(c + 16)) }
+    out = word_at(c)
+    put_big_half(out, sum)
+    give_back(c, 24)
+    give_back(tries, room * 5)
+    give_back(codes, 1144)
+    return out + 4 - to
+}
+// แถวที่ผ่านตัวกรองแต่ละแบบอยู่ใน tries เลขตัวกรองอยู่ที่ไบต์ 7 คืนแบบที่ผลรวมของขนาดน้อยที่สุด ตัวหลังชนะเมื่อเท่ากัน
+fn best_filter(tries: Int, room: Int, row: Int, before: Int, line: Int, step: Int) -> Int {
+    var best = 0
+    var least_sum = 0x7fffffffffffffff
+    for k in 0..4 {
+        // บน ซ้าย เฉลี่ย แล้ว Paeth
+        kind = byte_of("2134", k) - 48
+        to = tries + room * kind + 8
+        put_byte_at(to - 1, kind)
+        var sum = 0
+        if kind == 2 { sum = filter_up(to, row, before, line) } else if kind == 1 { sum = filter_sub(to, row, line, step) } else if kind == 3 { sum = filter_average(to, row, before, line, step) } else { sum = filter_paeth(to, row, before, line, step) }
+        if sum == 0 { return kind }
+        if sum <= least_sum {
+            best = kind
+            least_sum = sum
+        }
+    }
+    return best
+}
+// เก็บไบต์ แล้วคืนขนาดของมันเมื่ออ่านเป็นเลขมีเครื่องหมาย
+fn filtered(to: Int, y: Int) -> Int {
+    put_byte_at(to, y)
+    x = bit_and(y, 255)
+    if x > 128 { return 256 - x }
+    return x
+}
+fn filter_up(to: Int, row: Int, before: Int, line: Int) -> Int {
+    octets_less(to, row, before, to - 8, line)
+    return half_at(to - 8)
+}
+fn filter_sub(to: Int, row: Int, line: Int, step: Int) -> Int {
+    var sum = 0
+    for i in 0..step { sum = sum + filtered(to + i, byte_at(row + i)) }
+    octets_less(to + step, row + step, row, to - 8, line - step)
+    return sum + half_at(to - 8)
+}
+fn filter_average(to: Int, row: Int, before: Int, line: Int, step: Int) -> Int {
+    var sum = 0
+    for i in 0..step { sum = sum + filtered(to + i, byte_at(row + i) - shift_right(byte_at(before + i), 1)) }
+    octets_less_average(to + step, row + step, row, before + step, to - 8, line - step)
+    return sum + half_at(to - 8)
+}
+fn filter_paeth(to: Int, row: Int, before: Int, line: Int, step: Int) -> Int {
+    for i in 0..step { put_byte_at(to + i, byte_at(row + i) - byte_at(before + i)) }
+    octets_less_paeth(to + step, row + step, row, before + step, before, line - step)
+    octets_far(to - 8, to, line)
+    return half_at(to - 8)
+}

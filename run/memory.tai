@@ -5,11 +5,7 @@
 
 fn allocate(size: Int) -> Int {
     if memory_get(3, memory_here(80)) != 0 { return guarded(size) }
-    if size > 512 {
-        at = system_call("malloc", size)
-        if at == 0 { no_memory() }
-        return at
-    }
+    if size > 512 { return larger(size) }
     whole = bit_and(size + 15, 0 - 16)
     list = memory_here(120) + whole / 2
     at = memory_get(3, list)
@@ -28,11 +24,58 @@ fn allocate(size: Int) -> Int {
     return fresh
 }
 fn give_back(at: Int, size: Int) {
-    if memory_get(3, memory_here(80)) != 0 { unguard(at, size) } else if size > 512 { system_call("free", at) } else {
+    if memory_get(3, memory_here(80)) != 0 { unguard(at, size) } else if size > 512 { larger_back(at, size) } else {
         list = memory_here(120) + bit_and(size + 15, 0 - 16) / 2
         memory_set(3, at, memory_get(3, list))
         memory_set(3, list, at)
     }
+}
+// ก้อนไม่เกิน 32,768 ไบต์ที่เพิ่งคืนรออยู่ ขนาดเดิมที่ขอซ้ำในลูปจึงไม่ต้องถามระบบ
+// สิบหกช่อง ช่องละหนึ่งขนาด: ขนาด ก้อนแรกซึ่งชี้ไปก้อนถัดไป และจำนวนไบต์ที่รอ ไม่เกิน 65,536
+fn waiting(size: Int) -> Int = cell_at(632) + bit_and(size, 240) * 2
+fn larger(size: Int) -> Int {
+    if size <= 32768 && cell_at(632) != 0 {
+        slot = waiting(size)
+        at = word_at(slot + 8)
+        if word_at(slot) == size && at != 0 {
+            put_word(slot + 8, word_at(at))
+            put_word(slot + 16, word_at(slot + 16) - size)
+            return at
+        }
+    }
+    at = system_call("malloc", size)
+    if at == 0 { no_memory() }
+    return at
+}
+fn larger_back(at: Int, size: Int) {
+    if size > 32768 {
+        system_call("free", at)
+        return 0
+    }
+    if cell_at(632) == 0 {
+        table = allocate(512)
+        for i in 0..64 { put_word(table + i * 8, 0) }
+        put_cell(632, table)
+    }
+    slot = waiting(size)
+    if word_at(slot) != size {
+        var next = word_at(slot + 8)
+        while next != 0 {
+            old = next
+            next = word_at(old)
+            system_call("free", old)
+        }
+        put_word(slot, size)
+        put_word(slot + 8, 0)
+        put_word(slot + 16, 0)
+    }
+    if word_at(slot + 16) + size > 65536 {
+        system_call("free", at)
+        return 0
+    }
+    put_word(at, word_at(slot + 8))
+    put_word(slot + 8, at)
+    put_word(slot + 16, word_at(slot + 16) + size)
 }
 // ก้อนที่ใหญ่ขึ้น มี used ไบต์แรกเหมือนเดิม ก้อนเก่าคืนแล้ว
 fn grown(at: Int, old: Int, size: Int, used: Int) -> Int {

@@ -1,0 +1,606 @@
+// กราฟของอนุพันธ์ที่ lib/grad.tai เดินกลับ
+//
+// ช่องค่าของ Tensor ที่มีกราฟไม่ใช่ Float32 ที่เรียงกัน แต่เป็น node: Array ปนที่มีช่องข้างล่าง โปรแกรมไม่เห็น node
+//   0 ค่า 1 วิธีคำนวณ (เลขใน lib/grad.tai) 2 ความลึก 3 รุ่นของค่า 4 อนุพันธ์ 5 ขนาดของแต่ละแกน 6 จำนวนที่มา 7 ของที่ชั้นเก็บไว้
+//   8 รอบของการเดินกลับที่ช่อง 9 และ 10 เป็นของ 9 อนุพันธ์ที่ยังรวมไม่ครบ 10 บิต 1 รู้แล้วว่าไม่มี inf บิต 2 ก้อนนี้แก้ได้
+// ที่มาอยู่ตั้งแต่ช่อง 11 ตัวละสี่ช่อง: ขนาด ค่าตอนคำนวณ node หรือ () และรุ่นตอนคำนวณ node ชี้ไปหาตัวที่เก่ากว่าเท่านั้น จึงไม่มีวง
+
+// ชนิด 26 มีช่องแบบ Array ปน แต่มีเฉพาะไฟล์นี้ที่อ่าน
+fn is_node(data: Int) -> Bool = word_at(data + 24) == 26
+fn singles_of(data: Int) -> Int {
+    if is_node(data) { return slot_at(data, 0) }
+    return data
+}
+fn low_values(data: Int) -> Int = give_kept(5, singles_of(data))
+fn low_tracked(data: Int) -> Int = give(1, memory_truth(is_node(data)))
+// ช่องที่ k ของ Array ปนที่เพิ่งสร้าง รับ x ไป
+fn slot_new(s: Int, k: Int, tag: Int, x: Int) {
+    put_word(s + 32 + k * 16, tag)
+    put_word(s + 40 + k * 16, x)
+}
+fn slot_shared(s: Int, k: Int, x: Int) {
+    put_word(x, word_at(x) + 1)
+    slot_new(s, k, 5, x)
+}
+fn node_new(op: Int, shape: Int, data: Int, count: Int, tag: Int, extra: Int) -> Int {
+    // ที่มาอยู่ต่อจากสิบเอ็ดช่องแรก ช่องละสี่ต่อตัว
+    out = holder(11 + count * 4)
+    put_word(out + 24, 26)
+    slot_shared(out, 0, data)
+    slot_new(out, 1, 2, op)
+    slot_new(out, 2, 2, 0)
+    slot_new(out, 3, 2, 0)
+    slot_new(out, 4, 0, 0)
+    slot_shared(out, 5, shape)
+    slot_new(out, 6, 2, count)
+    value_keep(tag, extra)
+    slot_new(out, 7, tag, extra)
+    slot_new(out, 8, 2, 0)
+    slot_new(out, 9, 0, 0)
+    slot_new(out, 10, 2, 0)
+    return out
+}
+fn slot_at(s: Int, k: Int) -> Int = word_at(s + 40 + k * 16)
+fn slot_tag(s: Int, k: Int) -> Int = word_at(s + 32 + k * 16)
+// คืน node ที่ไม่มีเจ้าของแล้ว ช่องที่เป็นเลขเสมอไม่ต้องดู
+fn node_free(node: Int) {
+    value_drop(5, slot_at(node, 0))
+    value_drop(5, slot_at(node, 5))
+    // สามช่องนี้มักว่าง
+    if slot_tag(node, 4) + slot_tag(node, 7) + slot_tag(node, 9) != 0 {
+        value_drop(slot_tag(node, 4), slot_at(node, 4))
+        value_drop(slot_tag(node, 7), slot_at(node, 7))
+        value_drop(slot_tag(node, 9), slot_at(node, 9))
+    }
+    all = inputs_at(node)
+    count = slot_at(node, 6)
+    for i in 0..count {
+        if slot_tag(all, i * 4 + 2) == 5 { value_drop(5, slot_at(all, i * 4 + 2)) } else {
+            value_drop(5, slot_at(all, i * 4))
+            value_drop(5, slot_at(all, i * 4 + 1))
+        }
+    }
+    give_back(node, 208 + count * 64)
+}
+// ให้ slot_at(inputs_at(node), k) คือช่องที่ k ของที่มา
+fn inputs_at(node: Int) -> Int = node + 176
+fn node_from(node: Int, i: Int, shape: Int, data: Int) {
+    all = inputs_at(node)
+    if is_node(data) {
+        // node เป็นเจ้าของขนาดและค่าอยู่แล้ว เมื่อค่าเปลี่ยน รุ่นก็เปลี่ยน และกราฟนี้ใช้ต่อไม่ได้
+        slot_new(all, i * 4, 2, slot_at(data, 5))
+        slot_new(all, i * 4 + 1, 2, slot_at(data, 0))
+        slot_shared(all, i * 4 + 2, data)
+        slot_new(all, i * 4 + 3, 2, slot_at(data, 3))
+        if slot_at(data, 2) >= slot_at(node, 2) { hold_at(node, 2, slot_at(data, 2) + 1) }
+    } else {
+        slot_shared(all, i * 4, shape)
+        slot_shared(all, i * 4 + 1, data)
+        slot_new(all, i * 4 + 2, 0, 0)
+        slot_new(all, i * 4 + 3, 2, 0)
+    }
+}
+fn node_done(node: Int) -> Int {
+    if slot_at(node, 2) <= 1024 { return give(5, node) }
+    value_drop(5, node)
+    return wrong_with(21, text_start("gradient graph too deep, detach between steps"))
+}
+fn low_record(op: Int, shape: Int, data: Int, inputs: Int, tag: Int, extra: Int) -> Int {
+    node = node_new(op, shape, data, size_of(inputs), tag, extra)
+    for i in 0..size_of(inputs) {
+        x = list_item(inputs, i)
+        node_from(node, i, shape_item(x, 0), shape_item(x, 1))
+    }
+    return node_done(node)
+}
+// ผล data ของที่มาหนึ่งหรือสองตัว ให้ node เมื่อตัวใดมีกราฟ ไม่อย่างนั้นให้ data เอง
+fn low_linked(op: Int, shape: Int, data: Int, first: Int, a: Int) -> Int {
+    if !is_node(a) { return give_kept(5, data) }
+    node = node_new(op, shape, data, 1, 0, 0)
+    node_from(node, 0, first, a)
+    return node_done(node)
+}
+fn low_linked_two(op: Int, shape: Int, data: Int, first: Int, a: Int, second: Int, b: Int) -> Int {
+    if !is_node(a) && !is_node(b) { return give_kept(5, data) }
+    node = node_new(op, shape, data, 2, 0, 0)
+    node_from(node, 0, first, a)
+    node_from(node, 1, second, b)
+    return node_done(node)
+}
+fn hold_other(s: Int, k: Int, tag: Int, x: Int) {
+    old = slot_tag(s, k)
+    was = slot_at(s, k)
+    value_keep(tag, x)
+    slot_new(s, k, tag, x)
+    value_drop(old, was)
+}
+fn low_slot(node: Int, k: Int) -> Int = give_kept(slot_tag(node, k), slot_at(node, k))
+fn low_put_slot(node: Int, k: Int, tag: Int, x: Int) -> Int {
+    hold_other(node, k, tag, x)
+    return give(0, 0)
+}
+// ค่าใหม่หลังหนึ่งก้าว กราฟเก่าที่ใช้ค่าเดิมใช้ต่อไม่ได้
+// all คือ [node, ค่าใหม่, ...]
+fn low_install_all(all: Int) -> Int {
+    for i in 0..size_of(all) / 2 { low_install(list_item(all, i * 2), list_item(all, i * 2 + 1)) }
+    return give(0, 0)
+}
+fn low_install(node: Int, data: Int) -> Int {
+    hold_other(node, 0, 5, data)
+    hold_at(node, 3, slot_at(node, 3) + 1)
+    hold_other(node, 4, 0, 0)
+    return give(0, 0)
+}
+
+// node ทุกตัวที่ root ใช้ ตัวที่ลึกที่สุดก่อน ตัวที่ลึกเท่ากันตามลำดับที่พบ รอบใหม่เริ่มที่นี่
+// a เป็นของผู้เรียกคนเดียวและมีแต่ Int
+fn word_push(a: Int, x: Int) -> Int {
+    count = size_of(a)
+    if count == word_at(a + 16) { return list_push(a, 2, x) }
+    put_word(a + 32 + count * 8, x)
+    set_size(a, count + 1)
+    return a
+}
+// 0 เมื่อผิด ซึ่งบอกไว้แล้ว
+fn graph_order(root: Int) -> Int {
+    pass = cell_at(624) + 1
+    put_cell(624, pass)
+    var found = list_new(2, 30)
+    var stack = list_new(2, 30)
+    stack = word_push(word_push(stack, root), 0)
+    var wrong = 0
+    while size_of(stack) > 0 && wrong == 0 {
+        top = stack + 24 + size_of(stack) * 8
+        known = word_at(top)
+        node = word_at(top - 8)
+        set_size(stack, size_of(stack) - 2)
+        if slot_at(node, 8) != pass {
+            hold_at(node, 8, pass)
+            if word_at(node + 32 + 144) != 0 { hold_other(node, 9, 0, 0) }
+            op = slot_at(node, 1)
+            // ค่าของพารามิเตอร์ตรวจแล้วตอนใส่ ค่าของ op 6 ถึง 11 ไม่มี inf เมื่อที่มาไม่มี
+            if op != 0 && (op < 6 || op > 11) && known == 0 { if !all_finite(slot_at(node, 0)) { wrong = 1 } }
+            all = inputs_at(node)
+            for i in 0..slot_at(node, 6) {
+                if wrong == 0 && word_at(all + 64 + i * 64) == 5 {
+                    parent = slot_at(all, i * 4 + 2)
+                    if slot_at(parent, 3) != slot_at(all, i * 4 + 3) { wrong = 2 } else {
+                        // inf ในส่วนของผลบวกเห็นได้ในผลบวกด้วย
+                        stack = word_push(word_push(stack, parent), memory_truth(op == 1 || op == 2))
+                    }
+                }
+            }
+            found = word_push(found, node)
+        }
+    }
+    value_drop(5, stack)
+    if wrong != 0 {
+        value_drop(5, found)
+        if wrong == 2 { wrong_with(21, text_start("stale graph, recompute loss after update")) } else { bad_training() }
+        return 0
+    }
+    // root ลึกที่สุด
+    count = size_of(found)
+    deepest = slot_at(root, 2)
+    starts = words_list(deepest + 1)
+    for i in 0..count {
+        slot = starts + 32 + (deepest - slot_at(word_at(found + 32 + i * 8), 2)) * 8
+        put_word(slot, word_at(slot) + 1)
+    }
+    var from = 0
+    for d in 0..deepest + 1 {
+        many = word_at(starts + 32 + d * 8)
+        put_word(starts + 32 + d * 8, from)
+        from = from + many
+    }
+    out = words_list(count)
+    for i in 0..count {
+        node = word_at(found + 32 + i * 8)
+        slot = starts + 32 + (deepest - slot_at(node, 2)) * 8
+        put_word(out + 32 + word_at(slot) * 8, node)
+        put_word(slot, word_at(slot) + 1)
+    }
+    value_drop(5, starts)
+    value_drop(5, found)
+    return out
+}
+// อนุพันธ์อีกส่วนของ node รับ x ไป ก้อนที่ผู้อื่นถือด้วยแก้ไม่ได้ จึงรวมเป็นก้อนใหม่
+fn more_slope(node: Int, x: Int, known: Int) {
+    if word_at(node + 176) == 0 {
+        slot_new(node, 9, 5, x)
+        hold_at(node, 10, known)
+        return 0
+    }
+    old = slot_at(node, 9)
+    if word_at(old) == 1 { lane_job(20, old, old, x, 0.0, 0.0) } else {
+        sum = singles_new(size_of(old))
+        lane_job(20, sum, old, x, 0.0, 0.0)
+        slot_new(node, 9, 5, sum)
+        value_drop(5, old)
+    }
+    value_drop(5, x)
+    hold_at(node, 10, 0)
+}
+// ก้อนเดียวกันเมื่อไม่มีใครถือ ไม่อย่างนั้นก้อนใหม่ที่ยังไม่มีค่า
+fn slope_room(x: Int) -> Int {
+    if word_at(x) == 1 { return x }
+    return singles_new(size_of(x))
+}
+// [node, ค่า, node, ค่า, ...] ของพารามิเตอร์ what: 0 อนุพันธ์ซึ่งต้องไม่มี inf 1 ค่าใหม่หลังหนึ่งก้าว 2 อนุพันธ์ที่ยังไม่ตรวจ
+fn low_slopes(root: Int, what: Int, rate: Float64) -> Int {
+    if size_of(slot_at(root, 0)) != 1 { return wrong_with(21, text_start("backward requires a scalar loss")) }
+    order = graph_order(root)
+    if order == 0 { return 21 }
+    one = singles_new(1)
+    put_single(singles_at(one), 0, 1.0)
+    more_slope(root, one, 1)
+    var out = list_new(0, 8)
+    var fine = true
+    for k in 0..size_of(order) { if fine {
+        node = word_at(order + 32 + k * 8)
+        op = slot_at(node, 1)
+        x = slot_at(node, 9)
+        slot_new(node, 9, 0, 0)
+        if slot_at(node, 10) == 0 && (op != 0 || what == 0) { fine = all_finite(x) }
+        if !fine { value_drop(5, x) } else if op != 0 { go_back(node, op, x) } else {
+            var new = x
+            if what == 1 {
+                new = slope_room(x)
+                lane_job(21, new, slot_at(node, 0), x, rate, 0.0)
+                if new != x { value_drop(5, x) }
+                fine = all_finite(new)
+            }
+            value_keep(5, node)
+            out = list_push(list_push(out, 5, node), 5, new)
+        }
+    } }
+    value_drop(5, order)
+    if fine { return give(5, out) }
+    value_drop(5, out)
+    return bad_training()
+}
+// รับ slope ไป
+fn go_back(node: Int, op: Int, slope: Int) {
+    from = inputs_at(node)
+    shape = slot_at(node, 5)
+    if op >= 6 && op <= 11 && op != 7 {
+        var x = slope
+        if op != 6 {
+            var value = slot_at(node, 0)
+            if op == 8 { value = slot_at(from, 1) }
+            x = slope_room(slope)
+            through(op, x, slope, value, last_axis(shape))
+            if x != slope { value_drop(5, slope) }
+        }
+        more_slope(slot_at(from, 2), x, memory_truth(op != 11))
+        return 0
+    }
+    if op <= 2 { if shape_ends(shape, slot_at(from, 0)) && shape_ends(shape, slot_at(from, 4)) { return add_back(op, from, slope) } }
+    for side in 0..slot_at(node, 6) { if word_at(from + 64 + side * 64) == 5 { more_slope(slot_at(from, side * 4 + 2), one_slope(op, side, slope, shape, from, slot_at(node, 7)), 0) } }
+    value_drop(5, slope)
+}
+fn last_axis(shape: Int) -> Int {
+    if size_of(shape) == 0 { return 1 }
+    return word_at(shape + 24 + size_of(shape) * 8)
+}
+fn shape_ends(shape: Int, small: Int) -> Bool {
+    gap = size_of(shape) - size_of(small)
+    if gap < 0 { return false }
+    for i in 0..size_of(small) { if word_at(shape + 32 + (gap + i) * 8) != word_at(small + 32 + i * 8) { return false } }
+    return true
+}
+// ด้านสุดท้ายที่ยาวเท่าผลได้ก้อนเดิมไป ด้านที่สั้นกว่าได้ผลบวกของทุกแถว
+fn add_back(op: Int, from: Int, slope: Int) {
+    var moves = 0 - 1
+    for side in 0..2 { if word_at(from + 64 + side * 64) == 5 && size_of(slot_at(from, side * 4 + 1)) == size_of(slope) { moves = side } }
+    for side in 0..2 { if word_at(from + 64 + side * 64) == 5 && side != moves {
+        count = size_of(slot_at(from, side * 4 + 1))
+        out = singles_new(count)
+        at = singles_at(out)
+        lanes_set(at, count, 0.0)
+        // ผลบวกตามลำดับของทุกแถว
+        var row = 0
+        while row < size_of(slope) {
+            if side == 1 && op == 2 { lanes_sub(at, at, singles_at(slope) + row * 4, count) } else { lanes_add(at, at, singles_at(slope) + row * 4, count) }
+            row = row + count
+        }
+        more_slope(slot_at(from, side * 4 + 2), out, 0)
+    } }
+    if moves < 0 { value_drop(5, slope) } else if moves == 1 && op == 2 {
+        out = slope_room(slope)
+        lanes_by_sub(singles_at(out), singles_at(slope), size_of(slope), 0.0)
+        if out != slope { value_drop(5, slope) }
+        more_slope(slot_at(from, 6), out, 1)
+    } else { more_slope(slot_at(from, moves * 4 + 2), slope, 1) }
+}
+// อนุพันธ์ของที่มา side ของ op ที่ไม่มีทางพิเศษ
+fn one_slope(op: Int, side: Int, slope: Int, shape: Int, from: Int, extra: Int) -> Int {
+    first = slot_at(from, 0)
+    a = slot_at(from, 1)
+    if op == 7 {
+        out = singles_new(size_of(slope))
+        rank = size_of(shape)
+        turn_all(out, slope, word_at(shape + 16 + rank * 8), last_axis(shape))
+        return out
+    }
+    if op == 12 || op == 13 {
+        out = singles_new(size_of(a))
+        var x = single_in(singles_at(slope), 0)
+        if op == 12 { x = x / single_near(f64(size_of(a))) }
+        lanes_set(singles_at(out), size_of(a), x)
+        return out
+    }
+    if op == 16 { return pool_slope(slope, extra, size_of(a)) }
+    if op == 18 {
+        out = singles_new(size_of(slope))
+        lanes_mul(singles_at(out), singles_at(slope), singles_at(extra), size_of(slope))
+        return out
+    }
+    second = slot_at(from, 4)
+    b = slot_at(from, 5)
+    if op <= 4 { return pair_slope(op, side, slope, shape, a, first, b, second) }
+    if op == 5 { return product_slope(side, slope, shape, a, first, b, second) }
+    if op == 14 {
+        var two = 2.0
+        if side == 1 { two = 0.0 - 2.0 }
+        scale = two * single_in(singles_at(slope), 0) / f64(size_of(a))
+        out = singles_new(size_of(a))
+        for i in 0..size_of(a) { put_single(singles_at(out), i, (single_in(singles_at(a), i) - single_in(singles_at(b), i)) * scale) }
+        return out
+    }
+    if op == 15 { return conv_slope(side, slope, a, first, b, extra, word_at(shape + 48), word_at(shape + 56)) }
+    // extra ของ batch_norm: ค่าที่จัดแล้ว หนึ่งหารส่วนเบี่ยงเบน และมาจากชุดนี้เองหรือไม่
+    var plane = 1
+    if size_of(first) == 4 { plane = word_at(first + 48) * word_at(first + 56) }
+    return norm_slope(side, slope, list_item(extra, 0), list_item(extra, 1), b, plane, list_item(extra, 2))
+}
+// อนุพันธ์ของผลคูณเมทริกซ์ เวกเตอร์เป็นแถวหรือคอลัมน์เดียว ชุดที่ใช้ซ้ำบวกกลับ
+fn product_slope(side: Int, slope: Int, shape: Int, a: Int, first: Int, b: Int, second: Int) -> Int {
+    rank = size_of(first)
+    far = size_of(second)
+    k = last_axis(first)
+    var m = 1
+    if rank > 1 { m = word_at(first + 16 + rank * 8) }
+    var n = 1
+    if far > 1 { n = last_axis(second) }
+    if rank == 2 && far == 2 {
+        if side == 1 { return left_slope(a, slope, m, k, n) }
+        whole = singles_new(m * k)
+        product(singles_at(whole), singles_at(slope), singles_at(b), m, n, k, 2, 0)
+        return whole
+    }
+    // กลับด้านก่อนคูณ อย่างที่เขียนไว้ในสูตร
+    var other = b
+    var other_shape = second
+    var count = size_of(a)
+    var size = m * k
+    if side == 1 {
+        other = a
+        other_shape = first
+        count = size_of(b)
+        size = k * n
+    }
+    turned = singles_new(size_of(other))
+    if side == 0 { turn_all(turned, other, k, n) } else { turn_all(turned, other, m, k) }
+    out = singles_new(count)
+    lanes_set(singles_at(out), count, 0.0)
+    some = singles_new(size)
+    batch = shape_batch(shape, size_of(shape) - memory_truth(rank > 1) - memory_truth(far > 1))
+    mine = shape_batch(first, greatest(rank - 2, 0))
+    others = shape_batch(second, greatest(far - 2, 0))
+    many = size_of(slope) / (m * n)
+    for i in 0..many {
+        g = singles_at(slope) + i * m * n * 4
+        if side == 0 {
+            product(singles_at(some), g, singles_at(turned) + spread_place(i, others, batch) * k * n * 4, m, n, k, 0, 0)
+            to = singles_at(out) + spread_place(i, mine, batch) * size * 4
+            lanes_add(to, to, singles_at(some), size)
+        } else {
+            product(singles_at(some), singles_at(turned) + spread_place(i, mine, batch) * m * k * 4, g, k, m, n, 0, 0)
+            to = singles_at(out) + spread_place(i, others, batch) * size * 4
+            lanes_add(to, to, singles_at(some), size)
+        }
+    }
+    value_drop(5, batch)
+    value_drop(5, mine)
+    value_drop(5, others)
+    value_drop(5, some)
+    value_drop(5, turned)
+    return out
+}
+fn shape_batch(shape: Int, count: Int) -> Int {
+    out = words_list(count)
+    copy_bytes(out + 32, shape + 32, count * 8)
+    return out
+}
+fn turn_all(out: Int, x: Int, m: Int, n: Int) {
+    var from = 0
+    while from < size_of(x) {
+        turn_one(singles_at(out) + from * 4, singles_at(x) + from * 4, m, n)
+        from = from + m * n
+    }
+}
+fn bad_training() -> Int = wrong_with(21, text_start("non-finite value in training"))
+
+// ---- งานทีละค่า ----
+
+// how เลือกวงใน lane_range งานใหญ่แบ่งให้หลายแกน ผลไม่ขึ้นกับจำนวนแกน
+// ให้บิตที่มากที่สุดของทุกค่าเมื่อ how เป็น 22 หรือ 23 (op 9 และ 10) ไม่อย่างนั้น 0
+fn lane_job(how: Int, out: Int, x: Int, y: Int, p: Float64, q: Float64) -> Int {
+    count = size_of(out)
+    parts = 1 + (pieces_of(count) - 1) * memory_truth(count >= 131072)
+    at = allocate(56 + parts * 8)
+    for i in 0..parts { put_word(at + 56 + i * 8, 0) }
+    put_word(at, how)
+    put_word(at + 8, singles_at(out))
+    put_word(at + 16, singles_at(x))
+    put_word(at + 24, singles_at(y))
+    put_word(at + 32, count)
+    put_real(at + 40, p)
+    put_real(at + 48, q)
+    processor_fuses()
+    if count < 131072 { lane_range(at, 0, count, at + 56) } else { share_out(parts, at, code_here("@lane_part")) }
+    var top = 0
+    for i in 0..parts { top = greatest(top, half_at(at + 56 + i * 8)) }
+    give_back(at, 56 + parts * 8)
+    return top
+}
+fn lane_part(at: Int, part: Int) -> Int {
+    count = word_at(at + 32)
+    size = (count + pieces_of(count) - 1) / pieces_of(count)
+    if part * size < count { lane_range(at, part * size, least((part + 1) * size, count) - part * size, at + 56 + part * 8) }
+    return 0
+}
+fn lane_range(at: Int, from: Int, count: Int, top: Int) {
+    how = word_at(at)
+    to = word_at(at + 8) + from * 4
+    x = word_at(at + 16) + from * 4
+    y = word_at(at + 24) + from * 4
+    if how == 20 { lanes_add(to, x, y, count) }
+    if how == 21 { lanes_sub_by_times(to, x, y, count, real_in(at + 40)) }
+    if how == 8 { lanes_positive_slope(to, x, y, count) }
+    if how == 9 { lanes_sigmoid_slope(to, x, y, count) }
+    if how == 10 { lanes_tanh_slope(to, x, y, count) }
+    if how == 22 { lanes_sigmoid(to, x, count, processor_fuses(), top) }
+    if how == 23 { lanes_tanh(to, x, count, processor_fuses(), top) }
+}
+fn all_finite(data: Int) -> Bool {
+    count = size_of(data)
+    parts = 1 + (pieces_of(count) - 1) * memory_truth(count >= 131072)
+    at = allocate(24 + parts * 4)
+    put_word(at, singles_at(data))
+    put_word(at + 8, count)
+    put_word(at + 16, parts)
+    if parts == 1 { finite_part(at, 0) } else { share_out(parts, at, code_here("@finite_part")) }
+    var fine = true
+    for i in 0..parts { if half_at(at + 24 + i * 4) >= 0x7f800000 { fine = false } }
+    give_back(at, 24 + parts * 4)
+    return fine
+}
+fn finite_part(at: Int, part: Int) -> Int {
+    count = word_at(at + 8)
+    size = (count + word_at(at + 16) - 1) / word_at(at + 16)
+    from = least(part * size, count)
+    lanes_top(at + 24 + part * 4, word_at(at) + from * 4, least(size, count - from))
+    return 0
+}
+fn low_finite(data: Int) -> Int {
+    if all_finite(data) { return give(0, 0) }
+    return bad_training()
+}
+// a - rate * slope ทีละค่า ปัดสองครั้ง
+fn low_next(data: Int, slope: Int, rate: Float64) -> Int {
+    out = singles_new(size_of(data))
+    lane_job(21, out, data, slope, rate, 0.0)
+    if all_finite(out) { return give(5, out) }
+    value_drop(5, out)
+    return bad_training()
+}
+// op 9 sigmoid 10 tanh 11 softmax ของแถวยาว wide
+fn low_activated(op: Int, data: Int, wide: Int) -> Int {
+    out = singles_new(size_of(data))
+    var fine = true
+    if op == 11 { fine = softmax(out, data, wide) } else { fine = lane_job(op + 13, out, data, data, 0.0, 0.0) < 0x7f800000 }
+    if fine { return give(5, out) }
+    value_drop(5, out)
+    return bad_training()
+}
+fn softmax(out: Int, data: Int, wide: Int) -> Bool {
+    rows = size_of(data) / wide
+    parts = least(1 + (pieces_of(size_of(data)) - 1) * memory_truth(size_of(data) >= 131072), rows)
+    // ต่อส่วน สี่ไบต์สามช่อง: ค่ามากที่สุดของแถว 1.0 และผิดหรือไม่
+    at = allocate(40 + parts * 12)
+    put_word(at, singles_at(out))
+    put_word(at + 8, singles_at(data))
+    put_word(at + 16, wide)
+    put_word(at + 24, rows)
+    put_word(at + 32, parts)
+    processor_fuses()
+    if parts == 1 { softmax_part(at, 0) } else { share_out(parts, at, code_here("@softmax_part")) }
+    var fine = true
+    for i in 0..parts { if half_at(at + 48 + i * 12) != 0 { fine = false } }
+    give_back(at, 40 + parts * 12)
+    return fine
+}
+fn softmax_part(at: Int, part: Int) -> Int {
+    wide = word_at(at + 16)
+    size = (word_at(at + 24) + word_at(at + 32) - 1) / word_at(at + 32)
+    top = at + 40 + part * 12
+    put_single(top, 1, 1.0)
+    put_half(top + 8, 0)
+    for i in part * size..least(part * size + size, word_at(at + 24)) {
+        to = word_at(at) + i * wide * 4
+        x = word_at(at + 8) + i * wide * 4
+        lanes_most(top, x, wide)
+        lanes_exp(to, x, wide, processor_fuses(), single_in(top, 0))
+        // ผลบวกของแถวไม่เป็นตัวเลขเมื่อค่าใดในแถวไม่เป็นตัวเลข
+        sum = memory_single(lanes_line(to, top + 4, wide, 4, 0))
+        if sum - sum != 0.0 { put_half(top + 8, 1) }
+        lanes_div_by(to, to, wide, sum)
+    }
+    return 0
+}
+fn single_near(x: Float64) -> Float64 = memory_single(memory_single_bits(x))
+// อนุพันธ์ผ่าน relu 8 sigmoid 9 tanh 10 หรือ softmax 11 value คือค่าก่อน relu หรือค่าหลังอย่างอื่น
+fn through(op: Int, out: Int, slope: Int, value: Int, wide: Int) {
+    if op < 11 { return lane_job(op, out, slope, value, 0.0, 0.0) }
+    var from = 0
+    while from < size_of(slope) {
+        g = singles_at(slope) + from * 4
+        y = singles_at(value) + from * 4
+        lanes_softmax_slope(singles_at(out) + from * 4, g, y, wide, line_sum(g, 1, y, wide))
+        from = from + wide
+    }
+}
+
+// ---- อนุพันธ์ของการคำนวณ ----
+
+// อนุพันธ์ของด้าน side ของ op 1 ถึง 4 เมื่อผลมีขนาด shape
+fn pair_slope(op: Int, side: Int, slope: Int, shape: Int, a: Int, first: Int, b: Int, second: Int) -> Int {
+    var count = size_of(a)
+    if side == 1 { count = size_of(b) }
+    out = singles_new(count)
+    lanes_set(singles_at(out), count, 0.0)
+    for i in 0..size_of(slope) {
+        j = spread_place(i, first, shape)
+        k = spread_place(i, second, shape)
+        x = single_in(singles_at(a), j)
+        y = single_in(singles_at(b), k)
+        d = single_in(singles_at(slope), i)
+        var z = d
+        if op == 2 && side == 1 { z = 0.0 - d }
+        if op == 3 { if side == 0 { z = single_near(d * y) } else { z = single_near(d * x) } }
+        if op == 4 { if side == 0 { z = single_near(d / y) } else { z = single_near(single_near((0.0 - d) * single_near(x / y)) / y) } }
+        var to = j
+        if side == 1 { to = k }
+        put_single(singles_at(out), to, single_in(singles_at(out), to) + z)
+    }
+    return out
+}
+// ผลรวมของกำลังสองของผลต่าง
+fn low_square_gap(x: Int, y: Int) -> Int {
+    a = singles_of(x)
+    b = singles_of(y)
+    var sum = memory_as_real(shift_left(1, 63))
+    for i in 0..size_of(a) {
+        d = single_in(singles_at(a), i) - single_in(singles_at(b), i)
+        sum = sum + d * d
+    }
+    return give(3, memory_bits(sum))
+}
+// อนุพันธ์ของด้านขวาของ matmul: x กลับด้านคูณ g x มี rows แถว แถวละ m ค่า g แถวละ n ค่า
+fn left_slope(x: Int, g: Int, rows: Int, m: Int, n: Int) -> Int {
+    out = singles_new(m * n)
+    work = rows * m * n
+    // ชั้นที่ผลน้อยบวกทีละตัวอย่างเร็วกว่า และปัดสองครั้งเหมือนกันทุกเครื่อง
+    if n >= 16 || cell_at(560) == 0 && work >= 16384 {
+        product(singles_at(out), singles_at(x), singles_at(g), m, rows, n, 1)
+        return out
+    }
+    to = singles_new(m * n)
+    lanes_set(singles_at(to), m * n, 0.0)
+    for r in 0..rows { for j in 0..n { lanes_more_apart(singles_at(to) + j * m * 4, singles_at(x) + r * m * 4, m, single_in(singles_at(g), r * n + j)) } }
+    turn_one(singles_at(out), singles_at(to), n, m)
+    value_drop(5, to)
+    return out
+}
