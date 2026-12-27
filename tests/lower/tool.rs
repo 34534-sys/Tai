@@ -173,3 +173,18 @@ fn projects_and_packages_are_the_same() {
         }
     });
 }
+/// `tai lsp`: every answer about every example and every wrong program.
+#[test]
+fn editors_get_the_same_answers() {
+    let run = |script: &str, args: &[&Path]| {
+        let mut c = Command::new("python3");
+        c.arg(home().join(script)).args(args);
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+    };
+    let known = Path::new(env!("CARGO_BIN_EXE_tai"));
+    std::thread::scope(|s| {
+        s.spawn(|| run("scripts/check_editor.py", &[known, tool()]));
+        s.spawn(|| run("scripts/check_lsp.py", &[tool()]));
+    });
+}

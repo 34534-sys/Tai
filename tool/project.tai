@@ -542,7 +542,11 @@ fn explained_error(path: String, e: String) -> String {
         rest = "line " + slice(e, len(name) + 7, len(e))
     }
     var place = name
-    if name != path && !starts_with(name, "/") { place = folder_of(real_path(path)) + "/" + name }
+    // ไฟล์ที่เพิ่งเปิดในตัวแก้ไขอาจยังไม่มีบนดิสก์
+    main = attempt(real_path(path))
+    var from = path
+    if main.ok { from = main.value }
+    if name != path && !starts_with(name, "/") { place = folder_of(from) + "/" + name }
     got = attempt(read_text(place))
     if !got.ok { return e }
     return name + ": " + rendered(language, got.value, rest)
