@@ -17,6 +17,8 @@ This prints `Pay 405 baht`.
 
 ## Install
 
+**While Tai is a test version (rc), install it from the [web page](https://34534-sys.github.io/Tai/)**, which has the downloads and every step. The lines below work once 1.0.0 is out.
+
 macOS on Apple Silicon, and Linux:
 
 ```sh
