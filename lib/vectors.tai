@@ -1,0 +1,14 @@
+// dot และ vadd: Array ของตัวเลขสองชุดที่ยาวเท่ากัน
+
+fn own_dot(a: Array, b: Array) -> Float64 {
+    if len(a) != len(b) { fail("vector length mismatch") }
+    var out = 0.0
+    for i in 0..len(a) { out += f64(a[i]) * f64(b[i]) }
+    return out
+}
+fn own_vadd(a: Array, b: Array) -> Array<Float64> {
+    if len(a) != len(b) { fail("vector length mismatch") }
+    var out: Array<Float64> = []
+    for i in 0..len(a) { out = push(out, f64(a[i]) + f64(b[i])) }
+    return out
+}

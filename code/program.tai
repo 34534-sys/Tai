@@ -334,9 +334,10 @@ fn machine_code(cpu: Int, body: Body, done: Ordered) -> Machine {
     return Machine(code.bytes, code.calls, code.frame, code.error)
 }
 // steps คือโปรแกรมที่ตรวจแล้ว runner คือคำสั่งของทุกไฟล์ในโฟลเดอร์ run guard เป็น 1 คือโหมดเฝ้า
-// limited คือโปรแกรมมี [permissions] ซึ่ง rules บอกทุกข้อตามที่ run/allow.tai อธิบาย
-fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, runner: Array, files: Files) -> Built {
-    var all = routines(routines({}, runner, "@"), steps, "")
+// library คือคำสั่งของ lib/ ที่โปรแกรมใช้ limited คือโปรแกรมมี [permissions] ซึ่ง rules บอกทุกข้อตามที่ run/allow.tai อธิบาย
+fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, library: Array, runner: Array, files: Files) -> Built {
+    var all = routines(routines(routines({}, runner, "@"), steps, ""), library, "")
+    if len(library) > 0 { all["?takes"] = signatures() }
     for n in keys(all) { if !starts_with(n, "%") && !starts_with(n, "?") {
         f: Routine = all[n]
         if !f.low {
@@ -351,8 +352,8 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, ru
         for t in f.types { types = push(types, hidden_type(all, t)) }
         all[n] = Fields(f.keys, types)
     } }
-    if has_attempt(steps) { all["?attempt"] = 1 }
-    used = used_in(Used({}, { "1": 1, "2": 1 }), steps)
+    if has_attempt(steps) || has_attempt(library) { all["?attempt"] = 1 }
+    used = used_in(used_in(Used({}, { "1": 1, "2": 1 }), steps), library)
     lines = files.lines
     if len(files.names) > 1 {
         all["?last"] = files.firsts[1] - 1
@@ -371,10 +372,16 @@ fn mac_file(cpu: Int, guard: Int, limited: Bool, rules: String, steps: Array, ru
             else {}
         } }
     }
+    for one in library { match one.step {
+        Define(n, _, _, given, _, _) { all["?given " + n] = given }
+        else {}
+    } }
     for count in keys(used.counts) { all[chooser(parse_int(count))] = choosing(all, keys(used.taken), parse_int(count)) }
     // การเรียกหนึ่งชั้นของโปรแกรมอาจผ่าน call_map และตัวเลือกฟังก์ชันด้วย
     var frames = 10002
     if len(used.taken) > 0 { frames = 30006 }
+    // lib/ ไม่นับชั้น และเรียกซ้อนกันได้ไม่เกินเท่านี้
+    if len(library) > 0 { frames += 200 }
     var begun = steps
     if limited {
         // ก่อนขั้นแรกของโปรแกรม

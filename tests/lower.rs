@@ -562,6 +562,31 @@ fn packages_of_a_project() {
         .unwrap();
     package("app", "[dependencies]\npure = \"../pure\"\n", "print(1)\n");
     run("a link");
+    // One that `tai fetch` got from Git. It has no permissions, and needs its label.
+    let from = "0123456789012345678901234567890123456789 v1.0.0 https://example.test/shout\n";
+    let there = "app/.tai/packages/shout";
+    write(
+        &format!("{there}/tai.toml"),
+        "[package]\nname = \"shout\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        &format!("{there}/src/lib.tai"),
+        "fn shout(s) = upper(s)\nfn get(p) = read_text(p)\n",
+    );
+    write(&format!("{there}.from"), from);
+    for (tag, src) in [
+        ("v1.0.0", "import shout\nprint(shout(\"hi\"))\n"),
+        ("v2.0.0", "print(1)\n"),
+    ] {
+        let list = format!(
+            "[dependencies]\nshout = {{ git = \"https://example.test/shout\", tag = \"{tag}\" }}\n"
+        );
+        package("app", &list, src);
+        if tag == "v1.0.0" {
+            lock()
+        }
+        run(&format!("from Git {tag}"))
+    }
 }
 /// What tai.toml may say, and what it may not.
 #[test]
@@ -703,6 +728,66 @@ fn guards_find_mistakes_of_the_runner() {
         let mut c = Command::new(d.0.join("load"));
         let o = c.arg("0").current_dir(&d.0).output().unwrap();
         assert_eq!(o.status.success(), i == 0, "{new}: {:?}", o.status)
+    }
+}
+/// Functions of the language that are ordinary Tai in lib/. What goes wrong in them belongs to
+/// the line that calls them.
+#[test]
+fn functions_from_the_library() {
+    let modules = [(
+        "one.tai",
+        "fn both(a, b) {\n  return vadd(a, b)\n}\nfn twice(a) = reduce([a, a], a, vadd)\n",
+    )];
+    let all = [
+        "print(vadd([1, 2], [3, 4]), dot([1.5, 2], [2, 2]), vadd([], []), dot([], []), dot([-0.0], [1.0]))\nfor x in [[1], \"a\", 3, true, {\"a\": 1}, 2.5] { print(attempt(vadd(x, [1])).error, attempt(dot([1], x)).error) }\nprint(vadd([1], [1, 2]))\n",
+        "print(attempt(vadd([\"a\"], [1])).error, attempt(dot([1, true], [1, \"b\"])).error)\nprint(vadd([9007199254740993], [0]), dot([0.1, 0.2, 0.3], [3, 3, 3]), vadd([1e308], [1e308]), dot([1e308], [10]))\nprint(dot([1, 2], [[1], 2]))\n",
+        "struct Own { a: Int }\nfn own_dot(x) = x * 2\nprint(own_dot(4), Own(1), dot([1], [2]))\nprint(map([[1, 2]], fn(x) = dot(x, x)), reduce([[1, 2], [3, 4]], [0, 0], vadd))\nf = dot\nprint(f([1, 2], [3, 4]), attempt(f()).error)\nprint(f([1]))\n",
+        "import one\nprint(both([1], [2]), twice([1, 2]))\nprint(attempt(both([1], [2, 3])).error)\nprint(1)\nprint(both([1], [2, 3]))\n",
+        "import one\nprint(vadd([1], [2, 3]))\n",
+        // A program may have its own functions with these names, where they are not reserved.
+        "fn half(x) = x / 2\nprint(half(dot([4], [2])))\n",
+    ];
+    for cpu in ["arm64", "x86_64", "arm64-guard"] {
+        same_with(&format!("library-{cpu}"), cpu, &modules, &all)
+    }
+}
+/// Names in lib/ and names in the program do not meet, and only what is called is in the file.
+#[test]
+fn the_library_keeps_its_names() {
+    let d = dir("shelf");
+    let mut c = Command::new("cp");
+    let copy = c.arg("-R").arg(home().join("run")).arg(d.0.join("run"));
+    assert!(copy.status().unwrap().success());
+    fs::create_dir(d.0.join("lib")).unwrap();
+    let vectors = "import inner\nstruct Pair { left: Array, right: Array }\nenum Way { Up(by: Float64), Down }\nfn half(x) = x * 100\nfn by(w: Way) -> Float64 {\n  match w {\n    Up(x) { return x }\n    Down { return -1.0 }\n  }\n}\nfn both(all: Array<Pair>) -> Dict<Int> {\n  var out: Dict<Int> = {}\n  for p in all { out[\"count\"] = len(p.left) + len(p.right) }\n  return out\n}\nfn own_dot(a: Array, b: Array) -> Float64 {\n  k = 3\n  tried = attempt(inner_part(a[0]))\n  if !tried.ok { fail(\"inner: \" + tried.error) }\n  return f64(both([Pair(a, b)]).count + reduce(map([1, 2], fn(x) = x * k), 0, added) + half(1)) + by(Up(0.5)) + by(Down) + tried.value\n}\nfn added(a, b) = a + b\nfn own_vadd(a: Array, b: Array) -> Array<Float64> { fail(\"never \" + str(a)) }\n";
+    fs::write(d.0.join("lib/vectors.tai"), vectors).unwrap();
+    let inner = "fn inner_part(x) = 10 / x\n";
+    fs::write(d.0.join("lib/inner.tai"), inner).unwrap();
+    let src = "struct Pair { left: Int }\nenum Way { Up, Down }\nfn half(x) = x / 2\nfn inner_part(x) = x\nfn added(a, b) = a * b\nk = 7\nprint(half(8), Pair(1), Up, inner_part(5), map([1], fn(x) = x + k), reduce([2, 3], 1, added))\nprint(dot([5], [1, 2]))\nfn seen(x) { return x.left }\nprint(seen(Pair(3)))\nprint(dot([0], [1]))\n";
+    let none = "print(1)\n";
+    let o = build_with(&d, &d.0.join("run"), "arm64", &[src, none]);
+    assert!(o.status.success(), "{}", text(&o));
+    loader(&d, "arm64");
+    let o = Command::new(d.0.join("load"))
+        .arg("0")
+        .current_dir(&d.0)
+        .output()
+        .unwrap();
+    // 3 + 9 + 100 + 0.5 - 1 + 10 / 5
+    let said = "4 Pair{left: 1} Up 5 [8] 6\n113.5\n3\nerror: 0.tai: line 11: inner: division by zero — help: Check the divisor first, e.g. if n != 0 { print(total / n) } [T202]\n  11 | print(dot([0], [1]))\n     | ^\n";
+    assert_eq!(text(&o), said);
+    let made = |name: &str| {
+        String::from_utf8_lossy(&fs::read(d.0.join(name)).unwrap()).contains("inner: ")
+    };
+    assert!(made("0") && !made("1"));
+}
+/// Every file of lib/ is ordinary Tai that the checker accepts by itself.
+#[test]
+fn the_library_is_ordinary_tai() {
+    for file in fs::read_dir(home().join("lib")).unwrap() {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
+        let o = c.arg("check").arg(file.unwrap().path()).output().unwrap();
+        assert!(o.status.success(), "{}", text(&o))
     }
 }
 /// Names of modules, and the line of the main file when a module that another module calls fails.

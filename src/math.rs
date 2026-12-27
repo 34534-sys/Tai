@@ -622,7 +622,8 @@ impl Vm {
                 if n == "dot" {
                     Ok(F64(pairs
                         .map(|(x, y)| Ok(x.num()? * y.num()?))
-                        .sum::<R<f64>>()?))
+                        .sum::<R<f64>>()?
+                        + 0.))
                 } else {
                     Ok(Array(Rc::new(super::Buffer::Real(
                         pairs

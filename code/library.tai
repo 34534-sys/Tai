@@ -1,0 +1,134 @@
+// ฟังก์ชันของภาษาที่เขียนด้วย Tai ธรรมดาใน lib/ โปรแกรมที่ไม่เรียกจะไม่มีมันอยู่ข้างใน
+//
+// own_dot ในไฟล์คือ dot ของภาษา ชนิด OwnDataFrame คือ DataFrame ที่โปรแกรมมองไม่เห็นช่อง
+// ทุกชื่ออื่นได้ & นำหน้า ซึ่งโปรแกรมเขียนไม่ได้ จึงไม่ชนกัน ที่ผิดข้างในเป็นของบรรทัดที่เรียก
+// ใน lib/ ห้ามอ่าน Dict ด้วยจุดเมื่อชื่อนั้นเป็นช่องของ struct ใน lib/ ด้วย และห้ามเรียกตัวเองลึก
+import arguments
+import known
+import lower
+import package
+import program
+import tree
+
+// ฟังก์ชัน:ไฟล์
+fn library_table() -> String = " dot:vectors vadd:vectors "
+fn library_file(n: String) -> String {
+    after = split(library_table(), f" {n}:")
+    if len(after) == 1 { return "" }
+    return split(after[1], " ")[0]
+}
+struct Shelf { steps: Array, files: Array<String>, owners: Array<Int>, imports: Array, targets: Array, next: Int }
+fn with_library(start: Shelf, folder: String, name: String) -> Shelf {
+    if contains(start.files, name) { return start }
+    read = read_file(read_text(f"{folder}/{name}.tai"), start.next)
+    if read.error != "" { fail(f"lib/{name}.tai: {read.error}") }
+    at = len(start.files)
+    var out = Shelf(start.steps, push(start.files, name), start.owners, push(start.imports, []), push(start.targets, []), read.next)
+    for one in no_lines(read.steps) {
+        match one.step {
+            Import(n) {
+                out = with_library(out, folder, n)
+                out = Shelf(out.steps, out.files, out.owners, set_at(out.imports, at, push(out.imports[at], n)), set_at(out.targets, at, push(out.targets[at], position_of(out.files, n))), out.next)
+            }
+            else {
+                if defines(one.step) == "" { fail(f"lib/{name}.tai: only definitions and imports") }
+                out = Shelf(push(out.steps, one), out.files, push(out.owners, at), out.imports, out.targets, out.next)
+            }
+        }
+    }
+    return out
+}
+// คำสั่งของทุกไฟล์ใน lib/ ที่ steps ต้องใช้ ด้วยชื่อใหม่
+fn library_for(folder: String, steps: Array) -> Array {
+    var own: Dict<Bool> = {}
+    for one in steps { if defines(one.step) != "" { own[defines(one.step)] = true } }
+    var all = Shelf([], [], [], [], [], 0)
+    for c in calls_in(steps, []) { if !has(own, c.name) {
+        file = library_file(c.name)
+        if file != "" { all = with_library(all, folder, file) }
+    } }
+    if len(all.files) == 0 { return [] }
+    done = link_program(all.steps, all.owners, all.files, all.imports, all.targets)
+    if done.error != "" { fail(f"lib/: {done.error}") }
+    var names: Dict<Bool> = {}
+    var fields: Dict<Bool> = {}
+    for one in done.steps {
+        n = defines(one.step)
+        names[n] = true
+        if enum_of(n) != "" { names[enum_of(n)] = true } else { match one.step {
+            Shape(_, keys, _) { for k in keys { fields[k] = true } }
+            else {}
+        } }
+    }
+    for k in ["ok", "value", "error"] { if has(fields, k) { fail(f"lib/: a field cannot be called {k}, attempt has it") } }
+    return shelved(Marks(names, fields), done.steps)
+}
+struct Marks { names: Dict<Bool>, fields: Dict<Bool> }
+fn shelved(m: Marks, body: Array) -> Array {
+    var out: Array = []
+    for one in body { out = push(out, Line(0, shelved_step(m, one.step))) }
+    return out
+}
+fn shelved_name(m: Marks, n: String) -> String {
+    if !has(m.names, n) { return n }
+    if starts_with(n, "Own") { return slice(n, 3, len(n)) }
+    return "&" + n
+}
+fn shelved_type(m: Marks, t: String) -> String {
+    if !contains(t, "<") { return shelved_name(m, t) }
+    all = split(t, "<")
+    return shelved_name(m, all[0]) + "<" + shelved_type(m, slice(t, len(all[0]) + 1, len(t) - 1)) + ">"
+}
+fn shelved_types(m: Marks, all: Array<String>) -> Array<String> {
+    var out: Array<String> = []
+    for t in all { out = push(out, shelved_type(m, t)) }
+    return out
+}
+fn shelved_field(m: Marks, n: String) -> String {
+    if has(m.fields, n) { return "&" + n }
+    return n
+}
+fn shelved_step(m: Marks, s: Step) -> Step {
+    var values: Array = []
+    for x in step_values(s) { values = push(values, shelved_value(m, x)) }
+    var blocks: Array = []
+    for b in step_blocks(s) { blocks = push(blocks, shelved(m, b)) }
+    new = with_step(s, values, blocks)
+    match new {
+        Shape(n, keys, types) {
+            var own: Array<String> = []
+            for k in keys { if enum_of(n) == "" { own = push(own, shelved_field(m, k)) } else { own = push(own, k) } }
+            return Shape(shelved_name(m, n), own, shelved_types(m, types))
+        }
+        Define(n, params, types, given, result, body) { return Define(shelved_name(m, n), params, shelved_types(m, types), given, shelved_type(m, result), body) }
+        Put(n, own, changes, type, x) { return Put(n, own, changes, shelved_type(m, type), x) }
+        else { return new }
+    }
+}
+fn shelved_value(m: Marks, x: Expr) -> Expr {
+    var all: Array = []
+    for y in parts(x) { all = push(all, shelved_value(m, y)) }
+    new = with_parts(x, all)
+    match new {
+        Global(n) { return Global(shelved_name(m, n)) }
+        Closure(n, takes) { return Closure(shelved_name(m, n), takes) }
+        Apply(f, n, args) { return Apply(f, shelved_name(m, n), args) }
+        Field(of, n) { return Field(of, shelved_field(m, n)) }
+        Invoke(n, args) {
+            var given = args
+            if n == "$is" || n == "$missed" { for i in 1..len(args) { match args[i] {
+                Words(case) { given[i] = Words(shelved_name(m, case)) }
+                else {}
+            } } }
+            if knows_by_name(n) && len(args) > 0 {
+                last: Expr = args[len(args) - 1]
+                match last {
+                    Variable(f, level, at) { given[len(args) - 1] = Variable(shelved_name(m, f), level, at) }
+                    else {}
+                }
+            }
+            return Invoke(shelved_name(m, n), given)
+        }
+        else { return new }
+    }
+}
