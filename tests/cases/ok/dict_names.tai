@@ -1,0 +1,33 @@
+// ชื่อที่สร้างระหว่างรันเก็บเป็นก้อนพอดีของ Dict เอง ข้อความเดิมของโปรแกรมต้องใช้ต่อได้
+fn counted(n: Int, different: Int) -> Dict<Int> {
+    var d: Dict<Int> = {}
+    for i in 0..n {
+        k = f"ชื่อ{(i * 7919) % different}"
+        if has(d, k) { d[k] = d[k] + 1 } else { d[k] = 1 }
+    }
+    return d
+}
+fn long_names(n: Int) -> String {
+    var d: Dict<Int> = {}
+    var name = "a"
+    for i in 0..n {
+        d[name] = len(name)
+        name += str(i)
+    }
+    return f"{d} {name}"
+}
+d = counted(20000, 5000)
+print(len(d), d["ชื่อ7"], d["ชื่อ4999"], has(d, "ชื่อ5000"))
+print(counted(30, 9))
+print(long_names(12))
+var e = counted(100, 40)
+kept = e
+for k in keys(kept) { e[k + "!"] = kept[k] * 2 }
+print(len(e), len(kept), e["ชื่อ3!"], has(kept, "ชื่อ3!"))
+var one: Dict = {}
+var k = ""
+one[k] = 0
+k += "x"
+one[k] = k
+k += "y"
+print(one, k, len(k), len(keys(one)[1]))

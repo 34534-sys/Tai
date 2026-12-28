@@ -16,6 +16,19 @@ fn text_keep(t: Int) {
     owners = memory_get(3, t)
     if owners > 0 { memory_set(3, t, owners + 1) }
 }
+// ข้อความเดียวกันที่จะเก็บไว้นาน ถ้าก้อนมีที่ว่างเหลือเกินจำเป็นจึงคัดลอกเป็นก้อนพอดี
+fn text_fitted(t: Int) -> Int {
+    count = size_of(t)
+    if memory_get(3, t) < 1 || bit_and(count + 15, 0 - 16) >= memory_get(3, t + 16) {
+        text_keep(t)
+        return t
+    }
+    out = text_new(count)
+    copy_bytes(out + 32, t + 32, count)
+    memory_set(3, out + 8, count)
+    memory_set(3, out + 24, memory_get(3, t + 24))
+    return out
+}
 fn text_drop(t: Int) {
     owners = memory_get(3, t)
     if owners == 1 { give_back(t, memory_get(3, t + 16) + 32) } else if owners > 1 { memory_set(3, t, owners - 1) }
