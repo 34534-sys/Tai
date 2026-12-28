@@ -1,0 +1,132 @@
+// ฟังก์ชันที่เรียกตัวเองและตอบทันทีเมื่อถึงกรณีฐาน ผู้เรียกตรวจกรณีฐานเองได้ ผลและข้อผิดพลาดต้องเหมือนเดิม
+fn fib(n: Int) -> Int {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+fn loose(n) {
+    if n <= 1 { return 1 }
+    return n * loose(n - 1)
+}
+fn halves(x: Float64, times: Int) -> Float64 {
+    if x < 0.01 || times == 0 { return x }
+    return halves(x / 2.0, times - 1) + 1.0
+}
+fn even(n: Int) -> Bool {
+    if n == 0 { return true }
+    return !even(n - 1)
+}
+fn joined(n: Int, s: String) -> String {
+    if n == 0 { return s }
+    return joined(n - 1, s + str(n))
+}
+fn added(xs: Array, i: Int) -> Int {
+    if i >= 3 { return 0 }
+    return xs[i] + added(push(xs, i), i + 1)
+}
+fn deep(n: Int) -> Int {
+    if n == 0 { return 0 }
+    return deep(n - 1) + 1
+}
+fn lost(n: Int) -> Int {
+    if n < 0 - 1000000 { return n }
+    return lost(n - 1)
+}
+// กรณีฐานที่ผิดได้ต้องผิดในฟังก์ชันนั้น
+fn faulty(n: Int, d: Int) -> Int {
+    if n / d == 0 { return n }
+    return faulty(n - 1, d - 1)
+}
+fn kinds(n: Int, x) {
+    if n == 0 { return x }
+    return kinds(n - 1, x)
+}
+// ชื่อของพารามิเตอร์ชนกับชื่อของผู้เรียก
+fn swapped(a: Int, b: Int) -> Int {
+    if a > b { return b }
+    return swapped(b, a - 1) * 2 + a
+}
+fn nothing(n: Int) {
+    if n > 0 {
+        print(n)
+        nothing(n - 1)
+    }
+}
+fn big(n: Int) -> Int {
+    if n > 62 { return 4611686018427387904 }
+    return big(n + 1) + big(n + 30)
+}
+fn odd_or(n: Int, yes: Bool) -> Bool {
+    if yes && !(n > 5) { return yes }
+    return odd_or(n - 1, n % 2 == 1)
+}
+print(fib(20), loose(10), loose(5.0), halves(8.0, 20), halves(8.0, 3), even(7), joined(4, "x"))
+print(added([1, 2, 3], 0), swapped(1, 5), odd_or(10, false))
+print(kinds(3, "text"), kinds(2, 1.5), kinds(0, [1]), kinds(1, true))
+nothing(2)
+for n in [900, 998, 999, 1000, 1001, 5000] { print(n, attempt(deep(n))) }
+print(attempt(lost(1)))
+print(attempt(faulty(5, 3)), attempt(faulty(9, 3)))
+print(attempt(big(0)), attempt(loose(30)))
+print(attempt(fib(9223372036854775807)))
+print(fib(-9223372036854775807))
+// การเรียกตัวเองเป็นคำสั่งสุดท้าย
+fn ack(m: Int, n: Int) -> Int {
+    if m == 0 { return n + 1 }
+    if n == 0 { return ack(m - 1, 1) }
+    return ack(m - 1, ack(m, n - 1))
+}
+fn tak(x: Int, y: Int, z: Int) -> Int {
+    if y >= x { return z }
+    return tak(tak(x - 1, y, z), tak(y - 1, z, x), tak(z - 1, x, y))
+}
+fn gcd(a: Int, b: Int) -> Int {
+    if b == 0 { return a }
+    return gcd(b, a % b)
+}
+fn found(xs: Array<Int>, want: Int, low: Int, high: Int) -> Int {
+    if low >= high { return -1 }
+    mid = (low + high) / 2
+    if xs[mid] == want { return mid }
+    if xs[mid] < want { return found(xs, want, mid + 1, high) }
+    return found(xs, want, low, mid)
+}
+fn built(n: Int, s: String) -> String {
+    if n == 0 { return s }
+    more = s + str(n)
+    return built(n - 1, more)
+}
+fn gathered(xs: Array<Int>, n: Int) -> Array<Int> {
+    if len(xs) == n { return xs }
+    return gathered(push(xs, n), n)
+}
+fn in_loop(n: Int, sum: Int) -> Int {
+    for i in 0..n { if i * i > 10 { return in_loop(n - 2, sum + i) } }
+    while n > 0 { return in_loop(n - 1, sum + 100) }
+    return sum
+}
+fn forever(n: Int) -> Int {
+    if n > 5 && n < 3 { return 0 }
+    return forever(n + 1)
+}
+fn any(x, n: Int) {
+    if n == 0 { return x }
+    if n % 2 == 0 { return any(1.5, n - 1) }
+    return any("s", n - 1)
+}
+fn turned(a: Float64, b: Float64, n: Int) -> Float64 {
+    if n == 0 { return a - b }
+    return turned(b, a + 1.0, n - 1)
+}
+fn named(n: Int) -> Int {
+    var k = n
+    if k > 0 {
+        k = k - 1
+        return named(k)
+    }
+    return n
+}
+print(ack(2, 5), tak(12, 8, 4), gcd(1071, 462), found([1, 3, 5, 7, 9], 7, 0, 5), found([1, 3], 4, 0, 2))
+print(built(5, ">"), gathered([1], 4), in_loop(9, 0), any(true, 3), any(1, 2), any([2], 0), turned(1.0, 2.0, 5))
+print(attempt(forever(0)), attempt(named(3)))
+print(attempt(found([1, 3, 5], 9, 0, 9)), attempt(gcd(3, -9223372036854775807 - 1)))
+for n in [1, 9997, 9998, 9999, 10000] { print(attempt(gcd(n, n + 1)).ok, attempt(turned(0.5, 1.0, n)).ok) }

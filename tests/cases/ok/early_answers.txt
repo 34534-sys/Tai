@@ -1,0 +1,25 @@
+6765 3628800 120 10.0078125 4 false x4321
+6 1 true
+text 1.5 [1] true
+2
+1
+900 Dict{error: , ok: true, value: 900}
+998 Dict{error: , ok: true, value: 998}
+999 Dict{error: , ok: true, value: 999}
+1000 Dict{error: , ok: true, value: 1000}
+1001 Dict{error: , ok: true, value: 1001}
+5000 Dict{error: , ok: true, value: 5000}
+Dict{error: call depth exceeded, ok: false, value: ()}
+Dict{error: division by zero, ok: false, value: ()} Dict{error: division by zero, ok: false, value: ()}
+Dict{error: integer overflow, ok: false, value: ()} Dict{error: integer overflow, ok: false, value: ()}
+Dict{error: call depth exceeded, ok: false, value: ()}
+-9223372036854775807
+13 5 21 3 -1
+>54321 [1, 4, 4, 4] 312 s s [2] 0
+Dict{error: call depth exceeded, ok: false, value: ()} Dict{error: , ok: true, value: 0}
+Dict{error: index out of bounds, ok: false, value: ()} Dict{error: , ok: true, value: 1}
+true true
+true true
+true true
+true true
+true false

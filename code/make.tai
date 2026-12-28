@@ -486,7 +486,7 @@ fn early_exit(w: Where, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>,
                 exit = push(pass(here, answers, targets), a_ret())
                 // ข้ามไปเมื่อไม่ใช่ทางนี้
                 condition = bit_xor(test[len(test) - 1], 1 - no)
-                return joined(push(slice(test, 0, len(test) - 1), a_b_if(condition, len(exit) + 1)), exit)
+                return joined(push(joined([no], slice(test, 0, len(test) - 1)), a_b_if(condition, len(exit) + 1)), exit)
             }
         }
     }
@@ -570,7 +570,16 @@ fn code_in(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int>,
     for k in 0..blocks[3] { given = push(given, blocks[2] + k) }
     arrive = passing(0, types, given)
     var out: Array<Int> = []
-    if frame + top > 0 { out = early_exit(w, blocks, insts, pool, makers, way, given, arrive) }
+    // ทางของช่องแรกที่ออกไปแล้วก่อนเก็บรีจิสเตอร์ จึงเหลืออีกทางเดียว เว้นแต่มีใครกระโดดกลับมาช่องแรก
+    var gone = -1
+    if frame + top > 0 {
+        out = early_exit(w, blocks, insts, pool, makers, way, given, arrive)
+        if len(out) > 0 {
+            gone = out[0]
+            out = slice(out, 1, len(out))
+            for b in order { if contains(next_blocks(insts, pool, blocks[b * 5 + 1] - 1), 0) { gone = -1 } }
+        }
+    }
     var calls: Array<Int> = []
     var i = 0
     while i < len(kept_whole) {
@@ -692,10 +701,12 @@ fn code_in(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int>,
                     }
                     for word in all_moves(sources, targets) { out = push(out, word) }
                     for r in keep { for word in one_move(64 + saved_at[r], r) { out = push(out, word) } }
-                } else if op == 38 {
-                    for word in edge(w, blocks, pool, insts[at + 7]) { out = push(out, word) }
-                    if pool[insts[at + 7]] != next {
-                        jumps = push(push(push(jumps, len(out)), pool[insts[at + 7]]), 1)
+                } else if op == 38 || b == 0 && gone >= 0 {
+                    var way_on = insts[at + 7]
+                    if op == 39 && gone == 0 { way_on += 2 + pool[way_on + 1] }
+                    for word in edge(w, blocks, pool, way_on) { out = push(out, word) }
+                    if pool[way_on] != next {
+                        jumps = push(push(push(jumps, len(out)), pool[way_on]), 1)
                         out = push(out, a_b(0))
                     }
                 } else if op == 39 {

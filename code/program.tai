@@ -491,7 +491,7 @@ fn made_code(cpu: Int, system: Int, given: Dict, before: Made, base: Int, frames
             continue
         }
         all = with_routines(all, n)
-        body = lowered(around_of(all, n), routine_of(all, n), shared)
+        body = lowered(around_of(all, n), n, routine_of(all, n), shared)
         if body.error != "" {
             if starts_with(n, "@") { return not_made(shared, f"{n}: {body.error}") }
             return not_made(shared, body.error)

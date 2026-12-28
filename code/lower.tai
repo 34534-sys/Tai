@@ -1558,7 +1558,8 @@ fn version_of(all: Dict, name: String) -> Routine {
     if len(both) == 1 { return f }
     return Routine(f.params, split(both[1], ";"), f.result, f.body, f.low)
 }
-fn own_call_of(w: Around, b: Body, start: String, args: Array) -> Got {
+// ends: ผลของการเรียกนี้คือผลของฟังก์ชันที่กำลังแปลง
+fn own_call_of(w: Around, b: Body, start: String, args: Array, ends: Bool) -> Got {
     f = routine_in(w.all, start)
     var name = start
     var wanted = f.types
@@ -1596,9 +1597,29 @@ fn own_call_of(w: Around, b: Body, start: String, args: Array) -> Got {
         one = whole(fail_if(test.b, test.v, 3), 1)
         deeper = made(one.b, 4, 3, c.now[0], one.v, -1, 0)
     }
+    results = result_codes(f.result)
+    var after = To(-1, [])
+    if !c.low && !inside && answers_early(f, start, wanted) {
+        early = with_early_answer(w, deeper.b, f, wanted, values, results)
+        after = early.after
+        deeper = plain(early.b, deeper.v, "Int")
+    }
+    if ends && len(mine) == 0 && len(deeper.b.owned) == 0 && len(deeper.b.care.held) == 0 && has(w.names, "?again " + name) {
+        // ไม่มีอะไรต้องคืนหลังการเรียก จึงกลับไปต้นฟังก์ชันได้ จำนวนชั้นลดลงเหมือนเรียกจริง
+        now = b.now
+        c = set_slot(deeper.b, 0, deeper.v)
+        for i, v in values { c = set_slot(c, i + 1, v) }
+        var slots = [0]
+        for i in 0..len(values) { slots = push(slots, i + 1) }
+        c = jump(c, To(w.names["?again " + name], slots))
+        if after.label >= 0 {
+            c = start(c, after)
+            c = leave(c, slice(c.now, after.slots[0], after.slots[0] + len(after.slots)))
+        }
+        return no_value_after(with_now(c, now, slice(c.kinds, 0, len(now))))
+    }
     to = number_of(deeper.b, name)
     v = long_count(to.b.types)
-    results = result_codes(f.result)
     c = called(to.b, to.v, push(values, deeper.v), push(results, 0))
     var wrong = 1
     if c.care.catch >= 0 {
@@ -1626,6 +1647,14 @@ fn own_call_of(w: Around, b: Body, start: String, args: Array) -> Got {
         next = To(next_label(c), [])
         c = start(branch(label(c, [], 0), v + len(results), To(wrong, []), next), next)
     }
+    if after.label >= 0 {
+        for i, slot in after.slots { c = set_slot(c, slot, v + i) }
+        c = start(jump(c, after), after)
+        answers = slice(c.now, after.slots[0], len(c.now))
+        c = with_now(c, slice(c.now, 0, after.slots[0]), slice(c.kinds, 0, after.slots[0]))
+        for x in mine { c = dropped(w, c, Got(c, x.v, x.type, true, x.tag, [])) }
+        return Got(c, answers[0], f.result, is_owned(f.result), answers[len(answers) - 1], [])
+    }
     for x in mine { c = dropped(w, c, Got(c, x.v, x.type, true, x.tag, [])) }
     if is_split(f.result) {
         var parts: Array<Int> = []
@@ -1634,9 +1663,115 @@ fn own_call_of(w: Around, b: Body, start: String, args: Array) -> Got {
     }
     return Got(c, v, f.result, is_owned(f.result), v + 1, [])
 }
+// จบไปแล้ว ไม่มีค่า
+fn no_value_after(b: Body) -> Got = Got(b, -1, "Unit", false, -1, [])
+// มี return ที่เรียก name
+fn ends_in(body: Array, name: String) -> Bool {
+    for one in body {
+        match one.step {
+            Give(x) { match x {
+                Invoke(n, _) { if n == name { return true } }
+                else {}
+            } }
+            else {}
+        }
+        for inner in step_blocks(one.step) { if ends_in(inner, name) { return true } }
+    }
+    return false
+}
+// ฟังก์ชันที่เรียกตัวเองและขึ้นต้นด้วย if ... { return ... } ซึ่งดูแค่พารามิเตอร์และผิดไม่ได้
+// ผู้เรียกตรวจเองก่อน จึงไม่ต้องเรียกเมื่อถึงกรณีฐาน ซึ่งเป็นการเรียกราวครึ่งหนึ่งของทั้งหมด
+fn answers_early(f: Routine, name: String, types: Array<String>) -> Bool {
+    if f.low || len(f.body) < 2 || f.result != "" && !is_plain(f.result) { return false }
+    match f.body[0].step {
+        Choose(test, yes, no) {
+            if len(yes) != 1 || len(no) != 0 { return false }
+            if !is_sure(test, f.params, types) || kind_of_sure(test, f.params, types) != "Bool" { return false }
+            match yes[0].step {
+                Give(x) {
+                    if !is_sure(x, f.params, types) || f.result != "" && kind_of_sure(x, f.params, types) != f.result { return false }
+                }
+                else { return false }
+            }
+        }
+        else { return false }
+    }
+    for one in calls_in(slice(f.body, 1, len(f.body)), []) { if one.name == name { return true } }
+    return false
+}
+// ใช้แค่ตัวเลขและ Bool ที่รับมา ไม่คำนวณสิ่งที่ล้นได้
+fn is_sure(x: Expr, params: Array<String>, types: Array<String>) -> Bool {
+    match x {
+        Whole, Real, Truth { return true }
+        Variable { return kind_of_sure(x, params, types) != "" }
+        Opposite(a) { return kind_of_sure(a, params, types) == "Bool" && is_sure(a, params, types) }
+        Both(op, p, q) {
+            if !in_words(op, " && || == != < <= > >= ") || !is_sure(p, params, types) || !is_sure(q, params, types) { return false }
+            kind = kind_of_sure(p, params, types)
+            return kind == kind_of_sure(q, params, types) && (kind == "Bool") == (op == "&&" || op == "||")
+        }
+        else { return false }
+    }
+}
+fn kind_of_sure(x: Expr, params: Array<String>, types: Array<String>) -> String {
+    match x {
+        Whole { return "Int" }
+        Real { return "Float64" }
+        Variable(n, _, _) {
+            for i, p in params { if p == n && in_words(types[i], " Int Float64 Bool ") { return types[i] } }
+            return ""
+        }
+        else { return "Bool" }
+    }
+}
+struct Early { b: Body, after: To }
+// ต่อจากนี้คือทางที่ต้องเรียกจริง ทั้งสองทางใส่ผลในช่องของ after แล้วไปที่นั่น
+fn with_early_answer(w: Around, b: Body, f: Routine, types: Array<String>, values: Array<Int>, results: Array<Int>) -> Early {
+    at = len(b.now)
+    var slots: Array<Int> = []
+    var c = b
+    for i, code in results {
+        slots = push(slots, at + i)
+        c = with_now(c, push(c.now, b.now[0]), push(c.kinds, name_of_code(code)))
+    }
+    first = next_label(c)
+    after = To(first + 2, slots)
+    c = label(label(label(c, [], 0), [], 0), slots, 0)
+    // พารามิเตอร์ของฟังก์ชันนั้นเป็นช่องชั่วคราว
+    now = c.now
+    kinds = c.kinds
+    var names: Dict<Int> = {}
+    var k = 0
+    for i, p in f.params {
+        names[p] = len(c.now)
+        for code in result_codes(types[i]) {
+            var kind = types[i]
+            if len(c.now) != names[p] { kind = f"#{code}" }
+            c = with_now(c, push(c.now, values[k]), push(c.kinds, kind))
+            k += 1
+        }
+    }
+    there = Around(w.all, names, f.result, w.end, w.next, w.base, -1)
+    match f.body[0].step {
+        Choose(test, yes, _) {
+            c = start(decide(there, c, test, To(first, []), To(first + 1, [])), To(first, []))
+            match yes[0].step {
+                Give(x) {
+                    got = as_type(there, evaluate(there, c, x), f.result)
+                    c = got.b
+                    for i, v in values_of(got) { c = set_slot(c, at + i, v) }
+                    c = jump(c, after)
+                }
+                else {}
+            }
+        }
+        else {}
+    }
+    return Early(with_now(start(c, To(first + 1, [])), now, kinds), after)
+}
 fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     if b.low {
-        if has_routine(w.all, "@" + n) { return own_call_of(w, b, "@" + n, args) }
+        if has_routine(w.all, "@" + n) { return own_call_of(w, b, "@" + n, args, false) }
         return memory_call(w, b, n, args)
     }
     if starts_with(n, "@piece_") { return of_piece(w, b, n, args) }
@@ -1646,7 +1781,7 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     }
     if n == "&low_attempt" { return attempted(w, b, args[0], "@attempt_told") }
     if starts_with(n, "&low_") { return low_of_library(w, b, n, args) }
-    if has_routine(w.all, n) { return own_call_of(w, b, n, args) }
+    if has_routine(w.all, n) { return own_call_of(w, b, n, args, false) }
     if has(w.all, "%" + n) { return shape_made(w, b, n, args) }
     // สามฟังก์ชันของหน้าเว็บเว้นตัวกลางได้
     if len(args) == 2 && has(w.all, "&own_" + n + "_in") { return of_library(w, b, n, n + "_in", args) }
@@ -3353,7 +3488,13 @@ fn step_of(w: Around, b: Body, step: Step) -> Body {
                 Invoke(_, args) { return failed(w, b, args[0]) }
                 else {}
             } }
-            given = evaluate(w, b, x)
+            var given = plain(b, -1, "")
+            match x {
+                Invoke(n, args) {
+                    if !b.low && has(w.names, "?again") && has(w.all, n) { given = own_call_of(w, b, n, args, true) } else { given = evaluate(w, b, x) }
+                }
+                else { given = evaluate(w, b, x) }
+            }
             // return fail(...) ไม่มีค่า
             if given.b.at < 0 { return given.b }
             if b.low && has(w.names, "return") {
@@ -3684,8 +3825,9 @@ fn leave(b: Body, values: Array<Int>) -> Body {
 // ---- ทั้งฟังก์ชัน ----
 
 // ช่องแรกคือทางเข้า ช่องที่สองคือทางออกเมื่อผิด
-fn lowered(all: Dict, f: Routine, shared: Shared) -> Body {
-    var out = lowered_once(all, f, shared)
+// name คือชื่อที่ผู้เรียกใช้ รวมแบบตามชนิดของค่าที่ส่ง
+fn lowered(all: Dict, name: String, f: Routine, shared: Shared) -> Body {
+    var out = lowered_once(all, name, f, shared)
     if f.low { return out }
     plain_out = out
     var guesses: Dict<String> = {}
@@ -3698,7 +3840,7 @@ fn lowered(all: Dict, f: Routine, shared: Shared) -> Body {
         wrong = next.wrong
         with = all
         for key, type in guesses { with["?" + key] = type }
-        out = lowered_once(with, f, shared)
+        out = lowered_once(with, name, f, shared)
         if out.error != "" { return plain_out }
     }
     return plain_out
@@ -3720,7 +3862,7 @@ fn next_guesses(known: Dict<Int>, old: Dict<String>, start: Dict<Int>) -> Guesse
     for key, type in types { if !has(wrong, key) { out[key] = type } }
     return Guesses(out, wrong)
 }
-fn lowered_once(all: Dict, f: Routine, shared: Shared) -> Body {
+fn lowered_once(all: Dict, name: String, f: Routine, shared: Shared) -> Body {
     var types: Array<Int> = []
     var now = [0]
     var kinds = ["Int"]
@@ -3750,7 +3892,25 @@ fn lowered_once(all: Dict, f: Routine, shared: Shared) -> Body {
     for i in 0..len(b.now) { b = with_fixed(b, i, false) }
     b = label(b, [], 1)
     nowhere = To(1, [])
-    b = block_of(Around(all, names, f.result, nowhere, nowhere, 0, -1), b, f.body)
+    var body = f.body
+    start = split(name, version_mark())[0]
+    if !f.low && f.result != "Unit" && !is_inside(name) && ends_in(body, start) {
+        // return ที่เรียกตัวเองกลับมาที่นี่แทนการเรียก กรณีฐานอยู่ก่อนหน้า เพราะผู้กลับมาตรวจเองแล้ว
+        if answers_early(f, start, f.types) {
+            b = steps_of(Around(all, names, f.result, nowhere, nowhere, 0, -1), b, slice(body, 0, 1))
+            body = slice(body, 1, len(body))
+        }
+        if b.at >= 0 && b.error == "" {
+            var slots: Array<Int> = []
+            for i in 0..len(b.now) { slots = push(slots, i) }
+            again = To(next_label(b), slots)
+            b = label(b, slots, 0)
+            b = start(jump(b, again), again)
+            names["?again " + name] = again.label
+            names["?again"] = again.label
+        }
+    }
+    b = block_of(Around(all, names, f.result, nowhere, nowhere, 0, -1), b, body)
     if b.error != "" { return b }
     if b.at >= 0 {
         if f.result == "" {
