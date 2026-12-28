@@ -1,24 +1,26 @@
-# ชื่อฟังก์ชันสำเร็จรูปเหล่านี้ตั้งใช้เองได้
-fn predict(x) { return x + 1 }
-fn mean(a, b) { return (a + b) / 2 }
-fn slice(x: Int) -> Int { return x * 2 }
-fn step(s: String) -> String { return s + "!" }
-print(predict(1), mean(4, 8), slice(5), step("ok"))
-# ลูปที่เรียกฟังก์ชันและเขียนลงอาร์เรย์
-fn even(x) { return x % 2 == 0 }
-fn clip(x, low, high) {
-    if x < low { return low }
-    if x > high { return high }
-    return x
-}
-var xs = []
-for i in 0..100 { xs = push(xs, 0) }
-var count = 0
-for i in 0..100 {
-    xs = set_at(xs, i, clip(i * 3, 10, 200))
-    if even(xs[i]) { count += 1 }
-}
-print(count, sum(xs), xs[0], xs[99])
-var total = 0.0
-for i in 0..100 { total = total + sqrt(i) * 0.5 }
-print(fixed(total, 6))
+// ฟังก์ชันของโปรแกรมที่ชื่อเหมือนของภาษา: โค้ดของภาษาเองที่ทำตาราง กราฟ และหน้าเว็บต้องไม่เรียกตัวนี้
+struct median { a: Int, b: Int }
+fn slice(a: Int, b: Int) -> Int { return a - b }
+fn max(a, b, c) { return "own max" }
+fn min(a: Int) -> Int { return a * 1000 }
+fn sort(a: Int) -> Int = a + 1
+fn keys(a: Int, b: Int) -> Int = a * b
+fn values(a) { return ["own", a] }
+fn codes(a) { return "own codes" }
+fn map(a: Int) -> Int = a - 1
+fn starts_with(a: Int) -> Bool = a > 1
+fn from_codes(a: Int) -> Int = a
+fn round(a, b, c) { return c }
+print(slice(3, 5), max(1, 2, 3), min(2), sort(1), keys(2, 3), values(1), codes(1), map(5), starts_with(2), from_codes(7), round(1, 2, 3), median(1, 2))
+t = dataframe({"x": [1, 2, 3, 2], "g": ["a", "b", "a", "b"], "y": [0.5, 1.5, 2.5, 3.5]})
+print((t |> filter(x > 1)).x)
+print(t |> mutate(z = x * 2 + 1) |> arrange("y"))
+print(t |> group_by("g") |> summarize(total = sum(x), m = mean(y)))
+print(inner_join(t, select(t, ["g", "x"]), "g"))
+print(csv_encode([["a", "b,c"], ["1", "2"]]), csv_decode("a,b\n1,2\n"))
+print(svg(chart("bar", ["a", "b", "ค"], [2.0, 5.0, 3.5])))
+s = "Hello, ภาษาไทย 123"
+print(upper(s), lower(s), split(s, " "), trim("  a "), replace(s, "l", "L"), contains(s, "ไทย"))
+print(html_page("T", [element("h1", {}, ["ชื่อ <b>"])]), form_decode("a=1&b=%E0%B8%81"))
+a = tensor([[1.0, 2.0], [3.0, 4.0]])
+print(a + a, matmul(a, a), sigmoid(a), flatten(a))

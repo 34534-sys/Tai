@@ -428,6 +428,12 @@ fn prepared(steps: Array, library: Array, runner: Dict<String>, files: Files, st
         for t in f.types { types = push(types, hidden_type(all, t)) }
         all[n] = Fields(f.keys, types)
     } }
+    // ฟังก์ชันของโปรแกรมที่ชื่อซ้ำกับของภาษาซึ่ง lib/ เรียก: lib/ ต้องได้ของภาษา ดู around_of
+    var own: Dict<Bool> = {}
+    for one in steps { if defines(one.step) != "" { own[defines(one.step)] = true } }
+    var hidden: Dict<Bool> = {}
+    for c in calls_in(own_steps(steps), calls_in(library, [])) { if has(own, c.name) && !is_of_language(c.name) { hidden[c.name] = true } }
+    if len(hidden) > 0 { all["?hidden"] = hidden }
     if piece || has_attempt(steps) || has_attempt(library) { all["?attempt"] = 1 }
     used = used_in(used_in(start, steps), library)
     lines = files.lines
@@ -612,9 +618,23 @@ fn system_names(cpu: Int, system: Int, all: Array<String>) -> Array<String> {
     }
     return out
 }
+// ฟังก์ชันของ lib/ หรือที่ code/session.tai เพิ่มให้ ไม่ใช่ของโปรแกรม
+fn is_of_language(n: String) -> Bool = starts_with(n, "&") || starts_with(n, from_codes([6])) || starts_with(n, "@map_one &")
+fn own_steps(steps: Array) -> Array {
+    var out: Array = []
+    for one in steps { if is_of_language(defines(one.step)) { out = push(out, one) } }
+    return out
+}
+fn without_hidden(all: Dict) -> Dict {
+    hidden = all["?hidden"]
+    var out: Dict = {}
+    for n, x in all { if !has(hidden, n) && !(starts_with(n, "%") && has(hidden, slice(n, 1, len(n)))) { out[n] = x } }
+    return out
+}
 // ชื่อที่ขึ้นต้นด้วย "@map_part " คือส่วนของ parallel_map ที่ทำขึ้นสำหรับฟังก์ชันที่ตามหลัง และ "@map_one " คือฟังก์ชันนั้นที่บอกชนิดครบ
 fn around_of(all: Dict, n: String) -> Dict {
     if n == "" && has(all, "?piece") { return put(all, "?outer", 1) }
+    if has(all, "?hidden") && is_of_language(n) { return without_hidden(all) }
     if !starts_with(n, "@map_part ") { return all }
     return put(all, "?mapper", slice(n, 10, len(n)))
 }

@@ -115,9 +115,9 @@ def damaged(r, seeds):
     return bytes(x)
 
 
-def run(command, where):
+def run(command, where, env=None):
     try:
-        o = limited.run(command, 600, cwd=where)
+        o = limited.run(command, 600, cwd=where, env=env)
         return o.returncode, o.stdout, o.stderr
     except subprocess.TimeoutExpired:
         return "too long", b"", b""
@@ -148,18 +148,21 @@ def readers(tai, maker, target, until, seed):
 
     with tempfile.TemporaryDirectory() as d:
         def agree(i, program):
-            """The answers for one file alone."""
+            """The same answers for one file alone when SQLite's memory is the same in both."""
             with open(f"{d}/cases.txt", "w") as f:
                 f.write(f"{i}.db")
-            seen = [set(), set()]
-            for _ in range(12):
-                for some, command in zip(seen, ([tai, "run", "main.tai"], [program])):
+            for moved in (0, 16, 64, 208, 4096):
+                still = {**os.environ, "DYLD_INSERT_LIBRARIES": f"{d}/still.dylib", "STILL": str(moved)}
+                seen = []
+                for command in ([tai, "run", "main.tai"], [program]):
                     place(i)
-                    some.add((run(command, d), open(f"{d}/{i}.db", "rb").read()))
-                if seen[0] & seen[1]:
-                    return True
-            return False
+                    seen.append((run(command, d, still), open(f"{d}/{i}.db", "rb").read()))
+                if seen[0] != seen[1]:
+                    return False
+            return True
 
+        if target == "database":
+            subprocess.run(["clang", "-O1", "-dynamiclib", f"{HOME}/scripts/still_sqlite.c", "-lsqlite3", "-o", f"{d}/still.dylib"], check=True)
         with open(f"{d}/main.tai", "w") as f:
             f.write(f'for one in split(read_text("cases.txt"), "{CUT}") {{\n    {PROGRAMS[target]}\n}}\n')
         for cpu, out in (("arm64", "own"), ("arm64-guard", "guarded")):
@@ -193,8 +196,8 @@ def readers(tai, maker, target, until, seed):
             program = "./guarded" if guarded else "./own"
             own = run([program], d)
             if files and own != known:
-                # With some damaged files SQLite answers from memory that it never wrote, and
-                # gives `tai run` another answer the next time. Both must give a common one.
+                # With some damaged files SQLite reads past a page in memory and gives the same
+                # program another answer the next time. scripts/still_sqlite.c takes that away.
                 apart = [i for i in range(len(files)) if not agree(i, program)]
                 if not apart:
                     unsteady += 1
