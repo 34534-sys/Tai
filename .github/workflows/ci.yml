@@ -23,12 +23,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --check
+      # Each check runs although one before it failed. The job is red all the same.
       - name: Clippy
+        if: ${{ !cancelled() }}
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
+        if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast
       - name: Check LSP Unicode positions and quick fixes
-        if: runner.os == 'macOS'
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: python3 scripts/check_lsp.py ./target/debug/tai
   without-rust:
     # Programs that hold nothing of the Rust core, on the systems that a Mac can only imitate. The
