@@ -250,8 +250,8 @@ fn pieces_stop_and_ask() {
 #[test]
 fn separate_packages_have_a_process_of_their_own() {
     let d = dir("apart");
-    let lib = "fn half(x) = x / 2.0\nfn same(x) = x\nfn show(p: String) -> String = read_text(p)\nfn odd() = fail(\"why\")\n";
-    let main = "import far\nprint(half(3.0), map([1.0, 2.0], half), same([na(), {}, 1]))\nprint(attempt(show(\"tai.toml\")).ok)\nodd()\n";
+    let lib = "fn half(x) = x / 2.0\nfn same(x) = x\nfn show(p: String) -> String = read_text(p)\nfn odd() = fail(\"why\")\nfn slice(a, b) = a - b\n";
+    let main = "import far\nprint(half(3.0), map([1.0, 2.0], half), same([na(), {}, 1]))\nprint(attempt(show(\"tai.toml\")).ok)\nt = dataframe({\"x\": [1, 2]})\nprint(slice(5, 2), (t |> filter(x > 1)).x)\nodd()\n";
     for (name, more, file, src) in [
         ("far", "", "lib.tai", lib),
         (
@@ -281,7 +281,7 @@ fn separate_packages_have_a_process_of_their_own() {
     said(known, &["lock"]);
     let want = said(known, &["run"]);
     assert!(
-        want.contains("1.5 [0.5, 1] [NA, Dict{}, 1]\nfalse\n")
+        want.contains("1.5 [0.5, 1] [NA, Dict{}, 1]\nfalse\n3 [2]\n")
             && want.contains("lib.tai: line 4: why"),
         "{want}"
     );

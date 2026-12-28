@@ -1,29 +1,3 @@
--2 own max 2000 2 6 [own, 1] own codes 4 true 7 3 median{a: 1, b: 2}
-[2, 3, 2]
-DataFrame (4 x 4)
-g	x	y	z
-a	1	0.5	3
-b	2	1.5	5
-a	3	2.5	7
-b	2	3.5	5
-DataFrame (2 x 3)
-g	total	m
-a	4	1.5
-b	4	2.5
-DataFrame (8 x 4)
-g	x	y	x_right
-a	1	0.5	1
-a	1	0.5	3
-b	2	1.5	2
-b	2	1.5	2
-a	3	2.5	1
-a	3	2.5	3
-b	2	3.5	2
-b	2	3.5	2
-a,"b,c"
-1,2
- [[a, b], [1, 2]]
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 420" width="720" height="420" role="img" font-family="system-ui, -apple-system, 'Segoe UI', 'Noto Sans Thai', Thonburi, sans-serif" aria-label="chart"><rect width="100%" height="100%" fill="#ffffff"/><line x1="31.2" y1="380.0" x2="696.0" y2="380.0" stroke="#a6a6a6"/><text x="23.2" y="384.0" font-size="12" fill="#666666" text-anchor="end">0</text><line x1="31.2" y1="308.8" x2="696.0" y2="308.8" stroke="#e6e6e6"/><text x="23.2" y="312.8" font-size="12" fill="#666666" text-anchor="end">1</text><line x1="31.2" y1="237.6" x2="696.0" y2="237.6" stroke="#e6e6e6"/><text x="23.2" y="241.6" font-size="12" fill="#666666" text-anchor="end">2</text><line x1="31.2" y1="166.4" x2="696.0" y2="166.4" stroke="#e6e6e6"/><text x="23.2" y="170.4" font-size="12" fill="#666666" text-anchor="end">3</text><line x1="31.2" y1="95.2" x2="696.0" y2="95.2" stroke="#e6e6e6"/><text x="23.2" y="99.2" font-size="12" fill="#666666" text-anchor="end">4</text><line x1="31.2" y1="24.0" x2="696.0" y2="24.0" stroke="#e6e6e6"/><text x="23.2" y="28.0" font-size="12" fill="#666666" text-anchor="end">5</text><text x="142.0" y="398.0" font-size="12" fill="#666666" text-anchor="middle">a</text><g><title>a: 2</title><path d="M130.0 380.0L130.0 241.6Q130.0 237.6 134.0 237.6L150.0 237.6Q154.0 237.6 154.0 241.6L154.0 380.0Z" fill="#257de0"/></g><text x="142.0" y="231.6" font-size="12" fill="#191919" text-anchor="middle">2</text><text x="363.6" y="398.0" font-size="12" fill="#666666" text-anchor="middle">b</text><g><title>b: 5</title><path d="M351.6 380.0L351.6 28.0Q351.6 24.0 355.6 24.0L371.6 24.0Q375.6 24.0 375.6 28.0L375.6 380.0Z" fill="#257de0"/></g><text x="363.6" y="18.0" font-size="12" fill="#191919" text-anchor="middle">5</text><text x="585.2" y="398.0" font-size="12" fill="#666666" text-anchor="middle">ค</text><g><title>ค: 3.5</title><path d="M573.2 380.0L573.2 134.8Q573.2 130.8 577.2 130.8L593.2 130.8Q597.2 130.8 597.2 134.8L597.2 380.0Z" fill="#257de0"/></g><text x="585.2" y="124.8" font-size="12" fill="#191919" text-anchor="middle">3.5</text><line x1="31.2" y1="380.0" x2="696.0" y2="380.0" stroke="#a6a6a6"/></svg>
-HELLO, ภาษาไทย 123 hello, ภาษาไทย 123 [Hello,, ภาษาไทย, 123] a HeLLo, ภาษาไทย 123 true
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>T</title></head><body><h1>ชื่อ &lt;b&gt;</h1></body></html> Dict{a: 1, b: ก}
-Tensor[2, 2] [[2, 4], [6, 8]] Tensor[2, 2] [[7, 10], [15, 22]] Tensor[2, 2] [[0.7310586, 0.880797], [0.95257413, 0.98201376]] [1, 2, 3, 4]
+2 6 10 ok!
+69 13255 10 200
+330.731474
