@@ -53,6 +53,37 @@ fn examples_have_the_same_notes() {
         same(&["check", p.to_str().unwrap()]);
     })
 }
+/// A type that will go: each place says once what to write with Tensor, and the program runs as before.
+#[test]
+fn matrix_notes_are_the_same() {
+    let file = "tests/cases/ok/matrix_notes.tai";
+    let said = same(&["check", file]);
+    assert!(said.status.success());
+    let said = String::from_utf8(said.stderr).unwrap();
+    let lines: Vec<_> = said
+        .lines()
+        .filter_map(|x| {
+            x.split_once(".tai: line ")?
+                .1
+                .split_once(": Matrix will go in a later version, write ")
+        })
+        .collect();
+    const AT: &str = "tensor_at(x, [row, col]) in place of at(...)";
+    const FILL: &str = "tensor_fill([rows, cols], value) in place of fill(...)";
+    const ZEROS: &str = "tensor_fill([rows, cols], 0.0) in place of zeros(...)";
+    let want = [
+        ("3", AT),
+        ("5", ZEROS),
+        ("6", FILL),
+        ("8", "tensor(rows) in place of matrix(...)"),
+        ("9", AT),
+        ("11", FILL),
+        ("11", ZEROS),
+        ("13", AT),
+    ];
+    assert_eq!(lines, want, "{said}");
+    assert!(same(&["run", file]).stderr.is_empty());
+}
 #[test]
 fn programs_give_the_same() {
     const LIKE_THIS: [&str; 6] = ["enum", "loop", "own", "default", "named", "thai"];

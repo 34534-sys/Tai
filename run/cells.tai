@@ -269,7 +269,7 @@ fn cell_odd(work: Int, s: Int, p: Int, row: Int, end: Int) -> Int {
     while from < to && (byte_at(from) == 32 || byte_at(from) == 9) { from = from + 1 }
     while from < to && (byte_at(to - 1) == 32 || byte_at(to - 1) == 9) { to = to - 1 }
     first = after_sign(from, to)
-    var at = after_digits(first, to)
+    at = after_digits(first, to)
     if at == to && at > first && at - first < 20 && kind != 4 && kind != 6 {
         var n = 0
         for i in first..to { n = n * 10 + byte_at(i) - 48 }
@@ -285,28 +285,14 @@ fn cell_odd(work: Int, s: Int, p: Int, row: Int, end: Int) -> Int {
     }
     // จำนวนเต็มที่ยาวกว่านั้นอาจยังเป็น Int เช่นมีศูนย์นำหน้า ทางช้าตัดสิน
     if kind == 3 || kind == 5 || kind == 2 && at == to { return 0 }
-    var count = at - first
-    if at < to { if byte_at(at) == 46 {
-        rest = after_digits(at + 1, to)
-        count = count + rest - at - 1
-        at = rest
-    } }
-    if count == 0 { return 0 }
-    if at < to { if bit_or(byte_at(at), 32) == 101 {
-        power = after_sign(at + 1, to)
-        at = after_digits(power, to)
-        if at == power { return 0 }
-    } }
-    if at != to { return 0 }
-    // ข้างหลังเป็นตัวคั่นเสมอ ฟังก์ชันของระบบจึงหยุดที่เดียวกัน
-    x = system_real("strtod", from, 0)
-    if x - x != 0.0 { return 0 }
+    x = real_read(from, to)
+    if bit_and(shift_right(x, 52), 2047) == 2047 { return 0 }
     if kind == 2 {
         list = word_at(s + 8) + 32
         for i in 0..row { put_word(list + i * 8, memory_bits(f64(word_at(list + i * 8)))) }
         put_word(s, 4)
     }
-    put_word(out, memory_bits(x))
+    put_word(out, x)
     return after
 }
 fn cell_text(work: Int, s: Int, p: Int, row: Int, end: Int) -> Int {

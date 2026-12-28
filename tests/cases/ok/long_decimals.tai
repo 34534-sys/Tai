@@ -1,0 +1,6 @@
+// เลขที่ทำให้ strtod ของ macOS 26 หยุดทั้งโปรแกรม และเลขที่ต้องดูทุกหลักจึงปัดถูก
+print(parse_float("91788866182253567018329480971445022823266981.45022823266981"))
+print(json_decode("[-92233111516000178297227297227203685477547758.07201634896408]"))
+print(parse_float("9007199254740993"), parse_float("9007199254740993.0000000000000000000000000000001"), parse_float("9007199254740992.99999999999999999999999"))
+print(json_encode(parse_float("2.4703282292062327e-324")), json_encode(parse_float("2.4703282292062328e-324")), json_encode(parse_float("1.7976931348623158e308")))
+print(attempt(parse_float("1.7976931348623159e308")).ok, attempt(parse_float(".")).ok, attempt(parse_float("1e")).ok, attempt(parse_float("1e5.0")).ok, json_encode(parse_float("-1e-999999999999999999999")))

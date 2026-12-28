@@ -5,12 +5,12 @@ fn put_byte(at: Int, x: Int) -> Int {
     put_byte_at(at, x)
     return at + 1
 }
-// ที่ทด: ข้อความ 512 ไบต์ จำนวนใหญ่ แล้วกำลังสิบ 617 ตัวที่ 4096
+// ที่ทด: ข้อความ 512 ไบต์ จำนวนใหญ่ แล้วกำลังสิบ 670 ตัวที่ 4096 จาก -345 ถึง 324
 fn scratch() -> Int {
     var at = memory_get(3, memory_here(24))
     if at == 0 {
-        at = system_memory(13968)
-        for i in 0..617 { put_word(at + 4096 + i * 16, 0) }
+        at = system_memory(14816)
+        for i in 0..670 { put_word(at + 4096 + i * 16, 0) }
         memory_set(3, memory_here(24), at)
     }
     return at
@@ -87,9 +87,11 @@ fn big_trim(a: Int) {
     while n > 0 && word_at(a + n * 8) == 0 { n = n - 1 }
     put_word(a, n)
 }
-fn big_times(a: Int, by: Int) {
+fn big_times(a: Int, by: Int) { big_grow(a, by, 0) }
+// a คูณ by บวก add ทั้งคู่ไม่เกิน 32 บิต
+fn big_grow(a: Int, by: Int, add: Int) {
     n = word_at(a)
-    var more = 0
+    var more = add
     for i in 0..n {
         x = word_at(a + 8 + i * 8) * by + more
         put_word(a + 8 + i * 8, bit_and(x, 0xffffffff))
@@ -305,11 +307,25 @@ fn lifted(high: Int, low: Int, x: Int) -> Int {
 fn powers_ready() { for e in 0 - 292..325 { power_of_ten(e) } }
 // 128 บิตบนของ 10 ยกกำลัง e ปัดขึ้น คำนวณเมื่อใช้ครั้งแรก
 fn power_of_ten(e: Int) -> Int {
-    at = scratch() + 4096 + (e + 292) * 16
-    if word_at(at) != 0 { return at }
-    a = big(0)
-    b = big(1)
-    none = big(2)
+    at = scratch() + 4096 + (e + 345) * 16
+    if word_at(at) == 0 { make_power(at, e, big(0)) }
+    return at
+}
+// หลายแกนเรียกพร้อมกันได้เมื่อมี scratch แล้ว แต่ละแกนคิดในที่ของตัวเองและเขียนค่าเดียวกัน
+// กำลัง 0 ถึง 27 อยู่ใน 64 บิตบนทั้งหมด ตัวอื่นที่ครึ่งล่างเป็น 0 คือแกนอื่นยังเขียนไม่ครบ
+fn power_for_reading(e: Int) -> Int {
+    at = scratch() + 4096 + (e + 345) * 16
+    if word_at(at) != 0 && (word_at(at + 8) != 0 || e >= 0 && e < 28) { return at }
+    room = system_memory(1536)
+    make_power(at, e, room)
+    system_free(room)
+    return at
+}
+// room มีที่ของจำนวนใหญ่สามตัว
+fn make_power(at: Int, e: Int, room: Int) {
+    a = room
+    b = room + 512
+    none = room + 1024
     put_word(none, 0)
     bits = shift_right(e * 1741647, 19)
     if e >= 0 {
@@ -336,9 +352,8 @@ fn power_of_ten(e: Int) -> Int {
         low = low + 1
         if low == 0 { high = high + 1 }
     }
-    put_word(at, high)
     put_word(at + 8, low)
-    return at
+    put_word(at, high)
 }
 // n หารด้วย 10 ยกกำลัง scale ปัดถูกครั้งเดียว เป็นบิตของ Float64 หรือ -1 เมื่อใกล้กึ่งกลางเกินกว่าจะรู้
 // n มากกว่า 0 และ scale ไม่เกิน 27 tenths คือ 128 บิตบนของ 1 หาร 10 ยกกำลัง 0 ถึง 27 ปัดขึ้น จึงคลาดไม่ถึงหนึ่งหน่วย
@@ -360,4 +375,170 @@ fn divided_by_ten(n: Int, scale: Int, tenths: Int) -> Int {
     var out = bit_and(shift_right(high, by), 0x1fffffffffffff)
     if rest >= half { out = out + 1 }
     return shift_left(by + 1076 - empty + shift_right(0 - scale * 1741647, 19), 52) + out - 0x10000000000000
+}
+
+// ---- อ่านทศนิยม ----
+
+// ไม่ใช้ strtod ของระบบ เพราะของ macOS 26 หยุดทั้งโปรแกรมเมื่อเจอเลขยาวบางตัว เช่น 91788866182253567018329480971445022823266981.45022823266981
+// บิตของ Float64 ที่ใกล้ที่สุด กึ่งกลางพอดีเลือกตัวคู่ อนันต์เมื่อใหญ่เกินไป และ NaN เมื่อไม่ใช่ เครื่องหมาย ตัวเลข จุด และเลขยกกำลัง
+fn real_read(from: Int, end: Int) -> Int {
+    none = shift_left(2047, 52) + 1
+    first = after_sign(from, end)
+    var minus = 0
+    if first > from && byte_at(from) == 45 { minus = shift_left(1, 63) }
+    // n คือ 18 หลักแรกที่มีความหมาย more คือมีหลักที่ไม่ใช่ศูนย์หลังจากนั้น
+    var n = 0
+    var power = 0
+    var more = 0
+    var at = first
+    while at < end && byte_at(at) == 48 { at = at + 1 }
+    lead = at
+    var stop = end
+    if end - at > 18 { stop = at + 18 }
+    while at < stop {
+        d = byte_at(at) - 48
+        if d < 0 || d > 9 { break }
+        n = n * 10 + d
+        at = at + 1
+    }
+    left = 18 - at + lead
+    if left == 0 { while is_digit(at, end) {
+        if byte_at(at) != 48 { more = 1 }
+        power = power + 1
+        at = at + 1
+    } }
+    var digits = at - first
+    if at < end { if byte_at(at) == 46 {
+        point = at + 1
+        at = point
+        if n == 0 { while at < end && byte_at(at) == 48 { at = at + 1 } }
+        stop = end
+        if end - at > left { stop = at + left }
+        while at < stop {
+            d = byte_at(at) - 48
+            if d < 0 || d > 9 { break }
+            n = n * 10 + d
+            at = at + 1
+        }
+        power = power + point - at
+        while is_digit(at, end) {
+            if byte_at(at) != 48 { more = 1 }
+            at = at + 1
+        }
+        digits = digits + at - point
+    } }
+    if digits == 0 { return none }
+    last = at
+    var raised = 0
+    if at < end {
+        if bit_or(byte_at(at), 32) != 101 { return none }
+        start = after_sign(at + 1, end)
+        at = start
+        while is_digit(at, end) {
+            if raised < 1000000000000000 { raised = raised * 10 + byte_at(at) - 48 }
+            at = at + 1
+        }
+        if at == start || at != end { return none }
+        if byte_at(last + 1) == 45 { raised = 0 - raised }
+        power = power + raised
+    }
+    if n == 0 { return minus }
+    // เกือบทุกตัวจบที่นี่ ผลไม่เล็กหรือใหญ่จนต้องดูขอบของ Float64
+    if power > 0 - 290 && power < 290 {
+        if power == 0 && more == 0 { return minus + memory_bits(f64(n)) }
+        tens = power_for_reading(power) + power * 16
+        x = divided_by_ten(n, 0 - power, tens)
+        if x != 0 - 1 { if more == 0 || divided_by_ten(n + 1, 0 - power, tens) == x { return minus + x } }
+    }
+    if power > 324 { return minus + shift_left(2047, 52) }
+    if power < 0 - 345 { return minus }
+    // ค่าจริงอยู่ระหว่างสองค่านี้ ปัดแล้วได้ตัวเดียวกันก็คือคำตอบ
+    low = real_near(n, power, false)
+    high = real_near(n + more, power, true)
+    if low == high { return minus + low }
+    return minus + real_exact(first, last, raised, low, high)
+}
+// ปัดขอบล่างหรือขอบบนของ n คูณ 10 ยกกำลัง q  n มีไม่เกิน 18 หลักและไม่เป็น 0
+fn real_near(n: Int, q: Int, over: Bool) -> Int {
+    var empty = 1086 - shift_right(memory_bits(f64(n)), 52)
+    if shift_right(n, 63 - empty) == 0 { empty = empty + 1 }
+    m = shift_left(n, empty)
+    g = power_for_reading(q)
+    more = upper_half(word_at(g + 8), m)
+    part = word_at(g) * m
+    var low = part + more
+    var high = upper_half(word_at(g), m)
+    if bit_xor(low, shift_left(1, 63)) < bit_xor(part, shift_left(1, 63)) { high = high + 1 }
+    // กำลังสิบมากไปไม่ถึงหนึ่งหน่วย และเศษที่ตัดทิ้งไม่ถึงหนึ่งหน่วย
+    if over {
+        low = low + 1
+        if low == 0 { high = high + 1 }
+    } else {
+        if low == 0 { high = high - 1 }
+        low = low - 1
+    }
+    var power = 1087 - empty + shift_right(q * 1741647, 19)
+    if high >= 0 {
+        high = shift_left(high, 1) + bit_and(shift_right(low, 63), 1)
+        low = shift_left(low, 1)
+        power = power - 1
+    }
+    if power >= 2047 { return shift_left(2047, 52) }
+    var by = 11
+    if power < 1 { by = 12 - power }
+    if by > 64 { return 0 }
+    var out = 0
+    if by < 64 { out = bit_and(shift_right(high, by), shift_left(1, 64 - by) - 1) }
+    half = shift_left(1, by - 1)
+    if bit_and(high, half) != 0 { if bit_and(high, half - 1) != 0 || low != 0 || bit_and(out, 1) == 1 { out = out + 1 } }
+    if power < 1 { return out }
+    return shift_left(power - 1, 52) + out
+}
+fn big_raised(a: Int, tens: Int) {
+    for i in 0..tens / 9 { big_times(a, 1000000000) }
+    for i in 0..tens % 9 { big_times(a, 10) }
+}
+fn big_shifted(a: Int, places: Int) {
+    for i in 0..places / 30 { big_times(a, 1073741824) }
+    big_times(a, shift_left(1, places % 30))
+}
+// low หรือ high ซึ่งอยู่ติดกัน เทียบทุกหลักกับกึ่งกลางของทั้งสอง
+fn real_exact(first: Int, last: Int, raised: Int, low: Int, high: Int) -> Int {
+    // ไม่เกิน 4,000 บิต
+    room = system_memory(5128)
+    a = room
+    b = room + 2560
+    none = room + 5120
+    put_word(a, 0)
+    put_word(none, 0)
+    // กึ่งกลางมีไม่เกิน 767 หลัก หลักที่เกิน 800 จึงบอกได้แค่ว่ามากกว่าหรือไม่
+    var power = raised
+    var step = 0
+    var count = 0
+    var more = false
+    for i in first..last {
+        d = byte_at(i) - 48
+        if d < 0 { step = 1 } else if count < 800 {
+            big_grow(a, 10, d)
+            if word_at(a) > 0 { count = count + 1 }
+            power = power - step
+        } else {
+            if d != 0 { more = true }
+            power = power + 1 - step
+        }
+    }
+    if more {
+        big_grow(a, 10, 1)
+        power = power - 1
+    }
+    var m = bit_and(low, 0xfffffffffffff)
+    var e = shift_right(low, 52)
+    if e == 0 { e = 1 } else { m = m + 0x10000000000000 }
+    big_set(b, m * 2 + 1, 0)
+    if power >= 0 { big_raised(a, power) } else { big_raised(b, 0 - power) }
+    if e >= 1076 { big_shifted(b, e - 1076) } else { big_shifted(a, 1076 - e) }
+    side = big_test(a, none, b)
+    system_free(room)
+    if side > 0 || side == 0 && bit_and(low, 1) == 1 { return high }
+    return low
 }

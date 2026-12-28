@@ -303,6 +303,29 @@ fn files_and_programs() {
 fn tables() {
     on_both_cpus("tables", include_str!("lower_tables.txt"))
 }
+/// Decimals of every kind against Python, with ties and the edges of Float64.
+#[test]
+fn decimals_are_the_nearest() {
+    let Ok(maker) = std::env::var("TAI_MAKER") else {
+        return;
+    };
+    std::thread::scope(|s| {
+        for (cpu, count) in [
+            ("arm64", "20000"),
+            ("arm64-guard", "1000"),
+            ("x86_64", "5000"),
+        ] {
+            let maker = &maker;
+            s.spawn(move || {
+                let mut c = Command::new("python3");
+                c.arg(home().join("scripts/check_reals.py"))
+                    .args([maker, "1", count]);
+                let o = c.env("TAI_CPU", cpu).output().unwrap();
+                assert!(o.status.success(), "{}", text(&o));
+            });
+        }
+    });
+}
 /// Charts, web pages and forms.
 #[test]
 fn pages() {

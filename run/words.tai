@@ -414,29 +414,9 @@ fn after_sign(p: Int, end: Int) -> Int {
 fn text_parse_float(t: Int) -> Int {
     from = first_letter(t)
     end = last_letter(t, from)
-    first = after_sign(from, end)
-    var at = after_digits(first, end)
-    var digits = at - first
-    if at < end { if byte_at(at) == 46 {
-        rest = after_digits(at + 1, end)
-        digits = digits + rest - at - 1
-        at = rest
-    } }
-    if digits == 0 { return 25 }
-    if at < end { if bit_or(byte_at(at), 32) == 101 {
-        power = after_sign(at + 1, end)
-        at = after_digits(power, end)
-        if at == power { return 25 }
-    } }
-    if at != end { return 25 }
-    // ฟังก์ชันของระบบอ่านจนพบศูนย์
-    copy = text_new(end - from + 1)
-    copy_bytes(copy + 32, from, end - from)
-    memory_set(0, copy + 32 + end - from, 0)
-    x = system_real("strtod", copy + 32, 0)
-    text_drop(copy)
-    if bit_and(shift_right(memory_bits(x), 52), 2047) == 2047 { return 25 }
-    return give(3, memory_bits(x))
+    x = real_read(from, end)
+    if bit_and(shift_right(x, 52), 2047) == 2047 { return 25 }
+    return give(3, x)
 }
 
 // ---- เลขฐานสิบหกและทศนิยมตามจำนวนหลัก ----

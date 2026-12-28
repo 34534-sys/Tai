@@ -36,6 +36,16 @@ pub fn notes(b: &Block, strict: bool) -> R<Vec<String>> {
     notes.sort_by_key(|(line, _)| *line);
     Ok(notes.into_iter().map(|(_, note)| note).collect())
 }
+/// What a program writes with Tensor in place of a function of Matrix. `matmul` and `sum` take a Tensor too.
+fn in_place_of(n: &str) -> Option<&'static str> {
+    Some(match n {
+        "matrix" => "tensor(rows)",
+        "zeros" => "tensor_fill([rows, cols], 0.0)",
+        "fill" => "tensor_fill([rows, cols], value)",
+        "at" => "tensor_at(x, [row, col])",
+        _ => return None,
+    })
+}
 /// What to say about a whole number that lost its fraction on the way to a decimal.
 pub fn lost_fraction(e: &Expr) -> Option<String> {
     let Expr::Binary(Operator::Calc(ir::Op::Div), a, b) = e else {
@@ -544,11 +554,15 @@ impl<'a> Checker<'a> {
     /// Makes a note when a whole number that becomes a decimal had a fraction before.
     fn keeps_fraction(&self, e: &Expr) {
         if let Some(note) = lost_fraction(e) {
-            let note = (self.line.get(), at_line(&self.line.get(), note));
-            let mut all = self.notes.borrow_mut();
-            if !all.contains(&note) {
-                all.push(note)
-            }
+            self.once(note)
+        }
+    }
+    /// Makes a note about this line, unless it has the same one.
+    fn once(&self, note: String) {
+        let note = (self.line.get(), at_line(&self.line.get(), note));
+        let mut all = self.notes.borrow_mut();
+        if !all.contains(&note) {
+            all.push(note)
         }
     }
     fn binary(&self, op: Operator, t: &str, u: &str) -> R<&'static str> {
@@ -745,6 +759,11 @@ impl<'a> Checker<'a> {
                     "{} expects {most} arguments, and {n} gives it {count}",
                     called(f)
                 ));
+            }
+            if let Some(instead) = in_place_of(n) {
+                self.once(format!(
+                    "Matrix will go in a later version, write {instead} in place of {n}(...)"
+                ))
             }
             // Not for f64, which says that a decimal is wanted from here on.
             if matches!((n, args), ("fixed", [_, digits]) if !matches!(digits, Expr::Lit(Value::Int(0))))

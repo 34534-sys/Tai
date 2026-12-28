@@ -22,7 +22,9 @@ struct World {
     // ฟังก์ชันไม่บอกชนิดที่ให้ Int เมื่อได้ Int
     whole: Dict<Bool>,
     table: Dict,
-    has_sql: Bool
+    has_sql: Bool,
+    // มีคำสั่งของ Matrix
+    has_matrix: Bool
 }
 struct Fields { keys: Array<String>, types: Array<String> }
 // ints: Array ของจำนวนเต็มเสมอ depth: บล็อกที่สร้าง place: ที่ใน Notes.open
@@ -440,7 +442,7 @@ fn divides(x: Expr) -> Bool {
 }
 // สิ่งที่ต้องจำจากค่า x หลังรู้ว่าชนิดถูกต้อง
 fn look(k: World, vars: Dict, s: Notes, x: Expr) -> Notes {
-    if k.has_sql || divides(x) { return look_at(k, vars, s, x) }
+    if k.has_sql || k.has_matrix || divides(x) { return look_at(k, vars, s, x) }
     return s
 }
 fn look_all(k: World, vars: Dict, start: Notes, all: Array) -> Notes {
@@ -486,9 +488,23 @@ fn look_call(k: World, vars: Dict, start: Notes, n: String, args: Array) -> Note
         for i in 0..len(args) { s = look_elements(k, vars, s, args[i], f.types[i]) }
         return s
     }
+    instead = in_place_of(n)
+    if instead != "" {
+        text = at_line(s.line, f"Matrix will go in a later version, write {instead} in place of {n}(...)")
+        if is_noted(s.all, s.line, text) { return s }
+        return with_notes(s, push(s.all, Note(s.line, text, -1)), s.sql)
+    }
     if n == "sqrt" { return keeps_fraction(s, args[0]) }
     if n == "fixed" { if !is_zero(args[1]) { return keeps_fraction(s, args[0]) } }
     return s
+}
+// คำสั่งของ Tensor ที่ใช้แทนคำสั่งของ Matrix ตรงกับ in_place_of ใน src/check.rs  matmul และ sum รับ Tensor อยู่แล้ว
+fn in_place_of(n: String) -> String {
+    if n == "matrix" { return "tensor(rows)" }
+    if n == "zeros" { return "tensor_fill([rows, cols], 0.0)" }
+    if n == "fill" { return "tensor_fill([rows, cols], value)" }
+    if n == "at" { return "tensor_at(x, [row, col])" }
+    return ""
 }
 fn is_zero(x: Expr) -> Bool {
     match x {
@@ -1002,6 +1018,11 @@ fn uses_sql(steps: Array) -> Bool {
     return false
 }
 
+fn uses_matrix(steps: Array) -> Bool {
+    for one in steps { for n in called_by([one], []) { if in_place_of(n) != "" { return true } } }
+    return false
+}
+
 // ---- ทั้งโปรแกรม ----
 
 // ข้อผิดพลาดแรกตามลำดับในโปรแกรม at คือบรรทัดของคำสั่งเมื่อ inside เป็นลำดับของฟังก์ชันในโมดูล
@@ -1040,6 +1061,7 @@ fn check_program(steps: Array, from_module: Array<Bool>, strict: Bool) -> Checke
         }
     }
     has_sql = uses_sql(steps)
+    has_matrix = uses_matrix(steps)
     table = signatures()
     var formulas: Dict = {}
     var whole: Dict<Bool> = {}
@@ -1049,7 +1071,7 @@ fn check_program(steps: Array, from_module: Array<Bool>, strict: Bool) -> Checke
         var e = ""
         match one.step {
             Shape(_, _, types) {
-                k = World(defs, shapes, enums, least, {}, mappers, {}, table, false)
+                k = World(defs, shapes, enums, least, {}, mappers, {}, table, false, false)
                 for t in types { if e == "" { e = invalid(k, t) } }
             }
             else {}
@@ -1063,7 +1085,7 @@ fn check_program(steps: Array, from_module: Array<Bool>, strict: Bool) -> Checke
         f = function_of(steps[i].step)
         var inside = -1
         if from_module[i] { inside = i }
-        var got = check_function(World(defs, shapes, enums, least, formulas, mappers, whole, table, has_sql), s, n, f, false, inside)
+        var got = check_function(World(defs, shapes, enums, least, formulas, mappers, whole, table, has_sql, has_matrix), s, n, f, false, inside)
         var typed = f.result != ""
         var ints = f.result == "" || f.result == "Int"
         for t in f.types {
@@ -1076,7 +1098,7 @@ fn check_program(steps: Array, from_module: Array<Bool>, strict: Bool) -> Checke
                 for t in f.types { takes = push(takes, "Int") }
                 general = defs[n]
                 defs[n] = Takes(takes, "Int")
-                got = check_function(World(defs, shapes, enums, least, formulas, mappers, whole, table, has_sql), got.notes, n, f, true, inside)
+                got = check_function(World(defs, shapes, enums, least, formulas, mappers, whole, table, has_sql, has_matrix), got.notes, n, f, true, inside)
                 if got.error == "" {
                     defs[n] = general
                     whole[n] = true
@@ -1096,7 +1118,7 @@ fn check_program(steps: Array, from_module: Array<Bool>, strict: Bool) -> Checke
             }
         }
     }
-    k = World(defs, shapes, enums, least, formulas, mappers, whole, table, has_sql)
+    k = World(defs, shapes, enums, least, formulas, mappers, whole, table, has_sql, has_matrix)
     var now = Flow({}, s, "")
     for i in 0..len(steps) {
         one: Line = steps[i]
