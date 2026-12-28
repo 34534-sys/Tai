@@ -1,0 +1,21 @@
+// อ่านหนึ่งช่องของ Tensor: ทางเร็วเมื่อเขียน [แถว, คอลัมน์] ไว้ตรงนั้น และทางอื่นต้องได้ผลและข้อผิดพลาดเดียวกัน
+a = tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+b = tensor_fill([3, 2], 0.5)
+var s = 0.0
+for i in 0..2 { for j in 0..3 { s += f64(tensor_at(a, [i, j])) * f64(i * 3 + j) } }
+print(s, tensor_at(a, [1, 2]), tensor_at(a, [5 / 3, 7 % 3]))
+place = [1, 1]
+print(tensor_at(a, place), tensor_at(a @ b, [0, 1]), tensor_at(tensor([7.0, 8.0]), [1]), tensor_at(tensor([[[9.0]]]), [0, 0, 0]))
+fn read(x, i: Int, j: Int) { return attempt(tensor_at(x, [i, j])).error }
+print(read(a, 2, 0), "|", read(a, 0, 3), "|", read(a, -1, 0), "|", read(a, 0, -1), "|", read(a, 5, -1), "|", read(tensor([1.0]), 0, 0), "|", read([1], 0, 0), "|", read(a, 1, 1) == "")
+fn wide(x, i) { return attempt(tensor_at(x, [i, 0])).error }
+print(wide(a, 1.5), "|", wide(a, "a"), "|", wide(a, 1) == "")
+big = 9223372036854775807
+print(attempt(tensor_at(a, [big + 1, 0])).error)
+// Tensor ที่จำที่มาไว้
+p = parameter(a)
+q = p @ b
+print(tensor_at(p, [1, 0]), tensor_at(q, [1, 1]))
+backward(tensor_sum(q))
+print(tensor_at(grad(p), [1, 2]))
+print(attempt(a @ a).error, "|", shape(tensor_fill([1, 5], 1.0) @ tensor_fill([5, 1], 2.0)), sum(tensor_fill([40, 40], 1.5) @ tensor_fill([40, 40], 2.0)))

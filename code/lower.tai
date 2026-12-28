@@ -1884,6 +1884,10 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     if len(args) == 2 && has(w.all, "&own_" + n + "_in") { return of_library(w, b, n, n + "_in", args) }
     // ฟังก์ชันที่รับได้หลายจำนวนมีตัวหนึ่งต่อจำนวน
     if has(w.all, f"&own_{n}_{len(args)}") { return of_library(w, b, n, f"{n}_{len(args)}", args) }
+    if n == "tensor_at" && len(args) == 2 && has(w.all, "&own_tensor_at") {
+        two = whole_pair(w, b, args[1])
+        if len(two) == 2 { return evaluate(w, b, Invoke("&tensor_at_two", [args[0], two[0], two[1]])) }
+    }
     if in_library(w, n, len(args)) { return of_library(w, b, n, n, args) }
     if is_formula(w, n, args) { return of_library(w, b, n, n + "_by", args) }
     if n == "na" && len(args) == 0 {
@@ -3556,6 +3560,23 @@ fn of_piece(w: Around, b: Body, n: String, args: Array) -> Got {
 fn name_at(w: Around, slot: Int) -> String {
     for n, at in w.names { if at == slot { return n } }
     return ""
+}
+// ค่าที่รู้แน่ก่อนคำนวณว่าเป็น Int
+fn is_whole_sure(w: Around, b: Body, x: Expr) -> Bool {
+    match x {
+        Whole { return true }
+        Variable(n, _, _) { return has(w.names, n) && b.kinds[w.names[n]] == "Int" }
+        Both(op, p, q) { return in_words(op, " + - * / % ") && is_whole_sure(w, b, p) && is_whole_sure(w, b, q) }
+        else { return false }
+    }
+}
+// [i, j] ที่เขียนไว้ตรงนี้ ไม่ต้องสร้าง Array ให้ tensor_at
+fn whole_pair(w: Around, b: Body, x: Expr) -> Array {
+    match x {
+        Items(all) { if len(all) == 2 && is_whole_sure(w, b, all[0]) && is_whole_sure(w, b, all[1]) { return all } }
+        else {}
+    }
+    return []
 }
 fn is_slot(w: Around, x: Expr, slot: Int) -> Bool {
     match x {

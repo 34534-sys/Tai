@@ -123,8 +123,25 @@ fn own_flatten(x) -> Array<Float64> {
     t = plain(tensor_in(x, "flatten"))
     return low_flat(t.data)
 }
+// tensor_at(x, [i, j]) ที่เขียน [i, j] ไว้ตรงนั้น ดู whole_pair ใน code/lower.tai
+fn tensor_at_two(x, i: Int, j: Int) -> Float32 {
+    if is_tensor(x) {
+        t: OwnTensor = x
+        if len(t.shape) == 2 && i >= 0 && j >= 0 { if i < t.shape[0] && j < t.shape[1] && !low_tracked(t.data) { return low_single(t.data, i * t.shape[1] + j) } }
+    }
+    // ที่เหลือ รวมทุกอย่างที่ผิด
+    return own_tensor_at(x, [i, j])
+}
 fn own_tensor_at(x, dims) -> Float32 {
     t = plain(tensor_in(x, "tensor_at"))
+    // แถวและคอลัมน์ที่ใช้ได้ ที่เหลือไปทางข้างล่าง ซึ่งบอกว่าอะไรผิด
+    if len(t.shape) == 2 { if low_type(dims) == "Array" { if len(dims) == 2 {
+        i: Int = dims[0]
+        if i >= 0 && i < t.shape[0] {
+            j: Int = dims[1]
+            if j >= 0 && j < t.shape[1] { return low_single(t.data, i * t.shape[1] + j) }
+        }
+    } } }
     coords = whole_dims(dims, "tensor_at")
     if len(coords) != len(t.shape) { fail("tensor index rank mismatch") }
     var p = 0
@@ -239,8 +256,9 @@ fn tensor_product(a: OwnTensor, b: OwnTensor) -> OwnTensor {
     if k != b.shape[max(second - 2, 0)] { fail(f"matmul shape mismatch {a.shape} @ {b.shape}") }
     if first == 2 && second == 2 {
         flat = [m, n]
-        whole = low_unset(values_of(flat))
-        low_multiplied(whole, low_values(a.data), low_values(b.data), m, k, n)
+        // m กับ n เป็นขนาดของ Tensor อยู่แล้ว ผลคูณจึงไม่ล้น
+        if m * n > 67108864 { values_of(flat) }
+        whole = low_multiplied(a.data, b.data, m, k, n)
         return OwnTensor(flat, low_linked_two(5, flat, whole, a.shape, a.data, b.shape, b.data))
     }
     left = slice(a.shape, 0, max(first - 2, 0))

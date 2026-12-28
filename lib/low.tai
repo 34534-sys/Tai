@@ -75,7 +75,7 @@ fn low_positive(data: Array) -> Array = data
 fn low_turned(data: Array, m: Int, n: Int) -> Array = data
 fn low_products(out: Array, a: Array, left: Array<Int>, b: Array, right: Array<Int>, shape: Array<Int>, size: Array<Int>) { }
 fn low_product(out: Array, to: Int, a: Array, left: Int, b: Array, right: Int, size: Array<Int>, alone: Int) { }
-fn low_multiplied(out: Array, a: Array, b: Array, m: Int, k: Int, n: Int) { }
+fn low_multiplied(a: Array, b: Array, m: Int, k: Int, n: Int) -> Array = a
 // งานล่าสุดเมื่อ low เป็น 4 โหมดเมื่อเป็น 16
 fn low_gpu_state(low: Int) -> Int = 0
 fn low_gpu_mode(x: Int) { }
