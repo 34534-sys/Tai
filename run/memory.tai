@@ -16,9 +16,11 @@ fn allocate(size: Int) -> Int {
     var fresh = memory_get(3, memory_here(64))
     if fresh + whole > memory_get(3, memory_here(72)) {
         // ส่วนที่เหลือของก้อนก่อนน้อยกว่า 512 ไบต์ ปล่อยไว้
-        // ระบบมักให้ก้อนใหม่ที่ต้นเขต 4 MB เหมือนก้อนของ Array ที่อยู่ซึ่งเลขท้าย 22 บิตเท่ากันทำให้ CPU ของ Mac
-        // อ่านสลับสองที่ช้าลง จึงเว้น 65,536 ไบต์แรก ซึ่งไม่ถูกแตะ จึงไม่กินหน่วยความจำจริง
-        fresh = system_memory(131072) + 65536
+        // ก้อนแรกเว้น 65,536 ไบต์ต้น: ระบบมักให้มันและก้อนของ Array ที่ต้นเขต 4 MB เหมือนกัน
+        // และ CPU ของ Mac อ่านสลับสองที่ซึ่งเลขท้าย 22 บิตเท่ากันได้ช้าลง
+        var skip = 0
+        if fresh == 0 { skip = 65536 }
+        fresh = system_memory(65536 + skip) + skip
         memory_set(3, memory_here(72), fresh + 65536)
     }
     memory_set(3, memory_here(64), fresh + whole)
