@@ -19,6 +19,4 @@ Dict{error: , ok: true, value: 4} expected Int, got String expected Int, got Flo
 [9, 9, 3]
 49 division by zero
 [] [6, 7, 5]
-11 2 [11, 12, 13]
 [6, 2, 4, 3, 4, 5] [3, 1, 2]
-[13, 8, 9, 13, 13, 19]

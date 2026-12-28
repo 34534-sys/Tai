@@ -116,16 +116,6 @@ fn given(n: Int) -> Array<Int> {
     }
     return []
 }
-fn of_function(n: Int) -> String {
-    var xs = [1, 2, 3]
-    var adders = []
-    for i in 0..n {
-        xs[i] = xs[i] + 10
-        adders = push(adders, fn(k) { return xs[k] })
-    }
-    first = adders[0]
-    return f"{first(0)} {first(1)} {xs}"
-}
 print(len(filled(1000)), filled(9), filled(0), filled(-3))
 print(sieve(2), sieve(3), sieve(10000))
 print(shared([1, 2, 3]))
@@ -139,7 +129,6 @@ print(attempt(wrong_kind(4)), attempt(wrong_kind("a")).error, attempt(wrong_kind
 print(named(2))
 print(grown([1, 2, 3], 10), attempt(grown([], 1)).error)
 print(given(5), given(9))
-print(of_function(3))
 var xs = [3, 1, 2]
 ys = xs
 for i in 0..3 {
@@ -147,6 +136,3 @@ for i in 0..3 {
     xs = push(xs, len(xs))
 }
 print(xs, ys)
-var zs = map(xs, fn(x) { return x + 1 })
-for i in 0..len(zs) { zs[i] = zs[i] + zs[len(zs) - 1 - i] }
-print(zs)

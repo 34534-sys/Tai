@@ -1,0 +1,16 @@
+// Array ที่ลูปแก้ แล้วฟังก์ชันไม่มีชื่อรับไปเก็บ หรือมาจาก map
+fn of_function(n: Int) -> String {
+    var xs = [1, 2, 3]
+    var adders = []
+    for i in 0..n {
+        xs[i] = xs[i] + 10
+        adders = push(adders, fn(k) { return xs[k] })
+    }
+    first = adders[0]
+    return f"{first(0)} {first(1)} {xs}"
+}
+print(of_function(3))
+xs = [6, 2, 4, 3, 4, 5]
+var zs = map(xs, fn(x) { return x + 1 })
+for i in 0..len(zs) { zs[i] = zs[i] + zs[len(zs) - 1 - i] }
+print(zs)
