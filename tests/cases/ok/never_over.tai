@@ -1,0 +1,42 @@
+// การล้นที่พิสูจน์ได้ว่าเป็นไปไม่ได้ไม่ต้องตรวจ แต่ที่เป็นไปได้ต้องยังผิด
+fn up(start: Int, end: Int, by: Int) -> Int {
+    var k = start
+    var times = 0
+    while k < end {
+        k += by
+        times += 1
+    }
+    return times
+}
+fn ones(start: Int, end: Int) -> Int {
+    var k = start
+    while k < end { k += 1 }
+    return k
+}
+fn past(start: Int, end: Int) -> Int {
+    var k = start
+    while k <= end { k += 1 }
+    return k
+}
+fn marked(n: Int, by: Int) -> Int {
+    var all: Array<Int> = []
+    for i in 0..n { all = push(all, i) }
+    var k = 0
+    while k < n {
+        all[k] = all[k] + by
+        k += by
+    }
+    var total = 0
+    for x in all { total += x }
+    return total
+}
+fn picked(all: Array<Int>, k: Int, more: Int) -> Int {
+    var out = 0
+    for i in 0..3 { out = all[k] * 0 + k + more + i }
+    return out
+}
+most = 9223372036854775807
+print(up(0, 10, 3), attempt(up(most - 3, most, 2)).error, up(most - 4, most, 2))
+print(ones(most - 3, most) == most, attempt(past(most - 3, most)).error, past(3, 5))
+print(marked(10, 3), attempt(marked(4, most)).error, attempt(marked(4, 0 - 1)).error)
+print(picked([1, 2], 1, 5), attempt(picked([1, 2], 1, most)).error, attempt(picked([1, 2], 2, 0)).error)

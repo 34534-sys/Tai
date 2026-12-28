@@ -387,15 +387,15 @@ fn way_out(cpu: Int) -> Array<Int> {
 }
 struct Machine { bytes: Array<Int>, calls: Array<Int>, frame: Int, error: String }
 fn machine_code(cpu: Int, body: Body, ordered: Ordered) -> Machine {
-    done = done_once(long_count(body.types), ordered.blocks, ordered.insts, ordered.pool)
+    done = done_once(long_all(body.types), ordered.blocks, ordered.insts, ordered.pool)
     if cpu == 0 {
-        steady = with_steady(long_all(body.types), done.blocks, done.insts, done.pool)
+        steady = with_steady(done.types, done.blocks, done.insts, done.pool)
         code = make_code(steady.types, steady.blocks, steady.insts, done.pool, 0)
         var calls = code.calls
         for k in 0..len(calls) / 2 { calls[k * 2] = calls[k * 2] * 4 }
         return Machine(fours(code.words), calls, code.frame, code.error)
     }
-    code = make_code64(cpu, long_all(body.types), done.blocks, done.insts, done.pool, 0)
+    code = make_code64(cpu, done.types, done.blocks, done.insts, done.pool, 0)
     return Machine(code.bytes, code.calls, code.frame, code.error)
 }
 // ทุกฟังก์ชันและแบบที่ตัวแปลงต้องรู้จัก frames คือจำนวนกรอบที่ลึกที่สุด

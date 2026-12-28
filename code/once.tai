@@ -1,9 +1,9 @@
 // งานที่ทำไปแล้วบนทางที่มาถึงช่องนี้แน่ ๆ ไม่ทำซ้ำ: การอ่านที่ไม่มีการเขียนหรือเรียกคั่น การคูณและหาร และเงื่อนไขที่รู้ผลแล้ว
 //
-// ทางที่แน่คือช่องที่มีทางเข้าทางเดียวต่อกันขึ้นไป ไม่ข้ามหัวลูปและที่รวมของหลายทาง
+// ทางที่แน่คือช่องที่ทุกทางต้องผ่าน การอ่านหน่วยความจำไม่ข้ามหัวลูปและที่รวมของหลายทาง
 import body
 
-struct Once { blocks: Array<Int>, insts: Array<Int>, pool: Array<Int> }
+struct Once { types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int> }
 // ช่องก่อนหน้าเมื่อเข้าได้ทางเดียว หรือ -1
 fn only_ways(blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, order: Array<Int>) -> Array<Int> {
     var up: Array<Int> = []
@@ -12,31 +12,99 @@ fn only_ways(blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, order: Arr
     for b in order { for to in next_blocks(insts, pool, blocks[b * 5 + 1] - 1) { if up[to] == -2 { up[to] = b } else { up[to] = -1 } } }
     return up
 }
+// ช่องที่ใกล้ที่สุดที่ทุกทางมายังช่องนี้ต้องผ่าน หรือ -1 (Cooper, Harvey และ Kennedy, A Simple, Fast Dominance Algorithm)
+fn above(blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, order: Array<Int>) -> Array<Int> {
+    var top: Array<Int> = []
+    var rank: Array<Int> = []
+    for b in 0..len(blocks) / 5 {
+        top = push(top, -1)
+        rank = push(rank, -1)
+    }
+    for i, b in order { rank[b] = i }
+    top[0] = 0
+    var changed = true
+    while changed {
+        changed = false
+        // ส่งไปช่องถัดไปแทนการถามช่องก่อนหน้า จึงไม่ต้องเก็บรายการช่องก่อนหน้า
+        for b in order { for to in next_blocks(insts, pool, blocks[b * 5 + 1] - 1) { if to != 0 {
+            var x = b
+            if top[to] >= 0 {
+                var y = top[to]
+                while x != y { if rank[x] > rank[y] { x = top[x] } else { y = top[y] } }
+            }
+            if x != top[to] {
+                top[to] = x
+                changed = true
+            }
+        } } }
+    }
+    top[0] = -1
+    return top
+}
 // ขึ้นไปไม่เกินเท่านี้ช่อง เวลาจึงไม่โตตามความยาวของฟังก์ชัน
 fn furthest() -> Int = 24
-fn is_above(up: Array<Int>, top: Int, start: Int) -> Bool {
+fn is_above(top: Array<Int>, high: Int, start: Int) -> Bool {
     var b = start
     for step in 0..furthest() {
-        if b == top { return true }
+        if b == high { return true }
         if b < 0 { return false }
-        b = up[b]
+        b = top[b]
     }
     return false
 }
 // ผลของเงื่อนไข test ที่ช่องก่อน ๆ แยกทางไปแล้ว: 1 จริง 0 เท็จ -1 ไม่รู้
-fn already(up: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, same: Array<Int>, start: Int, test: Int) -> Int {
+fn already(up: Array<Int>, top: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, same: Array<Int>, start: Int, test: Int) -> Int {
     var b = start
     for step in 0..furthest() {
+        if b < 0 { return -1 }
         p = up[b]
-        if p < 0 { return -1 }
-        last = (blocks[p * 5 + 1] - 1) * 8
-        if insts[last] == 39 { if same[insts[last + 3]] == test {
-            if pool[insts[last + 7]] == b { return 1 }
-            return 0
-        } }
-        b = p
+        if p >= 0 {
+            last = (blocks[p * 5 + 1] - 1) * 8
+            if insts[last] == 39 { if same[insts[last + 3]] == test {
+                if pool[insts[last + 7]] == b { return 1 }
+                return 0
+            } }
+        }
+        b = top[b]
     }
     return -1
+}
+// จำนวนสมาชิกมากที่สุดที่หน่วยความจำมีที่ให้
+fn most_items() -> Int = 140737488355328
+// ขนาดของ v เมื่อถึงช่อง start เพราะผ่านการตรวจว่าอยู่ใน Array มาแล้ว หรือ -1
+// และ 0 - 2 เมื่อ v น้อยกว่าเลขอื่น บวกหนึ่งจึงไม่ล้น
+fn checked_size(up: Array<Int>, top: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, same: Array<Int>, makers: Array<Int>, most: Array<Int>, start: Int, v: Int) -> Int {
+    var b = start
+    var out = -1
+    for step in 0..furthest() {
+        if b < 0 { return out }
+        p = up[b]
+        if p >= 0 {
+            last = (blocks[p * 5 + 1] - 1) * 8
+            if insts[last] == 39 {
+                made = makers[insts[last + 3]]
+                if made >= 0 { if insts[made * 8] == 15 {
+                    yes = pool[insts[last + 7]] == b
+                    how = insts[made * 8 + 6]
+                    x = insts[made * 8 + 3]
+                    y = insts[made * 8 + 4]
+                    if same[x] == same[v] {
+                        // ไม่ติดลบด้วย เพราะเทียบแบบไม่มีเครื่องหมาย
+                        if (how == 2 && !yes || how == 3 && yes) && most[y] >= 0 && is_count(insts, makers, y) { return most[y] }
+                        if how == 11 && yes || how == 10 && !yes { out = -2 }
+                    }
+                    if same[y] == same[v] && (how == 12 && yes || how == 13 && !yes) { out = -2 }
+                } }
+            }
+        }
+        b = top[b]
+    }
+    return out
+}
+fn is_count(insts: Array<Int>, makers: Array<Int>, v: Int) -> Bool {
+    i = makers[v]
+    if i < 0 { return false }
+    return insts[i * 8] == 18 && insts[i * 8 + 7] == 1
 }
 // ขนาดของผล เมื่อรู้ขนาดของค่าที่ใช้และผลไม่มีทางถึง 2 ** 62 หรือ -1
 fn bound_of(insts: Array<Int>, most: Array<Int>, i: Int) -> Int {
@@ -47,8 +115,9 @@ fn bound_of(insts: Array<Int>, most: Array<Int>, i: Int) -> Int {
         if x < 0 - 1000000000000 || x > 1000000000000 { return -1 }
         return max(x, 0 - x)
     }
-    p = most[insts[at + 3]]
-    q = most[insts[at + 4]]
+    return bound_from(op, most[insts[at + 3]], most[insts[at + 4]])
+}
+fn bound_from(op: Int, p: Int, q: Int) -> Int {
     if op == 8 {
         // เศษเล็กกว่าตัวหารเสมอ ตัวหารเป็นเลขคงที่ที่ไม่ใช่ศูนย์
         if q <= 0 { return -1 }
@@ -56,18 +125,30 @@ fn bound_of(insts: Array<Int>, most: Array<Int>, i: Int) -> Int {
     }
     if p < 0 || q < 0 { return -1 }
     if op == 33 {
+        if p == 0 || q == 0 { return 0 }
         if p > 1000000000 || q > 1000000000 { return -1 }
         return p * q
     }
-    if p + q > 1000000000000 { return -1 }
+    if p + q > 1000000000000000000 { return -1 }
     return p + q
+}
+fn is_one(insts: Array<Int>, makers: Array<Int>, v: Int) -> Bool {
+    i = makers[v]
+    if i < 0 { return false }
+    return insts[i * 8] == 1 && insts[i * 8 + 6] == 1
 }
 fn is_pure(op: Int) -> Bool = op >= 1 && op <= 18 || op >= 22 && op <= 30 || op == 34 || op == 35 || op == 42
 // ค่าที่คุ้มจะเก็บไว้ใช้ซ้ำ ตัวอื่นสร้างใหม่ถูกกว่าหรือรวมอยู่ในคำสั่งที่ใช้มัน
 fn is_dear(op: Int) -> Bool = op >= 5 && op <= 8 || op == 18 || op >= 25 && op <= 27
-fn done_once(values: Int, blocks: Array<Int>, start: Array<Int>, pool: Array<Int>) -> Once {
-    var insts = start
-    order = walk(blocks, insts, pool)
+fn done_once(all_types: Array<Int>, all_blocks: Array<Int>, all_insts: Array<Int>, all_pool: Array<Int>) -> Once {
+    order = walk(all_blocks, all_insts, all_pool)
+    // ค่าที่ส่งวนไปกับลูปโดยไม่เปลี่ยนต้องเห็นเป็นค่าเดียวก่อน
+    slim = slimmed(all_types, all_blocks, all_insts, all_pool, order)
+    values = len(slim.types)
+    blocks = slim.blocks
+    pool = slim.pool
+    var insts = slim.insts
+    top = above(blocks, insts, pool, order)
     up = only_ways(blocks, insts, pool, order)
     // same: เลขเดียวกันคือค่าเดียวกัน instead: ค่าที่ใช้แทนจริง
     var same: Array<Int> = []
@@ -90,9 +171,11 @@ fn done_once(values: Int, blocks: Array<Int>, start: Array<Int>, pool: Array<Int
     // ขนาดที่มากที่สุดของค่า ไม่นับเครื่องหมาย หรือ -1 เมื่อไม่รู้ และการล้นที่เป็นไปไม่ได้
     var most: Array<Int> = []
     var never: Array<Bool> = []
+    var makers: Array<Int> = []
     for v in 0..values {
         most = push(most, -1)
         never = push(never, false)
+        makers = push(makers, -1)
     }
     // รุ่นของหน่วยความจำ เปลี่ยนทุกครั้งที่อาจมีการเขียน
     var newest = 0
@@ -109,9 +192,21 @@ fn done_once(values: Int, blocks: Array<Int>, start: Array<Int>, pool: Array<Int
             at = i * 8
             op = insts[at]
             where[i] = b
+            if insts[at + 2] >= 0 { makers[insts[at + 2]] = i }
+            if op == 18 && insts[at + 7] == 1 { most[insts[at + 2]] = most_items() }
             if op == 1 || op == 3 || op == 8 || op >= 31 && op <= 33 {
                 v = insts[at + 2]
                 most[v] = bound_of(insts, most, i)
+                if op >= 31 && most[v] < 0 {
+                    // เลขที่ผ่านการตรวจแล้วบนทางนี้
+                    x = insts[at + 3]
+                    y = insts[at + 4]
+                    var p = most[x]
+                    var q = most[y]
+                    if p < 0 { p = checked_size(up, top, blocks, insts, pool, same, makers, most, b, x) }
+                    if q < 0 { q = checked_size(up, top, blocks, insts, pool, same, makers, most, b, y) }
+                    if op == 31 && (p == -2 && is_one(insts, makers, y) || q == -2 && is_one(insts, makers, x)) { never[v + 1] = true } else { most[v] = bound_from(op, p, q) }
+                }
                 if op >= 31 && most[v] >= 0 { never[v + 1] = true }
             }
             if is_pure(op) {
@@ -131,7 +226,7 @@ fn done_once(values: Int, blocks: Array<Int>, start: Array<Int>, pool: Array<Int
                     }
                 }
                 v = insts[at + 2]
-                if found >= 0 { if is_above(up, where[found], b) {
+                if found >= 0 { if is_above(top, where[found], b) {
                     same[v] = same[insts[found * 8 + 2]]
                     if is_dear(op) {
                         instead[v] = instead[insts[found * 8 + 2]]
@@ -142,7 +237,7 @@ fn done_once(values: Int, blocks: Array<Int>, start: Array<Int>, pool: Array<Int
                 newest += 1
                 age = newest
             } else if op == 39 {
-                var known = already(up, blocks, insts, pool, same, b, same[insts[at + 3]])
+                var known = already(up, top, blocks, insts, pool, same, b, same[insts[at + 3]])
                 if never[insts[at + 3]] { known = 0 }
                 if known >= 0 {
                     insts[at] = 38
@@ -154,8 +249,8 @@ fn done_once(values: Int, blocks: Array<Int>, start: Array<Int>, pool: Array<Int
         }
         last_age[b] = age
     }
-    if !changed { return Once(blocks, start, pool) }
-    return renamed(blocks, insts, pool, order, instead)
+    if !changed { return Once(slim.types, blocks, insts, pool) }
+    return renamed(slim.types, blocks, insts, pool, order, instead)
 }
 fn is_like(insts: Array<Int>, same: Array<Int>, ages: Array<Int>, i: Int, k: Int) -> Bool {
     p = i * 8
@@ -168,7 +263,7 @@ fn is_like(insts: Array<Int>, same: Array<Int>, ages: Array<Int>, i: Int, k: Int
     }
     return true
 }
-fn renamed(blocks: Array<Int>, start: Array<Int>, old: Array<Int>, order: Array<Int>, instead: Array<Int>) -> Once {
+fn renamed(types: Array<Int>, blocks: Array<Int>, start: Array<Int>, old: Array<Int>, order: Array<Int>, instead: Array<Int>) -> Once {
     var insts = start
     var pool = old
     for b in order {
@@ -185,5 +280,5 @@ fn renamed(blocks: Array<Int>, start: Array<Int>, old: Array<Int>, order: Array<
             } else if op == 36 || op == 37 || op == 40 { for k in 0..pool[from] { pool[from + 1 + k] = instead[pool[from + 1 + k]] } }
         }
     }
-    return Once(blocks, insts, pool)
+    return Once(types, blocks, insts, pool)
 }

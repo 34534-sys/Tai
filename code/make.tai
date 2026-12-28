@@ -464,9 +464,19 @@ fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, 
     if op == 31 { return push(out, a_adds(1, d, n, m)) }
     if op == 32 { return push(out, a_subs(1, d, n, m)) }
     // ไม่มีใครดูว่าล้นหรือไม่ เพราะพิสูจน์แล้วว่าไม่ล้น (ดู code/once.tai)
-    if way[i] == 0 && w.homes[v + 1] < 0 { return push(out, a_mul(1, d, n, m)) }
+    var c = 0
+    if e >= 0 { if insts[e * 8] == 1 { c = insts[e * 8 + 6] } }
+    if way[i] == 0 && w.homes[v + 1] < 0 { return joined(out, times_by(d, n, m, c)) }
     // คูณ: ครึ่งบนต้องเป็นเครื่องหมายของครึ่งล่างซ้ำกันทั้งหมด
-    return push(push(push(out, a_smulh(15, n, m)), a_mul(1, d, n, m)), a_cmp_sign(15, d, 63))
+    return push(joined(push(out, a_smulh(15, n, m)), times_by(d, n, m, c)), a_cmp_sign(15, d, 63))
+}
+// n คูณ m ซึ่งเป็นค่าคงที่ c หรือไม่รู้เมื่อ c เป็น 0 เลขที่มากกว่ากำลังของสองอยู่หนึ่งบวกแทนการคูณได้
+fn times_by(d: Int, n: Int, m: Int, c: Int) -> Array<Int> {
+    if c > 2 && c < 0x4000000000000000 {
+        low = bits_below(c - 1)
+        if shift_left(1, low) == c - 1 { return [a_add(1, d, n, n, low)] }
+    }
+    return [a_mul(1, d, n, m)]
 }
 // เงื่อนไขที่บอกว่าล้น
 fn too_large(op: Int) -> Int {

@@ -1,4 +1,4 @@
-// เลขคงที่ที่การหารในลูปใช้ สร้างครั้งเดียวก่อนเข้าลูปนอกสุด (ARM64 ใช้สี่คำสั่งต่อเลข 64 บิต)
+// เลขคงที่ที่การหารในลูปใช้และที่อยู่ของ Array สร้างครั้งเดียวก่อนเข้าลูปนอกสุด (ARM64 ใช้สี่คำสั่งต่อเลข 64 บิต)
 import body
 import make
 
@@ -17,12 +17,9 @@ fn divisor_of(insts: Array<Int>, numbers: Dict<Int>, i: Int) -> Int {
 fn with_steady(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>) -> Steady {
     none = Steady(types, insts, blocks)
     var numbers: Dict<Int> = {}
-    var divides = false
     for i in 0..len(insts) / 8 {
         if insts[i * 8] == 1 { numbers[str(insts[i * 8 + 2])] = insts[i * 8 + 6] }
-        if insts[i * 8] == 7 || insts[i * 8] == 8 || insts[i * 8] == 33 { divides = true }
     }
-    if !divides { return none }
     before = before_loops(blocks, insts, pool)
     // ลูปที่เรียกฟังก์ชันต้องเก็บรีจิสเตอร์ข้ามการเรียก เลขที่สร้างได้ด้วยคำสั่งเดียวจึงสร้างใหม่ถูกกว่า
     var calls: Array<Int> = []
@@ -35,7 +32,11 @@ fn with_steady(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: A
     var kinds = types
     var out = insts
     var extra: Array = []
-    for b in 0..len(blocks) / 5 { extra = push(extra, []) }
+    var least: Array<Int> = []
+    for b in 0..len(blocks) / 5 {
+        extra = push(extra, [])
+        least = push(least, 0)
+    }
     for b in 0..len(blocks) / 5 {
         if before[b] >= 0 && blocks[b * 5 + 4] == 0 {
             for i in blocks[b * 5]..blocks[b * 5 + 1] {
@@ -60,18 +61,90 @@ fn with_steady(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: A
             }
         }
     }
-    if len(made) == 0 { return none }
-    return put_before(kinds, blocks, out, extra)
+    // ที่อยู่ของสมาชิกแรกของ Array ที่ไม่เปลี่ยนในลูป แต่ละครั้งจึงอ่านและเขียนได้ในคำสั่งเดียว
+    var makers: Array<Int> = []
+    var inside: Array<Int> = []
+    var counts: Array<Int> = []
+    for v in types {
+        makers = push(makers, -1)
+        inside = push(inside, -1)
+        counts = push(counts, 0)
+    }
+    for b in 0..len(blocks) / 5 {
+        for k in 0..blocks[b * 5 + 3] { inside[blocks[b * 5 + 2] + k] = b }
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            v = insts[i * 8 + 2]
+            if v >= 0 {
+                makers[v] = i
+                inside[v] = b
+                if insts[i * 8] >= 31 && insts[i * 8] <= 33 { inside[v + 1] = b }
+            }
+            for x in inputs(insts, pool, i) { counts[x] += 1 }
+        }
+    }
+    var firsts: Dict<Int> = {}
+    for b in 0..len(blocks) / 5 {
+        if before[b] >= 0 && blocks[b * 5 + 4] == 0 && calls[max(before[b], 0)] == 0 {
+            for i in blocks[b * 5]..blocks[b * 5 + 1] {
+                op = insts[i * 8]
+                far = insts[i * 8 + 6]
+                if (op == 18 || op == 19) && far > 0 && far < 4096 {
+                    place = insts[i * 8 + op - 15]
+                    d = makers[place]
+                    if d >= 0 && counts[place] == 1 && inside[place] == b {
+                        first = insts[d * 8 + 3]
+                        // ตัวที่สองต้องเลื่อนเท่ากับขนาดของสมาชิก จึงรวมในคำสั่งเดียวได้
+                        if insts[d * 8] == 3 && is_steady(first, inside, before, b) && steps_by(insts, makers, numbers, insts[d * 8 + 4]) == size_shift(insts[i * 8 + 1]) {
+                            key = f"{before[b]} {first} {far}"
+                            if !has(firsts, key) && len(firsts) < 6 {
+                                firsts[key] = len(kinds) + 1
+                                // ฐานที่เกิดในช่องก่อนลูปต้องมาก่อน
+                                if inside[first] == before[b] && makers[first] >= 0 { least[before[b]] = max(least[before[b]], makers[first] + 1) }
+                                for part in [1, 3, len(kinds), -1, -1, -1, far, -1, 3, 3, len(kinds) + 1, first, len(kinds), -1, 0, -1] { extra[before[b]] = push(extra[before[b]], part) }
+                                kinds = push(push(kinds, 3), 3)
+                            }
+                            if has(firsts, key) {
+                                out[d * 8 + 3] = firsts[key]
+                                out[i * 8 + 6] = 0
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if len(made) == 0 && len(firsts) == 0 { return none }
+    return put_before(kinds, blocks, out, extra, least)
+}
+// ค่าที่เกิดนอกลูปนอกสุดของช่อง b
+fn is_steady(v: Int, inside: Array<Int>, before: Array<Int>, b: Int) -> Bool {
+    if inside[v] < 0 { return false }
+    return before[inside[v]] != before[b]
+}
+// จำนวนบิตที่ตัวเลือกสมาชิกถูกเลื่อน 0 เมื่อไม่เลื่อน หรือ -1 เมื่อเป็นเลขคงที่
+fn steps_by(insts: Array<Int>, makers: Array<Int>, numbers: Dict<Int>, v: Int) -> Int {
+    if has(numbers, str(v)) { return -1 }
+    i = makers[v]
+    if i < 0 { return 0 }
+    if insts[i * 8] != 12 { return 0 }
+    key = str(insts[i * 8 + 4])
+    if has(numbers, key) { return numbers[key] }
+    return 0
+}
+fn size_shift(kind: Int) -> Int {
+    if kind == 0 { return 0 }
+    if kind == 3 || kind == 4 { return 3 }
+    return -2
 }
 // เลขใหม่อยู่หลังการเรียกฟังก์ชันครั้งสุดท้ายของช่อง จึงไม่ต้องเก็บข้ามการเรียก
-fn put_before(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, extra: Array) -> Steady {
+fn put_before(types: Array<Int>, blocks: Array<Int>, insts: Array<Int>, extra: Array, least: Array<Int>) -> Steady {
     var out: Array<Int> = []
     var places = blocks
     // ช่องที่ไม่มีคำสั่งยังไม่เคยเริ่ม
     for b in 0..len(blocks) / 5 {
         places[b * 5] = len(out) / 8
-        var at = blocks[b * 5]
-        for i in blocks[b * 5]..blocks[b * 5 + 1] { if insts[i * 8] == 36 || insts[i * 8] == 37 { at = i + 1 } }
+        var at = max(blocks[b * 5], least[b])
+        for i in blocks[b * 5]..blocks[b * 5 + 1] { if insts[i * 8] == 36 || insts[i * 8] == 37 { at = max(at, i + 1) } }
         for i in blocks[b * 5]..blocks[b * 5 + 1] {
             if i == at { for x in extra[b] { out = push(out, x) } }
             for k in 0..8 { out = push(out, insts[i * 8 + k]) }
