@@ -253,18 +253,42 @@ fn bits_below(c: Int) -> Int {
 }
 fn fits_division(c: Int) -> Bool = c >= 2 && c < 0x4000000000000000
 // ผลหารของ n กับ c ลงใน d โดยไม่ใช้คำสั่งหาร เพราะ CPU หารช้า ใช้ x15 เป็นที่พัก
-// คูณด้วย 2 ** (63 + bits) / c ที่ปัดขึ้น เก็บครึ่งบน แล้วเพิ่มหนึ่งเมื่อ n ติดลบ
-// (Granlund และ Montgomery, Division by Invariant Integers using Multiplication, รูป 5.2)
-fn divided(d: Int, n: Int, c: Int) -> Array<Int> {
+// times คือรีจิสเตอร์ที่มีตัวคูณอยู่แล้ว (ดู code/steady.tai) หรือ -1 plus คือ n ไม่ติดลบ
+fn divided(d: Int, n: Int, c: Int, times: Int, plus: Bool) -> Array<Int> {
     bits = bits_below(c)
     if shift_left(1, bits) == c {
+        if plus { return [a_asr(1, d, n, bits)] }
         // ปัดเข้าหาศูนย์: บวก c - 1 ก่อนเลื่อนเมื่อ n ติดลบ
         return [a_asr(1, 15, n, 63), a_add_right(15, n, 15, 64 - bits), a_asr(1, d, 15, bits)]
     }
-    // หารยาวทีละบิต ตัวคูณมี 64 บิตพอดีและบิตบนสุดเป็นหนึ่งเสมอ จึงเป็นค่าติดลบ
+    known = times_of(c)
+    var by = times
+    var out: Array<Int> = []
+    if times < 0 {
+        by = 15
+        out = a_constant(15, known)
+    }
+    out = push(out, a_smulh(15, n, by))
+    if known > 0 {
+        if plus { return push(out, a_asr(1, d, 15, bits - 2)) }
+        if bits > 2 { out = push(out, a_asr(1, 15, 15, bits - 2)) }
+    } else {
+        out = push(out, a_add(1, 15, 15, n, 0))
+        if plus { return push(out, a_asr(1, d, 15, bits - 1)) }
+        out = push(out, a_asr(1, 15, 15, bits - 1))
+    }
+    return push(out, a_add_right(d, 15, n, 63))
+}
+// ตัวคูณแทนการหารด้วย c ที่ไม่ใช่กำลังของสอง: 2 ** (62 + bits) / c ที่ปัดขึ้น มี 63 บิต
+// เมื่อปัดขึ้นมากเกิน 2 ** (bits - 1) ใช้ 2 ** (63 + bits) / c ซึ่งมี 64 บิตและบิตบนสุดเป็นหนึ่งเสมอ จึงเป็นค่าติดลบ ผู้ใช้ต้องบวก n คืน
+// (Granlund และ Montgomery, Division by Invariant Integers using Multiplication, รูป 5.2)
+fn times_of(c: Int) -> Int {
+    bits = bits_below(c)
+    // หารยาวทีละบิต
     var rest = 1
     var times = 0
     for i in 0..63 + bits {
+        if i == 62 + bits && c - rest <= shift_left(1, bits - 1) { return times + 1 }
         rest = rest * 2
         times = shift_left(times, 1)
         if rest >= c {
@@ -272,9 +296,7 @@ fn divided(d: Int, n: Int, c: Int) -> Array<Int> {
             times = bit_or(times, 1)
         }
     }
-    var out = a_constant(15, times + 1)
-    for x in [a_smulh(15, n, 15), a_add(1, 15, 15, n, 0), a_asr(1, 15, 15, bits - 1), a_add_right(d, 15, n, 63)] { out = push(out, x) }
-    return out
+    return times + 1
 }
 
 // คำสั่งที่คำนวณค่าเดียวหรือสองค่า จากค่าที่มีที่อยู่แล้ว
@@ -357,6 +379,16 @@ fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, 
     }
     var out = fetch(w, x, 16)
     n = seat(w, x, 16)
+    z = insts[at + 5]
+    plus = insts[at + 6] == 1
+    if (op == 7 || op == 8) && z >= 0 {
+        c = w.numbers[y]
+        out = joined(out, fetch(w, z, 17))
+        if op == 7 { return joined(out, divided(d, n, c, seat(w, z, 17), plus)) }
+        out = joined(out, divided(15, n, c, seat(w, z, 17), plus))
+        if is_fixed(w, y) { out = joined(out, a_constant(17, c)) } else { out = joined(out, fetch(w, y, 17)) }
+        return push(out, a_msub(1, d, 15, seat(w, y, 17), n))
+    }
     if is_fixed(w, y) {
         c = w.numbers[y]
         near = c > -16777216 && c < 16777216
@@ -383,12 +415,13 @@ fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, 
             if op == 13 { return push(out, a_lsr(1, d, n, by)) }
             return push(out, a_asr(1, d, n, by))
         }
-        if op == 7 && fits_division(c) { return joined(out, divided(d, n, c)) }
+        if op == 7 && fits_division(c) { return joined(out, divided(d, n, c, -1, plus)) }
         if op == 8 && fits_division(c) {
             if shift_left(1, bits_below(c)) == c {
+                if plus { return push(out, a_and_by(d, n, mask_bits(c - 1))) }
                 return joined(out, [a_asr(1, 15, n, 63), a_add_right(15, n, 15, 64 - bits_below(c)), a_and_by(15, 15, mask_bits(0 - c)), a_sub(1, d, n, 15, 0)])
             }
-            out = joined(joined(out, divided(15, n, c)), a_constant(17, c))
+            out = joined(joined(out, divided(15, n, c, -1, plus)), a_constant(17, c))
             return push(out, a_msub(1, d, 15, 17, n))
         }
         if (op == 31 || op == 32) && near && (fits_add(c) || fits_add(0 - c)) {
@@ -430,6 +463,8 @@ fn calculated(w: Where, insts: Array<Int>, makers: Array<Int>, way: Array<Int>, 
     if op == 14 { return push(out, a_asrv(1, d, n, m)) }
     if op == 31 { return push(out, a_adds(1, d, n, m)) }
     if op == 32 { return push(out, a_subs(1, d, n, m)) }
+    // ไม่มีใครดูว่าล้นหรือไม่ เพราะพิสูจน์แล้วว่าไม่ล้น (ดู code/once.tai)
+    if way[i] == 0 && w.homes[v + 1] < 0 { return push(out, a_mul(1, d, n, m)) }
     // คูณ: ครึ่งบนต้องเป็นเครื่องหมายของครึ่งล่างซ้ำกันทั้งหมด
     return push(push(push(out, a_smulh(15, n, m)), a_mul(1, d, n, m)), a_cmp_sign(15, d, 63))
 }

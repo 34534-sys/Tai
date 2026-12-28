@@ -1,0 +1,189 @@
+// งานที่ทำไปแล้วบนทางที่มาถึงช่องนี้แน่ ๆ ไม่ทำซ้ำ: การอ่านที่ไม่มีการเขียนหรือเรียกคั่น การคูณและหาร และเงื่อนไขที่รู้ผลแล้ว
+//
+// ทางที่แน่คือช่องที่มีทางเข้าทางเดียวต่อกันขึ้นไป ไม่ข้ามหัวลูปและที่รวมของหลายทาง
+import body
+
+struct Once { blocks: Array<Int>, insts: Array<Int>, pool: Array<Int> }
+// ช่องก่อนหน้าเมื่อเข้าได้ทางเดียว หรือ -1
+fn only_ways(blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, order: Array<Int>) -> Array<Int> {
+    var up: Array<Int> = []
+    for b in 0..len(blocks) / 5 { up = push(up, -2) }
+    up[0] = -1
+    for b in order { for to in next_blocks(insts, pool, blocks[b * 5 + 1] - 1) { if up[to] == -2 { up[to] = b } else { up[to] = -1 } } }
+    return up
+}
+// ขึ้นไปไม่เกินเท่านี้ช่อง เวลาจึงไม่โตตามความยาวของฟังก์ชัน
+fn furthest() -> Int = 24
+fn is_above(up: Array<Int>, top: Int, start: Int) -> Bool {
+    var b = start
+    for step in 0..furthest() {
+        if b == top { return true }
+        if b < 0 { return false }
+        b = up[b]
+    }
+    return false
+}
+// ผลของเงื่อนไข test ที่ช่องก่อน ๆ แยกทางไปแล้ว: 1 จริง 0 เท็จ -1 ไม่รู้
+fn already(up: Array<Int>, blocks: Array<Int>, insts: Array<Int>, pool: Array<Int>, same: Array<Int>, start: Int, test: Int) -> Int {
+    var b = start
+    for step in 0..furthest() {
+        p = up[b]
+        if p < 0 { return -1 }
+        last = (blocks[p * 5 + 1] - 1) * 8
+        if insts[last] == 39 { if same[insts[last + 3]] == test {
+            if pool[insts[last + 7]] == b { return 1 }
+            return 0
+        } }
+        b = p
+    }
+    return -1
+}
+// ขนาดของผล เมื่อรู้ขนาดของค่าที่ใช้และผลไม่มีทางถึง 2 ** 62 หรือ -1
+fn bound_of(insts: Array<Int>, most: Array<Int>, i: Int) -> Int {
+    at = i * 8
+    op = insts[at]
+    if op == 1 {
+        x = insts[at + 6]
+        if x < 0 - 1000000000000 || x > 1000000000000 { return -1 }
+        return max(x, 0 - x)
+    }
+    p = most[insts[at + 3]]
+    q = most[insts[at + 4]]
+    if op == 8 {
+        // เศษเล็กกว่าตัวหารเสมอ ตัวหารเป็นเลขคงที่ที่ไม่ใช่ศูนย์
+        if q <= 0 { return -1 }
+        return q - 1
+    }
+    if p < 0 || q < 0 { return -1 }
+    if op == 33 {
+        if p > 1000000000 || q > 1000000000 { return -1 }
+        return p * q
+    }
+    if p + q > 1000000000000 { return -1 }
+    return p + q
+}
+fn is_pure(op: Int) -> Bool = op >= 1 && op <= 18 || op >= 22 && op <= 30 || op == 34 || op == 35 || op == 42
+// ค่าที่คุ้มจะเก็บไว้ใช้ซ้ำ ตัวอื่นสร้างใหม่ถูกกว่าหรือรวมอยู่ในคำสั่งที่ใช้มัน
+fn is_dear(op: Int) -> Bool = op >= 5 && op <= 8 || op == 18 || op >= 25 && op <= 27
+fn done_once(values: Int, blocks: Array<Int>, start: Array<Int>, pool: Array<Int>) -> Once {
+    var insts = start
+    order = walk(blocks, insts, pool)
+    up = only_ways(blocks, insts, pool, order)
+    // same: เลขเดียวกันคือค่าเดียวกัน instead: ค่าที่ใช้แทนจริง
+    var same: Array<Int> = []
+    var instead: Array<Int> = []
+    for v in 0..values {
+        same = push(same, v)
+        instead = push(instead, v)
+    }
+    // ตารางจากคำสั่งไปคำสั่งก่อนหน้าที่เหมือนกัน
+    var size = 64
+    while size < len(insts) / 4 { size = size * 2 }
+    var table: Array<Int> = []
+    for i in 0..size { table = push(table, -1) }
+    var where: Array<Int> = []
+    var ages: Array<Int> = []
+    for i in 0..len(insts) / 8 {
+        where = push(where, -1)
+        ages = push(ages, 0)
+    }
+    // ขนาดที่มากที่สุดของค่า ไม่นับเครื่องหมาย หรือ -1 เมื่อไม่รู้ และการล้นที่เป็นไปไม่ได้
+    var most: Array<Int> = []
+    var never: Array<Bool> = []
+    for v in 0..values {
+        most = push(most, -1)
+        never = push(never, false)
+    }
+    // รุ่นของหน่วยความจำ เปลี่ยนทุกครั้งที่อาจมีการเขียน
+    var newest = 0
+    var last_age: Array<Int> = []
+    for b in 0..len(blocks) / 5 { last_age = push(last_age, 0) }
+    var changed = false
+    for b in order {
+        var age = 0
+        if up[b] >= 0 { age = last_age[up[b]] } else {
+            newest += 1
+            age = newest
+        }
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            at = i * 8
+            op = insts[at]
+            where[i] = b
+            if op == 1 || op == 3 || op == 8 || op >= 31 && op <= 33 {
+                v = insts[at + 2]
+                most[v] = bound_of(insts, most, i)
+                if op >= 31 && most[v] >= 0 { never[v + 1] = true }
+            }
+            if is_pure(op) {
+                var when = 0
+                if op == 18 { when = age }
+                ages[i] = when
+                var key = op * 31 + insts[at + 1] + when * 7919
+                for k in 3..6 { if insts[at + k] >= 0 { key = bit_and(key * 1000003 + same[insts[at + k]], 0xffffffffff) } }
+                key = bit_and(key * 1000003 + bit_and(insts[at + 6], 0xffffffff), 0xffffffffff)
+                var place = bit_and(bit_xor(key, shift_right(key, 17)), size - 1)
+                var found = -1
+                var tries = 0
+                while tries < 8 && table[place] >= 0 && found < 0 {
+                    if is_like(insts, same, ages, table[place], i) { found = table[place] } else {
+                        place = bit_and(place + 1, size - 1)
+                        tries += 1
+                    }
+                }
+                v = insts[at + 2]
+                if found >= 0 { if is_above(up, where[found], b) {
+                    same[v] = same[insts[found * 8 + 2]]
+                    if is_dear(op) {
+                        instead[v] = instead[insts[found * 8 + 2]]
+                        changed = true
+                    }
+                    } else { table[place] = i } } else { table[place] = i }
+            } else if op == 19 || op == 20 || op == 36 || op == 37 {
+                newest += 1
+                age = newest
+            } else if op == 39 {
+                var known = already(up, blocks, insts, pool, same, b, same[insts[at + 3]])
+                if never[insts[at + 3]] { known = 0 }
+                if known >= 0 {
+                    insts[at] = 38
+                    insts[at + 3] = -1
+                    if known == 0 { insts[at + 7] = insts[at + 7] + 2 + pool[insts[at + 7] + 1] }
+                    changed = true
+                }
+            }
+        }
+        last_age[b] = age
+    }
+    if !changed { return Once(blocks, start, pool) }
+    return renamed(blocks, insts, pool, order, instead)
+}
+fn is_like(insts: Array<Int>, same: Array<Int>, ages: Array<Int>, i: Int, k: Int) -> Bool {
+    p = i * 8
+    q = k * 8
+    if insts[p] != insts[q] || insts[p + 1] != insts[q + 1] || insts[p + 6] != insts[q + 6] || ages[i] != ages[k] { return false }
+    for n in 3..6 {
+        x = insts[p + n]
+        y = insts[q + n]
+        if x < 0 || y < 0 { if x != y { return false } } else if same[x] != same[y] { return false }
+    }
+    return true
+}
+fn renamed(blocks: Array<Int>, start: Array<Int>, old: Array<Int>, order: Array<Int>, instead: Array<Int>) -> Once {
+    var insts = start
+    var pool = old
+    for b in order {
+        for i in blocks[b * 5]..blocks[b * 5 + 1] {
+            at = i * 8
+            for k in 3..6 { if insts[at + k] >= 0 { insts[at + k] = instead[insts[at + k]] } }
+            op = insts[at]
+            var from = insts[at + 7]
+            if op == 38 || op == 39 {
+                for side in 38..op + 1 {
+                    for k in 0..pool[from + 1] { pool[from + 2 + k] = instead[pool[from + 2 + k]] }
+                    from += 2 + pool[from + 1]
+                }
+            } else if op == 36 || op == 37 || op == 40 { for k in 0..pool[from] { pool[from + 1 + k] = instead[pool[from + 1 + k]] } }
+        }
+    }
+    return Once(blocks, insts, pool)
+}

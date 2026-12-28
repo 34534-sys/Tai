@@ -2,6 +2,8 @@
 import tree
 import lower
 import make
+import steady
+import once
 import make64
 import lanes
 import file
@@ -384,9 +386,11 @@ fn way_out(cpu: Int) -> Array<Int> {
     return all_bytes([x_load_near(11, 0), x_jmp_at(11)])
 }
 struct Machine { bytes: Array<Int>, calls: Array<Int>, frame: Int, error: String }
-fn machine_code(cpu: Int, body: Body, done: Ordered) -> Machine {
+fn machine_code(cpu: Int, body: Body, ordered: Ordered) -> Machine {
+    done = done_once(long_count(body.types), ordered.blocks, ordered.insts, ordered.pool)
     if cpu == 0 {
-        code = make_code(long_all(body.types), done.blocks, done.insts, done.pool, 0)
+        steady = with_steady(long_all(body.types), done.blocks, done.insts, done.pool)
+        code = make_code(steady.types, steady.blocks, steady.insts, done.pool, 0)
         var calls = code.calls
         for k in 0..len(calls) / 2 { calls[k * 2] = calls[k * 2] * 4 }
         return Machine(fours(code.words), calls, code.frame, code.error)

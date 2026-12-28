@@ -1,0 +1,6 @@
+4125 70 false 3 0 7 Dot{on: true, x: 4, y: 12} [Dot{on: false, x: 4, y: 54}, Dot{on: false, x: 5, y: 36}] Pair{a: 3, b: 2.5}
+4 21 true n4 6 3
+Dict{error: , ok: true, value: 2} index out of bounds
+Dict{error: , ok: true, value: 4} division by zero division by zero
+56 65 95
+15681

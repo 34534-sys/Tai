@@ -603,6 +603,13 @@ fn compare(b: Body, x: Int, y: Int, how: Int) -> Got = made(b, 15, 0, x, y, -1, 
 
 // ---- นิพจน์ ----
 
+// ตัวนับของ for ที่เริ่มจากเลขที่ไม่ติดลบ มันเปลี่ยนไม่ได้ในลูปและนับขึ้นเท่านั้น
+fn is_counter(w: Around, x: Expr) -> Bool {
+    match x {
+        Variable(n, _, _) { return has(w.names, "plus " + n) }
+        else { return false }
+    }
+}
 fn known_whole(x: Expr) -> Bool {
     match x {
         Whole { return true }
@@ -685,6 +692,11 @@ fn value_of(w: Around, b: Body, x: Expr) -> Got {
             right = evaluate(still(w), wait(left.b, left), q)
             number = op != "==" && op != "!="
             if !is_plain(left.type) || !is_plain(right.type) || number && (left.type == "Bool" || right.type == "Bool") { return mixed_value(w, right.b, op, left, right) }
+            if (op == "/" || op == "%") && is_counter(w, p) && known_whole(q) && !is_known(q, 0) {
+                // ตัวตั้งไม่ติดลบ คำสั่งหารจึงสั้นลงได้
+                if op == "/" { return made(right.b, 7, 3, left.v, right.v, -1, 1) }
+                return made(right.b, 8, 3, left.v, right.v, -1, 1)
+            }
             return calculated_value(right.b, op, left, right, q)
         }
         Invoke(n, args) { return call(w, b, n, args) }
@@ -1613,6 +1625,11 @@ fn own_call_of(w: Around, b: Body, start: String, args: Array, ends: Bool) -> Go
         one = whole(fail_if(test.b, test.v, 3), 1)
         deeper = made(one.b, 4, 3, c.now[0], one.v, -1, 0)
     }
+    if !inside && !c.low && len(mine) == 0 && !has(w.names, "?written") && is_formula_only(w.all, f, start, wanted) {
+        // เขียนลงตรงนี้ จำนวนชั้นตรวจไปแล้ว และที่ผิดเป็นของบรรทัดในฟังก์ชันนั้นเหมือนเดิม
+        got = written_formula(w, c, f, wanted, values)
+        if got.b.error == "" { return got }
+    }
     results = result_codes(f.result)
     var after = To(-1, [])
     if !c.low && !inside && answers_early(f, start, wanted) {
@@ -1678,6 +1695,73 @@ fn own_call_of(w: Around, b: Body, start: String, args: Array, ends: Bool) -> Go
         return split_got(c, f.result, parts)
     }
     return Got(c, v, f.result, is_owned(f.result), v + 1, [])
+}
+// มีแค่ return ของสูตรสั้น ๆ รับและคืนแต่ตัวเลข Bool และ struct ที่แยกช่อง และไม่เรียกฟังก์ชันอื่นของโปรแกรม
+fn is_formula_only(all: Dict, f: Routine, name: String, types: Array<String>) -> Bool {
+    if f.low || len(f.body) != 1 || has(all, "?piece") || has(all, "?stop") || has(all, "?module " + name) || !is_apart(f.result) { return false }
+    for t in types { if !is_apart(t) { return false } }
+    match f.body[0].step {
+        Give(x) {
+            if size_of_value(x) > 40 || has_function(x) { return false }
+            for one in calls_of(0, x, []) { if has(all, one.name) { return false } }
+            return true
+        }
+        else { return false }
+    }
+}
+fn is_apart(t: String) -> Bool = is_plain(t) || is_split(t)
+fn has_function(x: Expr) -> Bool {
+    match x {
+        Lambda { return true }
+        Closure { return true }
+        Global { return true }
+        Apply { return true }
+        Both(_, a, b) { return has_function(a) || has_function(b) }
+        Opposite(a) { return has_function(a) }
+        Field(a, _) { return has_function(a) }
+        Labelled(_, a) { return has_function(a) }
+        Place(a, i) { return has_function(a) || has_function(i) }
+        Invoke(_, all) {
+            for a in all { if has_function(a) { return true } }
+            return false
+        }
+        Items { return true }
+        Object { return true }
+        else { return false }
+    }
+}
+// ช่องของพารามิเตอร์ต่อจากช่องของผู้เรียก และหายไปเมื่อจบ
+fn with_parameters(b: Body, f: Routine, types: Array<String>, values: Array<Int>) -> Named {
+    var c = b
+    var names: Dict<Int> = {}
+    var k = 0
+    for i, p in f.params {
+        names[p] = len(c.now)
+        for code in result_codes(types[i]) {
+            var kind = types[i]
+            if len(c.now) != names[p] { kind = f"#{code}" }
+            c = with_now(c, push(c.now, values[k]), push(c.kinds, kind))
+            k += 1
+        }
+    }
+    return Named(c, names)
+}
+struct Named { b: Body, names: Dict<Int> }
+fn written_formula(w: Around, b: Body, f: Routine, types: Array<String>, values: Array<Int>) -> Got {
+    in_it = with_parameters(b, f, types, values)
+    var names = in_it.names
+    names["?written"] = 0
+    there = Around(w.all, names, f.result, w.end, w.next, w.base, -1)
+    match f.body[0].step {
+        Give(x) {
+            var c = in_it.b
+            if f.body[0].line > 0 { c = at_line_of(c, f.body[0].line) }
+            got = as_type(there, evaluate(there, c, x), f.result)
+            c = at_line_of(got.b, b.line)
+            return Got(with_now(c, slice(c.now, 0, len(b.now)), slice(c.kinds, 0, len(b.now))), got.v, got.type, got.own, got.tag, got.parts)
+        }
+        else { return no_value(b, "this function") }
+    }
 }
 // จบไปแล้ว ไม่มีค่า
 fn no_value_after(b: Body) -> Got = Got(b, -1, "Unit", false, -1, [])
@@ -1756,17 +1840,9 @@ fn with_early_answer(w: Around, b: Body, f: Routine, types: Array<String>, value
     // พารามิเตอร์ของฟังก์ชันนั้นเป็นช่องชั่วคราว
     now = c.now
     kinds = c.kinds
-    var names: Dict<Int> = {}
-    var k = 0
-    for i, p in f.params {
-        names[p] = len(c.now)
-        for code in result_codes(types[i]) {
-            var kind = types[i]
-            if len(c.now) != names[p] { kind = f"#{code}" }
-            c = with_now(c, push(c.now, values[k]), push(c.kinds, kind))
-            k += 1
-        }
-    }
+    in_it = with_parameters(c, f, types, values)
+    c = in_it.b
+    names = in_it.names
     there = Around(w.all, names, f.result, w.end, w.next, w.base, -1)
     match f.body[0].step {
         Choose(test, yes, _) {
@@ -2649,7 +2725,7 @@ fn replaced(w: Around, b: Body, n: String, args: Array, slot: Int) -> Got {
         t = ""
     }
     if base == "Array" && i.type == "Int" && is_split(split_type(w.all, t)) {
-        return struct_put(w, of, i, as_type(w, given, split_type(w.all, t)))
+        return struct_put(w, of, i, as_type(w, given, split_type(w.all, t)), slot)
     }
     x = kept(w, as_type(w, given, t))
     if base == "Array" && i.type == "Int" && in_words(t, " Int Float64 Bool ") && t != "" {
@@ -2708,10 +2784,16 @@ fn seen_type_in(w: Around, got: Got, b: Body, slot: Int, x: Expr) -> Got {
     return seen_type(got, key, got.type)
 }
 // of[i] = x เมื่อ x เป็น struct ที่แยกเป็นช่อง: เขียนทับก้อนเดิมถ้าไม่มีเจ้าของอื่น
-fn struct_put(w: Around, of: Got, i: Got, x: Got) -> Got {
-    count = made(x.b, 18, 3, of.v, -1, -1, 8)
-    test = compare(count.b, i.v, count.v, 2)
-    alone = own_list(w, kept(w, Got(fail_if(test.b, test.v, 2), of.v, of.type, of.own, -1, [])))
+fn struct_put(w: Around, of: Got, i: Got, x: Got, slot: Int) -> Got {
+    var alone = of
+    if slot >= 0 && has(w.names, f"alone {slot}") {
+        test = compare(x.b, i.v, x.b.now[w.names[f"count {slot}"]], 2)
+        alone = Got(fail_if(test.b, test.v, 2), of.v, of.type, true, -1, [])
+    } else {
+        count = made(x.b, 18, 3, of.v, -1, -1, 8)
+        test = compare(count.b, i.v, count.v, 2)
+        alone = own_list(w, kept(w, Got(fail_if(test.b, test.v, 2), of.v, of.type, of.own, -1, [])))
+    }
     four = whole(alone.b, 4)
     far = made(four.b, 12, 3, i.v, four.v, -1, 0)
     place = made(far.b, 3, 3, alone.v, far.v, -1, 0)
@@ -3604,7 +3686,7 @@ fn with_lists(w: Around, b: Body, start_names: Dict<Int>, body: Array, slots: Ar
                 names[f"count {slot}"] = len(count.b.now)
                 c = with_now(count.b, push(count.b.now, count.v), push(count.b.kinds, "Int"))
                 steady += 1
-            } else if uses < 8 && small && len(alone) < 3 && in_words(inner_of(type), " Int Float64 Bool ") && contains(b.owned, slot) && !has(start_names, "?slow") && !(has(w.all, "?outer") && is_held(b, slot)) {
+            } else if uses < 8 && small && len(alone) < 3 && is_held_kind(w.all, inner_of(type), uses) && contains(b.owned, slot) && !has(start_names, "?slow") && !(has(w.all, "?outer") && is_held(b, slot)) {
                 alone = push(alone, slot)
                 if bit_and(uses, 4) != 0 { filled = push(filled, slot) }
             }
@@ -3623,7 +3705,9 @@ fn with_lists(w: Around, b: Body, start_names: Dict<Int>, body: Array, slots: Ar
         owners = made(c, 18, 3, at, -1, -1, 0)
         single = compare(owners.b, owners.v, one.v, 0)
         kind = made(single.b, 18, 3, at, -1, -1, 24)
-        wanted = whole(kind.b, tag_of(inner_of(c.kinds[slot])))
+        var number = 0
+        if is_plain(inner_of(c.kinds[slot])) { number = tag_of(inner_of(c.kinds[slot])) }
+        wanted = whole(kind.b, number)
         fits = compare(wanted.b, kind.v, wanted.v, 0)
         both = made(fits.b, 9, 0, single.v, fits.v, -1, 0)
         c = both.b
@@ -3649,6 +3733,11 @@ fn with_lists(w: Around, b: Body, start_names: Dict<Int>, body: Array, slots: Ar
         }
     }
     return Lists(c, names, true, slow, To(first + 1, []), after, now, kinds)
+}
+// struct ที่แยกช่องเขียนทับในก้อนเดิมได้ แต่ยังไม่เติมแบบเร็ว
+fn is_held_kind(all: Dict, inner: String, uses: Int) -> Bool {
+    if inner == "" { return false }
+    return in_words(inner, " Int Float64 Bool ") || bit_and(uses, 4) == 0 && is_split(split_type(all, inner))
 }
 // จบลูปแบบเร็ว แล้วเริ่มแบบทั่วไปจากสิ่งที่มีก่อนแยก
 fn second_way(fast: Body, h: Lists) -> Body = with_now(start(jump(fast, h.after), h.no), h.now, h.kinds)
@@ -3704,8 +3793,12 @@ fn count_of(w: Around, b: Body, n: String, from: Expr, to: Expr, body: Array) ->
     slots = push(changed_in(c, body, w.names, []), slot)
     rows = with_rows(w, c, body, slots)
     c = rows.b
-    names = put(rows.names, n, slot)
+    var names = put(rows.names, n, slot)
     kinds = len(names) > len(w.names) + 1 && is_inmost(body) && pieces_in(body) <= 40
+    match from {
+        Whole(m) { if m >= 0 { names["plus " + n] = slot } }
+        else {}
+    }
     h = with_lists(w, c, names, body, slots)
     c = counted_way(w, h.b, h.names, body, slot, most.v, kinds)
     if !h.split { return c }

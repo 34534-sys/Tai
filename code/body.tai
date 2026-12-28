@@ -167,6 +167,7 @@ fn is_cheap(cpu: Int, x: Int) -> Bool {
 }
 fn is_cheap_real(cpu: Int, x: Int) -> Bool = x == 0 || cpu == 0 && real_bits(x) >= 0
 
+// ค่าคงที่ที่มีเลขท้ายไม่ติดลบ คือเลขที่ code/steady.tai ตั้งใจให้อยู่ในรีจิสเตอร์ตลอดลูป
 // วิธีเขียนแต่ละคำสั่ง: 0 ตามปกติ 1 รวมในคำสั่งที่ใช้มัน 2 ค่าคงที่ที่สร้างใหม่ทุกครั้งที่ใช้
 //   3 ตามปกติ แต่คำสั่งถัดไปรู้เองว่าล้น 4 ไม่มีใครใช้
 fn ways(cpu: Int, insts: Array<Int>, pool: Array<Int>, blocks: Array<Int>, order: Array<Int>, makers: Array<Int>, counts: Array<Int>, inside: Array<Int>) -> Array<Int> {
@@ -181,7 +182,7 @@ fn ways(cpu: Int, insts: Array<Int>, pool: Array<Int>, blocks: Array<Int>, order
             if !is_quiet(op) || counts[v] > 0 || two && counts[v + 1] > 0 {
                 way[i] = 0
                 if op == 21 { way[i] = 2 }
-                if op == 1 && is_cheap(cpu, insts[at + 6]) { way[i] = 2 }
+                if op == 1 && insts[at + 7] < 0 && is_cheap(cpu, insts[at + 6]) { way[i] = 2 }
                 if op == 2 && is_cheap_real(cpu, insts[at + 6]) { way[i] = 2 }
             }
         }
@@ -194,12 +195,12 @@ fn ways(cpu: Int, insts: Array<Int>, pool: Array<Int>, blocks: Array<Int>, order
                 // ค่าคงที่ที่ใช้ครั้งเดียวในช่องเดียวกัน ไม่ต้องครองรีจิสเตอร์ก่อนถึงเวลา
                 for v in inputs(insts, pool, i) {
                     d = makers[v]
-                    if d >= 0 && counts[v] == 1 && inside[d] == b && insts[d * 8] == 1 { way[d] = 2 }
+                    if d >= 0 && counts[v] == 1 && inside[d] == b && insts[d * 8] == 1 && insts[d * 8 + 7] < 0 { way[d] = 2 }
                 }
                 // การหารด้วยค่าคงที่ไม่ใช้ตัวหารในรีจิสเตอร์
                 if op == 7 || op == 8 {
                     d = makers[insts[at + 4]]
-                    if d >= 0 { if insts[d * 8] == 1 { way[d] = 2 } }
+                    if d >= 0 { if insts[d * 8] == 1 && insts[d * 8 + 7] < 0 { way[d] = 2 } }
                 }
                 var one = -1
                 var kinds: Array<Int> = []

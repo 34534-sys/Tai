@@ -1,0 +1,57 @@
+// ฟังก์ชันที่มีแค่ return เขียนลงตรงที่เรียกได้ ผล ข้อผิดพลาด และบรรทัดต้องเหมือนเรียกจริง
+struct Dot { x: Int, y: Int, on: Bool }
+struct Pair { a: Float64, b: Float64 }
+fn move(d: Dot, by: Int) -> Dot { return Dot((d.x + by) % 101, d.y * 3 % 103, !d.on) }
+fn turn(p: Pair) -> Pair { return Pair(p.b, p.a + 0.5) }
+fn half(n: Int) -> Int = n / 2
+fn part(a: Int, b: Int) -> Int = a / b
+fn near(a: Float64, b: Float64) -> Bool = abs(a - b) < 0.01
+fn both(x: Int, n: Int) -> Int = half(x) + part(n, x)
+fn loose(a, b) { return a * b }
+fn swapped(b: Int, a: Int) -> Int = a * 10 + b
+fn text(n: Int) -> String = "n" + str(n)
+fn work(n: Int) -> String {
+    var dots: Array<Dot> = []
+    for i in 0..7 { dots = push(dots, Dot(i, i * 2, i % 2 == 0)) }
+    before = dots
+    first = dots[0]
+    var total = 0
+    for i in 0..n {
+        at = i % 7
+        next = move(dots[at], i)
+        dots = set_at(dots, at, next)
+        total += next.x + next.y
+        if i == 9 { dots[at] = move(next, 5) }
+    }
+    return f"{total} {dots[3].x} {dots[6].on} {before[3].x} {first.y} {len(dots)}"
+}
+// สมาชิกมีเจ้าของอื่นระหว่างลูป
+fn shared(n: Int) -> String {
+    var dots = [Dot(1, 2, true), Dot(3, 4, false)]
+    var kept = dots[0]
+    for i in 0..n {
+        dots[i % 2] = move(dots[i % 2], 1)
+        if i == 1 { kept = dots[1] }
+    }
+    return f"{kept} {dots}"
+}
+fn past(n: Int) -> Int {
+    var dots = [Dot(1, 2, true), Dot(3, 4, false)]
+    for i in 0..n { dots[i] = move(dots[0], i) }
+    return dots[1].x
+}
+fn turned(n: Int) -> Pair {
+    var p = Pair(1.0, 2.0)
+    for i in 0..n { p = turn(p) }
+    return p
+}
+print(work(50), shared(5), turned(5))
+print(half(9), swapped(1, 2), near(1.0, 1.001), text(4), loose(2, 3), loose(1.5, 2.0))
+print(attempt(past(2)), attempt(past(3)).error)
+print(attempt(both(4, 9)), attempt(both(0, 9)).error, attempt(part(1, 0)).error)
+a = 5
+b = 6
+print(swapped(b, a), swapped(a, b), swapped(swapped(a, b), half(b)))
+var sum = 0
+for i in 1..200 { sum += part(1000, i) + half(i) }
+print(sum)

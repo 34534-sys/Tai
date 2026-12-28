@@ -1,0 +1,82 @@
+// การหารและเศษด้วยเลขคงที่ทุกแบบ ในและนอกลูป ต้องเท่ากับการหารด้วยเลขที่ไม่รู้ล่วงหน้า
+fn wrong(all: Array<Int>, by: Array<Int>) -> Int {
+    var bad = 0
+    for n in all {
+        if n / 2 != n / by[0] || n % 2 != n % by[0] { bad += 1 }
+        if n / 3 != n / by[1] || n % 3 != n % by[1] { bad += 1 }
+        if n / 5 != n / by[2] || n % 5 != n % by[2] { bad += 1 }
+        if n / 6 != n / by[3] || n % 6 != n % by[3] { bad += 1 }
+        if n / 7 != n / by[4] || n % 7 != n % by[4] { bad += 1 }
+        if n / 9 != n / by[5] || n % 9 != n % by[5] { bad += 1 }
+        if n / 10 != n / by[6] || n % 10 != n % by[6] { bad += 1 }
+        if n / 11 != n / by[7] || n % 11 != n % by[7] { bad += 1 }
+        if n / 13 != n / by[8] || n % 13 != n % by[8] { bad += 1 }
+        if n / 16 != n / by[9] || n % 16 != n % by[9] { bad += 1 }
+        if n / 25 != n / by[10] || n % 25 != n % by[10] { bad += 1 }
+        if n / 31 != n / by[11] || n % 31 != n % by[11] { bad += 1 }
+        if n / 60 != n / by[12] || n % 60 != n % by[12] { bad += 1 }
+        if n / 100 != n / by[13] || n % 100 != n % by[13] { bad += 1 }
+        if n / 101 != n / by[14] || n % 101 != n % by[14] { bad += 1 }
+        if n / 125 != n / by[15] || n % 125 != n % by[15] { bad += 1 }
+        if n / 641 != n / by[16] || n % 641 != n % by[16] { bad += 1 }
+        if n / 1000 != n / by[17] || n % 1000 != n % by[17] { bad += 1 }
+        if n / 1009 != n / by[18] || n % 1009 != n % by[18] { bad += 1 }
+        if n / 4096 != n / by[19] || n % 4096 != n % by[19] { bad += 1 }
+        if n / 10007 != n / by[20] || n % 10007 != n % by[20] { bad += 1 }
+        if n / 10009 != n / by[21] || n % 10009 != n % by[21] { bad += 1 }
+        if n / 65535 != n / by[22] || n % 65535 != n % by[22] { bad += 1 }
+        if n / 65537 != n / by[23] || n % 65537 != n % by[23] { bad += 1 }
+        if n / 1000000007 != n / by[24] || n % 1000000007 != n % by[24] { bad += 1 }
+        if n / 4294967296 != n / by[25] || n % 4294967296 != n % by[25] { bad += 1 }
+        if n / 4294967297 != n / by[26] || n % 4294967297 != n % by[26] { bad += 1 }
+        if n / 6700417 != n / by[27] || n % 6700417 != n % by[27] { bad += 1 }
+        if n / 1000000000000 != n / by[28] || n % 1000000000000 != n % by[28] { bad += 1 }
+        if n / 4611686018427387903 != n / by[29] || n % 4611686018427387903 != n % by[29] { bad += 1 }
+        if n / 4611686018427387904 != n / by[30] || n % 4611686018427387904 != n % by[30] { bad += 1 }
+        if n / 9223372036854775807 != n / by[31] || n % 9223372036854775807 != n % by[31] { bad += 1 }
+        if n / 3074457345618258603 != n / by[32] || n % 3074457345618258603 != n % by[32] { bad += 1 }
+    }
+    return bad
+}
+fn called(n: Int) -> Int { return n + len(str(n)) }
+fn with_calls(n: Int) -> Int {
+    var sum = 0
+    for i in 0..n { sum += called(i * 977) % 1000 + called(0 - i) / 7 }
+    return sum
+}
+fn nested(n: Int) -> Int {
+    var sum = 0
+    for i in 0..n { for k in 0..n { sum += (i * 31 + k) % 10007 / 13 } }
+    return sum
+}
+fn over(n: Int) -> Int {
+    var x = 1
+    for i in 0..n { x = x * 31 % 9223372036854775807 }
+    return x
+}
+// ผลคูณและผลบวกที่ไม่มีทางล้น และที่ล้นได้
+fn small(n: Int) -> Int {
+    var sum = 0
+    for i in 0..n { sum += (i % 1000) * (i % 64) - (i / 8 + i % 3) + (i / 1000) * 31 }
+    for i in 5..n { sum += i / 16 % 7 * 3 }
+    return sum
+}
+fn large(n: Int) -> Int {
+    var sum = 0
+    for i in 1..n { sum += n * 4611686018427387904 / i % 100 * (i % 7) }
+    return sum
+}
+least = -9223372036854775807 - 1
+most = 9223372036854775807
+var all = [0, 1, -1, 2, -2, least, least + 1, most, most - 1, 4611686018427387904, -4611686018427387904]
+var x = 7
+for i in 0..200 {
+    x = bit_xor(x, shift_left(x, 13))
+    x = bit_xor(x, shift_right(x, 7))
+    x = bit_xor(x, shift_left(x, 17))
+    all = push(all, x)
+    all = push(all, i * 1000 - 100000)
+    all = push(all, x / (i + 2))
+}
+for c in [2, 3, 5, 6, 7, 9, 10, 11, 13, 16, 25, 31, 60, 100, 101, 125, 641, 1000, 1009, 4096, 10007, 10009, 65535, 65537, 1000000007, 4294967296, 4294967297, 6700417, 1000000000000, 4611686018427387903, 4611686018427387904, 9223372036854775807, 3074457345618258603] { for k in -2..3 { all = push(all, most / c * c - c + k) } }
+print(wrong(all, [2, 3, 5, 6, 7, 9, 10, 11, 13, 16, 25, 31, 60, 100, 101, 125, 641, 1000, 1009, 4096, 10007, 10009, 65535, 65537, 1000000007, 4294967296, 4294967297, 6700417, 1000000000000, 4611686018427387903, 4611686018427387904, 9223372036854775807, 3074457345618258603]), with_calls(300), nested(40), small(5000), attempt(large(1)).ok, attempt(large(3)).error, attempt(over(12)), attempt(over(40)).error)
