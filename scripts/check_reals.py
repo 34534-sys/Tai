@@ -95,9 +95,9 @@ def main():
     cells = [t for t in texts if wanted(t) != "x" and re.search("[.eE]", t)]
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
-        (d / "texts").write_text("\n".join(texts))
-        (d / "table.csv").write_text("a\n" + "\n".join(cells) + "\n")
-        (d / "main.tai").write_text(PROGRAM)
+        (d / "texts").write_bytes("\n".join(texts).encode())
+        (d / "table.csv").write_bytes(("a\n" + "\n".join(cells) + "\n").encode())
+        (d / "main.tai").write_bytes(PROGRAM.encode())
         subprocess.run([maker, HOME / "run", os.environ.get("TAI_CPU", "arm64"), d / "main.tai", d / "own"], check=True, capture_output=True)
         os.chmod(d / "own", 0o755)
         o = subprocess.run([d / "own"], cwd=d, capture_output=True, text=True)

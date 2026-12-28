@@ -71,7 +71,7 @@ def answer(command, where):
 
 def one(name, way, parts):
     with tempfile.TemporaryDirectory() as d:
-        Path(d, "main.tai").write_text(OWN[way].replace("NAME", name) + "\n".join(PARTS[p] for p in parts) + "\n")
+        Path(d, "main.tai").write_bytes((OWN[way].replace("NAME", name) + "\n".join(PARTS[p] for p in parts) + "\n").encode())
         known = answer([tai, "run", "main.tai"], d)
         if "[T" in known[2] and not known[1]:
             return "refused", known[2].split("\n")[0]
@@ -79,7 +79,7 @@ def one(name, way, parts):
         if o.returncode:
             return "not made", o.stdout[:300]
         os.chmod(f"{d}/own", 0o755)
-        own = answer(["./own"], d)
+        own = answer([f"{d}/own"], d)
         return ("right", "") if own == known else ("wrong", str((known, own))[:600])
 
 

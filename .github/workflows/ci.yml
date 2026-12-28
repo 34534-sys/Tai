@@ -30,3 +30,25 @@ jobs:
       - name: Check LSP Unicode positions and quick fixes
         if: runner.os == 'macOS'
         run: python3 scripts/check_lsp.py ./target/debug/tai
+  without-rust:
+    # Programs that hold nothing of the Rust core, on the systems that a Mac can only imitate. The
+    # maker makes itself there, and what it makes must answer as the core does.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      PYTHONUTF8: "1"
+      TAI_NO_BROWSER: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the core, which gives the answers to compare with
+        run: cargo build --release --locked
+      - name: Make the maker without Rust, then run programs, web, databases, tables and models
+        shell: bash
+        run: $(command -v python || command -v python3) scripts/check_system.py target/release/tai${{ runner.os == 'Windows' && '.exe' || '' }} maker${{ runner.os == 'Windows' && '.exe' || '' }}

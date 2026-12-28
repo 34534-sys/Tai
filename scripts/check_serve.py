@@ -173,19 +173,19 @@ def serve(command, folder, requests):
 
 kinds, wrong, resets = {}, 0, 0
 with tempfile.TemporaryDirectory() as folder:
-    folder = pathlib.Path(folder)
+    folder = pathlib.Path(folder).resolve()
     begin = check_lower.starts(folder)
     for seed in range(first, first + count):
         r = random.Random(seed)
         typed = r.random() < 0.5
         text = API.replace("REQ", "req: Dict) -> Dict" if typed else "req)").replace("MORE", "" if typed else MORE)
-        (folder / "a.tai").write_text(text.replace("COUNT", str(REQUESTS)))
+        (folder / "a.tai").write_bytes(text.replace("COUNT", str(REQUESTS)).encode())
         made = sp.run([maker, home / "run", cpu + guard, "a.tai", "a.out"], cwd=folder, capture_output=True, text=True)
         if made.returncode:
             sys.exit(f"seed {seed}: {made.stdout}{made.stderr}")
         (folder / "a.out").chmod(0o755)
         requests = [(request(r), [r.random() for _ in range(r.choice([0, 0, 0, 1, 3]))]) for _ in range(REQUESTS)]
-        a, b = (serve(c, folder, requests) for c in ([tai, "run", "a.tai"], begin + ["./a.out"]))
+        a, b = (serve(c, folder, requests) for c in ([tai, "run", "a.tai"], begin + [str(folder / "a.out")]))
         bad = a[0] != b[0] or len(a[1]) != len(b[1])
         if bad:
             print(f"seed {seed}: output differs\n{a[0][-1500:].decode(errors='replace')}\n=====\n{b[0][-1500:].decode(errors='replace')}")

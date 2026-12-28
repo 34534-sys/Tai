@@ -7,16 +7,18 @@ tai=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 home=$(cd "$(dirname "$0")/.." && pwd)
 keep=${KEEP:-}
 case $keep in "" | /*) ;; *) keep=$PWD/$keep ;; esac
+case $(uname -m) in arm64 | aarch64) cpu=arm64 ;; *) cpu=x86_64 ;; esac
+[ "$(uname)" = Linux ] && cpu=linux-$cpu
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$home"/front/*.tai "$home"/code/*.tai "$work"
 cp "$home/scripts/build_with_tai.tai" "$work/maker.tai"
 cd "$work"
-TAI_JIT=always "$tai" run maker.tai "$home/run" arm64 maker.tai first
+TAI_JIT=always "$tai" run maker.tai "$home/run" $cpu maker.tai first
 for step in "first second" "second third"; do
     set -- $step
     chmod +x "$1"
-    ./"$1" "$home/run" arm64 maker.tai "$2"
+    ./"$1" "$home/run" $cpu maker.tai "$2"
 done
 cmp second third
 if [ -n "$keep" ]; then cp third "$keep" && chmod +x "$keep"; fi

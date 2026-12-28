@@ -5,10 +5,11 @@ usage: check_training.py TAI [FIRST_SEED [SEEDS]]    with the same TAI_CPU, TAI_
 """
 import os
 import random
+import sys
 
 import check_lower
 
-if os.environ.get("TAI_CPU", "").endswith("x86_64"):
+if sys.platform == "darwin" and os.environ.get("TAI_CPU", "").endswith("x86_64"):
     # Rosetta cannot add and multiply with one rounding.
     os.environ["TAI_FUSED"] = "off"
 

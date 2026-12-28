@@ -3,7 +3,8 @@
 
 usage: check_lower.py TAI [FIRST_SEED [SEEDS]]    TAI_ONLY=dir keeps the programs there
        TAI_CPU=x86_64 makes them for that CPU, which needs Rosetta, and linux-arm64, linux-x86_64 or
-       windows-x86_64 makes files for that system, for which tests/load.c does what it does
+       windows-x86_64 makes files for that system, for which tests/load.c does what it does.
+       On a real Linux or Windows with its own TAI_CPU the files start by themselves
        TAI_GUARD=1 stops at every use of memory that is not theirs, and at memory not given back
 """
 import concurrent.futures
@@ -29,6 +30,10 @@ CPU = os.environ.get("TAI_CPU", "arm64")
 MAKER = os.environ.get("TAI_MAKER")
 
 
+# The files are for the system that this runs on, which is not a Mac.
+REAL = {"linux": "linux-", "win32": "windows-"}.get(sys.platform, "none") in CPU
+
+
 def loader(where):
     """tests/load.c, which starts a file of any system."""
     load = str(where / "load")
@@ -38,7 +43,7 @@ def loader(where):
 
 def starts(where):
     """What comes before the name of a file made for this CPU, to start it on this Mac."""
-    return [loader(where)] if "-" in CPU else []
+    return [loader(where)] if "-" in CPU and not REAL else []
 
 
 def MAKE(tai):
@@ -232,7 +237,7 @@ def some(tai, where, load, seeds):
     todo = []
     for seed in seeds:
         name = f"p{seed}.tai"
-        (where / name).write_text(BEFORE + Program(seed).text + AFTER)
+        (where / name).write_bytes((BEFORE + Program(seed).text + AFTER).encode())
         try:
             known = limited.run([tai, "run", name], 3, cwd=where)
         except subprocess.TimeoutExpired:
@@ -258,7 +263,8 @@ def some(tai, where, load, seeds):
             out.append((seed, "open", made.stderr.decode() + made.stdout.decode()))
             break
         try:
-            own = limited.run([load, f"p{seed}"], 30, cwd=where)
+            os.chmod(where / f"p{seed}", 0o755)
+            own = limited.run([*load, str(where / f"p{seed}")], 30, cwd=where)
         except subprocess.TimeoutExpired:
             # Asking the system for every block takes a hundred times as long.
             out.append((seed, "too long" if os.environ.get("TAI_GUARD") else "wrong", "runs too long"))
@@ -285,14 +291,15 @@ def main():
     count = int(sys.argv[3]) if len(sys.argv) > 3 else 200
     keep = os.environ.get("TAI_ONLY")
     with tempfile.TemporaryDirectory() as t:
-        where = pathlib.Path(keep or t)
+        where = pathlib.Path(keep or t).resolve()
         where.mkdir(exist_ok=True)
         maker = where / "maker"
         maker.mkdir(exist_ok=True)
         files = [*(HERE / "front").glob("*.tai"), *(HERE / "code").glob("*.tai"), HERE / "scripts" / "build_with_tai.tai"]
         for f in files:
             shutil.copy(f, maker)
-        load = loader(where)
+        # On a Mac also those for the Mac itself, which then needs to look at one new file only.
+        load = [] if REAL else [loader(where)]
         seen = {}
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
             seeds = range(first, first + count)
