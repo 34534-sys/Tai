@@ -81,6 +81,8 @@ fn dict_table(d: Int) {
     for i in 0..size / 2 + 1 { memory_set(3, table + 8 + i * 8, 0) }
     old = memory_get(3, d + 24)
     for i in 0..size_of(d) {
+        // ชื่อที่สร้างระหว่างรันมักมีที่ว่างเหลือ และตอนนี้มักไม่มีใครใช้นอกจาก Dict นี้แล้ว
+        memory_set(3, d + 40 + i * 32, text_fitted(dict_key(d, i)))
         if old == 0 { memory_set(3, d + 48 + i * 32, text_hash(dict_key(d, i))) }
         table_add(table, memory_get(3, d + 48 + i * 32), i)
     }
@@ -131,7 +133,8 @@ fn dict_add(d: Int, key: Int, tag: Int, x: Int) -> Int {
         if more > 8 { dict_table(out) }
     }
     if count > 0 && memory_get(3, out + 32) != 0 { if text_compare(dict_key(out, count - 1), key) > 0 { memory_set(3, out + 32, 0) } }
-    memory_set(3, out + 40 + count * 32, text_fitted(key))
+    text_keep(key)
+    memory_set(3, out + 40 + count * 32, key)
     dict_write(out, count, tag, x)
     memory_set(3, out + 8, count + 1)
     table = memory_get(3, out + 24)

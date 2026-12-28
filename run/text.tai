@@ -16,17 +16,16 @@ fn text_keep(t: Int) {
     owners = memory_get(3, t)
     if owners > 0 { memory_set(3, t, owners + 1) }
 }
-// ข้อความเดียวกันที่จะเก็บไว้นาน ถ้าก้อนมีที่ว่างเหลือเกินจำเป็นจึงคัดลอกเป็นก้อนพอดี
+// รับ t ไป ถ้าไม่มีเจ้าของอื่นและก้อนมีที่ว่างเกินจำเป็น คืนข้อความเดียวกันในก้อนที่พอดี
 fn text_fitted(t: Int) -> Int {
+    if memory_get(3, t) != 1 { return t }
     count = size_of(t)
-    if memory_get(3, t) < 1 || bit_and(count + 15, 0 - 16) >= memory_get(3, t + 16) {
-        text_keep(t)
-        return t
-    }
+    if bit_and(count + 15, 0 - 16) >= memory_get(3, t + 16) { return t }
     out = text_new(count)
     copy_bytes(out + 32, t + 32, count)
     memory_set(3, out + 8, count)
     memory_set(3, out + 24, memory_get(3, t + 24))
+    text_drop(t)
     return out
 }
 fn text_drop(t: Int) {
@@ -156,6 +155,15 @@ fn text_len(t: Int) -> Int {
 fn text_at(t: Int, part: Int, at: Int) -> Bool {
     for i in 0..size_of(part) { if memory_get(0, t + 32 + at + i) != byte_of(part, i) { return false } }
     return true
+}
+// a ตามด้วย x ในก้อนที่พอดี
+fn text_with_whole(a: Int, x: Int) -> Int {
+    count = size_of(a)
+    var digits = 20
+    if x >= 0 && x < 100000000 { digits = 8 }
+    t = text_new(count + digits)
+    copy_bytes(t + 32, a + 32, count)
+    return text_until(t, write_whole(t + 32 + count, x))
 }
 fn text_starts(t: Int, part: Int) -> Bool = size_of(part) <= size_of(t) && text_at(t, part, 0)
 fn text_ends(t: Int, part: Int) -> Bool {

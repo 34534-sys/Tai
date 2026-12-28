@@ -71,7 +71,7 @@ struct Got { b: Body, v: Int, type: String, own: Bool, tag: Int, parts: Array<In
 // ช่องของ struct หรือแบบหนึ่งของ enum อยู่ในตารางเดียวกับฟังก์ชัน ชื่อขึ้นต้นด้วย %
 struct Fields { keys: Array<String>, types: Array<String> }
 fn plain(b: Body, v: Int, type: String) -> Got = Got(b, v, type, false, -1, [])
-// base: จำนวนตัวแปรที่เป็นเจ้าของก่อนเข้าลูป moved: ตัวแปรที่กำลังจะได้ค่าใหม่ ค่าเก่าจึงให้ไปได้เลย
+// base: จำนวนตัวแปรที่เป็นเจ้าของก่อนเข้าลูป moved: ตัวแปร (ดู going_on) ที่กำลังจะได้ค่าใหม่ ค่าเก่าจึงให้ไปได้เลย
 struct Around { all: Dict, names: Dict<Int>, result: String, end: To, next: To, base: Int, moved: Int }
 
 fn at_line_of(b: Body, line: Int) -> Body = Body(b.types, b.blocks, b.insts, b.pool, b.order, b.at, b.now, b.kinds, b.faults, b.shared, line, b.low, b.error, b.owned, b.care)
@@ -671,14 +671,16 @@ fn value_of(w: Around, b: Body, x: Expr) -> Got {
         Variable(n, _, _) {
             if !has(w.names, n) { return no_value(b, f"the function that takes {n}") }
             slot = w.names[n]
-            return in_slot(b, slot, slot == w.moved)
+            return in_slot(b, slot, slot == moved_slot(w))
         }
         Opposite { return as_value(w, b, x) }
         Both(op, p, q) {
             if op == "&&" || op == "||" { return as_value(w, b, x) }
             // หารลงตัวหรือไม่ด้วยกำลังของสอง ดูแค่บิตล่าง
             if (op == "==" || op == "!=") && is_known(q, 0) && power_of(p) > 1 { return low_bits(w, b, p, q, power_of(p), op) }
-            left = evaluate(w, b, p)
+            var left_of = w
+            if op == "+" { left_of = going_on(w) }
+            left = evaluate(left_of, b, p)
             if op == "+" && left.type == "String" { return text_plus(w, left, q) }
             right = evaluate(still(w), wait(left.b, left), q)
             number = op != "==" && op != "!="
@@ -712,7 +714,7 @@ fn value_of(w: Around, b: Body, x: Expr) -> Got {
             }
             if has(w.names, "?lists") {
                 slot = list_slot(w, a)
-                if slot >= 0 && slot != w.moved { return of_held(w, b, slot, i) }
+                if slot >= 0 && slot != moved_slot(w) { return of_held(w, b, slot, i) }
             }
             return usual_place(w, b, a, i)
         }
@@ -728,11 +730,20 @@ fn value_of(w: Around, b: Body, x: Expr) -> Got {
 }
 // ค่าทางขวาไม่ได้ตัวแปรที่กำลังจะได้ค่าใหม่
 fn still(w: Around) -> Around = Around(w.all, w.names, w.result, w.end, w.next, w.base, -1)
+// ข้อความที่ได้จะมีส่วนอื่นมาต่ออีก จึงเผื่อที่ไว้: moved เป็นลบสองลบช่องลบหนึ่ง
+fn going_on(w: Around) -> Around {
+    if w.moved < -1 { return w }
+    return Around(w.all, w.names, w.result, w.end, w.next, w.base, -3 - w.moved)
+}
+fn moved_slot(w: Around) -> Int {
+    if w.moved < -1 { return -3 - w.moved }
+    return w.moved
+}
 // p + (a + b) ต่อทีละส่วน ข้อความตรงกลางจึงไม่ต้องสร้าง
 fn text_plus(w: Around, p: Got, q: Expr) -> Got {
     match q {
         Both(op, a, b) { if op == "+" && is_text(w, p.b, a) {
-            first = text_plus(w, p, a)
+            first = text_plus(going_on(w), p, a)
             if first.type != "String" { return first }
             return text_plus(w, first, b)
         } }
@@ -768,6 +779,11 @@ fn with_shown(w: Around, p: Got, x: Got) -> Got {
     }
     var c = x.b
     var start = p.v
+    if !p.own && x.type == "Int" && w.moved >= -1 {
+        // ไม่มีอะไรมาต่อแล้ว ก้อนจึงพอดี
+        all = low_call(w, c, "@text_with_whole", [p.v, x.v])
+        return Got(all.b, all.v, "String", true, -1, [])
+    }
     if !p.own {
         first = low_call(w, c, "@text_start", [p.v])
         c = first.b
@@ -1803,8 +1819,8 @@ fn call(w: Around, b: Body, n: String, args: Array) -> Got {
     if starts_with(n, "$") { return question(w, b, n, args) }
     if n == "push" || n == "put" || n == "set_at" || n == "[]=" {
         got = replaced(w, b, n, args, -1)
-        if w.moved < 0 || !is_slot(w, args[0], w.moved) { return got }
-        return Got(gone(got.b, b.now[w.moved]), got.v, got.type, got.own, got.tag, got.parts)
+        if moved_slot(w) < 0 || !is_slot(w, args[0], moved_slot(w)) { return got }
+        return Got(gone(got.b, b.now[moved_slot(w)]), got.v, got.type, got.own, got.tag, got.parts)
     }
     if n == "len" && len(args) == 1 && has(w.names, "?lists") {
         slot = list_slot(w, args[0])
