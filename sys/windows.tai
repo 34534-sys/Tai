@@ -12,7 +12,7 @@ fn known_wrong(code: Int) -> Int {
     if code == 80 || code == 183 { return 17 }
     if code == 267 { return 20 }
     if code == 336 { return 21 }
-    if code == 123 || code == 206 { return number_too_long() }
+    if code == 206 { return number_too_long() }
     if code == 17 { return 18 }
     return code + 1000000
 }
@@ -28,6 +28,8 @@ fn system_number(why: Int) -> Int {
     return why
 }
 fn number_too_long() -> Int = 38
+// 123 คือตัวอักษรที่ระบบไม่ยอมให้มีในชื่อ
+fn is_bad_name(why: Int) -> Bool = why == number_too_long() || why == 1000123
 fn number_in_use() -> Int = 1010048
 fn last_wrong() -> Int = four(system_call("GetLastError"))
 fn system_wrong() -> Int = known_wrong(last_wrong())
@@ -80,6 +82,47 @@ fn narrow(from: Int) -> Int {
 
 // ---- ชื่อของไฟล์ ----
 
+// ชื่อของไฟล์สำหรับระบบ ซึ่งผู้รับคืนด้วย system_free ระบบรับชื่อธรรมดาได้ราว 260 ตัว ชื่อที่ขึ้นต้นด้วย \\?\ ยาวได้ 32,767
+// ตัว แต่ต้องเป็นที่อยู่เต็มที่ใช้ \ อย่างเดียว กติกาเดียวกับที่แกนใช้ เหตุผลของชื่อที่เปิดไม่ได้จึงเหมือนกันด้วย
+fn wide_place(path: Int) -> Int {
+    count = widened(path, 0 - 1, 0, 0)
+    name = wide(path)
+    first = pair_at(name)
+    if first == 0 { return name }
+    second = pair_at(name + 2)
+    slashes = is_slash_unit(first) && is_slash_unit(second)
+    if slashes && first == 92 && second == 92 && count > 4 { if pair_at(name + 4) == 63 && pair_at(name + 6) == 92 { return name } }
+    disk = second == 58 && !is_slash_unit(first)
+    if count < 248 {
+        if slashes { return name }
+        if disk { if pair_at(name + 4) == 0 || is_slash_unit(pair_at(name + 4)) { return name } }
+    }
+    room = four(system_call("GetFullPathNameW", name, 0, 0, 0))
+    at = system_memory(room * 2 + 16)
+    full = at + 16
+    got = four(system_call("GetFullPathNameW", name, room, full, 0))
+    if got == 0 || got >= room {
+        system_free(at)
+        return name
+    }
+    system_free(name)
+    var start = 0
+    var skip = 0
+    if got > 2 && pair_at(full + 2) == 58 && pair_at(full + 4) == 92 { start = 4 }
+    if got > 2 && pair_at(full) == 92 && pair_at(full + 2) == 92 {
+        // \\.\ คืออุปกรณ์ และ \\server\share คือเครื่องอื่น
+        if pair_at(full + 4) == 46 { put_pair(full + 4, 63) } else if pair_at(full + 4) != 63 {
+            start = 8
+            skip = 2
+        }
+    }
+    long = bytes_of("\\\\?\\UNC\\")
+    for i in 0..start { put_pair(at + i * 2, byte_at(long + i)) }
+    system_call("memmove", at + start * 2, full + skip * 2, (got + 1 - skip) * 2)
+    return at
+}
+fn is_slash_unit(x: Int) -> Bool = x == 47 || x == 92
+
 fn is_slash(t: Int, i: Int) -> Bool = byte_of(t, i) == 47 || byte_of(t, i) == 92
 fn folder_shown(path: Int) -> Int {
     t = text_from(path + 32, path + 32 + size_of(path))
@@ -96,6 +139,12 @@ fn name_start(t: Int, end: Int) -> Int {
 fn below(folder: Int, x: Int) -> Int {
     var t = text_start(folder)
     if !is_slash(t, size_of(t) - 1) { if text_starts(t, "\\\\?\\") { t = text_append(t, "\\") } else { t = text_append(t, "/") } }
+    return text_append(t, x)
+}
+// ที่อยู่ที่โปรแกรมได้เห็นใช้ \ ตามแบบของระบบ
+fn below_shown(folder: Int, x: Int) -> Int {
+    var t = text_start(folder)
+    if !is_slash(t, size_of(t) - 1) { t = text_append(t, "\\") }
     return text_append(t, x)
 }
 // C: คือโฟลเดอร์ปัจจุบันของดิสก์นั้น จึงต้องเหลือ \ ไว้
@@ -138,12 +187,13 @@ fn handle_of(file: Int) -> Int {
 }
 // how: 1 ไฟล์ใหม่ที่ห้ามมีอยู่แล้ว 3 ไฟล์ที่มีอยู่ โปรแกรมอื่นอ่าน เขียน และลบได้ระหว่างที่เปิด
 fn file_at(path: Int, may: Int, how: Int, flags: Int) -> Int {
-    name = wide(path)
+    name = wide_place(path)
     return freed(name, system_call("CreateFileW", name, may, 7, 0, how, flags, 0))
 }
 fn open_file(path: Int) -> Int = file_at(path, 0x80000000, 3, 128)
+// 0x00200000 คือไม่ตามลิงก์ ลิงก์ที่ไม่นำไปไหนนับเป็นชื่อที่มีอยู่แล้ว ไม่อย่างนั้นระบบสร้างไฟล์ที่ปลายลิงก์
 fn created(path: Int) -> Int {
-    file = file_at(path, 0x40000000, 1, 128)
+    file = file_at(path, 0x40000000, 1, 128 + 0x00200000)
     if is_nothing(file) { return 0 }
     return file
 }
@@ -215,23 +265,23 @@ fn screen_write(to: Int, from: Int, count: Int) -> Int {
 fn no_signals() {}
 fn on_disk(file: Int) -> Int = changed(system_call("FlushFileBuffers", file))
 fn new_folder(path: Int) -> Int {
-    name = wide(path)
+    name = wide_place(path)
     return changed(freed(name, system_call("CreateDirectoryW", name, 0)))
 }
 fn drop_file(path: Int) {
-    name = wide(path)
+    name = wide_place(path)
     system_call("DeleteFileW", name)
     system_free(name)
 }
 fn drop_folder(path: Int) {
-    name = wide(path)
+    name = wide_place(path)
     system_call("RemoveDirectoryW", name)
     system_free(name)
 }
 // how: 0 ห้ามทับ 1 แทนไฟล์เดิม 2 สำเนา 3 ชื่อที่สอง
 fn from_to(from: Int, to: Int, how: Int) -> Int {
-    a = wide(from)
-    b = wide(to)
+    a = wide_place(from)
+    b = wide_place(to)
     var done = 0
     if how == 2 { done = system_call("CopyFileW", a, b, 1) } else if how == 3 { done = system_call("CreateHardLinkW", b, a, 0) } else { done = system_call("MoveFileExW", a, b, how) }
     return changed(freed(a, freed(b, done)))
@@ -278,7 +328,7 @@ fn open_folder(path: Int) -> Int {
     t = text_until_zero(path)
     all = with_zero(below(t, "*"))
     text_drop(t)
-    name = wide(all + 32)
+    name = wide_place(all + 32)
     text_drop(all)
     at = system_memory(2048)
     file = freed(name, system_call("FindFirstFileW", name, at + 16))

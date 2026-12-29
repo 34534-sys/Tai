@@ -213,6 +213,9 @@ fn publish(from: &Path, to: &Path) -> R<()> {
 }
 
 pub(super) fn export(root: &Path, output: Option<&Path>) -> R<()> {
+    // The folder is compared with the whole name of the new one below, which on Windows starts
+    // with `\\?\`.
+    let root = &canonical(root)?;
     let mut g = Graph::verified(root, true, Purpose::Export)?;
     let dst = output
         .map(Path::to_path_buf)

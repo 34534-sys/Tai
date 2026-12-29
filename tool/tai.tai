@@ -331,8 +331,14 @@ fn digest(bytes: Array<Int>) -> String {
     return out
 }
 struct Stamp { file: String, key: String, before: String, fresh: Bool }
+// ชื่อโปรแกรมที่ไม่มีนามสกุล เช่น app.exe ได้ app แต่ .app ไม่มีนามสกุล
+fn without_ending(path: String) -> String {
+    parts = split(last_name(path), ".")
+    if len(parts) < 2 || len(parts) == 2 && parts[0] == "" { return path }
+    return slice(path, 0, len(path) - len(parts[len(parts) - 1]) - 1)
+}
 fn stamp_of(out: String, key: String) -> Stamp {
-    file = out + ".tai-cache"
+    file = without_ending(out) + ".tai-cache"
     if is_link(out) || is_link(file) { fail("build output cannot be a symlink") }
     var old = ""
     if exists(file) {

@@ -71,13 +71,20 @@ fn path_of(uri: String) -> String {
     }
     return got.value
 }
+// ที่อยู่เต็ม ไฟล์ที่ยังไม่ได้บันทึกมีแต่โฟลเดอร์ที่ถามได้
+fn place_of(path: String) -> String {
+    if exists(path) { return real_path(path) }
+    if last_name(path) == "" || !is_dir(folder_of(path)) { return path }
+    return without_slash(real_path(folder_of(path))) + "/" + last_name(path)
+}
 fn checked_text(uri: String, src: String) -> Whole_program {
     path = path_of(uri)
     var graph = graph_at("")
-    var file = "/untitled"
+    // ไม่อยู่ในโฟลเดอร์ใด ดู module_path
+    var file = "//untitled"
     if path != "" {
         file = path
-        if exists(path) { file = real_path(path) }
+        file = place_of(path)
         graph = graph_of(file)
     }
     known = Graph(graph.root, graph.packages, graph.edges, graph.pins, graph.given, graph.some, put(graph.sources, file, src), graph.apart)
@@ -89,11 +96,11 @@ fn document(uri: String, src: String, version: Int, language: Names) -> Document
     if got.ok { return Document(src, version, names, false, Issue("", 0, 0, 0, "", "")) }
     var e = got.error
     // ไฟล์ที่ยังไม่มีที่ ไม่มีไฟล์อื่นอยู่ข้าง ๆ
-    if starts_with(e, "/untitled: line ") { e = "line " + split(split(e, "/untitled: line ")[1], ":")[0] + ": unresolved import" }
+    if starts_with(e, "//untitled: line ") { e = "line " + split(split(e, "//untitled: line ")[1], ":")[0] + ": unresolved import" }
     // ไฟล์นี้เองที่บอกที่อยู่เต็ม เนื้อหาในดิสก์อาจเก่ากว่า
     path = path_of(uri)
-    var own = path + ": line "
-    if path != "" && exists(path) { own = real_path(path) + ": line " }
+    var own = ": line "
+    if path != "" { own = place_of(path) + own }
     if starts_with(e, own) { e = "line " + slice(e, len(own), len(e)) }
     // โมดูลบอกที่ของตัวเอง และไฟล์นี้ไม่ผิด
     if !starts_with(e, "line ") && contains(e, ": line ") {

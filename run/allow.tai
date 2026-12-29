@@ -78,7 +78,7 @@ fn place_reason(full: Int) -> Int {
     if full == 0 - 1001 { return reason(0 - 1) }
     if full == 0 - 1006 { return text_start("a link that leads nowhere") }
     if full == 0 - 1008 { return text_start("a name with a special meaning on Windows") }
-    return system_reason(0 - full)
+    return reason(0 - full)
 }
 fn refused(name: Int, what: Int, key: Int) -> Int {
     t = text_append(text_append(text_start(name), ": no permission to "), what)

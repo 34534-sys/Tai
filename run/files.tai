@@ -51,6 +51,7 @@ fn has_zero(t: Int) -> Bool {
     return false
 }
 fn number_too_long() -> Int = 63
+fn is_bad_name(why: Int) -> Bool = why == number_too_long()
 // เหตุผลเป็นคำเดียวกันทุกระบบ เลขติดลบคือเหตุผลของตัวรันเอง
 fn reason(why: Int) -> Int {
     if why == 0 - 1 { return text_start("file name contained an unexpected NUL byte") }
@@ -65,7 +66,7 @@ fn reason(why: Int) -> Int {
     if why == 1 || why == 13 { return text_start("permission denied") }
     if why == 20 { return text_start("not a folder") }
     if why == 21 { return text_start("is a folder") }
-    if why == number_too_long() { return text_start("file name is too long or has a character this system does not allow") }
+    if is_bad_name(why) { return text_start("file name is too long or has a character this system does not allow") }
     if why == 18 { return text_start("on another disk, use copy_file instead") }
     return system_reason(why)
 }
@@ -476,6 +477,7 @@ fn below(folder: Int, x: Int) -> Int {
     if !is_slash(t, size_of(t) - 1) { t = text_append(t, "/") }
     return text_append(t, x)
 }
+fn below_shown(folder: Int, x: Int) -> Int = below(folder, x)
 // 4 โฟลเดอร์ 8 ไฟล์ หรือลิงก์ไปไฟล์ ไม่เข้าลิงก์ไปโฟลเดอร์ จึงไม่วน
 fn kind_of(full: Int, kind: Int) -> Int {
     if kind == 4 || kind == 8 { return kind }
@@ -604,7 +606,7 @@ fn app_folder(name: Int) -> Int {
         text_drop(base)
         return no
     }
-    t = with_zero(below(base, name))
+    t = with_zero(below_shown(base, name))
     text_drop(base)
     why = new_folders(t)
     var code = 0

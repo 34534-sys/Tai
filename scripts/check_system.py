@@ -251,6 +251,11 @@ def compare(name, src, known, own):
                 for x in a:
                     if x[2] != other.get(x[0], x[2]):
                         tell("  " + first_other(x[0], x[2], other[x[0]]))
+            elif what != "exit code":
+                # What is shown below may end before the place that differs.
+                at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+                part = slice(max(0, at - 120), at + 200)
+                tell(f"  {what}: the first other character is number {at}\n    core {a[part]!r}\n    own  {b[part]!r}")
             tell(f"  {what}\n    core {str(a)[:1200]!r}\n    own  {str(b)[:1200]!r}")
     return False
 

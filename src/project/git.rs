@@ -168,7 +168,7 @@ fn signer(clone: &str, tag: &str, commit: &str, scrap: &Path) -> R<Option<String
 }
 /// A path for a program that does not know the long form of Windows, `\\?\C:\a`, which
 /// `canonicalize` gives there. Git makes no folder with such a name.
-fn plain(path: &str) -> String {
+pub(super) fn plain(path: &str) -> String {
     if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{share}");
     }

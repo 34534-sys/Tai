@@ -106,7 +106,7 @@ fn low_thai_system() -> Int = give_truth(bit_and(system_call("GetUserDefaultUILa
 fn low_forget(path: Int) -> Int {
     p = for_system(path)
     // ไฟล์ของ git อ่านได้อย่างเดียว ซึ่งระบบไม่ยอมลบ
-    name = wide(p + 32)
+    name = wide_place(p + 32)
     system_call("SetFileAttributesW", name, 128)
     system_free(name)
     drop_file(p + 32)

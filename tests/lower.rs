@@ -653,6 +653,15 @@ fn on_both_cpus(name: &str, all: &str) {
     })
 }
 fn same_with_files(name: &str, cpu: &str, all: &[&str]) {
+    // `d/sub/q/.` is a new file `d/sub/q` for Windows and a folder that is not there for a Mac, whose
+    // core gives the wanted answer here. scripts/check_system.py compares it on a real Windows.
+    let all: Vec<_> = all
+        .iter()
+        .map(|x| match cpu.starts_with("windows") {
+            true => x.replace("\"d/sub/q/.\"", "\"d/sub/q/a\""),
+            false => x.to_string(),
+        })
+        .collect();
     let d = dir(name);
     let mut c = Command::new(maker());
     c.current_dir(&d.0).env("PATH", "/bin");
@@ -730,9 +739,20 @@ fn as_windows(text: &str) -> String {
             "Problem 267. (os error 267)",
             "Not a directory (os error 20)",
         ),
+        ("Support\\mine", "Support/mine"),
         (": is a folder", ": permission denied"),
         ("load .: permission denied", ". is not a Tai model file"),
         ("/: permission denied", "Is a directory (os error 21)"),
+        // `..` is taken out of the text there, although the folder before it does not exist.
+        (
+            "d/none/../../f.txt: no permission to read this, `read` under [permissions] in tai.toml does not allow it",
+            "d/none/../../f.txt: no such file or folder",
+        ),
+        // The top folder of a disk.
+        (
+            " /: no such file or folder",
+            " Is a directory (os error 21)",
+        ),
         (".: permission denied", "Is a directory (os error 21)"),
     ] {
         out = out.replace(from, to)
@@ -1388,7 +1408,7 @@ error: 0.tai: line 5: จบ"#
     let src = r#"make_dir("a\\b/c")
 write_text("a\\b\\c\\d.txt", "x")
 print(list_files("a\\b"), file_name("a\\b"), read_text("a/b/c\\d.txt"))
-print(ends_with(app_data_dir("mine"), "apps/mine"), list_dir("apps"))
+print(ends_with(app_data_dir("mine"), "apps\\mine"), list_dir("apps"))
 r = run("sh", ["-c", "printf '[%s]' \"$@\"", "x", "a b", "c\\", "d\\\"", "", "ก", "\\\\ \\"])
 print(r.output, r.code)
 for x in ["x.bat", "a.CMD", "no such", "./none"] { print(attempt(run(x, [])).error) }
@@ -1397,6 +1417,13 @@ r2 = run("sh", ["-c", "head -c 300000 /dev/zero | tr '\\0' a >&2; head -c 300000
 print(len(r2.output), len(r2.error))
 print(attempt(run("sh", ["-c", "yes >&2"])).error)
 print(attempt(run("sh", ["-c", "yes"])).error)
+var deep = "deep"
+for i in 0..12 { deep = deep + "/abcdefghijklmnopqrstuvwxyz" }
+make_dir(deep)
+write_text(deep + "/a.txt", "far")
+overwrite_text(deep + "/a.txt", read_text(deep + "/a.txt") + " away")
+move_file(deep + "/a.txt", deep + "/b.txt")
+print(len(deep) > 260, read_text(deep + "/../abcdefghijklmnopqrstuvwxyz/b.txt"), list_files("deep") == [deep + "/b.txt"])
 "#;
     let want = r#"[a/b/c/d.txt] b x
 true [mine]
@@ -1409,6 +1436,7 @@ run: ./none: program not found
 300000 300000
 run: sh: output is larger than 64 MB, use run_live or write to a file
 run: sh: output is larger than 64 MB, use run_live or write to a file
+true far away true
 "#;
     assert_eq!(run(src, "", false), want);
     let src = r#"write_text("out\\new.txt", "1")

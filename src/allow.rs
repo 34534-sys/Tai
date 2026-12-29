@@ -5,7 +5,7 @@
 // program or the network asks here first, in every way to run a program.
 //
 // Packages are checked before the program starts, see `project::Limits`.
-use super::R;
+use super::{R, reason};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -58,7 +58,7 @@ pub fn places(folder: fn(&str) -> R<PathBuf>) -> R<Places> {
     for name in &limits.rules.app_data {
         let folder = folder(name)?;
         written.push(folder.clone());
-        let folder = real(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        let folder = real(&folder).map_err(|e| format!("{}: {}", folder.display(), reason(&e)))?;
         read.push(folder.clone());
         write.push(folder)
     }
@@ -76,7 +76,8 @@ pub fn places(folder: fn(&str) -> R<PathBuf>) -> R<Places> {
 pub fn limit(rules: Rules, base: &Path) -> R<()> {
     let real = |names: &[String]| {
         let all = names.iter().map(|name| {
-            real(&base.join(name)).map_err(|e| format!("[permissions] cannot use {name:?}: {e}"))
+            real(&base.join(name))
+                .map_err(|e| format!("[permissions] cannot use {name:?}: {}", reason(&e)))
         });
         all.collect::<R<Vec<_>>>()
     };
@@ -164,7 +165,7 @@ fn place(name: &str, what: &str, key: &str) -> R<PathBuf> {
     real(Path::new(name)).map_err(|e| match e.kind() {
         // Behind the wall not even the place of a file outside can be found.
         io::ErrorKind::PermissionDenied if WALLED.get().is_some() => refused(what, name, key),
-        _ => format!("{name}: {e}"),
+        _ => format!("{name}: {}", reason(&e)),
     })
 }
 /// Whether the program has limits at all.
@@ -208,7 +209,7 @@ pub fn take_away(name: &str) -> R<()> {
     let Some(last) = path.file_name() else {
         return Err(format!("{name}: expected the name of a file or folder"));
     };
-    let home = real(parent(path)).map_err(|e| format!("{name}: {e}"))?;
+    let home = real(parent(path)).map_err(|e| format!("{name}: {}", reason(&e)))?;
     may_write(limits, name, &home.join(last))
 }
 pub fn database(name: &str) -> R<()> {
@@ -265,7 +266,7 @@ pub fn now_own(folder: &Path) -> R<()> {
     let Some(limits) = LIMITS.get() else {
         return Ok(());
     };
-    let folder = real(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let folder = real(folder).map_err(|e| format!("{}: {}", folder.display(), reason(&e)))?;
     let mut own = limits.own.lock().unwrap_or_else(PoisonError::into_inner);
     if !own.contains(&folder) {
         own.push(folder)

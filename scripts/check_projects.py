@@ -51,7 +51,7 @@ CASES = {
            T("app", "test"), T("app/tests", "test"), X("app/tests"), T("app", "test"), ("mkdir", "app/tests"), T("app", "test")],
     "build": APP + [T("app", "build"), T("app", "build"), ("start", "app/build/debug/app"), W("app/src/main.tai", "print(1)\n"), T("app", "build"), T("app", "build", "--release"),
         T("app", "build", "-o", "x"), T("app", "build", "-o", "x"), T("app", "build", "-o", "no/x"), ("start", "app/x"), W("app/build/debug/app", "other"),
-        T("app", "build"), X("app/build/debug/app"), T("app", "build"), W("app/build/debug/app.tai-cache", "other"), T("app", "build"), X("app/build/debug/app.tai-cache"), T("app", "build"),
+        T("app", "build"), X("app/build/debug/app"), T("app", "build"), W("app/build/debug/app.tai-cache", "other"), T("app", "build"), X("app/build/debug/app.tai-cache"), T("app", "build"), T("app", "build", "-o", "x.v1"), T("app", "build", "-o", "x.v1"), T("app", "build", "-o", ".x"),
         W("app/src/main.tai", "print(\n"), T("app", "build"), T("app", "check"), T("app", "run"), X("app/src/main.tai"), T("app", "check"), T("app", "run"), T("app", "build")],
     "graph": LIBS + APP + [T("two", "add", "../one"), T("three", "add", "../one"), T("app", "add", "../two"), T("app/src", "add", "../../three"), *look, T("one", "add", "../two"),
         W("app/src/main.tai", "import two\nimport three\nprint(two_double(1), three_double(2))\n"), T("app", "run"), W("one/src/lib.tai", "fn one_double(x) = x * 5\n"), T("app", "run"),

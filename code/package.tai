@@ -571,7 +571,7 @@ fn locked_graph(root: String, strict: Bool) -> Graph {
     lock = root + "/tai.lock"
     if strict || len(g.pins) > 0 || exists(lock) {
         got = attempt(read_text(lock))
-        if !got.ok { fail(f"{lock}: No such file or directory (os error 2), inspect local sources then run tai lock") }
+        if !got.ok { fail(got.error + ", inspect local sources then run tai lock") }
         if got.value != lock_text(g.pins) {
             lines = split(got.value, "\n")
             var changed: Array<String> = []
@@ -599,12 +599,19 @@ fn owner_of(g: Graph, file: String) -> String {
 }
 // ไฟล์ที่ import n ในไฟล์นี้หมายถึง หรือว่าง
 fn module_path(g: Graph, from: String, n: String) -> String {
+    // ข้อความใน editor ที่ยังไม่มีไฟล์
+    if from == "//untitled" { return "" }
     var ends = [".tai", ".nora"]
     if ends_with(from, ".nora") { ends = [".nora", ".tai"] }
     owner = owner_of(g, from)
     var dirs = [folder_of(from)]
     if owner != "" { dirs = push(dirs, owner + "/src") }
-    for dir in dirs { for x in ends { if exists(f"{dir}/{n}{x}") { return real_path(f"{dir}/{n}{x}") } } }
+    for dir in dirs { for x in ends {
+        // โฟลเดอร์บนสุดลงท้ายด้วย / อยู่แล้ว และ // ขึ้นต้นชื่อของเครื่องอื่นบน Windows
+        var file = f"{dir}/{n}{x}"
+        if ends_with(dir, "/") { file = f"{dir}{n}{x}" }
+        if exists(file) { return real_path(file) }
+    } }
     if owner != "" { if has(g.edges[owner], n) { return g.edges[owner][n] + "/src/lib.tai" } }
     return ""
 }

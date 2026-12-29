@@ -89,6 +89,13 @@ static char *w_path(const wide *name) {
     for (char *p = out; *p; p++) if (*p == '\\') *p = '/';
     return out;
 }
+// A name longer than this has to be a whole one that starts with `\\?\`.
+static int w_too_long(const wide *name) {
+    int whole = name[0] == '\\' && name[1] == '\\' && name[2] == '?';
+    if (whole || w_length(name) < 260) return 0;
+    w_last = 3;
+    return 1;
+}
 static wide *w_from(const char *start, const char *path) {
     char all[5000];
     snprintf(all, sizeof all, "%s%s", start, path);
@@ -97,6 +104,37 @@ static wide *w_from(const char *start, const char *path) {
 }
 static wide *w_full(const char *path) { return w_from("\\\\?\\C:", path); }
 static wide *w_shared(const char *path) { return w_from("\\\\?\\UNC\\server\\share", path); }
+// The whole name, with `.` and `..` taken out of the text and not looked up. `C:\a` is `/a` here.
+WINDOWS static unsigned GetFullPathNameW(const wide *name, unsigned room, wide *to, void *none) {
+    CHECK(!none && (room || !to));
+    char *t = w_text(name), all[70000] = "", out[70000], *start = out;
+    for (char *p = t; *p; p++) if (*p == '/') *p = '\\';
+    CHECK(strlen(t) < 60000);
+    if (!strcasecmp(t, "NUL")) strcpy(out, "\\\\.\\NUL");
+    else {
+        int share = w_share(t), disk = !strncmp(t, "C:", 2);
+        char *rest = t + (share ? share : disk ? 2 : 0);
+        if (*rest != '\\') { CHECK(getcwd(all, 5000)); strcat(all, "\\"); }
+        strcat(all, rest);
+        for (char *p = all; *p; p++) if (*p == '/') *p = '\\';
+        size_t n = strlen(all);
+        int folder = n && all[n - 1] == '\\';
+        start += sprintf(out, "%s", share ? "\\\\server\\share" : "C:");
+        char *end = start, *kept;
+        for (char *part = strtok_r(all, "\\", &kept); part; part = strtok_r(0, "\\", &kept)) {
+            if (!strcmp(part, ".")) continue;
+            if (!strcmp(part, "..")) { while (end > start && *--end != '\\') {} *end = 0; continue; }
+            end += sprintf(end, "\\%s", part);
+        }
+        if (folder || end == start) strcpy(end, "\\");
+    }
+    free(t);
+    wide *got = w_new(out);
+    unsigned n = w_length(got);
+    if (room > n) memcpy(to, got, 2 * n + 2); else n++;
+    free(got);
+    return n;
+}
 // ---- What a handle stands for ----
 struct thing { struct rusage used; int kind, share, file, process, status, done, follows, passes; pthread_t thread; DIR *folder; char *path; };
 enum { NOTHING, FILE_, PLACE, FOLDER, PROCESS, THREAD };
@@ -156,6 +194,7 @@ WINDOWS static int DuplicateHandle(word from, word x, word to, word *out, unsign
 // ---- Files ----
 WINDOWS static word CreateFileW(const wide *name, unsigned may, unsigned share, void *none, unsigned how, unsigned flags, void *no) {
     CHECK(share == 7 && !none && !no);
+    if (w_too_long(name)) return -1;
     char *path = w_path(name);
     struct thing own = {.kind = FILE_};
     struct stat s;
@@ -170,9 +209,14 @@ WINDOWS static word CreateFileW(const wide *name, unsigned may, unsigned share, 
         own.share = w_share(strncmp(t, "\\\\?\\", 4) ? t : t + 4);
         free(t);
     } else {
-        CHECK(flags == 128 && (how == 1 || how == 3));
-        if (how == 3 && !stat(path, &s) && S_ISDIR(s.st_mode)) { errno = EACCES; got = -1; }
-        else got = own.file = open(path, (how == 1 ? O_CREAT | O_EXCL : 0) | (may == 0xc0000000 ? O_RDWR : may == 0x40000000 ? O_WRONLY : O_RDONLY) | O_CLOEXEC, 0666);
+        CHECK((how == 1 && (flags | 0x00200000) == 0x00200080) || (how == 3 && flags == 128));
+        // The top folder of a disk is no path to a file, others are not permitted.
+        size_t end = w_length(name);
+        int top = end && name[end - 1] == '\\';
+        // Without the flag a new file is made where a link leads.
+        int through = how == 1 && follows && !lstat(path, &s) && S_ISLNK(s.st_mode) && stat(path, &s);
+        if (how == 3 && !stat(path, &s) && S_ISDIR(s.st_mode)) { errno = top ? ENOENT : EACCES; got = -1; }
+        else got = own.file = open(path, (how == 1 ? O_CREAT | (through ? 0 : O_EXCL) : 0) | (may == 0xc0000000 ? O_RDWR : may == 0x40000000 ? O_WRONLY : O_RDONLY) | O_CLOEXEC, 0666);
         free(path);
     }
     if (got < 0) { w_failed(); if (how == 1 && w_last == 183) w_last = 80; return -1; }
@@ -215,6 +259,7 @@ WINDOWS static unsigned GetFinalPathNameByHandleW(word x, wide *to, unsigned roo
 }
 #define ONE(name, call) \
     WINDOWS static int name(const wide *path) { \
+        if (w_too_long(path)) return 0; \
         char *p = w_path(path); \
         int got = call(p); \
         free(p); \
@@ -224,6 +269,7 @@ ONE(DeleteFileW, unlink)
 ONE(RemoveDirectoryW, rmdir)
 WINDOWS static int CreateDirectoryW(const wide *path, void *none) {
     CHECK(!none);
+    if (w_too_long(path)) return 0;
     char *p = w_path(path);
     int got = mkdir(p, 0777);
     free(p);
@@ -692,7 +738,7 @@ WINDOWS static void *w_found(const char *owner, const char *name) { return windo
 #define Q(f) {"winsqlite3.dll", "sqlite3_" #f, w_sql_##f},
 static struct { const char *owner, *name; void *at; } windows_own[] = {
     K(MultiByteToWideChar) K(WideCharToMultiByte) K(GetStdHandle) K(CloseHandle) K(SetHandleInformation) K(DuplicateHandle) K(CreateFileW)
-    K(GetFileInformationByHandle) K(GetFileInformationByHandleEx) K(GetFinalPathNameByHandleW) K(DeleteFileW) K(RemoveDirectoryW) K(CreateDirectoryW)
+    K(GetFileInformationByHandle) K(GetFileInformationByHandleEx) K(GetFinalPathNameByHandleW) K(GetFullPathNameW) K(DeleteFileW) K(RemoveDirectoryW) K(CreateDirectoryW)
     K(MoveFileExW) K(CreateHardLinkW) K(CopyFileW) K(SetFilePointerEx) K(FlushFileBuffers) K(ReadFile) K(WriteFile) K(GetConsoleMode) K(WriteConsoleW)
     K(ReadConsoleW) K(FindFirstFileW) K(FindNextFileW) K(FindClose) K(GetCommandLineW) K(LocalFree) K(GetEnvironmentVariableW) K(GetSystemDirectoryW)
     K(SearchPathW) K(CreateProcessW) K(WaitForSingleObject) K(GetExitCodeProcess) K(TerminateProcess) K(CreateThread) K(CreatePipe)

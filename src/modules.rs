@@ -39,7 +39,11 @@ impl Program {
 /// Names the main file in an error the way it was given, not by its full path.
 fn as_given(path: &str, e: String) -> String {
     match Path::new(path).canonicalize() {
-        Ok(full) => e.replace(&format!("{}:", full.display()), &format!("{path}:")),
+        Ok(full) => [full.display().to_string(), project::shown(&full)]
+            .iter()
+            .fold(e, |e, full| {
+                e.replace(&format!("{full}:"), &format!("{path}:"))
+            }),
         Err(_) => e,
     }
 }
@@ -135,7 +139,12 @@ pub fn separated(path: &str, block: &Block, here: bool) -> R<Vec<separate::Packa
 }
 pub fn load_buffer(path: &Path, buffer: Option<&str>) -> R<Program> {
     let file = if buffer.is_some() && !path.exists() {
-        path.to_path_buf()
+        // The files next to it have the whole name of the folder.
+        let folder = path.parent().and_then(|x| x.canonicalize().ok());
+        match (folder, path.file_name()) {
+            (Some(folder), Some(name)) => folder.join(name),
+            _ => path.to_path_buf(),
+        }
     } else {
         path.canonicalize()
             .map_err(|e| format!("{}: {}", path.display(), reason(&e)))?
@@ -228,7 +237,10 @@ fn expand(
         return Ok(*at);
     }
     if stack.contains(&file) || stack.len() >= 64 {
-        return Err(format!("cyclic or too deep import: {}", file.display()));
+        return Err(format!(
+            "cyclic or too deep import: {}",
+            project::shown(&file)
+        ));
     }
     let src = match buffer {
         Some(s) => std::borrow::Cow::Borrowed(s),
@@ -256,7 +268,7 @@ fn expand(
         let name = relative(&file, stack[0].parent().ok_or("invalid source path")?);
         parser::module_block_of(name, &src, read)?
     } else {
-        read(&src).map_err(|e| format!("{}: {e}", file.display()))?
+        read(&src).map_err(|e| format!("{}: {e}", project::shown(&file)))?
     };
     let mut steps = steps.into_iter();
     let parsed = match apart {
@@ -276,7 +288,7 @@ fn expand(
         match stmt {
             Stmt::Import(n) => {
                 let module = graph.module(&file, &n).map_err(|e| {
-                    let here = file.display();
+                    let here = project::shown(&file);
                     match e.strip_prefix(&format!("{here}: ")) {
                         Some(e) => format!("{here}: line {line}: {e}"),
                         None => format!("line {line}: {e}"),
@@ -285,7 +297,7 @@ fn expand(
                 if module == file {
                     return Err(format!(
                         "{}:{line}: cyclic import '{n}' resolves to this file. Rename the file to avoid shadowing the module",
-                        file.display()
+                        project::shown(&file)
                     ));
                 }
                 let before = out.block.len();
@@ -309,7 +321,7 @@ fn expand(
                 if files.is_some() && own > 0 && out.block.len() > before {
                     return Err(format!(
                         "{}:{line}: move 'import {n}' above the other statements to build this program",
-                        file.display()
+                        project::shown(&file)
                     ));
                 }
             }
@@ -320,7 +332,7 @@ fn expand(
             _ if stack.len() > 1 => {
                 return Err(format!(
                     "{}:{line}: modules accept definitions and imports only",
-                    file.display()
+                    project::shown(&file)
                 ));
             }
             _ => {

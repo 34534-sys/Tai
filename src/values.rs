@@ -1041,6 +1041,10 @@ fn reason(e: &std::io::Error) -> String {
         InvalidFilename => "file name is too long or has a character this system does not allow",
         CrossesDevices => "on another disk, use copy_file instead",
         InvalidData => "not UTF-8 text",
+        // Windows says it in other words.
+        InvalidInput if e.to_string().contains("cannot contain NULs") => {
+            "file name contained an unexpected NUL byte"
+        }
         _ => return e.to_string(),
     }
     .into()

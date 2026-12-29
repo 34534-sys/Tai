@@ -83,6 +83,9 @@ pub fn call(name: &str, args: &[Value]) -> R<Value> {
         return Err(format!("invalid arguments for {name}"));
     };
     allow::run(program)?;
+    if program.is_empty() {
+        return Err(format!("{name}: : program not found"));
+    }
     let mut command = Command::new(program.as_str());
     for x in list.iter() {
         let Text(s) = &x else {

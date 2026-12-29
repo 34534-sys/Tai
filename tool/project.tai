@@ -517,7 +517,8 @@ fn vendor_packages(asked: String) {
     }
 }
 fn without_slash(path: String) -> String {
-    if path == "/" { return "" }
+    // / และ C:/
+    if ends_with(path, "/") { return slice(path, 0, len(path) - 1) }
     return path
 }
 fn absolute_path(path: String) -> String {
