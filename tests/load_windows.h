@@ -102,9 +102,11 @@ static word w_handle(struct thing x) {
     things[i] = malloc(sizeof x);
     *things[i] = x;
     pthread_mutex_unlock(&w_lock);
-    return 0x1000 + i * 4;
+    // One for FindFirstFileW is an address, in which bit 31 may well be set.
+    return (x.kind == FOLDER ? 0x1f300000000 | 0x80000000 : 0) + 0x1000 + i * 4;
 }
 static struct thing *w_thing(word x, int kind) {
+    if (kind == FOLDER) { CHECK(x >> 31 == (0x1f300000000 | 0x80000000) >> 31); x &= 0x7fffffff; }
     CHECK(x >= 0x1000 && x < 0x1000 + 4096 * 4 && x % 4 == 0);
     struct thing *out = things[(x - 0x1000) / 4];
     CHECK(out && (!kind || out->kind == kind));
@@ -339,7 +341,7 @@ WINDOWS static int FindClose(word x) {
     closedir(own->folder);
     own->folder = 0;
     own->kind = PLACE;
-    return CloseHandle(x);
+    return CloseHandle(x & 0x7fffffff);
 }
 // ---- Programs ----
 // The words of a line as the library of C takes them apart.

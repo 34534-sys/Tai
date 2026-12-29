@@ -31,6 +31,8 @@ fn number_too_long() -> Int = 38
 fn number_in_use() -> Int = 1010048
 fn last_wrong() -> Int = four(system_call("GetLastError"))
 fn system_wrong() -> Int = known_wrong(last_wrong())
+// สิ่งที่เปิดไม่ได้คือ -1 ทั้ง 64 บิต เลขของโฟลเดอร์ที่กำลังอ่านเป็นที่อยู่ ซึ่งบิตที่ 31 เป็น 1 ได้
+fn is_nothing(x: Int) -> Bool = x == 0 - 1
 // ผลของฟังก์ชันที่ให้ศูนย์เมื่อผิด
 fn changed(done: Int) -> Int {
     if four(done) == 0 { return system_wrong() }
@@ -136,7 +138,7 @@ fn file_at(path: Int, may: Int, how: Int, flags: Int) -> Int {
 fn open_file(path: Int) -> Int = file_at(path, 0x80000000, 3, 128)
 fn created(path: Int) -> Int {
     file = file_at(path, 0x40000000, 1, 128)
-    if is_minus(file) { return 0 }
+    if is_nothing(file) { return 0 }
     return file
 }
 fn number_of(file: Int) -> Int = file
@@ -146,7 +148,7 @@ fn close(file: Int) { system_call("CloseHandle", file) }
 fn allowed(number: Int, mode: Int) -> Int = 0
 fn readable(path: Int) -> Int {
     file = open_file(path)
-    if is_minus(file) { return system_wrong() }
+    if is_nothing(file) { return system_wrong() }
     close(file)
     return 0
 }
@@ -236,7 +238,7 @@ fn own_number() -> Int = four(system_call("GetCurrentProcessId"))
 // 0x02000000 คือเปิดโฟลเดอร์ได้ 0x00200000 คือไม่ตามลิงก์
 fn about_file(path: Int, link: Bool, at: Int) -> Int {
     file = file_at(path, 0, 3, 0x02000000 + memory_truth(link) * 0x00200000)
-    if is_minus(file) { return system_wrong() }
+    if is_nothing(file) { return system_wrong() }
     var why = changed(system_call("GetFileInformationByHandle", file, at))
     marks = half_at(at)
     size = half_at(at + 32) * 0x100000000 + half_at(at + 36)
@@ -256,7 +258,7 @@ fn about_file(path: Int, link: Bool, at: Int) -> Int {
 }
 fn full_path(path: Int) -> Int {
     file = file_at(path, 0, 3, 0x02000000)
-    if is_minus(file) { return 0 }
+    if is_nothing(file) { return 0 }
     at = system_memory(65544)
     count = four(system_call("GetFinalPathNameByHandleW", file, at, 32768, 0))
     why = last_wrong()
@@ -274,7 +276,7 @@ fn open_folder(path: Int) -> Int {
     text_drop(all)
     at = system_memory(2048)
     file = freed(name, system_call("FindFirstFileW", name, at + 16))
-    if is_minus(file) { return freed(at, 0) }
+    if is_nothing(file) { return freed(at, 0) }
     put_word(at, file)
     put_word(at + 8, 0)
     return at
@@ -591,7 +593,7 @@ fn new_line() -> Int {
     system_call("WSAStartup", 0x0202, room)
     system_free(room)
     line = system_call("socket", 2, 1, 0)
-    if !is_minus(line) { keep_here(line) }
+    if !is_nothing(line) { keep_here(line) }
     return line
 }
 fn keep_here(line: Int) { passes_on(line, 0) }

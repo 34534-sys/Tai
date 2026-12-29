@@ -2784,6 +2784,8 @@ fn replaced(w: Around, b: Body, n: String, args: Array, slot: Int) -> Got {
     new = low_call(w, own.b, "@value_put", [own.tag, own.v, key.v, value.tag, value.v])
     c = dropped(w, new.b, key)
     if of.type == "" { return Got(c, new.v, "", true, own.tag, []) }
+    // ก้อนเดิมเสมอ และ changed_in ไม่พาค่าใหม่ออกจากลูป เลขที่ได้ในลูปจึงใช้หลังลูปไม่ได้
+    if slot >= 0 && has(w.names, f"alone {slot}") { return Got(c, of.v, of.type, true, -1, []) }
     return Got(c, new.v, of.type, true, -1, [])
 }
 fn same_kind(type: String, wanted: String) -> Bool = type != "" && first_name(whole_name(type)) == first_name(wanted)

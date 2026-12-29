@@ -148,6 +148,33 @@ fn numbers_and_ways() {
         ],
     )
 }
+/// The kind of a place is known only while the program runs, in a loop that owns the Array and may
+/// go round no time at all. The Array is used after the loop.
+#[test]
+fn places_of_unknown_kind_in_a_loop() {
+    let body = |type_: &str, first: &str, change: &str| {
+        format!(
+            "fn f(n: Int) -> Array<{type_}> {{\n    var ys: Array<{type_}> = {first}\n    xs: Array = [0, 1]\n    for i in 0..n {{\n        k = xs[i % 2]\n        {change}\n    }}\n    return ys\n}}\nprint(f(0))\nprint(f(1), f(3))\n"
+        )
+    };
+    let whole = |change: &str| body("Int", "[1, 1, 1]", change);
+    let all = [
+        whole("ys[k] = i"),
+        whole("ys[k] += i"),
+        whole("ys = set_at(ys, k, i)"),
+        whole("for j in xs { ys[j] = i }"),
+        whole("if i > 0 { ys[k] = k }"),
+        whole("ys[k] = i\n        ys = push(ys, i)"),
+        whole("ys[xs[1] + i] = 5"),
+        body("Bool", "[true, false, true]", "ys[k] = i > 0"),
+        body("Float64", "[1.0, 2.0, 3.5]", "ys[k] = f64(i)"),
+        format!(
+            "struct P {{ x: Int, a: Array<Int> }}\n{}",
+            body("P", "[P(1, [1]), P(2, [2])]", "ys[k] = P(i, [i])")
+        ),
+    ];
+    same("places", &all.each_ref().map(|x| &**x));
+}
 #[test]
 fn short_texts_of_numbers() {
     let src = "print(5.0, -0.5, 0.1, 0.30000000000000004, 1e21, 1e-7, 123456789.125, 1e23, 9007199254740993.0)\nprint(1.7976931348623157e308, 2.2250738585072014e-308, 5e-324, 1e999, -1e999, 1e999 - 1e999)\nprint(pow(2.0, 0.0 - 25.0), pow(2.0, 100.0), 0.0 - 0.0)\nfn next(x: Int) -> Int = (x * 1103515245 + 12345) % 2147483648\nvar s = 7\nfor i in 0..3000 {\n    s = next(s)\n    a = s\n    s = next(s)\n    e = s / 1024 % 2140 - 1090\n    x = f64(a) * 4194304.0 + f64(s / 512)\n    print(x * pow(2.0, f64(e / 2)) * pow(2.0, f64(e - e / 2)), f64(a % 100000) / 1000.0, -f64(a) / 7.0)\n}\n";
