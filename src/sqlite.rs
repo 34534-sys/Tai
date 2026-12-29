@@ -162,11 +162,24 @@ impl Connection {
         };
         db.check(rc)?;
         db.command("PRAGMA foreign_keys = ON")?;
+        db.erase()?;
         if super::allow::limited() {
             // SAFETY: the connection is open, and `stay` needs no data.
             db.check(unsafe { sqlite3_set_authorizer(db.raw, Some(stay), ptr::null_mut()) })?
         }
         Ok(db)
+    }
+    /// What is deleted must not stay in the file, whatever this SQLite was made to do. Those
+    /// that are attached later do the same.
+    fn erase(&self) -> R<()> {
+        let s = self.prepare("PRAGMA secure_delete = ON")?;
+        // SAFETY: the statement is open until s is dropped, and a row has the value it answers.
+        let on = unsafe { sqlite3_step(s.raw) == ROW && sqlite3_column_int64(s.raw, 0) == 1 };
+        if on {
+            Ok(())
+        } else {
+            Err("SQLite: cannot erase what is deleted".into())
+        }
     }
     fn error(&self) -> String {
         // SAFETY: copy the borrowed error before another call on this connection.
