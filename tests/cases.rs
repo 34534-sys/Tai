@@ -84,7 +84,16 @@ fn correct_programs_agree_in_every_mode() {
                         if mode == "native" {
                             build.arg("--native");
                         }
-                        passed(case, build.output().unwrap());
+                        let built = build.output().unwrap();
+                        // The Rust core links SQLite into a native program only on macOS.
+                        if mode == "native" && stem == "deleted_rows" && !cfg!(target_os = "macos")
+                        {
+                            let err = clean(&built.stderr);
+                            assert!(!built.status.success(), "{case:?} is built here now");
+                            assert!(err.contains("requires macOS"), "{case:?}: {err}");
+                            continue;
+                        }
+                        passed(case, built);
                         let out = passed(case, command(&exe).arg(folder(mode)).output().unwrap());
                         assert_eq!(out, run, "{case:?} {mode}");
                         fs::remove_file(exe).unwrap();
