@@ -63,6 +63,8 @@ fn path_of(uri: String) -> String {
     }
     got = attempt(from_bytes(out))
     if !got.ok { return "" }
+    // Windows มี / นำหน้าชื่อดิสก์: /C:/a.tai
+    if own_system() == 2 && is_full(slice(got.value, 1, len(got.value))) { return slice(got.value, 1, len(got.value)) }
     return got.value
 }
 fn checked_text(uri: String, src: String) -> Whole_program {

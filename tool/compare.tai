@@ -1,5 +1,6 @@
 // tai compare: รันหลายโปรแกรมสลับกัน วัดแต่ละตัว แล้วบอกว่าตัวใดควรเก็บ กติกาเดียวกับ src/compare.rs
 import low
+import sources
 
 fn compare_usage() -> String = "usage: tai compare FILE.tai FILE.tai... [--min-score N] [--runs N] [-- ARGS...]"
 struct Contest { files: Array<String>, has_least: Bool, least: Float64, runs: Int, words: Array<String> }
@@ -248,7 +249,9 @@ fn report_of(all: Array<Runner>, o: Contest, external: Bool) -> String {
     if !scored { out = out + "note: no program printed a score, so quality was not compared\n" }
     if o.runs < 3 { out = out + "note: fewer than 3 runs cannot show how much the time varies\n" }
     for r in rows { if r.spread >= time_noise() && r.spread > r.time * 0.1 { out = out + f"note: the time of {r.name} varies, try more --runs\n" } }
-    if external { out = out + "note: memory is the largest single program, not the sum of programs started by run or run_live\n" }
+    if external {
+        if own_system() == 2 { out = out + "note: programs started by run or run_live are not measured\n" } else { out = out + "note: memory is the largest single program, not the sum of programs started by run or run_live\n" }
+    }
     return out
 }
 fn verdicts_or_none(rows: Array<Row>) -> Array<Verdict> {

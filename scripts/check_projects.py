@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 known, new = (os.path.abspath(x) for x in sys.argv[1:3])
 part = sys.argv[3] if len(sys.argv) > 3 else ""
+# What starts the programs that NEW builds, when they are for another system: tests/load.c.
+loader = os.environ.get("TAI_LOADER", "").split()
 TOP = os.path.realpath(tempfile.mkdtemp(prefix="tai-projects-"))
 W = lambda path, text: ("write", path, text)
 X = lambda path: ("remove", path)
@@ -105,7 +107,7 @@ def state(root):
             elif os.path.isdir(p): out[short] = "folder"
             else:
                 data = open(p, "rb").read()
-                out[short] = f"{os.stat(p).st_mode & 0o777:o} " + ("program" if data[:4] == b"\xcf\xfa\xed\xfe" else plain(data.decode("utf-8", "replace"), root))
+                out[short] = f"{os.stat(p).st_mode & 0o777:o} " + ("program" if data[:4] in (b"\xcf\xfa\xed\xfe", b"\x7fELF") or data[:2] == b"MZ" else plain(data.decode("utf-8", "replace"), root))
     return out
 def play(tai, steps, root, language):
     os.makedirs(root + "/git"); os.makedirs(root + "/tmp")
@@ -129,7 +131,7 @@ def play(tai, steps, root, language):
             open(d + "/src/lib.tai", "w").write(text)
             for w in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "-m", tag], ["tag", "-f", tag]): call(["git", *w], d)
         elif os.path.isdir(os.path.join(root, s[1])) or s[0] == "start":
-            r = call([tai, *s[2]] if s[0] == "tai" else [f"{root}/{s[1]}"], s[1] if s[0] == "tai" else "")
+            r = call([tai, *s[2]] if s[0] == "tai" else [*(loader if tai == new else []), f"{root}/{s[1]}"], s[1] if s[0] == "tai" else "")
             seen.append((" ".join(s[2] if s[0] == "tai" else ["start"]), r.returncode, plain(r.stdout, root), plain(r.stderr, root), state(root)))
         else: seen.append(("no folder " + s[1], 0, "", "", {}))
     return seen

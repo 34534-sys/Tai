@@ -14,7 +14,7 @@ fn started_pieces(json: Bool) -> Place {
     texts = sources()
     var names: Array<String> = []
     for n in run_files() { names = push(names, "run/" + n) }
-    s = new_session(own_cpu(), json, texts, runner_of(texts, names))
+    s = new_session(own_cpu(), own_system(), json, texts, runner_on(texts, names, own_system()))
     base = low_region(session_room())
     low_put(base + data_at(), session_data())
     low_pieces(json, base + data_at() + 640)
@@ -41,7 +41,7 @@ fn ran_piece(place: Place, source: String) -> Ran {
     low_put(base + data_at() + p.data_at, p.data)
     // ตารางข้อความผิดของชิ้นนี้ และไม่มีข้อผิดพลาดของชิ้นก่อน ดู run/system.tai
     for x in [[40, p.table], [0, 0], [56, 0], [600, 0]] { low_put(base + data_at() + x[0], low_bytes(x[1], 8)) }
-    names = system_names(p.s.cpu, 0, p.s.made.shared.system)
+    names = system_names(p.s.cpu, p.s.system, p.s.made.shared.system)
     for i in p.first..len(names) {
         both = owner_and_name(names[i], "")
         low_link(base + links_at() + 8 * i, both[0], both[1])

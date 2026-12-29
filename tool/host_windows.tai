@@ -1,0 +1,320 @@
+// สิ่งที่คำสั่ง tai ทำต่างจาก Mac บน Windows ฟังก์ชันในนี้แทนฟังก์ชันชื่อเดียวกันใน host.tai
+//
+// ระบบนี้ไม่มี execv โปรแกรมที่ต้องเริ่มใหม่จึงเป็นโปรแกรมลูกที่ใช้จอเดียวกัน และ tai รอแล้วจบด้วยเลขเดียวกัน
+// ฟังก์ชันที่ลงท้ายด้วย _told และขึ้นต้นด้วย piece_ แทนฟังก์ชันของระบบในโปรแกรมที่โหลดมา
+// handle ของระบบหารด้วยสี่ลงตัวเสมอ เลข 97 ถึง 99 จึงใช้แทนแป้นพิมพ์ จอ และช่องข้อผิดพลาดของโปรแกรมนั้นได้
+
+// ---- โหลดโปรแกรม ----
+
+// 0x800 คือหาในโฟลเดอร์ของระบบเท่านั้น
+fn function_in(owner: Int, name: Int) -> Int {
+    file = wide(owner)
+    library = system_call("LoadLibraryExW", file, 0, 0x800)
+    system_free(file)
+    if library == 0 { return 0 }
+    return system_call("GetProcAddress", library, name)
+}
+fn code_ready(at: Int, size: Int) {
+    old = system_memory(8)
+    system_call("VirtualProtect", at, size, 0x20, old)
+    system_free(old)
+}
+fn given_name(name: Int, path: Int) -> Int {
+    if same_name(name, "GetCommandLineW") { return code_here("@line_given") }
+    return 0
+}
+fn words_given(words: Int) {
+    var line = text_new(256)
+    for i in 0..size_of(words) {
+        if i > 0 { line = text_append(line, " ") }
+        line = quoted_word(line, list_item(words, i), i == 0)
+    }
+    line = with_zero(line)
+    put_word(cell_at(408) + 65576, wide(line + 32))
+    text_drop(line)
+}
+fn line_given() -> Int = word_at(cell_at(408) + 65576)
+// ที่เริ่มของโปรแกรมใช้ stack ของเธรดที่เริ่มมัน จึงได้เธรดของตัวเองซึ่งจองไว้เท่าที่มันขอ มันจบทั้งโปรเซสเอง
+fn begin_loaded(start: Int, room: Int, words: Int) {
+    thread = system_call("CreateThread", 0, room, start, 0, 0x10000, 0)
+    if thread == 0 {
+        say_text(text_append(text_append(text_start("error: cannot start the program: "), system_reason(system_wrong())), "\n"))
+        leave(1)
+    }
+    thread_done(thread)
+}
+
+// ---- โปรแกรมลูกแทน execv ----
+
+fn low_again(words: Int) -> Int {
+    send()
+    keep = for_system_all(words)
+    path = own_path()
+    keep_first = list_put_first(keep, with_zero(text_until_zero(path + 16)))
+    id = started(keep_first, 0)
+    if id < 0 { return wrong_with(21, text_add_own(text_start("tai: "), reason(0 - id))) }
+    dies_with_us(id)
+    leave(waited(id))
+    return 0
+}
+fn list_put_first(all: Int, first: Int) -> Int {
+    var out = list_push(list_new(0, size_of(all)), 4, first)
+    for i in 1..size_of(all) { out = list_push(out, 4, text_start(list_item(all, i))) }
+    return out
+}
+// ผู้ที่หยุด tai หยุดโปรแกรมด้วย: โปรแกรมลูกจบเมื่อ handle นี้ปิด แต่สิ่งที่มันเริ่มเองไม่จบตาม
+fn dies_with_us(id: Int) {
+    group = system_call("CreateJobObjectW", 0, 0)
+    if group != 0 {
+        at = allocate(144)
+        for i in 0..18 { put_word(at + i * 8, 0) }
+        put_half(at + 16, 0x3000)
+        system_call("SetInformationJobObject", group, 9, at, 144)
+        system_call("AssignProcessToJobObject", group, id)
+        give_back(at, 144)
+    }
+}
+fn low_apart(words: Int) -> Int = wrong_with(21, text_start("--sandbox does not work on this system yet, only on a Mac"))
+fn end_now(code: Int) { system_call("TerminateProcess", 0 - 1, code) }
+
+// ---- ไฟล์และระบบ ----
+
+fn own_path() -> Int {
+    room = 32768
+    at = system_memory(room * 2)
+    put_word(at, 0)
+    system_call("GetModuleFileNameW", 0, at, room)
+    name = narrow(at)
+    system_free(at)
+    size = system_call("strlen", name)
+    // ผู้เรียกคืนก้อนนี้ด้วยขนาด 4112
+    out = allocate(4112)
+    if size > 4095 { no_wall(text_start("tai is in a folder with too long a name")) }
+    copy_bytes(out + 16, name, size + 1)
+    system_free(name)
+    return out
+}
+fn low_own_folder(path: Int) -> Int {
+    p = for_system(path)
+    new_folder(p + 32)
+    mode = mode_of(p, true)
+    text_drop(p)
+    return give_truth(mode / 4096 == 4)
+}
+fn low_user() -> Int = give(2, 0)
+fn low_thai_system() -> Int = give_truth(bit_and(system_call("GetUserDefaultUILanguage"), 0x3ff) == 0x1e)
+fn low_forget(path: Int) -> Int {
+    p = for_system(path)
+    // ไฟล์ของ git อ่านได้อย่างเดียว ซึ่งระบบไม่ยอมลบ
+    name = wide(p + 32)
+    system_call("SetFileAttributesW", name, 128)
+    system_free(name)
+    drop_file(p + 32)
+    drop_folder(p + 32)
+    text_drop(p)
+    return 0
+}
+// ไฟล์ที่ลงท้ายด้วย .exe รันได้อยู่แล้ว
+fn low_mode(path: Int, mode: Int) -> Int = 0
+// C:/a แทน \\?\C:\a และ //server/a แทน \\?\UNC\server\a
+fn low_real_path(path: Int) -> Int {
+    p = for_system(path)
+    full = real_path(p)
+    text_drop(p)
+    if full < 0 { return give(4, text_start("")) }
+    var from = 0
+    if text_starts(full, "\\\\?\\") { from = 4 }
+    if text_starts(full, "\\\\?\\UNC\\") { from = 6 }
+    t = text_part(full, from, size_of(full))
+    text_drop(full)
+    for i in 0..size_of(t) { if byte_of(t, i) == 92 { put_byte(t + 32 + i, 47) } }
+    if from == 6 { put_byte(t + 32, 47) }
+    if from == 6 { return give(4, text_append(text_start("/"), text_part(t, 1, size_of(t)))) }
+    return give(4, t)
+}
+fn low_set_variable(name: Int, value: Int) -> Int {
+    a = for_system(name)
+    b = for_system(value)
+    x = wide(a + 32)
+    y = wide(b + 32)
+    text_drop(a)
+    text_drop(b)
+    system_call("SetEnvironmentVariableW", x, y)
+    system_free(x)
+    system_free(y)
+    return 0
+}
+
+// ---- ข้อผิดพลาดเป็นภาษาไทย ----
+
+fn told_name(name: Int) -> Int {
+    if same_name(name, "GetStdHandle") { return code_here("@std_told") }
+    if same_name(name, "GetConsoleMode") { return code_here("@screen_told") }
+    if same_name(name, "WriteFile") { return code_here("@file_told") }
+    if same_name(name, "DuplicateHandle") { return code_here("@double_told") }
+    if same_name(name, "ExitProcess") { return code_here("@exit_told") }
+    return 0
+}
+// -10 ถึง -12 ของระบบเป็น 0 ถึง 2
+fn standard(which: Int) -> Int = 0xfffffff6 - four(which)
+fn std_told(which: Int) -> Int {
+    if standard(which) == 2 { return 99 }
+    return system_call("GetStdHandle", four(which))
+}
+fn screen_told(file: Int, at: Int) -> Int {
+    if file == 99 { return 0 }
+    return system_call("GetConsoleMode", file, at)
+}
+fn file_told(file: Int, from: Int, count: Int, done: Int, none: Int) -> Int {
+    if file != 99 { return system_call("WriteFile", file, from, bit_and(count, 0xffffffff), done, none) }
+    put_half(done, write_told(2, from, bit_and(count, 0xffffffff)))
+    return 1
+}
+fn real_std(file: Int) -> Int {
+    if file >= 97 && file <= 99 { return system_call("GetStdHandle", 87 - file) }
+    return file
+}
+fn double_told(a: Int, file: Int, b: Int, to: Int, may: Int, passes: Int, how: Int) -> Int = system_call("DuplicateHandle", a, real_std(file), b, to, may, passes, how)
+
+// ---- ขีดจำกัดของเวลาและความจำ ----
+
+fn time_at(place: Int) -> Int {
+    system_call("QueryPerformanceFrequency", place)
+    system_call("QueryPerformanceCounter", place + 8)
+    each = word_at(place)
+    now = word_at(place + 8)
+    return now / each * 1000000000 + now % each * 1000000000 / each
+}
+fn most_memory(id: Int, place: Int) -> Int {
+    put_word(place, 72)
+    put_word(place + 8, 0)
+    system_call("K32GetProcessMemoryInfo", id, place, 72)
+    return word_at(place + 8)
+}
+fn memory_used(place: Int) -> Int = most_memory(0 - 1, place)
+fn wait_for(millionths: Int) { system_call("Sleep", (millionths + 999) / 1000) }
+
+// ---- ชิ้นของโปรแกรม ----
+
+// จองที่อยู่ไว้ก่อน แล้วขอหน่วยความจำเมื่อใช้
+fn low_region(size: Int) -> Int {
+    at = system_call("VirtualAlloc", 0, size, 0x2000, 1)
+    if at == 0 { return wrong_with(21, reason(system_wrong())) }
+    return give(2, at)
+}
+fn room_ready(at: Int, size: Int) { if system_call("VirtualAlloc", at, size + 1, 0x1000, 4) == 0 { no_memory() } }
+fn piece_name(name: Int) -> Int {
+    if same_name(name, "GetStdHandle") { return code_here("@piece_std") }
+    if same_name(name, "GetConsoleMode") { return code_here("@piece_screen") }
+    if same_name(name, "WriteFile") { return code_here("@piece_file_write") }
+    if same_name(name, "WriteConsoleW") { return code_here("@piece_screen_write") }
+    if same_name(name, "ReadFile") { return code_here("@piece_file_read") }
+    if same_name(name, "DuplicateHandle") { return code_here("@double_told") }
+    if same_name(name, "ExitProcess") { return code_here("@piece_exit") }
+    return 0
+}
+fn piece_std(which: Int) -> Int = 97 + standard(which)
+fn piece_screen(file: Int, at: Int) -> Int {
+    if file == 98 {
+        if word_at(piece_cells(24)) != 0 { return 1 }
+        return is_screen(1)
+    }
+    if file == 97 || file == 99 { return 0 }
+    return system_call("GetConsoleMode", file, at)
+}
+// 98 และ 99 คือไฟล์ 1 และ 2 ส่วน 101 ถึง 103 เป็นของ run/piece.tai
+fn piece_file_write(file: Int, from: Int, count: Int, done: Int, none: Int) -> Int {
+    size = bit_and(count, 0xffffffff)
+    if file < 97 || file > 103 { return system_call("WriteFile", file, from, size, done, none) }
+    var to = file
+    if file < 100 { to = file - 97 }
+    got = piece_write(to, from, size)
+    if got < 0 { return 0 }
+    put_half(done, got)
+    return 1
+}
+fn piece_screen_write(file: Int, from: Int, units: Int, done: Int, none: Int) -> Int {
+    count = narrowed(0, from, bit_and(units, 0xffffffff), 0, 0)
+    at = system_memory(count + 1)
+    narrowed(0, from, bit_and(units, 0xffffffff), at, count)
+    piece_write(1, at, count)
+    system_free(at)
+    put_half(done, units)
+    return 1
+}
+fn piece_file_read(file: Int, to: Int, count: Int, done: Int, none: Int) -> Int {
+    size = bit_and(count, 0xffffffff)
+    if file != 97 { return system_call("ReadFile", file, to, size, done, none) }
+    put_half(done, piece_read(0, to, size))
+    return 1
+}
+// แต่ละชิ้นเป็นเธรดของตัวเอง เพราะโค้ดของระบบต้องรู้ขอบของ stack ที่ใช้อยู่ ที่ 96 คือเลขของเธรดนั้น และที่ 104 คือที่เริ่มชิ้น
+fn piece_run(start: Int, room: Int) {
+    put_word(piece_cells(104), start)
+    thread = system_call("CreateThread", 0, room + 65536, code_here("@piece_thread"), 0, 0x10000, 0)
+    if thread == 0 { no_memory() }
+    thread_joined(thread)
+}
+fn piece_thread(x: Int) -> Int {
+    put_word(piece_cells(96), four(system_call("GetCurrentThreadId")))
+    call_at(word_at(piece_cells(104)), 0, 0)
+    return 0
+}
+fn piece_exit(code: Int) -> Int {
+    if four(system_call("GetCurrentThreadId")) == word_at(piece_cells(96)) { system_call("ExitThread", 0) }
+    leave(code)
+    return 0
+}
+fn pipe_waits(pipe: Int) -> Bool {
+    at = allocate(16)
+    put_word(at, 0)
+    system_call("PeekNamedPipe", pipe, 0, 0, 0, at, 0)
+    came = half_at(at)
+    give_back(at, 16)
+    return came > 0
+}
+
+// ---- โปรแกรมอื่น ----
+
+// ที่ 24 ของที่ว่างคือท่อที่สอง 32 ก้อนของมัน และ 40 จำนวนไบต์ เธรดที่สองขอที่ว่างจาก system_memory เท่านั้น
+fn both_heard(id: Int, at: Int, about: Int) -> Int {
+    put_word(at + 24, half_at(at + 8))
+    put_word(at + 32, system_memory(196608))
+    put_word(at + 40, 0)
+    why = thread_begun(at + 48, code_here("@tail_work"), at + 24)
+    if why != 0 { stopped(id) }
+    bytes = allocate(65536)
+    var got = 1
+    while got > 0 {
+        got = read_some(half_at(at), bytes, 65536)
+        if got > 0 { part_heard(about, bytes, got) }
+    }
+    give_back(bytes, 65536)
+    if why == 0 { thread_joined(word_at(at + 48)) }
+    from = word_at(at + 32)
+    var skip = word_at(at + 40) - 65536
+    if skip < 0 { skip = 0 }
+    out = text_from(from + skip, from + word_at(at + 40))
+    system_free(from)
+    return out
+}
+fn tail_work(at: Int) -> Int {
+    bytes = word_at(at + 8)
+    while true {
+        got = read_some(word_at(at), bytes + word_at(at + 16), 65536)
+        if got <= 0 { return 0 }
+        put_word(at + 16, word_at(at + 16) + got)
+        if word_at(at + 16) > 131072 {
+            system_call("memmove", bytes, bytes + word_at(at + 16) - 65536, 65536)
+            put_word(at + 16, 65536)
+        }
+    }
+    return 0
+}
+fn cost_of(id: Int, at: Int, to: Int) {
+    thread_done(id)
+    system_call("GetProcessTimes", id, at + 48, at + 56, at + 64, at + 72)
+    put_word(to + 8, (word_at(at + 64) + word_at(at + 72)) * 100)
+    put_word(to + 16, most_memory(id, at + 80))
+    put_word(to, waited(id))
+}

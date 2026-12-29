@@ -2,6 +2,7 @@
 // อาร์กิวเมนต์: โฟลเดอร์ run ซึ่งมี lib อยู่ข้างกัน, CPU (arm64 หรือ x86_64) แล้วโปรแกรมกับไฟล์ที่สร้างทีละคู่
 // นำหน้า CPU ด้วย linux- คือไฟล์ของ Linux และ windows- คือไฟล์ของ Windows ซึ่งมีเฉพาะ x86_64
 // ต่อท้าย CPU ด้วย -guard คือโหมดเฝ้า และ -tool คือคำสั่ง tai เอง ซึ่งใช้ tool/host.tai ข้าง ๆ โฟลเดอร์ run ได้
+// บน Linux และ Windows ฟังก์ชันใน tool/host_linux.tai หรือ tool/host_windows.tai แทนฟังก์ชันชื่อเดียวกัน
 // -image คือสิ่งที่ `tai run` โหลดเข้าหน่วยความจำ ดู code/image.tai
 import elf
 import image
@@ -21,7 +22,7 @@ fn build_with_tai(cpu: Int, system: Int, guard: Int, tool: Bool, image: Bool, te
 }
 // tool/sources.tai: ข้อความที่คำสั่ง tai มีอยู่ข้างใน และลายนิ้วมือของทุกไฟล์ที่มันสร้างจาก
 fn quoted_text(x: String) -> String = "\"" + replace(replace(replace(replace(replace(x, "\\", "\\\\"), "\"", "\\\""), "\n", "\\n"), "\r", "\\r"), "\t", "\\t") + "\""
-fn packed_sources(folder: String, given: Dict<String>, cpu: Int) {
+fn packed_sources(folder: String, given: Dict<String>, cpu: Int, system: Int) {
     var texts = given
     for n in ["names", "speak"] { texts[n] = read_text(f"{folder}/{n}.txt") }
     // ไฟล์ของ tai new --studio
@@ -29,7 +30,7 @@ fn packed_sources(folder: String, given: Dict<String>, cpu: Int) {
     var out = "// สร้างโดย scripts/build_with_tai.tai\nfn sources() -> Dict<String> {\n    return {"
     var all = ""
     for n in sort(keys(texts)) {
-        if n != "tool/host" {
+        if !starts_with(n, "tool/") {
             out = out + "\n        \"" + n + "\": " + quoted_text(texts[n]) + ","
             all = all + n + texts[n]
         }
@@ -37,7 +38,7 @@ fn packed_sources(folder: String, given: Dict<String>, cpu: Int) {
     for n in sort(list_dir(folder)) { if ends_with(n, ".tai") && n != "sources.tai" { all = all + n + read_text(f"{folder}/{n}") } }
     var mark = ""
     for x in sha256(to_bytes(all)) { mark = mark + hex(x, 2) }
-    overwrite_text(folder + "/sources.tai", out + "\n    }\n}\nfn sources_mark() -> String = \"" + mark + "\"\nfn own_cpu() -> Int = " + str(cpu) + "\n")
+    overwrite_text(folder + "/sources.tai", out + "\n    }\n}\nfn sources_mark() -> String = \"" + mark + "\"\nfn own_cpu() -> Int = " + str(cpu) + "\nfn own_system() -> Int = " + str(system) + "\n")
 }
 asked = args()
 tool = contains(asked[1], "-tool")
@@ -56,10 +57,16 @@ var system = 0
 if starts_with(asked[1], "linux-") { system = 1 }
 if starts_with(asked[1], "windows-") { system = 2 }
 for n in system_files(system) { texts[n] = read_text(f"{asked[0]}/../{n}.tai") }
-the_runner = runner_on(texts, names, system)
+var others = system_files(system)
+if tool && system > 0 {
+    own = ["", "tool/host_linux", "tool/host_windows"][system]
+    texts[own] = read_text(f"{asked[0]}/../{own}.tai")
+    others = push(others, own)
+}
+the_runner = runner_with(texts, names, others)
 var cpu = 0
 if contains(asked[1], "x86_64") { cpu = 1 }
-if tool { packed_sources(folder_of(asked[2]), texts, cpu) }
+if tool { packed_sources(folder_of(asked[2]), texts, cpu, system) }
 var guard = 0
 if contains(asked[1], "-guard") { guard = 1 }
 var wrong = 0

@@ -25,7 +25,7 @@ struct Holding { key: String, kind: String, fixed: Bool, changes: Bool }
 // คำสั่งที่สร้างฟังก์ชันหรือแบบ และเลขชิ้นที่มา
 struct Defined { one: Line, piece: Int }
 struct Session {
-    cpu: Int, json: Bool, texts: Dict<String>, runner: Dict<String>, shelf: Shelf, library: Array, made: Made, size: Int, data: Int,
+    cpu: Int, system: Int, json: Bool, texts: Dict<String>, runner: Dict<String>, shelf: Shelf, library: Array, made: Made, size: Int, data: Int,
     defined: Array, sources: Array<String>, vars: Dict, forgotten: Array<String>, next: Int, used: Used, near: Int
 }
 // ส่วนที่เพิ่มในหน่วยความจำ แล้วเป็นตัวแปรที่ชิ้นนี้อาจสร้าง error คือสิ่งที่ผิดหลังชิ้นนี้ (หรือแทนมัน เมื่อไม่มีโค้ด)
@@ -36,11 +36,13 @@ fn links_at() -> Int = 0x20000000
 fn data_at() -> Int = 0x20100000
 fn session_room() -> Int = 0x60000000
 
-fn new_session(cpu: Int, json: Bool, texts: Dict<String>, runner: Dict<String>) -> Session {
+fn new_session(cpu: Int, system: Int, json: Bool, texts: Dict<String>, runner: Dict<String>) -> Session {
     var known: Dict<Int> = {}
     known[stop_key()] = 640
-    shared = Shared({}, [], { "mmap": 0 }, ["mmap"], long_of([]), long_of([0, 0, 0, 0, 0, 0, 0, 0]), known)
-    return Session(cpu, json, texts, runner, Shelf([], [], [], [], [], 0), [], not_made(shared, ""), 0, 648, [], [], {}, [], 0, Used({}, { "1": 1, "2": 1 }), 0)
+    var first: Dict<Int> = { "mmap": 0 }
+    if system == 2 { first = {} }
+    shared = Shared({}, [], first, keys(first), long_of([]), long_of([0, 0, 0, 0, 0, 0, 0, 0]), known)
+    return Session(cpu, system, json, texts, runner, Shelf([], [], [], [], [], 0), [], not_made(shared, ""), 0, 648, [], [], {}, [], 0, Used({}, { "1": 1, "2": 1 }), 0)
 }
 fn session_data() -> Array<Int> = padded(first_data(0), 648)
 
@@ -407,7 +409,7 @@ fn compiled_piece(s: Session, source: String, next: Int, before: Array, defs: Ar
     index[""] = len(old.queue)
     index["@finish"] = len(old.queue) + 1
     shared = Shared(index, push(push(old.queue, ""), "@finish"), old.imports, old.system, long_of([]), old.texts, known)
-    made = made_code(s.cpu, 0, all, Made(shared, [], s.made.starts, s.made.ways, [], s.made.frame, 0, ""), base, 30206, true)
+    made = made_code(s.cpu, s.system, all, Made(shared, [], s.made.starts, s.made.ways, [], s.made.frame, 0, ""), base, 30206, true)
     if made.error != "" { return no_piece(s, whole.in_file(files, made.error)) }
     if base + len(made.code) > links_at() || len(made.shared.system) > 0x10000 { return no_piece(s, "there is no more room for code, start again") }
     table = 640 + long_count(made.shared.texts)
@@ -421,7 +423,7 @@ fn compiled_piece(s: Session, source: String, next: Int, before: Array, defs: Ar
     for one in defs { defined = push(defined, Defined(one, number)) }
     names = made.shared
     now = Made(Shared(names.index, names.queue, names.imports, names.system, long_of([]), ended, names.known), [], made.starts, made.ways, [], made.frame, 0, "")
-    after = Session(s.cpu, s.json, s.texts, s.runner, shelf, library, now, base + len(made.code), end, defined, push(s.sources, source), s.vars, [], next, ready.used, near)
+    after = Session(s.cpu, s.system, s.json, s.texts, s.runner, shelf, library, now, base + len(made.code), end, defined, push(s.sources, source), s.vars, [], next, ready.used, near)
     program = Program(s.cpu, made.code, 0, [], 0, [], [], made.links, 0)
     return Piece(after, linked_code(program, base, data_at(), links_at()), base, long_from(ended, s.data - 640), s.data, len(old.system), base + made.entry, table, round_up(made.frame * 30206 + 0x10000000, 16384), kept_kinds, error)
 }
@@ -479,7 +481,7 @@ fn after_piece(p: Piece, made: Array<String>) -> Session {
         if has(vars, n) { forgotten = push(forgotten, vars[n].key) }
         vars[n] = p.holds[n]
     }
-    return Session(s.cpu, s.json, s.texts, s.runner, s.shelf, s.library, s.made, s.size, s.data, s.defined, s.sources, vars, forgotten, s.next, s.used, s.near)
+    return Session(s.cpu, s.system, s.json, s.texts, s.runner, s.shelf, s.library, s.made, s.size, s.data, s.defined, s.sources, vars, forgotten, s.next, s.used, s.near)
 }
 // วงเล็บที่ยังไม่ปิด
 fn is_open(source: String) -> Bool {

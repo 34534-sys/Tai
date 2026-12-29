@@ -14,11 +14,11 @@ fn piece_line(tag: Int, x: Int) -> Int {
     value_print(tag, x)
     return print_line()
 }
-// ไฟล์ 100 ถึง 102 ไม่มีจริง tool/host.tai รับแทนระบบ: ค่า, ภาพของค่าถัดไป และคำแนะนำ
+// ไฟล์ 101 ถึง 103 ไม่มีจริง tool/host.tai รับแทนระบบ: ภาพของค่าถัดไป คำแนะนำ และค่า เลขของไฟล์จริงบน Windows หารด้วย 4 ลงตัว
 fn piece_value(tag: Int, x: Int) -> Int {
     if tag == 0 { return 0 }
     t = value_text(tag, x)
-    piece_say(100, t)
+    piece_say(103, t)
     text_drop(t)
     return 0
 }
@@ -48,7 +48,7 @@ fn piece_finish(failed: Int) {
         code = 1
     }
     put_cell(544, 0)
-    system_call("exit", code)
+    leave(code)
 }
 // ช่อง 640 ของชิ้นบอกว่าผู้ใช้สั่งหยุด ข้อ 10 คือ stopped
 fn piece_ask_nothing() -> Int = piece_ask("")

@@ -254,6 +254,8 @@ fn real_path(name: String) -> String {
 }
 fn folder_of(path: String) -> String {
     parts = split(path, "/")
+    // บน Windows ที่อยู่เต็มขึ้นต้นด้วยดิสก์ เช่น C:/a
+    if len(parts) == 2 && len(parts[0]) == 2 { if ends_with(parts[0], ":") { return parts[0] + "/" } }
     if len(parts) < 3 { return "/" }
     return join(slice(parts, 0, len(parts) - 1), "/")
 }
@@ -273,7 +275,7 @@ fn project_root(file: String) -> String {
     var at = folder_of(file)
     while true {
         if exists(at + "/tai.toml") { return at }
-        if at == "/" { return "" }
+        if folder_of(at) == at { return "" }
         at = folder_of(at)
     }
     return ""
@@ -452,7 +454,7 @@ fn dependency_dir(g: Graph, m: Manifest, alias: String, item: Toml) -> String {
         for key in keys(all) { if !contains(["path", "permissions", "separate"], key) { dir = [] } }
     }
     if len(dir) == 0 { fail(f"{alias}: expected local package directory") }
-    if starts_with(dir[0], "/") { return real_path(dir[0]) }
+    if is_full(dir[0]) { return real_path(dir[0]) }
     return real_path(f"{m.dir}/{dir[0]}")
 }
 fn is_apart(item: Toml) -> Bool {
@@ -581,7 +583,7 @@ fn package_of(g: Graph, file: String) -> String {
 }
 fn owner_of(g: Graph, file: String) -> String {
     var at = folder_of(file)
-    while at != "/" {
+    while folder_of(at) != at {
         if has(g.edges, at) { return at }
         at = folder_of(at)
     }

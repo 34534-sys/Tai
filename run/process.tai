@@ -188,7 +188,9 @@ fn run_shown(program: Int, list: Int) -> Int {
     return give(2, waited(id))
 }
 // เริ่มโปรแกรมที่ไม่มีอะไรให้อ่าน สิ่งที่มันเขียนลงไฟล์ 1 และ 2 อ่านได้จากท่อที่ at และ at + 8 ซึ่งปิดแล้วเมื่อเริ่มไม่ได้
-fn started_with_pipes(keep: Int, at: Int) -> Int {
+fn started_with_pipes(keep: Int, at: Int) -> Int = started_reading(keep, at, 0 - 1)
+// input คือไฟล์ที่มันอ่านเป็นแป้นพิมพ์ -1 คือไม่มีอะไรให้อ่าน
+fn started_reading(keep: Int, at: Int, input: Int) -> Int {
     var why = new_pipe(at)
     if why != 0 { return 0 - why }
     why = new_pipe(at + 8)
@@ -199,7 +201,7 @@ fn started_with_pipes(keep: Int, at: Int) -> Int {
     actions = at + 32
     actions_start(actions)
     // ท่อที่ได้เลข 0 ถึง 2 เกิดเมื่อโปรแกรมนี้เริ่มโดยไม่มีไฟล์เหล่านั้น
-    nothing_at(actions, 0)
+    if input < 0 { nothing_at(actions, 0) } else { file_becomes(actions, input, 0) }
     file_becomes(actions, half_at(at + 4), 1)
     file_becomes(actions, half_at(at + 12), 2)
     for i in 0..4 { if half_at(at + i * 4) > 2 { file_closes(actions, half_at(at + i * 4)) } }

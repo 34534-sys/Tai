@@ -197,8 +197,12 @@ static void mac(void) {
     ((void (*)(void))start)();
 }
 int main(int n, char **args) {
+    CHECK(n >= 2);
+    // A command that starts itself again needs a file that can be started: a script that calls
+    // this program with the file gives its own name.
+    l_self = getenv("TAI_LOAD_SELF") ? getenv("TAI_LOAD_SELF") : realpath(args[1], 0);
     FILE *f = fopen(args[1], "rb");
-    CHECK(n >= 2 && f);
+    CHECK(f);
     file = malloc(1 << 24);
     size = fread(file, 1, 1 << 24, f);
     fclose(f);

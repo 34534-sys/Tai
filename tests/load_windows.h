@@ -2,6 +2,7 @@
 // load.c. They take their values as Windows gives them, and stop at values that it would refuse.
 #define WINDOWS __attribute__((ms_abi))
 __asm__(".linker_option \"-lsqlite3\"");
+#include <sys/ioctl.h>
 typedef uint16_t wide;
 typedef long long word;
 extern int sqlite3_set_authorizer(void *, int (*)(void *, int, const char *, const char *, const char *, const char *), void *);
@@ -89,9 +90,10 @@ static wide *w_full(const char *path) {
     return w_new(all);
 }
 // ---- What a handle stands for ----
-struct thing { int kind, file, process, status, done, follows, passes; pthread_t thread; DIR *folder; char *path; };
+struct thing { struct rusage used; int kind, file, process, status, done, follows, passes; pthread_t thread; DIR *folder; char *path; };
 enum { NOTHING, FILE_, PLACE, FOLDER, PROCESS, THREAD };
 static struct thing *things[4096];
+static void *windows_name(const char *owner, const char *name);
 static pthread_mutex_t w_lock = PTHREAD_MUTEX_INITIALIZER;
 static word w_handle(struct thing x) {
     pthread_mutex_lock(&w_lock);
@@ -112,7 +114,7 @@ WINDOWS static word GetStdHandle(int x) {
     CHECK(x <= -10 && x >= -12);
     int i = -10 - x;
     if (!things[i]) {
-        struct thing own = {FILE_, i};
+        struct thing own = {.kind = FILE_, .file = i};
         things[i] = malloc(sizeof own);
         *things[i] = own;
     }
@@ -135,7 +137,7 @@ WINDOWS static int SetHandleInformation(word x, unsigned mask, unsigned flags) {
 }
 WINDOWS static int DuplicateHandle(word from, word x, word to, word *out, unsigned may, int passes, unsigned how) {
     CHECK(from == -1 && to == -1 && passes == 1 && how == 2);
-    struct thing own = {FILE_, fcntl(w_thing(x, FILE_)->file, F_DUPFD_CLOEXEC, 3)};
+    struct thing own = {.kind = FILE_, .file = fcntl(w_thing(x, FILE_)->file, F_DUPFD_CLOEXEC, 3)};
     if (own.file < 0) return w_failed();
     own.passes = 1;
     *out = w_handle(own);
@@ -145,7 +147,7 @@ WINDOWS static int DuplicateHandle(word from, word x, word to, word *out, unsign
 WINDOWS static word CreateFileW(const wide *name, unsigned may, unsigned share, void *none, unsigned how, unsigned flags, void *no) {
     CHECK(share == 7 && !none && !no);
     char *path = w_path(name);
-    struct thing own = {FILE_};
+    struct thing own = {.kind = FILE_};
     struct stat s;
     int follows = !(flags & 0x00200000), got;
     if (!may) {
@@ -211,6 +213,15 @@ WINDOWS static int CreateDirectoryW(const wide *path, void *none) {
     CHECK(!none);
     char *p = w_path(path);
     int got = mkdir(p, 0777);
+    free(p);
+    return got ? w_failed() : 1;
+}
+WINDOWS static int SetFileAttributesW(const wide *path, unsigned x) {
+    CHECK(x == 128);
+    char *p = w_path(path);
+    struct stat s;
+    int got = lstat(p, &s);
+    if (!got && !S_ISLNK(s.st_mode)) chmod(p, s.st_mode | 0200);
     free(p);
     return got ? w_failed() : 1;
 }
@@ -311,7 +322,7 @@ static int w_entry(struct thing *own, uint8_t *out) {
     return 1;
 }
 WINDOWS static word FindFirstFileW(const wide *name, uint8_t *out) {
-    struct thing own = {FOLDER};
+    struct thing own = {.kind = FOLDER};
     own.path = w_path(name);
     size_t n = strlen(own.path);
     CHECK(n > 1 && own.path[n - 1] == '*' && own.path[n - 2] == '/');
@@ -434,7 +445,7 @@ WINDOWS static int CreateProcessW(const wide *app, wide *line, void *a, void *b,
     int why = posix_spawn(&pid, path, &to, &how, args, environ);
     free(path);
     if (why) { errno = why; return w_failed(); }
-    struct thing child = {PROCESS, -1, pid}, first = {PLACE};
+    struct thing child = {.kind = PROCESS, .file = -1, .process = pid}, first = {.kind = PLACE};
     out[0] = w_handle(child);
     out[1] = w_handle(first);
     out[2] = pid;
@@ -445,7 +456,7 @@ WINDOWS static unsigned WaitForSingleObject(word x, unsigned time) {
     CHECK(time == 0xffffffff && (own->kind == PROCESS || own->kind == THREAD));
     if (own->done) return 0;
     if (own->kind == THREAD) CHECK(!pthread_join(own->thread, 0));
-    else while (waitpid(own->process, &own->status, 0) < 0) CHECK(errno == EINTR);
+    else while (wait4(own->process, &own->status, 0, &own->used) < 0) CHECK(errno == EINTR);
     own->done = 1;
     return 0;
 }
@@ -456,6 +467,7 @@ WINDOWS static int GetExitCodeProcess(word x, unsigned *code) {
     return 1;
 }
 WINDOWS static int TerminateProcess(word x, unsigned code) {
+    if (x == -1) _exit(code);
     struct thing *own = w_thing(x, PROCESS);
     CHECK(code == 1);
     if (!own->done) kill(own->process, 9);
@@ -469,16 +481,61 @@ static void *w_begin(void *at) {
     return 0;
 }
 WINDOWS static word CreateThread(void *none, size_t stack, void *work, void *x, unsigned how, void *no) {
-    CHECK(!none && !no && stack == 0x800000 && how == 0x10000);
+    CHECK(!none && !no && stack >= 0x800000 && how == 0x10000);
     struct job *own = malloc(sizeof *own);
     own->work = work;
     own->x = x;
-    struct thing out = {THREAD};
+    struct thing out = {.kind = THREAD};
     pthread_attr_t a;
     pthread_attr_init(&a);
     pthread_attr_setstacksize(&a, stack);
     CHECK(!pthread_create(&out.thread, &a, w_begin, own));
     return w_handle(out);
+}
+WINDOWS static void ExitThread(unsigned x) { pthread_exit(0); }
+WINDOWS static unsigned GetCurrentThreadId(void) { return pthread_mach_thread_np(pthread_self()); }
+// A group whose programs end when this one does. On a Mac nothing does that.
+WINDOWS static word CreateJobObjectW(void *a, void *b) { CHECK(!a && !b); struct thing own = {.kind = PLACE}; return w_handle(own); }
+WINDOWS static int SetInformationJobObject(word x, int what, const uint32_t *in, unsigned size) {
+    w_thing(x, PLACE);
+    CHECK(what == 9 && size == 144 && in[4] == 0x3000);
+    for (int i = 0; i < 36; i++) CHECK(i == 4 || !in[i]);
+    return 1;
+}
+WINDOWS static int AssignProcessToJobObject(word group, word x) { w_thing(group, PLACE); w_thing(x, PROCESS); return 1; }
+WINDOWS static int K32GetProcessMemoryInfo(word x, uint64_t *out, unsigned size) {
+    struct rusage own;
+    CHECK(size == 72 && (uint32_t)out[0] == 72);
+    if (x == -1) getrusage(RUSAGE_SELF, &own);
+    else { CHECK(w_thing(x, PROCESS)->done); own = w_thing(x, PROCESS)->used; }
+    out[1] = own.ru_maxrss;
+    return 1;
+}
+WINDOWS static int GetProcessTimes(word x, uint64_t *a, uint64_t *b, uint64_t *c, uint64_t *d) {
+    struct thing *own = w_thing(x, PROCESS);
+    CHECK(own->done);
+    *a = *b = 1;
+    *c = own->used.ru_stime.tv_sec * 10000000 + own->used.ru_stime.tv_usec * 10;
+    *d = own->used.ru_utime.tv_sec * 10000000 + own->used.ru_utime.tv_usec * 10;
+    return 1;
+}
+WINDOWS static unsigned GetModuleFileNameW(void *none, wide *to, unsigned room) {
+    char all[5000];
+    CHECK(!none);
+    snprintf(all, sizeof all, "C:%s", l_self);
+    for (char *p = all; *p; p++) if (*p == '/') *p = '\\';
+    wide *t = w_new(all);
+    CHECK(w_length(t) < room);
+    memcpy(to, t, 2 * w_length(t) + 2);
+    return w_length(t);
+}
+WINDOWS static uint16_t GetUserDefaultUILanguage(void) { return getenv("TAI_THAI_SYSTEM") ? 0x41e : 0x409; }
+WINDOWS static int SetEnvironmentVariableW(const wide *name, const wide *value) { return !setenv(w_text(name), w_text(value), 1); }
+WINDOWS static int PeekNamedPipe(word x, void *a, unsigned b, void *c, unsigned *count, void *d) {
+    int n = 0;
+    CHECK(!a && !b && !c && !d && !ioctl(w_thing(x, FILE_)->file, FIONREAD, &n));
+    *count = n;
+    return 1;
 }
 WINDOWS static int CreatePipe(word *from, word *to, void *none, unsigned size) {
     int two[2];
@@ -486,7 +543,7 @@ WINDOWS static int CreatePipe(word *from, word *to, void *none, unsigned size) {
     if (pipe(two)) return w_failed();
     fcntl(two[0], F_SETFD, FD_CLOEXEC);
     fcntl(two[1], F_SETFD, FD_CLOEXEC);
-    struct thing a = {FILE_, two[0]}, b = {FILE_, two[1]};
+    struct thing a = {.kind = FILE_, .file = two[0]}, b = {.kind = FILE_, .file = two[1]};
     *from = w_handle(a);
     *to = w_handle(b);
     return 1;
@@ -517,7 +574,17 @@ WINDOWS static unsigned FormatMessageW(unsigned how, void *none, unsigned code, 
 }
 // ---- Memory ----
 WINDOWS static void *VirtualAlloc(void *at, size_t size, unsigned how, unsigned may) {
-    CHECK(!at && how == 0x3000 && may == 4);
+    if (at) { // A part of what was only kept free.
+        uint64_t from = (uint64_t)at / 16384 * 16384, end = ((uint64_t)at + size + 16383) / 16384 * 16384;
+        CHECK(how == 0x1000 && may == 4);
+        return mprotect((void *)from, end - from, PROT_READ | PROT_WRITE) ? 0 : (void *)from;
+    }
+    if (how == 0x2000) {
+        CHECK(may == 1);
+        void *kept = mmap(0, size, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+        return kept == MAP_FAILED ? 0 : kept;
+    }
+    CHECK(how == 0x3000 && may == 4);
     void *out = mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     return out == MAP_FAILED ? 0 : out;
 }
@@ -526,7 +593,7 @@ WINDOWS static int VirtualFree(void *at, size_t size, unsigned how) {
     return 1;
 }
 WINDOWS static int VirtualProtect(void *at, size_t size, unsigned may, unsigned *old) {
-    CHECK(may == 1 && old && !mprotect(at, size, PROT_NONE));
+    CHECK((may == 1 || may == 0x20) && old && !mprotect(at, size, may == 1 ? PROT_NONE : PROT_READ | PROT_EXEC));
     *old = 4;
     return 1;
 }
@@ -577,6 +644,7 @@ WINDOWS static void w_free(void *at) { free(at); }
 WINDOWS static void *w_memset(void *at, int x, size_t n) { return memset(at, x, n); }
 WINDOWS static void *w_memmove(void *to, const void *from, size_t n) { return memmove(to, from, n); }
 WINDOWS static void *w_memchr(const void *at, int x, size_t n) { return memchr(at, x, n); }
+WINDOWS static int w_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
 WINDOWS static size_t w_strlen(const char *t) { return strlen(t); }
 WINDOWS static double w_strtod(const char *t, char **end) { return strtod(t, end); }
 WINDOWS static long long w_abs(long long x) { return x < 0 ? -x : x; }
@@ -601,6 +669,8 @@ WINDOWS static int w_sql_set_authorizer(void *db, void *judge, void *x) {
     w_judge = judge;
     return sqlite3_set_authorizer(db, judge ? w_judged : 0, x);
 }
+WINDOWS static char *w_library(const wide *name, void *none, unsigned how) { CHECK(!none && how == 0x800); return w_text(name); }
+WINDOWS static void *w_found(const char *owner, const char *name) { return windows_name(owner, name); }
 #define K(f) {"KERNEL32.dll", #f, f},
 #define U(f) {"ucrtbase.dll", #f, w_##f},
 #define Q(f) {"winsqlite3.dll", "sqlite3_" #f, w_sql_##f},
@@ -612,12 +682,15 @@ static struct { const char *owner, *name; void *at; } windows_own[] = {
     K(SearchPathW) K(CreateProcessW) K(WaitForSingleObject) K(GetExitCodeProcess) K(TerminateProcess) K(CreateThread) K(CreatePipe)
     K(AcquireSRWLockExclusive) K(ReleaseSRWLockExclusive) K(GetActiveProcessorCount) K(GetCurrentProcessId) K(GetLastError) K(SetLastError)
     K(ExitProcess) K(Sleep) K(QueryPerformanceFrequency) K(QueryPerformanceCounter) K(FormatMessageW) K(VirtualAlloc) K(VirtualFree) K(VirtualProtect)
+    K(ExitThread) K(GetCurrentThreadId) K(CreateJobObjectW) K(SetInformationJobObject) K(AssignProcessToJobObject) K(K32GetProcessMemoryInfo) K(GetProcessTimes)
+    K(GetModuleFileNameW) K(GetUserDefaultUILanguage) K(SetEnvironmentVariableW) K(PeekNamedPipe) K(SetFileAttributesW)
+    {"KERNEL32.dll", "LoadLibraryExW", w_library}, {"KERNEL32.dll", "GetProcAddress", w_found},
     {"SHELL32.dll", "CommandLineToArgvW", CommandLineToArgvW}, {"bcrypt.dll", "BCryptGenRandom", BCryptGenRandom},
     {"WS2_32.dll", "WSAStartup", WSAStartup}, {"WS2_32.dll", "WSAGetLastError", WSAGetLastError}, {"WS2_32.dll", "WSAPoll", WSAPoll},
     {"WS2_32.dll", "socket", w_socket}, {"WS2_32.dll", "bind", w_bind}, {"WS2_32.dll", "listen", w_listen}, {"WS2_32.dll", "accept", w_accept},
     {"WS2_32.dll", "getsockname", w_name}, {"WS2_32.dll", "setsockopt", w_option}, {"WS2_32.dll", "shutdown", w_shutdown},
     {"WS2_32.dll", "closesocket", closesocket}, {"WS2_32.dll", "recv", w_receive}, {"WS2_32.dll", "send", w_send},
-    U(malloc) U(realloc) U(free) U(memset) U(memmove) U(memchr) U(strlen) U(strtod) {"ucrtbase.dll", "_abs64", w_abs},
+    U(malloc) U(realloc) U(free) U(memset) U(memmove) U(memchr) U(memcmp) U(strlen) U(strtod) {"ucrtbase.dll", "_abs64", w_abs},
     MATH(U) U(pow) U(fmod) U(atan2) FIVE(Q) Q(column_double) Q(bind_double) Q(set_authorizer)};
 static void *windows_name(const char *owner, const char *name) {
     for (int i = 0; i < sizeof windows_own / sizeof *windows_own; i++)

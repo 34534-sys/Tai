@@ -369,8 +369,12 @@ fn entry_of(cpu: Int, system: Int, room: Int) -> Entry {
     out = all_bytes([out, x_mov(1, 7, 0), x_call(0)])
     return Entry(all_bytes([out, x_trap()]), [ask, 1000000, run, 0, len(out) - 4, 1])
 }
-// ชิ้นหนึ่งได้ stack จากผู้เรียก ในค่าที่สอง main คือเลขฟังก์ชันของมัน และเลขถัดไปคือการจบ
-fn entry_of_piece(cpu: Int, main: Int) -> Entry {
+// ชิ้นหนึ่งได้ stack จากผู้เรียก ในค่าที่สอง หรือเป็นเธรดของตัวเองบน Windows main คือเลขฟังก์ชันของมัน และเลขถัดไปคือการจบ
+fn entry_of_piece(cpu: Int, system: Int, main: Int) -> Entry {
+    if system == 2 {
+        own = entry_of(cpu, system, 0)
+        return Entry(own.bytes, [own.calls[0], main, own.calls[2], main + 1])
+    }
     if cpu == 0 {
         words = [a_add_by(1, 31, 1, 0), a_movz(0, 10000, 0), a_bl(0), a_bl(0), a_brk()]
         return Entry(fours(words), [8, main, 12, main + 1])
@@ -521,7 +525,7 @@ fn made_code(cpu: Int, system: Int, given: Dict, before: Made, base: Int, frames
         i += 1
     }
     var first = entry_of(cpu, system, stack_room(frame, frames))
-    if piece { first = entry_of_piece(cpu, main) }
+    if piece { first = entry_of_piece(cpu, system, main) }
     entry = len(code)
     calls = moved_calls(calls, first.calls, entry)
     for x in first.bytes { code = push(code, x) }

@@ -1,5 +1,19 @@
 // แทน code/places.tai ในคำสั่ง tai ซึ่งถามระบบได้เอง จึงไม่เริ่มโปรแกรมอื่นทุกครั้งที่ import
 import low
+import sources
+
+// ที่อยู่ที่ไม่ได้เริ่มจากโฟลเดอร์ปัจจุบัน บน Windows มีชื่อดิสก์นำหน้าได้
+fn is_full(path: String) -> Bool {
+    x = with_slashes(path)
+    if starts_with(x, "/") { return true }
+    if own_system() != 2 || len(x) < 3 { return false }
+    return slice(x, 1, 3) == ":/"
+}
+// ผู้ใช้ Windows เขียน \ คั่นโฟลเดอร์ได้ ข้างในใช้ / ทุกระบบ
+fn with_slashes(path: String) -> String {
+    if own_system() == 2 { return replace(path, "\\", "/") }
+    return path
+}
 
 // ที่อยู่เต็มที่ไม่มีลิงก์ของแต่ละชื่อ ว่างถ้าไม่มี
 fn real_paths(names: Array<String>) -> Array<String> {

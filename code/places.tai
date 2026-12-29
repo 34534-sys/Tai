@@ -1,5 +1,7 @@
 // ที่อยู่จริงของไฟล์ ภาษาไม่มีฟังก์ชันนี้ ตัวสร้างจึงถามโปรแกรม realpath คำสั่ง tai ใช้ tool/places.tai แทนไฟล์นี้
 
+// ที่อยู่ที่ไม่ได้เริ่มจากโฟลเดอร์ปัจจุบัน
+fn is_full(path: String) -> Bool = starts_with(path, "/")
 // ที่อยู่เต็มที่ไม่มีลิงก์ของแต่ละชื่อ ว่างถ้าไม่มี
 fn real_paths(names: Array<String>) -> Array<String> {
     var listed = ["--"]

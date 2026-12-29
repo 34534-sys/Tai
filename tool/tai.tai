@@ -4,6 +4,7 @@
 // ครั้งต่อไปจึงแค่โหลดเข้าหน่วยความจำ
 import apart
 import compare
+import elf
 import explain
 import file
 import fmt
@@ -12,7 +13,9 @@ import library
 import low
 import lsp
 import package
+import pe
 import pieces
+import places
 import program
 import project
 import sha256
@@ -51,7 +54,7 @@ fn made_program(path: String, p: Whole_program) -> Program {
     texts = sources()
     var names: Array<String> = []
     for n in run_files() { names = push(names, "run/" + n) }
-    got = attempt(code_of_whole(own_cpu(), 0, 0, texts, runner_of(texts, names), p, p.steps))
+    got = attempt(code_of_whole(own_cpu(), own_system(), 0, texts, runner_on(texts, names, own_system()), p, p.steps))
     if !got.ok { fail(explained_error(path, got.error)) }
     return got.value
 }
@@ -59,9 +62,18 @@ fn made_program(path: String, p: Whole_program) -> Program {
 // ---- tai run ----
 
 fn cache_folder() -> String {
+    if own_system() == 2 { return windows_cache() }
     var home = low_variable("TMPDIR")
     if home == "" { home = "/tmp" }
     folder = without_end(home) + f"/tai-programs-{low_user()}"
+    if !low_own_folder(folder) { fail(folder + ": this folder must belong to you alone, delete it and try again") }
+    return folder
+}
+// โฟลเดอร์นี้ของ Windows เป็นของผู้ใช้คนเดียวอยู่แล้ว
+fn windows_cache() -> String {
+    home = with_slashes(low_variable("LOCALAPPDATA"))
+    if !is_full(home) { fail("LOCALAPPDATA is unavailable") }
+    folder = without_end(home) + "/tai-programs"
     if !low_own_folder(folder) { fail(folder + ": this folder must belong to you alone, delete it and try again") }
     return folder
 }
@@ -90,7 +102,7 @@ fn rules_at(rules: String, root: String) -> String {
     for x in split(rules, zero) { if x != "" {
         kind = slice(x, 0, 1)
         name = slice(x, 1, len(x))
-        if (kind == "r" || kind == "w") && !starts_with(name, "/") { out = out + kind + root + "/" + name + zero } else { out = out + x + zero }
+        if (kind == "r" || kind == "w") && !is_full(name) { out = out + kind + root + "/" + name + zero } else { out = out + x + zero }
     } }
     return out
 }
@@ -205,7 +217,9 @@ fn test_all() {
     for x in files {
         code = run_live(low_own_path(), ["--test-one", x])
         if code == 0 { print("ok " + x) } else { bad += 1 }
-        if code > 1 { low_say(f"FAILED {x}: stopped by signal {code - 128}\n") }
+        if code > 1 || code < 0 {
+            if own_system() == 2 { low_say(f"FAILED {x}: ended with code {code}\n") } else { low_say(f"FAILED {x}: stopped by signal {code - 128}\n") }
+        }
     }
     print(f"{len(files) - bad} passed, {bad} failed")
     if bad > 0 { fail("test failures") }
@@ -291,6 +305,8 @@ fn compare_files(all: Array<String>) {
         file = real_path(x)
         if contains(paths, file) { fail(x + " is listed twice") }
         paths = push(paths, file)
+        // การสร้างไม่นับในเวลาและความจำของโปรแกรม
+        ready_program(x)
     }
     run_contest(o, external)
 }
@@ -367,8 +383,14 @@ fn app_into(app: String, info: String, bytes: Array<Int>, out: String) {
     if signed["code"] != 0 { fail("codesign: " + signed["output"]) }
     move_file(app, out)
 }
+fn own_program(made: Program, path: String) -> Array<Int> {
+    if own_system() == 1 { return linux_program(made) }
+    if own_system() == 2 { return windows_program(made, false) }
+    return mac_program(made, file_name(path))
+}
 fn build_file(all: Array<String>, project: Bool) {
     path = all[1]
+    if own_system() != 0 && contains(slice(all, 2, len(all)), "--app") { fail("--app requires macOS") }
     var out = path
     if file_ext(path) != "" { out = slice(path, 0, len(path) - len(file_ext(path))) }
     var walled = false
@@ -391,7 +413,7 @@ fn build_file(all: Array<String>, project: Bool) {
     if app {
         if !uses_any(p, ["window", "window_test"]) { fail("--app requires a Tai window") }
         if file_ext(out) != ".app" { out = out + ".app" }
-    }
+    } else if own_system() == 2 && file_ext(out) == "" { out = out + ".exe" }
     var stamp = Stamp("", "", "", false)
     if project && !app {
         var key = fingerprint(read)
@@ -403,7 +425,7 @@ fn build_file(all: Array<String>, project: Bool) {
         }
     } else if is_there(out) { fail(out + " already exists, delete it first or choose a new -o path") }
     made = made_program(path, with_wall(with_files(p, set_at(p.files.names, 0, file_name(path)), p.rules), walled))
-    bytes = mac_program(made, file_name(path))
+    bytes = own_program(made, path)
     if app { put_app(bytes, out) } else { put_program(bytes, out, stamp.before != "") }
     if project && !app { overwrite_safely(stamp.file, f"tai-build-v1 {stamp.key} {digest(bytes)}\n") }
     print("built " + out)

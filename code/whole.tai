@@ -17,9 +17,11 @@ import tree
 fn run_files() -> Array<String> = ["memory", "system", "number", "text", "value", "list", "dict", "shape", "words", "cases", "order", "higher", "thai", "stats", "json", "files", "process", "csv", "allow", "wall", "apart", "piece", "parallel", "secret", "table", "columns", "groups", "cells", "cells_out", "nodes", "lanes", "tensor", "product", "grad", "layers", "models", "png", "jpeg", "pictures", "page", "sqlite", "net", "appkit", "gpu"]
 // ฟังก์ชันของระบบอื่นแทนฟังก์ชันชื่อเดียวกันของ Mac
 fn system_files(system: Int) -> Array<String> = [[], ["sys/others", "sys/linux"], ["sys/others", "sys/windows"]][system]
-fn runner_on(texts: Dict<String>, files: Array<String>, system: Int) -> Dict<String> {
+fn runner_on(texts: Dict<String>, files: Array<String>, system: Int) -> Dict<String> = runner_with(texts, files, system_files(system))
+// ฟังก์ชันใน others แทนฟังก์ชันชื่อเดียวกันใน files ไฟล์หลังแทนไฟล์ก่อน
+fn runner_with(texts: Dict<String>, files: Array<String>, others: Array<String>) -> Dict<String> {
     var out = runner_of(texts, files)
-    for n, x in runner_of(texts, system_files(system)) { out[n] = x }
+    for f in others { for n, x in runner_of(texts, [f]) { out[n] = x } }
     return out
 }
 // ข้อความของแต่ละฟังก์ชันใน files ซึ่งคือชื่อในตาราง texts ฟังก์ชันอ่านเมื่อมีผู้ใช้ ดู routine_in

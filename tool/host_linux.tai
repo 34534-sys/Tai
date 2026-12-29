@@ -1,0 +1,90 @@
+// สิ่งที่คำสั่ง tai ทำต่างจาก Mac บน Linux ฟังก์ชันในนี้แทนฟังก์ชันชื่อเดียวกันใน host.tai
+
+// ---- โหลดโปรแกรม ----
+
+// ฟังก์ชันของ libc อยู่ในหน่วยความจำแล้ว ไฟล์อื่นหาตามที่ระบบตั้งไว้
+fn function_in(owner: Int, name: Int) -> Int {
+    var library = 0
+    if byte_at(owner) != 0 {
+        library = system_call("dlopen", owner, 0x102)
+        if library == 0 { return 0 }
+    }
+    return system_call("dlsym", library, name)
+}
+// หน้าใหม่ที่เพิ่งรันได้ ระบบล้าง cache ของคำสั่งให้เอง
+fn code_ready(at: Int, size: Int) { system_call("mprotect", at, size, 5) }
+fn given_name(name: Int, path: Int) -> Int {
+    if same_name(name, "open") { return code_here("@open_given") }
+    return 0
+}
+// โปรแกรมอ่านอาร์กิวเมนต์จาก /proc/self/cmdline ซึ่งเป็นของ tai จึงได้ไฟล์ในหน่วยความจำที่มีของโปรแกรมแทน
+fn words_given(words: Int) {
+    var all = text_new(256)
+    for i in 0..size_of(words) {
+        word = for_system(list_item(words, i))
+        all = text_add_bytes(all, word + 32, size_of(list_item(words, i)) + 1)
+        text_drop(word)
+    }
+    put_word(cell_at(408) + 65576, all)
+}
+fn open_given(path: Int, how: Int) -> Int {
+    if !same_name(path, "/proc/self/cmdline") { return system_call("open", path, how) }
+    all = word_at(cell_at(408) + 65576)
+    // 1 คือปิดเมื่อเริ่มโปรแกรมอื่น
+    file = four(system_call("memfd_create", bytes_of("tai"), 1))
+    if is_minus(file) { return file }
+    write_all(file, all + 32, size_of(all))
+    system_call("lseek", file, 0, 0)
+    return file
+}
+
+// ---- ไฟล์และระบบ ----
+
+fn low_own_folder(path: Int) -> Int {
+    p = for_system(path)
+    system_call("mkdir", p + 32, 448)
+    at = allocate(256)
+    done = system_call("statx", 0 - 100, p + 32, 0x100, 0x7ff, at)
+    mine = !is_minus(done) && pair_at(at + 28) == 16832 && half_at(at + 20) == bit_and(system_call("getuid"), 0xffffffff)
+    give_back(at, 256)
+    text_drop(p)
+    return give_truth(mine)
+}
+fn own_path() -> Int {
+    at = allocate(4112)
+    var count = system_call("readlink", bytes_of("/proc/self/exe"), at + 16, 4095)
+    if count < 0 { count = 0 }
+    put_byte(at + 16 + count, 0)
+    return at
+}
+fn time_at(place: Int) -> Int {
+    system_call("clock_gettime", 1, place)
+    return word_at(place) * 1000000000 + word_at(place + 8)
+}
+// ru_maxrss นับรวมโปรแกรมก่อน execv ด้วย จึงอ่าน VmHWM ซึ่งเริ่มนับใหม่
+fn memory_used(place: Int) -> Int {
+    file = open_file(bytes_of("/proc/self/status"))
+    var count = 0
+    if !is_minus(file) {
+        count = read_some(file, place, 4000)
+        close(file)
+    }
+    for i in 0..count - 6 {
+        if byte_at(place + i) == 86 && system_call("memcmp", place + i, bytes_of("VmHWM:"), 6) == 0 {
+            var out = 0
+            for k in i + 6..count {
+                c = byte_at(place + k)
+                if c >= 48 && c <= 57 { out = out * 10 + c - 48 }
+                if c == 10 { return out * 1024 }
+            }
+        }
+    }
+    system_call("getrusage", 0, place)
+    return word_at(place + 32) * 1024
+}
+fn memory_unit() -> Int = 1024
+
+// ---- ชิ้นของโปรแกรม ----
+
+fn large_pages(size: Int) -> Int = system_call("mmap", 0, size, 3, 0x4022, 0 - 1, 0)
+fn on_first_thread() -> Bool = four(system_call("gettid")) == four(system_call("getpid"))

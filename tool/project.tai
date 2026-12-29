@@ -10,6 +10,7 @@ import routines
 fn is_thai_reader() -> Bool {
     var set = ""
     for n in ["LC_ALL", "LC_MESSAGES", "LANG"] { if set == "" { set = low_variable(n) } }
+    if low_variable("TAI_LANG") == "" && set == "" { return low_thai_system() }
     return speaks_thai(low_variable("TAI_LANG"), set)
 }
 fn told_text(e: String) -> String {
@@ -35,7 +36,7 @@ fn forget_all(path: String) {
 // จบด้วยชื่อที่ไม่มี / ข้างหลัง
 fn last_name(path: String) -> String {
     var all: Array<String> = []
-    for x in split(path, "/") { if x != "" && x != "." { all = push(all, x) } }
+    for x in split(with_slashes(path), "/") { if x != "" && x != "." { all = push(all, x) } }
     if len(all) == 0 { return "" }
     if all[len(all) - 1] == ".." { return "" }
     return all[len(all) - 1]
@@ -216,8 +217,8 @@ fn signer_of(clone: String, tag: String, commit: String, scrap: String) -> Strin
     write_text(scrap + "/signature", slice(object, len(text), len(object)))
     write_text(scrap + "/signed", text)
     // ssh-keygen อ่านข้อความที่เซ็นจากแป้นพิมพ์เท่านั้น
-    done = run("/bin/sh", ["-c", "exec ssh-keygen -Y check-novalidate -n git -s \"$1\" < \"$2\" 2>/dev/null", "sh", scrap + "/signature", scrap + "/signed"])
-    if done["code"] == 127 {
+    done = low_run_from(["ssh-keygen", "-Y", "check-novalidate", "-n", "git", "-s", scrap + "/signature"], scrap + "/signed")
+    if done["code"] == -1 {
         say_warning(tag + " has a signature, but this computer has no ssh-keygen to check it")
         return ""
     }
@@ -520,8 +521,8 @@ fn without_slash(path: String) -> String {
     return path
 }
 fn absolute_path(path: String) -> String {
-    if starts_with(path, "/") { return without_last_slash(path) }
-    return without_slash(real_path(".")) + "/" + without_last_slash(path)
+    if is_full(path) { return without_last_slash(with_slashes(path)) }
+    return without_slash(real_path(".")) + "/" + without_last_slash(with_slashes(path))
 }
 fn without_last_slash(path: String) -> String {
     var out = path
@@ -547,7 +548,7 @@ fn explained_error(path: String, e: String) -> String {
     main = attempt(real_path(path))
     var from = path
     if main.ok { from = main.value }
-    if name != path && !starts_with(name, "/") { place = folder_of(from) + "/" + name }
+    if name != path && !is_full(name) { place = folder_of(from) + "/" + name }
     got = attempt(read_text(place))
     if !got.ok { return e }
     return name + ": " + rendered(language, got.value, rest)

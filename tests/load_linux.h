@@ -8,9 +8,13 @@
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <libkern/OSCacheControl.h>
+#include <setjmp.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <time.h>
 extern char **environ;
 static const int numbers[][2] = {{EAGAIN, 11}, {EDEADLK, 35}, {ENAMETOOLONG, 36}, {ENOTEMPTY, 39}, {ELOOP, 40}, {EADDRINUSE, 98}, {EADDRNOTAVAIL, 99}, {ECONNRESET, 104}, {ENOTCONN, 107}, {ETIMEDOUT, 110}, {ECONNREFUSED, 111}};
@@ -26,12 +30,17 @@ static char *l_strerror(int x) {
     return strerror(x);
 }
 static char **l_args;
+static const char *l_self;
 static int l_open(const char *path, int how) {
     CHECK(how == 0x80000);
     char text[65536], *to = text;
     if (!strcmp(path, "/proc/self/cmdline")) for (char **a = l_args; *a; a++) to = stpcpy(to, *a) + 1;
     else if (!strcmp(path, "/proc/cpuinfo")) to = stpcpy(to, "flags\t\t: fpu fma4 sse2\n");
-    else return open(path, O_RDONLY | O_CLOEXEC);
+    else if (!strcmp(path, "/proc/self/status")) {
+        struct rusage u;
+        getrusage(RUSAGE_SELF, &u);
+        to += sprintf(to, "Name:\ttai\nVmPeak:\t 1 kB\nVmHWM:\t %ld kB\nVmRSS:\t 1 kB\n", u.ru_maxrss / 1024);
+    } else return open(path, O_RDONLY | O_CLOEXEC);
     int two[2];
     CHECK(!pipe(two) && write(two[1], text, to - text) == to - text);
     close(two[1]);
@@ -42,6 +51,7 @@ static int l_statx(int from, const char *path, int how, unsigned mask, uint8_t *
     CHECK(from == -100 && !(how & ~0x100) && mask == 0x7ff);
     memset(out, 0xa5, 256);
     if (how ? lstat(path, &s) : stat(path, &s)) return -1;
+    *(uint32_t *)(out + 20) = s.st_uid;
     *(uint16_t *)(out + 28) = s.st_mode;
     *(uint64_t *)(out + 40) = s.st_size;
     return 0;
@@ -73,7 +83,32 @@ static long l_random(void *to, size_t count, unsigned how) {
     return count;
 }
 static void l_bzero(void *at, size_t count) { memset_s(at, count, 0, count); }
-static void *l_dlsym(void *from, const char *name) { CHECK(!from && !strcmp(name, "environ")); return _NSGetEnviron(); }
+static void *linux_name(const char *name, const char *owners);
+static void *l_dlopen(const char *name, int how) {
+    CHECK(how == 0x102);
+    char *out = malloc(strlen(name) + 3);
+    sprintf(out, " %s ", name);
+    return out;
+}
+static void *l_dlsym(const char *from, const char *name) { return !from && !strcmp(name, "environ") ? _NSGetEnviron() : linux_name(name, from ? from : " "); }
+static int l_mprotect(void *at, size_t size, int may) {
+    if (may & 4) sys_icache_invalidate(at, size); // Linux does this itself.
+    return mprotect(at, size, may);
+}
+static int l_memory(const char *name, unsigned how) {
+    CHECK(how == 1);
+    char path[] = "/tmp/tai-load-XXXXXX";
+    int out = mkostemp(path, O_CLOEXEC);
+    unlink(path);
+    return out;
+}
+static long l_readlink(const char *path, char *to, size_t room) {
+    CHECK(!strcmp(path, "/proc/self/exe") && strlen(l_self) < room);
+    return stpcpy(to, l_self) - to;
+}
+static int l_gettid(void) { return getpid() + !pthread_main_np(); }
+static int l_getrusage(int who, struct rusage *u) { int out = getrusage(who, u); u->ru_maxrss /= 1024; return out; }
+static int l_wait4(int id, int *status, int how, struct rusage *u) { CHECK(!how); int out = wait4(id, status, how, u); u->ru_maxrss /= 1024; return out; }
 static int l_fcntl(int file, int what, int x) { CHECK(what == 2 && x == 1); return fcntl(file, F_SETFD, FD_CLOEXEC); }
 static void *l_signal(int x, void *to) { CHECK(x == 13 && to == (void *)1); return signal(SIGPIPE, SIG_IGN); }
 static int l_bind(int s, const uint8_t *a, int size) {
@@ -114,11 +149,11 @@ static int l_unlock(uint32_t *at) { __atomic_store_n(at, 0, __ATOMIC_RELEASE); r
 static const struct { const char *name; void *at; } linux_own[] = {
     {"__errno_location", l_errno}, {"strerror", l_strerror}, {"open", l_open}, {"statx", l_statx}, {"readdir", l_readdir}, {"realpath", l_realpath},
     {"mmap", l_mmap}, {"sysconf", l_sysconf}, {"clock_gettime", l_clock}, {"getrandom", l_random}, {"explicit_bzero", l_bzero}, {"dlsym", l_dlsym},
-    {"fcntl", l_fcntl}, {"signal", l_signal}, {"bind", l_bind}, {"getsockname", l_sockname}, {"setsockopt", l_option},
+    {"fcntl", l_fcntl}, {"dlopen", l_dlopen}, {"mprotect", l_mprotect}, {"memfd_create", l_memory}, {"readlink", l_readlink}, {"gettid", l_gettid}, {"getrusage", l_getrusage}, {"wait4", l_wait4}, {"_setjmp", _setjmp}, {"signal", l_signal}, {"bind", l_bind}, {"getsockname", l_sockname}, {"setsockopt", l_option},
     {"posix_spawn_file_actions_init", l_actions}, {"posix_spawnattr_init", l_attributes}, {"posix_spawnattr_setsigdefault", l_default},
     {"posix_spawnattr_setflags", l_flags}, {"posix_spawn_file_actions_addopen", l_addopen}, {"pthread_mutex_lock", l_lock}, {"pthread_mutex_unlock", l_unlock}};
 static const char linux_same[] =
-    " malloc free realloc memmove memchr strlen strtod read write close lseek link unlink rmdir mkdir rename access mprotect"
+    " malloc free realloc memmove memchr strlen strtod read write close lseek link unlink rmdir mkdir rename access remove chmod getuid memcmp memcpy munmap setenv execv fork bsearch _longjmp"
     " fopen fclose fileno fchmod fsync opendir closedir getpid getenv isatty usleep poll waitpid kill pipe exit _exit"
     " socket listen accept shutdown pthread_create pthread_join pthread_detach"
     " posix_spawnp posix_spawnattr_destroy posix_spawn_file_actions_destroy posix_spawn_file_actions_adddup2 posix_spawn_file_actions_addclose"
