@@ -583,8 +583,9 @@ WINDOWS static void *VirtualAlloc(void *at, size_t size, unsigned how, unsigned 
     }
     if (how == 0x2000) {
         CHECK(may == 1);
-        void *kept = mmap(0, size, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
-        return kept == MAP_FAILED ? 0 : kept;
+        // Windows gives a place that 65536 divides. Pages of 16384 must not hold code and what is written.
+        void *kept = mmap(0, size + 65536, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+        return kept == MAP_FAILED ? 0 : (void *)(((uint64_t)kept + 65535) / 65536 * 65536);
     }
     CHECK(how == 0x3000 && may == 4);
     void *out = mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);

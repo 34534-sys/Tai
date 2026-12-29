@@ -345,6 +345,11 @@ fn compiled_piece(s: Session, source: String, next: Int, before: Array, defs: Ar
     var holds: Dict = {}
     var pictures = contains(s.shelf.files, "chart")
     for c in calls_in(joined.steps, []) { if c.name == "chart" { pictures = true } }
+    // ฟังก์ชันของโปรแกรมเองที่ชื่อเดียวกันมาก่อน
+    for one in joined.steps { match one.step {
+        Define(n, _, _, _, _, _) { if n == "chart" || n == "svg" { pictures = false } }
+        else {}
+    } }
     var owners: Array<Int> = []
     for _x in steps { owners = push(owners, 0) }
     for i, one in joined.steps {

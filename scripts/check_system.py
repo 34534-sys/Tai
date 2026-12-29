@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Programs without Rust inside on a real Linux or Windows, against the Rust core on the same computer.
 
-usage: check_system.py TAI MAKER [GROUP...]
+usage: check_system.py TAI MAKER TOOL [GROUP...]
 
 TAI is the core. MAKER is where the maker goes: the core makes the first one, that makes the second and
 the second the third, with nothing else to start but realpath. The last two must be the same bytes, and
 the third makes every program after that. Then the programs of tests/lower*.txt, tests/cases/ok and the
 examples run in both: output, errors, exit code and the files left behind must be the same.
 
+Then the command `tai` itself, TOOL: the maker makes the first one, that makes the second and the second
+the third, the last two the same bytes. check_commands.py tries every subcommand with nothing in PATH, as on a computer
+with no Rust, C, linker or realpath, and five more scripts compare it with the
+core over all programs of the tests, projects, the REPL and the editor.
+
 After that come random programs, a server that gets random requests, and decimals: groups with the names
 of the scripts, each with its own count.
-
-It does not try the command `tai` itself, which has no form for Linux and Windows yet (tool/host.tai asks
-macOS).
 """
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -74,7 +76,8 @@ class Making:
             sp.run(["rustc", "-O", "-o", self.bare / "realpath.exe", work / "realpath.rs"], check=True)
         else:
             (self.bare / "realpath").symlink_to(shutil.which("realpath"))
-        self.env = {"PATH": str(self.bare), "TAI_JIT": "always"}
+        (work / "home").mkdir()
+        self.env = {"PATH": str(self.bare), "TAI_JIT": "always", "HOME": str(work / "home"), "LOCALAPPDATA": str(work / "home")}
         for n in ("SYSTEMROOT", "TEMP", "TMP", "TMPDIR"):
             if n in os.environ:
                 self.env[n] = os.environ[n]
@@ -105,6 +108,41 @@ def itself(tai, keep, making, work):
     shutil.copy(folder / ("third" + END), keep)
     os.chmod(keep, 0o755)
     tell(f"the maker makes itself on {CPU}: {len(third)} bytes, the same twice")
+
+
+def command(tool, making, maker, work):
+    """The same files as scripts/check_from_tai.sh puts together."""
+    folder = work / "command"
+    shutil.copytree(HOME / "tool", folder)
+    (folder / "sources.tai").unlink(missing_ok=True)
+    for f in [*(HOME / "front").glob("*.tai"), *(HOME / "code").glob("*.tai")]:
+        if not (folder / f.name).exists():
+            shutil.copy(f, folder)
+    shutil.copy(HOME / "src/speak.txt", folder)
+    shutil.copytree(HOME / "templates/studio", folder / "studio")
+    shutil.copy(HOME / "examples/points.csv", folder / "studio")
+    before = [maker]
+    for name in ("one", "two", "three"):
+        (folder / "sources.tai").unlink(missing_ok=True)
+        o = making.run(before, folder, [(folder / "tai.tai", folder / (name + END))], CPU + "-tool")
+        if o.returncode or not (folder / (name + END)).exists():
+            sys.exit(f"the {name} command was not made ({o.returncode})\n{shown(o.stdout + o.stderr)[-3000:]}")
+        before = [folder / (name + END), "run", work / "maker/build_with_tai.tai", "--"]
+    two, three = ((folder / (n + END)).read_bytes() for n in ("two", "three"))
+    if two != three:
+        sys.exit("the command does not make itself again: the second and the third differ")
+    shutil.copy(folder / ("three" + END), tool)
+    os.chmod(tool, 0o755)
+    tell(f"the command tai makes itself on {CPU}: {len(three)} bytes, the same twice")
+
+
+def beside(tai, tool, name, *more):
+    """A script that compares the two commands. Its last line has the counts."""
+    env = dict(os.environ, PYTHONUTF8="1", TAI_CPU=CPU)
+    words = [tool] if name == "lsp" else [tai, tool, *more]
+    o = sp.run([sys.executable, HOME / f"scripts/check_{name}.py", *map(str, words)], env=env, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=2400)
+    tell(f"--- check_{name}.py\n{shown(o.stdout).rstrip()[-12000:]}")
+    return int(o.returncode == 0), 1
 
 
 def files(d):
@@ -276,7 +314,7 @@ def by_script(tai, maker, making, name, guard):
 
 
 def main():
-    tai, keep, wanted = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3:]
+    (tai, keep, tool), wanted = (Path(x).resolve() for x in sys.argv[1:4]), sys.argv[4:]
     if not CPU.startswith(("linux-", "windows-")):
         sys.exit("This is for a real Linux or Windows. On a Mac tests/lower.rs does it.")
     tell(platform.platform(), platform.machine(), sp.run([tai, "--version"], capture_output=True, text=True).stdout.strip())
@@ -285,7 +323,9 @@ def main():
     try:
         making = Making(work)
         itself(tai, keep, making, work)
-        jobs = [(n or "values", lambda n=n: texts(tai, keep, making, work, n)) for n in TEXTS]
+        command(tool, making, keep, work)
+        jobs = [(f"check_{n}", lambda n=n: beside(tai, tool, n)) for n in ("commands", "lsp", "tool", "projects", "pieces", "editor")]
+        jobs += [(n or "values", lambda n=n: texts(tai, keep, making, work, n)) for n in TEXTS]
         jobs += [("cases", lambda: cases(tai, keep, making, work)), ("examples", lambda: examples(tai, keep, making, work))]
         jobs += [(f"check_{n}", lambda n=n: by_script(tai, keep, making, n, False)) for n in RANDOM]
         jobs += [("check_lower guard", lambda: by_script(tai, keep, making, "lower", True))]

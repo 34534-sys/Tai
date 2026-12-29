@@ -20,7 +20,7 @@ def recv():
     return json.loads(server.stdout.read(int(header.split(b':')[1])))
 
 def check(root):
-    (root/'lib.tai').write_text('fn inc(x) = x + 1\n')
+    (root/'lib.tai').write_text('fn inc(x) = x + 1\n', encoding='utf-8')
     path = root/'main.tai'
     path.write_text('invalid = (')
     doc = dict(uri=path.as_uri())

@@ -2,11 +2,15 @@
 program of the tests and of examples/ in pieces, as somebody types them, and then once more.
 usage: check_pieces.py TAI TOOL [part of a name]
 
+push_chain.tai is left out: the core copies the whole array at each of its rounds, which takes minutes.
+
 What a piece prints may come in other parts. A mistake inside a function of an earlier piece has
 the piece and line of that function in TOOL, where the core shows a line of the new piece.
 TOOL checks a piece before it runs, so in a program with a mistake (tests/cases/bad and
 whole/function_copy) it may tell the mistake earlier or in other words: these are counted apart."""
 import concurrent.futures, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading
+
+from two import WINDOWS, little, plain_places, remove
 
 home = pathlib.Path(__file__).resolve().parent.parent
 tai, tool = (os.path.abspath(x) for x in sys.argv[1:3])
@@ -30,7 +34,7 @@ def pieces(text):
 
 
 def notebook(program, all_pieces, folder, thai):
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "TMPDIR": str(folder), "TAI_LANG": "th" if thai else "en"}
+    env = little(PATH=os.environ["PATH"] if WINDOWS else "/usr/bin:/bin", HOME=str(work), TMPDIR=str(folder), TAI_LANG="th" if thai else "en")
     p = subprocess.Popen([program, "repl", "--json"], cwd=folder / "x", env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     late = threading.Timer(120, p.kill)
     late.start()
@@ -46,7 +50,7 @@ def notebook(program, all_pieces, folder, thai):
                 p.stdin.close()
                 return out + [f"ended with {p.wait()}"]
             for name, x in json.loads(line).items():
-                said[name] = said.get(name, "") + x.replace(str(folder), "HERE") if name != "done" else True
+                said[name] = said.get(name, "") + plain_places(x, folder) if name != "done" else True
             if "done" in said:
                 break
         out.append(said)
@@ -86,15 +90,15 @@ def one(job):
         for data in ("data.csv", "rows.csv", "broken.csv"):
             shutil.copy(home / "tests/cases" / data, folder)
         got.append(notebook(program, todo + todo[-12:], folder, thai))
-        shutil.rmtree(folder)
+        remove(folder)
     return job, todo + todo[-12:], got
 
 
 jobs = []
 for place in places:
     for i, file in enumerate(sorted((home / place).glob("**/*.tai"))):
-        name = str(file.relative_to(home / place))
-        if wanted in f"{place}/{name}" and not alone.search(file.read_text()):
+        name = file.relative_to(home / place).as_posix()
+        if wanted in f"{place}/{name}" and name != "push_chain.tai" and not alone.search(file.read_text(encoding="utf-8")):
             jobs.append((place, name, i % 3 == 0))
 wrong = count = early = 0
 try:

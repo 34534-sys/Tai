@@ -5,6 +5,8 @@ changed. The answers must be the same JSON. For a mistake NEW does not name the 
 editor shows anyway, and names no line of that file for a mistake in a module."""
 import json, pathlib, re, subprocess, sys, tempfile
 
+from two import little
+
 home = pathlib.Path(__file__).resolve().parent.parent
 files = sorted([*(home / "examples").glob("*.tai"), *(home / "tests/cases/bad").glob("*.tai")])
 files += sorted((home / "tests/cases").glob("*.tai"))
@@ -56,13 +58,13 @@ def asked(texts, folder):
 def plain(answer):
     x = json.loads(answer)
     for d in (x.get("params") or {}).get("diagnostics", []):
-        d["message"] = re.sub(r"^/\S*?(main|ใหม่ 1)\.tai: ", "", d["message"])
+        d["message"] = re.sub(r"^(/|C:|\\\\)\S*?(main|ใหม่ 1)\.tai: ", "", d["message"])
         d["message"] = re.sub(r"^(line|บรรทัด) \d+: (?=\w+\.tai: )", "", d["message"])
     return x
 
 
 def answers(program, given, language):
-    done = subprocess.run([program, "lsp"], input=given, capture_output=True, env=dict(TAI_LANG=language, HOME="/", TMPDIR=tempfile.gettempdir()))
+    done = subprocess.run([program, "lsp"], input=given, capture_output=True, env=little(TAI_LANG=language, HOME="/", TMPDIR=tempfile.gettempdir()))
     if done.returncode or done.stderr:
         print(program, "ended with", done.returncode, done.stderr.decode())
     out, rest = [], done.stdout

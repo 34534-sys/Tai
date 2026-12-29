@@ -6,11 +6,13 @@ Git packages come from folders of this script, never from the network."""
 import os, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
+from two import remove
+
 known, new = (os.path.abspath(x) for x in sys.argv[1:3])
 part = sys.argv[3] if len(sys.argv) > 3 else ""
 # What starts the programs that NEW builds, when they are for another system: tests/load.c.
 loader = os.environ.get("TAI_LOADER", "").split()
-TOP = os.path.realpath(tempfile.mkdtemp(prefix="tai-projects-"))
+TOP = os.path.realpath(tempfile.mkdtemp(prefix="tai-projects-")).replace(os.sep, "/")
 W = lambda path, text: ("write", path, text)
 X = lambda path: ("remove", path)
 L = lambda path, to: ("link", path, to)
@@ -115,23 +117,23 @@ def state(root):
 def play(tai, steps, root, language):
     os.makedirs(root + "/git"); os.makedirs(root + "/tmp")
     env = dict(os.environ, TAI_LANG=language, TMPDIR=root + "/tmp", GIT_CONFIG_GLOBAL=root + "/none", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="1",
-        GIT_CONFIG_KEY_0=f"url.file://{root}/git/.insteadOf", GIT_CONFIG_VALUE_0=URL, GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")
-    def call(words, folder): return subprocess.run(words, cwd=os.path.join(root, folder), env=env, capture_output=True, text=True, errors="replace", input="typed\n", timeout=60)
+        GIT_CONFIG_KEY_0=f"url.file://{'/' * (os.name == 'nt')}{root}/git/.insteadOf", GIT_CONFIG_VALUE_0=URL, GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")
+    def call(words, folder): return subprocess.run(words, cwd=os.path.join(root, folder), env=env, capture_output=True, encoding="utf-8", errors="replace", input="typed\n", timeout=60)
     seen = []
     for s in steps:
-        if s[0] == "write": os.makedirs(os.path.dirname(f"{root}/{s[1]}"), exist_ok=True); open(f"{root}/{s[1]}", "w", newline="").write(s[2])
+        if s[0] == "write": os.makedirs(os.path.dirname(f"{root}/{s[1]}"), exist_ok=True); open(f"{root}/{s[1]}", "w", newline="", encoding="utf-8").write(s[2])
         elif s[0] == "mkdir": os.makedirs(f"{root}/{s[1]}", exist_ok=True)
         elif s[0] == "link": os.path.lexists(f"{root}/{s[1]}") and os.remove(f"{root}/{s[1]}"); os.symlink(s[2], f"{root}/{s[1]}")
         elif s[0] == "remove":
             p = f"{root}/{s[1]}"
-            if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
+            if os.path.isdir(p) and not os.path.islink(p): remove(p)
             elif os.path.lexists(p): os.remove(p)
         elif s[0] == "release":
             _, name, tag, text, more = s; d = f"{root}/git/{name}"
             if not os.path.exists(d):
                 os.makedirs(d + "/src"); call(["git", "init", "-q", "-b", "main"], d)
-                open(d + "/tai.toml", "w").write(f'[package]\nname = "{name}"\nversion = "0.1.0"\n\n[dependencies]\n{more}')
-            open(d + "/src/lib.tai", "w").write(text)
+                open(d + "/tai.toml", "w", newline="", encoding="utf-8").write(f'[package]\nname = "{name}"\nversion = "0.1.0"\n\n[dependencies]\n{more}')
+            open(d + "/src/lib.tai", "w", newline="", encoding="utf-8").write(text)
             for w in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "-m", tag], ["tag", "-f", tag]): call(["git", *w], d)
         elif os.path.isdir(os.path.join(root, s[1])) or s[0] == "start":
             r = call([tai, *s[2]] if s[0] == "tai" else [*(loader if tai == new else []), f"{root}/{s[1]}" + ".exe" * os.path.exists(f"{root}/{s[1]}.exe")], s[1] if s[0] == "tai" else "")
@@ -158,6 +160,6 @@ with ThreadPoolExecutor(6) as pool:
             for f in sorted(set(x[4]) | set(y[4])):
                 if x[4].get(f) != y[4].get(f): print(f"  {f}\n    - {x[4].get(f)!r}\n    + {y[4].get(f)!r}"[:1200])
             break
-shutil.rmtree(TOP)
+remove(TOP)
 print(count, "commands,", wrong, "sequences different")
 sys.exit(wrong > 0)

@@ -117,6 +117,7 @@ fn with_wall(p: Whole_program, walled: Bool) -> Whole_program {
     return Whole_program(p.steps, p.files, p.paths, p.graph, true, "!" + from_codes([0]) + p.rules, p.notes, p.apart)
 }
 fn wall_possible(p: Whole_program) {
+    if own_system() != 0 { fail("--sandbox does not work on this system yet, only on a Mac") }
     if starts_with(p.rules, "x") || contains(p.rules, from_codes([0]) + "x") { fail("--sandbox cannot start other programs, remove run from [permissions]") }
     if uses_any(p, ["window", "window_test"]) { fail("--sandbox cannot open windows yet, run it without --sandbox") }
 }

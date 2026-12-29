@@ -4,6 +4,8 @@ the same.
 usage: check_tool.py TAI TOOL [part of a name]"""
 import concurrent.futures, os, pathlib, re, shutil, subprocess, sys, tempfile
 
+from two import WINDOWS, little, plain_places, remove
+
 home = pathlib.Path(__file__).resolve().parent.parent
 tai, tool = (os.path.abspath(x) for x in sys.argv[1:3])
 wanted = sys.argv[3] if len(sys.argv) > 3 else ""
@@ -26,7 +28,7 @@ def filled(folder, place):
 
 
 def said(program, args, folder, thai):
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "TMPDIR": str(work / "tmp"), "TAI_LANG": "th" if thai else "en"}
+    env = little(PATH=os.environ["PATH"] if WINDOWS else "/usr/bin:/bin", HOME=str(work), TMPDIR=str(work / "tmp"), TAI_LANG="th" if thai else "en")
     try:
         x = subprocess.run([program, *args], cwd=folder, env=env, input=b"", capture_output=True, timeout=60)
     except subprocess.TimeoutExpired:
@@ -37,14 +39,14 @@ def said(program, args, folder, thai):
 def one(job):
     place, name, args, thai = job
     got = []
-    own = args[0] == "run" and changes.search((home / place / name).read_text())
+    own = args[0] == "run" and changes.search((home / place / name).read_text(encoding="utf-8"))
     for program in (tai, tool):
         folder = filled(pathlib.Path(tempfile.mkdtemp(dir=work)), place) if own else shared[place]
         x = said(program, args, folder / "x", thai)
         # The folder of this one run may be in what the program says.
-        got.append(tuple(y.replace(str(folder).encode(), b"HERE") if isinstance(y, bytes) else y for y in x))
+        got.append(tuple(plain_places(y.decode(errors="replace"), folder) if isinstance(y, bytes) else y for y in x))
         if own:
-            shutil.rmtree(folder)
+            remove(folder)
     return job, got
 
 
@@ -52,11 +54,11 @@ shared = {x: filled(pathlib.Path(tempfile.mkdtemp(dir=work)), x) for x in places
 jobs = []
 for place in places:
     for file in sorted((home / place).glob("**/*.tai")):
-        name = str(file.relative_to(home / place))
+        name = file.relative_to(home / place).as_posix()
         if wanted not in f"{place}/{name}":
             continue
         jobs += [(place, name, ["check", name], False), (place, name, ["fmt", name], False)]
-        if not alone.search(file.read_text()):
+        if not alone.search(file.read_text(encoding="utf-8")):
             jobs += [(place, name, ["run", name], thai) for thai in (False, True)]
 wrong = 0
 try:
@@ -66,8 +68,8 @@ try:
                 wrong += 1
                 print(f"--- {place}: {' '.join(args)}{' in Thai' if thai else ''}")
                 for x in (a, b):
-                    print("   ", *(y.decode(errors="replace")[-700:] if isinstance(y, bytes) else y for y in x))
+                    print("   ", *(str(y)[-700:] for y in x))
 finally:
-    shutil.rmtree(work)
+    remove(work)
 print(f"{len(jobs)} commands, {wrong} different")
 sys.exit(wrong > 0)
