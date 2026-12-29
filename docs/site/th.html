@@ -32,13 +32,13 @@
 <section class="os" id="mac">
 <h2>ติดตั้งบน Mac</h2>
 <p class="need"><strong>ตรวจก่อน</strong> เปิดเมนู Apple แล้วเลือก About This Mac (เกี่ยวกับ Mac เครื่องนี้) ชิปต้องขึ้นต้นด้วยคำว่า Apple เช่น Apple M1 และเป็น macOS 11 ขึ้นไป ยังไม่มีไฟล์สำหรับ Mac ชิป Intel</p>
-<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-macos-arm64.zip">ดาวน์โหลดสำหรับ Mac</a><span>ZIP, 2.7 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-macos-arm64.zip.sha256">SHA-256</a></span></p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.6/tai-1.0.0-rc.6-macos-arm64.zip">ดาวน์โหลดสำหรับ Mac</a><span>ZIP, 2.7 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.6/tai-1.0.0-rc.6-macos-arm64.zip.sha256">SHA-256</a></span></p>
 <details class="zip"><summary>วิธีติดตั้งจากไฟล์นี้</summary>
 <p>โหลดไฟล์แล้วอย่าเปิดใน Finder เพราะ Mac จะบล็อก Tai ที่เปิดแบบนั้น เนื่องจาก Tai ยังไม่มีใบรับรองของ Apple ให้เปิด Terminal แล้ววางคำสั่งนี้แทน คำสั่งจะตรวจว่าเป็นไฟล์ที่เราเผยแพร่จริงและแตกไฟล์ ถ้าผ่านจึงปลดการบล็อกของ Mac เฉพาะตัว Tai ด้วย <code>xattr</code> แล้วติดตั้ง</p>
 <div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">cd ~/Downloads
-echo "66a751e176a2725124ab2a3893af5ed3e9ef207fc6e75efbc885d078ec9f8d9c  tai-1.0.0-rc.5-macos-arm64.zip" | shasum -a 256 -c &amp;&amp; unzip -oq tai-1.0.0-rc.5-macos-arm64.zip &amp;&amp; xattr -c tai-1.0.0-rc.5-macos-arm64/tai &amp;&amp; bash tai-1.0.0-rc.5-macos-arm64/install.sh</pre></div>
-<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">tai-1.0.0-rc.5-macos-arm64.zip: OK
-Installed Tai Core 1.0.0-rc.5 in /Users/you/.local/bin</pre>
+echo "20ea45636651501cef2c1b98401bb56f1fedb2a4c8da60e649f7cd1ec770f30d  tai-1.0.0-rc.6-macos-arm64.zip" | shasum -a 256 -c &amp;&amp; unzip -oq tai-1.0.0-rc.6-macos-arm64.zip &amp;&amp; xattr -c tai-1.0.0-rc.6-macos-arm64/tai &amp;&amp; bash tai-1.0.0-rc.6-macos-arm64/install.sh</pre></div>
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">tai-1.0.0-rc.6-macos-arm64.zip: OK
+Installed Tai Core 1.0.0-rc.6 in /Users/you/.local/bin</pre>
 <p>ถ้าขึ้น <code>No such file</code> แสดงว่า Safari อาจแตก ZIP ให้แล้วย้ายไฟล์ไปถังขยะ ให้ลาก ZIP จากถังขยะกลับมาที่ Downloads แล้ววางคำสั่งอีกครั้ง</p>
 <p>แล้วทำต่อที่ขั้น <strong>ให้ Terminal หา Tai เจอ</strong> ในรายการข้างล่าง</p>
 </details>
@@ -48,10 +48,10 @@ Installed Tai Core 1.0.0-rc.5 in /Users/you/.local/bin</pre>
 <p>กด Command กับ Space พร้อมกัน พิมพ์ <kbd>Terminal</kbd> แล้วกด Return จะมีหน้าต่างสำหรับพิมพ์คำสั่งเปิดขึ้นมา</p></li>
 <li><h3>วางคำสั่งติดตั้ง</h3>
 <p>กดปุ่มคัดลอก คลิกในหน้าต่าง Terminal กด Command กับ V แล้วกด Return</p>
-<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.sh | TAI_VERSION=1.0.0-rc.5 bash</pre></div>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.6/install.sh | TAI_VERSION=1.0.0-rc.6 bash</pre></div>
 <p>ดาวน์โหลดราว 3 MB เมื่อสำเร็จจะเห็นข้อความประมาณนี้</p>
-<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Downloading tai-1.0.0-rc.5-macos-arm64.zip
-Installed Tai Core 1.0.0-rc.5 in /Users/you/.local/bin
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Downloading tai-1.0.0-rc.6-macos-arm64.zip
+Installed Tai Core 1.0.0-rc.6 in /Users/you/.local/bin
 Run these two lines once, so that this terminal and new ones find it:</pre></li>
 <li><h3>ให้ Terminal หา Tai เจอ</h3>
 <p>ใต้ข้อความนั้น ตัวติดตั้งจะพิมพ์คำสั่งสองบรรทัด คัดลอกจากหน้าต่าง Terminal ของคุณมาวางแล้วกด Return บน Mac ส่วนใหญ่คือสองบรรทัดนี้</p>
@@ -60,7 +60,7 @@ export PATH="$HOME/.local/bin:$PATH"</pre></div>
 <p>เมื่อสำเร็จจะไม่มีข้อความขึ้น ทำครั้งเดียวพอ ถ้าตัวติดตั้งจบด้วย <code>Try: tai --version</code> ให้ข้ามขั้นนี้</p></li>
 <li><h3>ตรวจว่าใช้ได้</h3>
 <div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">tai --version</pre></div>
-<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Tai Core 1.0.0-rc.5</pre></li>
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Tai Core 1.0.0-rc.6</pre></li>
 <li><h3>รันโปรแกรมแรก</h3>
 <p>บรรทัดเหล่านี้สร้างโฟลเดอร์ชื่อ first-tai ใส่โปรแกรมเล็ก ๆ ลงไป แล้วรัน</p>
 <div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">mkdir -p ~/first-tai
@@ -73,9 +73,9 @@ tai hello.tai</pre></div>
 <details><summary>อัปเดต ย้อนรุ่น หรือถอน</summary>
 <p>ถ้าจะอัปเดต ให้รันคำสั่งติดตั้งของรุ่นใหม่ ตัวติดตั้งจะเก็บรุ่นเดิมไว้ และไม่แตะไฟล์งานของคุณ</p>
 <p>ย้อนไปรุ่นเดิม</p>
-<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.sh | bash -s -- --rollback</pre></div>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.6/install.sh | bash -s -- --rollback</pre></div>
 <p>ถอน Tai</p>
-<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.sh | bash -s -- --uninstall</pre></div>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.6/install.sh | bash -s -- --uninstall</pre></div>
 </details>
 
 </section>
@@ -83,12 +83,12 @@ tai hello.tai</pre></div>
 <section class="os" id="windows">
 <h2>ติดตั้งบน Windows</h2>
 <p class="need"><strong>ตรวจก่อน</strong> เปิด Settings แล้วเลือก System และ About ช่อง System type ต้องเขียนว่า 64-bit operating system, x64-based processor และเป็น Windows 10 หรือ 11</p>
-<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-windows-x86_64.zip">ดาวน์โหลดสำหรับ Windows</a><span>ZIP, 4.4 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-windows-x86_64.zip.sha256">SHA-256</a></span></p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.6/tai-1.0.0-rc.6-windows-x86_64.zip">ดาวน์โหลดสำหรับ Windows</a><span>ZIP, 4.4 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.6/tai-1.0.0-rc.6-windows-x86_64.zip.sha256">SHA-256</a></span></p>
 <details class="zip"><summary>วิธีติดตั้งจากไฟล์นี้</summary>
 <p>โหลดไฟล์ เปิด PowerShell แล้ววางคำสั่งนี้ คำสั่งจะตรวจว่าเป็นไฟล์ที่เราเผยแพร่จริง แตกไฟล์ แล้วติดตั้ง</p>
 <div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">cd ~\Downloads
-if ((Get-FileHash tai-1.0.0-rc.5-windows-x86_64.zip).Hash -eq '45a275aee7daae2b0b8150257601ab447fbdf123f2702389bbf16fdd3e40c4d7') { Expand-Archive tai-1.0.0-rc.5-windows-x86_64.zip . -Force; powershell -ExecutionPolicy Bypass -File tai-1.0.0-rc.5-windows-x86_64\install.ps1 } else { 'This is not the published file. Download it again.' }</pre></div>
-<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Installed Tai Core 1.0.0-rc.5 in C:\Users\you\AppData\Local\Programs\Tai
+if ((Get-FileHash tai-1.0.0-rc.6-windows-x86_64.zip).Hash -eq 'd4e7dd01540724cfcee3013c7439d90e928e2b0ae3423ab78df04ac9b4951fff') { Expand-Archive tai-1.0.0-rc.6-windows-x86_64.zip . -Force; powershell -ExecutionPolicy Bypass -File tai-1.0.0-rc.6-windows-x86_64\install.ps1 } else { 'This is not the published file. Download it again.' }</pre></div>
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Installed Tai Core 1.0.0-rc.6 in C:\Users\you\AppData\Local\Programs\Tai
 Open a new terminal and try: tai --version</pre>
 <p>แล้วทำต่อที่ขั้น <strong>ปิด PowerShell แล้วเปิดใหม่</strong> ในรายการข้างล่าง</p>
 </details>
@@ -98,16 +98,16 @@ Open a new terminal and try: tai --version</pre>
 <p>กดปุ่ม Windows พิมพ์ <kbd>PowerShell</kbd> แล้วกด Enter เปิดแบบปกติ ไม่ต้องเลือก Run as administrator</p></li>
 <li><h3>วางคำสั่งติดตั้ง</h3>
 <p>กดปุ่มคัดลอก คลิกในหน้าต่าง PowerShell กด Ctrl กับ V แล้วกด Enter</p>
-<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">$env:TAI_VERSION = '1.0.0-rc.5'; irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.ps1 | iex</pre></div>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">$env:TAI_VERSION = '1.0.0-rc.6'; irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.6/install.ps1 | iex</pre></div>
 <p>ดาวน์โหลดราว 4 MB เมื่อสำเร็จจะเห็นข้อความประมาณนี้</p>
-<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Downloading tai-1.0.0-rc.5-windows-x86_64.zip
-Installed Tai Core 1.0.0-rc.5 in C:\Users\you\AppData\Local\Programs\Tai
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Downloading tai-1.0.0-rc.6-windows-x86_64.zip
+Installed Tai Core 1.0.0-rc.6 in C:\Users\you\AppData\Local\Programs\Tai
 Open a new terminal and try: tai --version</pre></li>
 <li><h3>ปิด PowerShell แล้วเปิดใหม่</h3>
 <p>หน้าต่างใหม่จะรู้ว่า Tai อยู่ที่ไหน ทำครั้งเดียวพอ</p></li>
 <li><h3>ตรวจว่าใช้ได้</h3>
 <div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">tai --version</pre></div>
-<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Tai Core 1.0.0-rc.5</pre></li>
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Tai Core 1.0.0-rc.6</pre></li>
 <li><h3>รันโปรแกรมแรก</h3>
 <p>บรรทัดเหล่านี้สร้างโฟลเดอร์ชื่อ first-tai ใส่โปรแกรมเล็ก ๆ ลงไป แล้วรัน</p>
 <div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">mkdir ~\first-tai
@@ -120,22 +120,22 @@ tai hello.tai</pre></div>
 <details><summary>อัปเดต ย้อนรุ่น หรือถอน</summary>
 <p>ถ้าจะอัปเดต ให้รันคำสั่งติดตั้งของรุ่นใหม่ ตัวติดตั้งจะเก็บรุ่นเดิมไว้ และไม่แตะไฟล์งานของคุณ</p>
 <p>ย้อนไปรุ่นเดิม</p>
-<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">&amp; ([scriptblock]::Create((irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.ps1))) -Rollback</pre></div>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">&amp; ([scriptblock]::Create((irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.6/install.ps1))) -Rollback</pre></div>
 <p>ถอน Tai</p>
-<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">&amp; ([scriptblock]::Create((irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.ps1))) -Uninstall</pre></div>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">&amp; ([scriptblock]::Create((irm https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.6/install.ps1))) -Uninstall</pre></div>
 </details>
 </section>
 
 <section class="os" id="linux">
 <h2>ติดตั้งบน Linux</h2>
 <p class="need"><strong>ตรวจก่อน</strong> ใน terminal คำสั่ง <code>uname -m</code> ต้องได้ <code>x86_64</code> และ <code>ldd --version</code> ต้องแสดงเลข 2.35 ขึ้นไป Ubuntu 22.04 และ Debian 12 ใหม่พอ และต้องมี <code>curl</code></p>
-<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-linux-x86_64.tar.gz">ดาวน์โหลดสำหรับ Linux</a><span>tar.gz, 4.5 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.5/tai-1.0.0-rc.5-linux-x86_64.tar.gz.sha256">SHA-256</a></span></p>
+<p class="get"><a class="file" href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.6/tai-1.0.0-rc.6-linux-x86_64.tar.gz">ดาวน์โหลดสำหรับ Linux</a><span>tar.gz, 4.5 MB • <a href="https://github.com/34534-sys/Tai/releases/download/v1.0.0-rc.6/tai-1.0.0-rc.6-linux-x86_64.tar.gz.sha256">SHA-256</a></span></p>
 <details class="zip"><summary>วิธีติดตั้งจากไฟล์นี้</summary>
 <p>โหลดไฟล์ เปิด terminal แล้ววางคำสั่งนี้ คำสั่งจะตรวจว่าเป็นไฟล์ที่เราเผยแพร่จริง แตกไฟล์ แล้วติดตั้ง</p>
 <div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">cd ~/Downloads
-echo "49a9e95d0bb43df82683155bd636f26de32ae07a31a8f2bf36eda86e118b0c7d  tai-1.0.0-rc.5-linux-x86_64.tar.gz" | sha256sum -c &amp;&amp; tar -xzf tai-1.0.0-rc.5-linux-x86_64.tar.gz &amp;&amp; bash tai-1.0.0-rc.5-linux-x86_64/install.sh</pre></div>
-<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">tai-1.0.0-rc.5-linux-x86_64.tar.gz: OK
-Installed Tai Core 1.0.0-rc.5 in /home/you/.local/bin</pre>
+echo "586a9a9401ecf77476f906383e53f39cebdd75fd4ad40d4a945c92684155cd95  tai-1.0.0-rc.6-linux-x86_64.tar.gz" | sha256sum -c &amp;&amp; tar -xzf tai-1.0.0-rc.6-linux-x86_64.tar.gz &amp;&amp; bash tai-1.0.0-rc.6-linux-x86_64/install.sh</pre></div>
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">tai-1.0.0-rc.6-linux-x86_64.tar.gz: OK
+Installed Tai Core 1.0.0-rc.6 in /home/you/.local/bin</pre>
 <p>แล้วทำต่อที่ขั้น <strong>ให้ terminal หา Tai เจอ</strong> ในรายการข้างล่าง</p>
 </details>
 <h3 class="or">หรือติดตั้งด้วยคำสั่งเดียว ไม่ต้องโหลดไฟล์เอง</h3>
@@ -144,10 +144,10 @@ Installed Tai Core 1.0.0-rc.5 in /home/you/.local/bin</pre>
 <p>บน Ubuntu กด Ctrl, Alt และ T พร้อมกัน ระบบอื่นให้หา Terminal ในรายการแอป</p></li>
 <li><h3>วางคำสั่งติดตั้ง</h3>
 <p>กดปุ่มคัดลอก คลิกใน terminal กด Ctrl, Shift และ V แล้วกด Enter ไม่ต้องใส่ <code>sudo</code></p>
-<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.sh | TAI_VERSION=1.0.0-rc.5 bash</pre></div>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.6/install.sh | TAI_VERSION=1.0.0-rc.6 bash</pre></div>
 <p>ดาวน์โหลดราว 4 MB เมื่อสำเร็จจะเห็นข้อความประมาณนี้</p>
-<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Downloading tai-1.0.0-rc.5-linux-x86_64.tar.gz
-Installed Tai Core 1.0.0-rc.5 in /home/you/.local/bin
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Downloading tai-1.0.0-rc.6-linux-x86_64.tar.gz
+Installed Tai Core 1.0.0-rc.6 in /home/you/.local/bin
 Run these two lines once, so that this terminal and new ones find it:</pre></li>
 <li><h3>ให้ terminal หา Tai เจอ</h3>
 <p>ใต้ข้อความนั้น ตัวติดตั้งจะพิมพ์คำสั่งสองบรรทัด คัดลอกจาก terminal ของคุณมาวางแล้วกด Enter ถ้าใช้ bash คือสองบรรทัดนี้</p>
@@ -156,7 +156,7 @@ export PATH="$HOME/.local/bin:$PATH"</pre></div>
 <p>เมื่อสำเร็จจะไม่มีข้อความขึ้น ทำครั้งเดียวพอ ถ้าตัวติดตั้งจบด้วย <code>Try: tai --version</code> ให้ข้ามขั้นนี้</p></li>
 <li><h3>ตรวจว่าใช้ได้</h3>
 <div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">tai --version</pre></div>
-<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Tai Core 1.0.0-rc.5</pre></li>
+<p class="label">สิ่งที่เห็น</p><pre class="see wrap" tabindex="0">Tai Core 1.0.0-rc.6</pre></li>
 <li><h3>รันโปรแกรมแรก</h3>
 <p>บรรทัดเหล่านี้สร้างโฟลเดอร์ชื่อ first-tai ใส่โปรแกรมเล็ก ๆ ลงไป แล้วรัน</p>
 <div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">mkdir -p ~/first-tai
@@ -169,9 +169,9 @@ tai hello.tai</pre></div>
 <details><summary>อัปเดต ย้อนรุ่น หรือถอน</summary>
 <p>ถ้าจะอัปเดต ให้รันคำสั่งติดตั้งของรุ่นใหม่ ตัวติดตั้งจะเก็บรุ่นเดิมไว้ และไม่แตะไฟล์งานของคุณ</p>
 <p>ย้อนไปรุ่นเดิม</p>
-<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.sh | bash -s -- --rollback</pre></div>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.6/install.sh | bash -s -- --rollback</pre></div>
 <p>ถอน Tai</p>
-<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.5/install.sh | bash -s -- --uninstall</pre></div>
+<div class="code" data-copy="คัดลอก" data-copied="คัดลอกแล้ว" data-selected="เลือกให้แล้ว"><pre class="wrap" tabindex="0">curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/v1.0.0-rc.6/install.sh | bash -s -- --uninstall</pre></div>
 </details>
 
 </section>
@@ -202,10 +202,10 @@ for ราคา in ตะกร้า {
 }
 print(f"จ่าย {รวม} บาท")</pre></div>
 <pre class="see" data-out="basket" tabindex="0">จ่าย 405 บาท</pre>
-<p>อ่านต่อใน<a href="https://github.com/34534-sys/Tai/blob/v1.0.0-rc.5/START-TH.md">บทเรียนเต็ม</a> มีเรื่องตาราง การทำแอป และการสร้างไฟล์เดียวให้คนอื่นรันโดยไม่ต้องติดตั้ง Tai</p>
+<p>อ่านต่อใน<a href="https://github.com/34534-sys/Tai/blob/v1.0.0-rc.6/START-TH.md">บทเรียนเต็ม</a> มีเรื่องตาราง การทำแอป และการสร้างไฟล์เดียวให้คนอื่นรันโดยไม่ต้องติดตั้ง Tai</p>
 <h3>ก่อนใช้กับงานจริง</h3>
 <ul>
-<li>นี่เป็นรุ่นทดสอบ 1.0.0-rc.5 ให้สำรองข้อมูลสำคัญไว้</li>
+<li>นี่เป็นรุ่นทดสอบ 1.0.0-rc.6 ให้สำรองข้อมูลสำคัญไว้</li>
 <li>โปรแกรม Tai เข้าถึงไฟล์ได้เท่ากับคุณ รันเฉพาะโค้ดที่ไว้ใจ</li>
 <li>เซิร์ฟเวอร์เว็บใช้ได้เฉพาะในเครื่องตัวเอง ไม่ใช่สำหรับเว็บสาธารณะ</li>
 <li>Tai ใช้ฟรีและเปิดซอร์ส ด้วยใบอนุญาต <a href="https://github.com/34534-sys/Tai/blob/release/1.0.0/LICENSE">Mozilla Public License 2.0</a></li>
@@ -213,7 +213,7 @@ print(f"จ่าย {รวม} บาท")</pre></div>
 </section>
 
 <footer>
-<a href="https://github.com/34534-sys/Tai/releases/tag/v1.0.0-rc.5">ไฟล์ทั้งหมดและ SHA-256</a><a href="https://github.com/34534-sys/Tai">ซอร์สโค้ด</a><a href="index.html" lang="en">English</a>
+<a href="https://github.com/34534-sys/Tai/releases/tag/v1.0.0-rc.6">ไฟล์ทั้งหมดและ SHA-256</a><a href="https://github.com/34534-sys/Tai">ซอร์สโค้ด</a><a href="index.html" lang="en">English</a>
 </footer>
 <script src="page.js"></script>
 </body>
