@@ -905,5 +905,26 @@ KEEP=maker scripts/check_self.sh path/to/tai
 ./maker run arm64 main.tai main
 ```
 
-แทน `arm64` ด้วย `x86_64` สำหรับ Mac ที่ใช้ Intel หรือ `linux-arm64`, `linux-x86_64`, `windows-x86_64` ไฟล์ของ Linux ต้องมี glibc 2.34 ขึ้นไป ไฟล์ของ Windows ต้องเป็น Windows 10 รุ่น 1709 ขึ้นไป **ไฟล์ของสองระบบนี้ยังไม่เคยรันบนเครื่องจริง** และยังใช้ `--sandbox` กับแพ็กเกจที่แยกโปรเซสไม่ได้
+แทน `arm64` ด้วย `x86_64` สำหรับ Mac ที่ใช้ Intel หรือ `linux-arm64`, `linux-x86_64`, `windows-x86_64` ไฟล์ของ Linux ต้องมี glibc 2.34 ขึ้นไป ไฟล์ของ Windows ต้องเป็น Windows 10 รุ่น 1709 ขึ้นไป **ไฟล์ของสองระบบนี้ยังไม่ผ่านการทดสอบบนเครื่องจริง** และยังใช้ `--sandbox` กับแพ็กเกจที่แยกโปรเซสไม่ได้
+
+คำสั่ง `tai` เองก็สร้างแบบไม่มี Rust ได้ ด้วย `KEEP=tai-own scripts/check_from_tai.sh path/to/tai` บน Mac หรือ Linux ส่วนทุกระบบใช้ `python3 scripts/check_system.py` ซึ่งสร้างแล้วเทียบกับแกน Rust ด้วย เครื่องที่ใช้ `tai` ตัวนี้ไม่ต้องมี Rust, C, linker หรือ `realpath`
+
+| คำสั่ง | Mac | Linux x86-64 | Windows x86-64 |
+|---|---|---|---|
+| `run`, `check`, `fmt`, `test`, `bench`, `compare` | ได้ | ได้ | ได้ |
+| `run --max-time`, `--max-memory` | ได้ | ได้ | ได้ |
+| `build`, `build --native` | ได้ | ได้ | ได้ ไฟล์ลงท้าย `.exe` |
+| `new`, `add`, `remove`, `list`, `tree`, `lock`, `fetch`, `audit`, `vendor` | ได้ | ได้ | ได้ |
+| `repl`, `repl --json`, `lsp` | ได้ | ได้ | ได้ |
+| `run --sandbox`, `build --sandbox` | ได้ | บอกว่าใช้ได้เฉพาะบน Mac | บอกว่าใช้ได้เฉพาะบน Mac |
+| แพ็กเกจที่ตั้ง `separate = true` | ได้ | บอกว่าใช้ได้เฉพาะบน Mac | บอกว่าใช้ได้เฉพาะบน Mac |
+| `build --app` | ได้ | บอกว่าต้องใช้ macOS | บอกว่าต้องใช้ macOS |
+| `set_device("metal")` | ได้ | บอกว่าต้องใช้ macOS | บอกว่าต้องใช้ macOS |
+| `window()` | AppKit | หน้าเว็บในเบราว์เซอร์ | หน้าเว็บในเบราว์เซอร์ |
+
+- ทุกแถวที่ "บอกว่า…" จบด้วยรหัส 1 และไม่รันโปรแกรม เว้นแต่ `set_device("metal")` ซึ่งผิดเมื่อรันถึงบรรทัดนั้น
+- แพ็กเกจจาก Git ต้องมีโปรแกรม `git` และการลงชื่อต้องมี `ssh-keygen` ทุกระบบ
+- ฐานข้อมูลใช้ SQLite ของระบบ: Linux ต้องมี `libsqlite3.so.0` ส่วน Windows มีมาให้แล้ว
+- Windows เก็บโปรแกรมที่แปลงแล้วไว้ใน `%LOCALAPPDATA%\tai-programs`
+
 - `python3 scripts/check_code.py TAI` เทียบคำสั่งกับ `clang` และ `python3 scripts/check_make.py TAI` รันฟังก์ชันที่สุ่มสร้าง ต้องใช้ Mac ส่วนของ x86-64 ต้องมี Rosetta

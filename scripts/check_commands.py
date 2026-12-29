@@ -8,7 +8,7 @@ what only one of them has), the answer must look as written here, and is never e
 
 What a system does not have must be said: `--sandbox`, `separate = true` and `--app` end with a reason
 and exit code 1 on Linux and Windows."""
-import json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time
+import json, os, re, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -202,6 +202,8 @@ def notebook():
             ({"run": "var n = 0"}, [done]), ({"run": 'print("go")\nwhile true { n += 1 }'}, [{"print": "go\n"}]), ({"stop": True}, ["stopped", done]), ({"run": "n > 0"}, [{"value": "true"}, done]),
             ({"run": 'input("ใคร? ")'}, [{"ask": "ใคร? "}]), ({"answer": "ฉัน"}, [{"value": "ฉัน"}, done]), ({"run": 'input("ใคร? ")'}, [{"ask": "ใคร? "}]), ({"stop": True}, ["stopped", done]),
             ({"run": "[1, 2][5]"}, ["out of bounds", done]), ({"run": "n = 5\nn"}, [{"value": "5"}, done])]:
+            # The loop has to come around once before it is stopped.
+            time.sleep(0.3 * ("stop" in asked))
             say(**asked)
             for want in answers:
                 got = next_line()

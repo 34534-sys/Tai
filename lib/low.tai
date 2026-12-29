@@ -80,6 +80,8 @@ fn low_multiplied(a: Array, b: Array, m: Int, k: Int, n: Int) -> Array = a
 fn low_gpu_state(low: Int) -> Int = 0
 fn low_gpu_mode(x: Int) { }
 fn low_gpu() -> Bool = true
+// ทำไมใช้ Metal ไม่ได้ และเมื่อ moving คือย้ายค่าไปไม่ได้
+fn low_no_gpu(moving: Bool) -> String = ""
 fn low_on_gpu(data: Array) -> Bool = true
 fn low_moved(data: Array, there: Bool) -> Array = data
 fn low_reals(a: Array) -> Array<Float64> = []

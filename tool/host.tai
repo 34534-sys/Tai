@@ -251,7 +251,7 @@ fn exit_told(code: Int) -> Int {
         low_again(list_push(list, 4, text_of_whole(time)))
         // เริ่ม tai ไม่ได้ ข้อผิดพลาดต้องไม่หาย
         write_all(2, all + 8, count)
-        say_text(text_add_own(text_start(memory_get(3, memory_here(48))), text_start("\n")))
+        say_text(text_add_own(text_start(word_at(memory_here(48))), text_start("\n")))
     }
     leave(code)
     return 0

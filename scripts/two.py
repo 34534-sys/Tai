@@ -20,7 +20,7 @@ def plain_places(said, folder, name="HERE"):
     for x in sorted(ways, key=len, reverse=True):
         said = said.replace(x, name)
     if WINDOWS:
-        said = re.sub(name + r"""[^\s"':,]*""", lambda m: m[0].replace("\\\\", "/").replace("\\", "/"), said)
+        said = re.sub(name + r"""[^\n"':,]*""", lambda m: m[0].replace("\\\\", "/").replace("\\", "/"), said)
     return said
 
 

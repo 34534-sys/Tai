@@ -156,11 +156,13 @@ fn programs_are_kept_where_nobody_else_can_change_them() {
 /// They are not in the programs of others, so they do not count with those of `run`.
 #[test]
 fn places_of_the_command_that_touch_memory_are_counted() {
-    let src = fs::read_to_string(home().join("tool/host.tai")).unwrap();
-    let count = src.lines().filter(|x| x.contains("system_call(")).count();
-    // 40 without the pieces of `tai repl`: their memory, calls, stack and the thread that listens.
-    assert!((1..=65).contains(&count), "{count}");
-    assert!(!src.contains("memory_get(") && !src.contains("memory_set("));
+    // What the systems share or a Mac has, and what Linux and Windows have in place of it.
+    for (name, most) in [("host", 42), ("host_linux", 18), ("host_windows", 36)] {
+        let src = fs::read_to_string(home().join(format!("tool/{name}.tai"))).unwrap();
+        let count = src.lines().filter(|x| x.contains("system_call(")).count();
+        assert!((1..=most).contains(&count), "{name} {count}");
+        assert!(!src.contains("memory_get(") && !src.contains("memory_set("));
+    }
 }
 /// Projects, packages from folders and from Git, `tai test` and `tai vendor`. Everything in
 /// scripts/check_projects.py takes 20 seconds, these are the parts with the most in them.

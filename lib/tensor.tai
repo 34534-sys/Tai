@@ -279,7 +279,7 @@ fn own_metal_available() -> Bool = low_gpu()
 fn own_device() -> String = ["auto", "cpu", "metal"][low_gpu_state(16)]
 fn own_last_backend() -> String = ["none", "cpu", "metal"][low_gpu_state(4)]
 fn own_set_device(name: String) {
-    if name == "metal" { if !low_gpu() { fail("Metal unavailable") } }
+    if name == "metal" { if !low_gpu() { fail(low_no_gpu(false)) } }
     for i, x in ["auto", "cpu", "metal"] { if name == x { low_gpu_mode(i) } }
     if own_device() != name { fail("expected auto, cpu or metal") }
 }
@@ -289,6 +289,6 @@ fn moved(x, there: Bool, n: String) -> OwnTensor {
     t = tensor_in(x, n)
     if low_tracked(t.data) { fail("use detach before transferring a tracked tensor") }
     if low_on_gpu(t.data) == there { return t }
-    if there { if !low_gpu() { fail("Metal unavailable or shared allocation failed") } }
+    if there { if !low_gpu() { fail(low_no_gpu(true)) } }
     return OwnTensor(t.shape, low_moved(t.data, there))
 }
