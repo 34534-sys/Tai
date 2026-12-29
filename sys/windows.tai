@@ -86,6 +86,12 @@ fn folder_shown(path: Int) -> Int {
     for i in 0..size_of(t) { if byte_of(t, i) == 92 { put_byte(t + 32 + i, 47) } }
     return t
 }
+// ชื่อเริ่มหลัง : ของดิสก์ด้วย เช่น C:a.txt
+fn name_start(t: Int, end: Int) -> Int {
+    var at = end
+    while at > 0 && !is_slash(t, at - 1) && !(at == 2 && byte_of(t, 1) == 58) { at = at - 1 }
+    return at
+}
 // ที่อยู่เต็มจากระบบขึ้นต้นด้วย \\?\ ซึ่งใช้ / ไม่ได้
 fn below(folder: Int, x: Int) -> Int {
     var t = text_start(folder)

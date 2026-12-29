@@ -252,20 +252,28 @@ fn real_path(name: String) -> String {
     if out == "" { fail(f"{name}: no such file or folder") }
     return out
 }
+// ที่อยู่ของฟังก์ชันจากนี้มาจาก real_path จึงเต็มและคั่นด้วย / ทุกระบบ ที่ผู้ใช้เขียนต้องผ่าน real_path ก่อน
 fn folder_of(path: String) -> String {
     parts = split(path, "/")
     // บน Windows ที่อยู่เต็มขึ้นต้นด้วยดิสก์ เช่น C:/a
     if len(parts) == 2 && len(parts[0]) == 2 { if ends_with(parts[0], ":") { return parts[0] + "/" } }
+    // และที่อยู่ในเครื่องอื่น เช่น //server/share/a จบที่ชื่อที่แบ่งปัน
+    if len(parts) < 5 && starts_with(path, "//") { return path }
     if len(parts) < 3 { return "/" }
     return join(slice(parts, 0, len(parts) - 1), "/")
 }
 fn is_under(path: String, folder: String) -> Bool = path == folder || starts_with(path, folder + "/")
 // ที่อยู่ของ path เมื่อเริ่มจาก base ข้อความผิดของโปรแกรมจึงไม่บอกที่อยู่ในเครื่องที่สร้าง
+// คนละดิสก์หรือคนละเครื่องไม่มีทางไปถึงกัน จึงเหลือสามชื่อท้ายหลัง deps/
 fn path_from(path: String, base: String) -> String {
     p = split(path, "/")
     b = split(base, "/")
     var same = 0
     while same < len(p) && same < len(b) && p[same] == b[same] { same += 1 }
+    var root = 1
+    if starts_with(path, "//") { root = 4 }
+    if starts_with(base, "//") { root = 4 }
+    if same < root { return join(joined(["deps"], slice(p, max(min(root, len(p)), len(p) - 3), len(p))), "/") }
     var out: Array<String> = []
     for _i in same..len(b) { out = push(out, "..") }
     return join(joined(out, slice(p, same, len(p))), "/")

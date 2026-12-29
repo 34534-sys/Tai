@@ -180,8 +180,49 @@ def core_sqlite(work):
 
 
 def of_any_version(raw):
-    """A database without the number of the SQLite that wrote it last."""
-    return raw[:96] + bytes(4) + raw[100:] if raw.startswith(b"SQLite format 3\0") else raw
+    try:
+        return without_leftovers(raw)
+    except (IndexError, ValueError):
+        return raw  # a damaged one, which must then be the same to the last byte
+
+
+def without_leftovers(raw):
+    """A database without the number of the SQLite that wrote it last, and with zeros where its
+    own pages say that nothing is. What was deleted stays there, unless that SQLite was made
+    with SQLITE_SECURE_DELETE, as the one of Debian and Ubuntu is."""
+    if not raw.startswith(b"SQLite format 3\0"):
+        return raw
+    out = bytearray(raw)
+    out[96:100] = bytes(4)
+    two, four = (lambda at, n=n: int.from_bytes(raw[at : at + n], "big") for n in (2, 4))
+    size = two(16) if two(16) > 1 else 65536
+    free, trunk = set(), four(32)
+    while trunk and trunk not in free:
+        start = (trunk - 1) * size
+        end = start + 8 + 4 * four(start + 4)
+        out[end : start + size] = bytes(start + size - end)
+        # The pages it names hold nothing at all.
+        for n in (four(at) for at in range(start + 8, end, 4)):
+            free.add(n)
+            out[(n - 1) * size : n * size] = bytes(size)
+        free.add(trunk)
+        trunk = four(start)
+    for n in range(1, len(raw) // size + 1):
+        start = (n - 1) * size
+        head = start + (100 if n == 1 else 0)
+        if n in free or raw[head] not in (2, 5, 10, 13):
+            continue
+        cells = head + (12 if raw[head] < 8 else 8) + 2 * two(head + 3)
+        content = start + (two(head + 5) or 65536)
+        out[cells:content] = bytes(content - cells)
+        at, before = two(head + 1), 0
+        while at:
+            if at <= before:
+                raise ValueError("the places without anything go in a circle")
+            before = at
+            out[start + at + 4 : start + at + two(start + at + 2)] = bytes(two(start + at + 2) - 4)
+            at = two(start + at)
+    return bytes(out)
 
 
 def what_is_in(d):
@@ -228,6 +269,16 @@ def in_place(place, file, src, command):
         remove(place)
 
 
+def first_other(name, a, b):
+    """Where two files stop to be the same, and what is around that place."""
+    if len(a) != len(b):
+        tell(f"  {name}: {len(a)} and {len(b)} bytes")
+    places = [i for i in range(min(len(a), len(b))) if a[i] != b[i]]
+    at = places[0] if places else min(len(a), len(b))
+    part = slice(max(0, at - 32), at + 48)
+    return f"{name}: {len(places)} bytes differ, the first at {at} (page of 4096: {at // 4096}, byte {at % 4096})\n    core {a[part].hex(' ')}\n    own  {b[part].hex(' ')}"
+
+
 def compare(name, src, known, own):
     # Two that were stopped, or that the system ended, are no answer.
     if known == own and known[2] in range(256):
@@ -237,6 +288,10 @@ def compare(name, src, known, own):
         if a != b:
             if what == "files":
                 a, b = [x for x in a if x not in b], [x for x in b if x not in a]
+                other = {x[0]: x[2] for x in b}
+                for x in a:
+                    if x[2] != other.get(x[0], x[2]):
+                        tell("  " + first_other(x[0], x[2], other[x[0]]))
             tell(f"  {what}\n    core {str(a)[:1200]!r}\n    own  {str(b)[:1200]!r}")
     return False
 
@@ -362,8 +417,15 @@ def main():
             os.environ["LD_LIBRARY_PATH"] = core_sqlite(work)
             SAME_SQLITE = True
         itself(tai, keep, making, work)
-        command(tool, making, keep, work)
-        jobs = [(f"check_{n}", lambda n=n: beside(tai, tool, n)) for n in ("commands", "lsp", "tool", "projects", "pieces", "editor")]
+        # What needs the command is left out when there is none, the rest still says what it finds.
+        ready = True
+        try:
+            command(tool, making, keep, work)
+        except (Exception, SystemExit) as e:
+            ready = False
+            tell(f"--- the command tai was not made, so what needs it is not tried\n{e if isinstance(e, SystemExit) else repr(e)}")
+            bad.append("the command tai")
+        jobs = [] if not ready else [(f"check_{n}", lambda n=n: beside(tai, tool, n)) for n in ("commands", "lsp", "tool", "projects", "pieces", "editor")]
         jobs += [(n or "values", lambda n=n: texts(tai, keep, making, work, n)) for n in TEXTS]
         jobs += [] if WINDOWS else [("databases_here", lambda: databases_here(tai, keep, making, work))]
         jobs += [("cases", lambda: cases(tai, keep, making, work)), ("examples", lambda: examples(tai, keep, making, work))]

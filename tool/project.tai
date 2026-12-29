@@ -36,7 +36,7 @@ fn forget_all(path: String) {
 // จบด้วยชื่อที่ไม่มี / ข้างหลัง
 fn last_name(path: String) -> String {
     var all: Array<String> = []
-    for x in split(with_slashes(path), "/") { if x != "" && x != "." { all = push(all, x) } }
+    for x in split(slice(with_slashes(path), len(drive_of(path)), len(path)), "/") { if x != "" && x != "." { all = push(all, x) } }
     if len(all) == 0 { return "" }
     if all[len(all) - 1] == ".." { return "" }
     return all[len(all) - 1]
@@ -522,7 +522,8 @@ fn without_slash(path: String) -> String {
 }
 fn absolute_path(path: String) -> String {
     if is_full(path) { return without_last_slash(with_slashes(path)) }
-    return without_slash(real_path(".")) + "/" + without_last_slash(with_slashes(path))
+    drive = drive_of(path)
+    return without_last_slash(real_path(drive + ".")) + "/" + without_last_slash(with_slashes(slice(path, len(drive), len(path))))
 }
 fn without_last_slash(path: String) -> String {
     var out = path
@@ -546,7 +547,7 @@ fn explained_error(path: String, e: String) -> String {
     var place = name
     // ไฟล์ที่เพิ่งเปิดในตัวแก้ไขอาจยังไม่มีบนดิสก์
     main = attempt(real_path(path))
-    var from = path
+    var from = absolute_path(path)
     if main.ok { from = main.value }
     if name != path && !is_full(name) { place = folder_of(from) + "/" + name }
     got = attempt(read_text(place))

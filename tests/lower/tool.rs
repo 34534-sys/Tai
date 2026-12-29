@@ -164,6 +164,147 @@ fn places_of_the_command_that_touch_memory_are_counted() {
         assert!(!src.contains("memory_get(") && !src.contains("memory_set("));
     }
 }
+/// Every way to write where a file is on Windows. load.c has one disk, `C:`, and one other
+/// computer, `\\server\share`, both with the files of this Mac.
+#[test]
+fn places_as_people_write_them_on_windows() {
+    let mut c = Command::new("arch");
+    let other = c.args(["-x86_64", "/usr/bin/true"]).status().unwrap();
+    if !other.success() {
+        return eprintln!("x86-64 not tried: this Mac has no Rosetta");
+    }
+    let files = [
+        ("b.tai", "import part\nprint(two(21))\n"),
+        ("part.tai", "fn two(x) = x * 2\nfn bad() { fail(\"no\") }\n"),
+        ("e.tai", "import part\nbad()\n"),
+        ("wrong.tai", "import part\n\nprint(missing)\n"),
+    ];
+    let p = Place::new("windows-places", &files);
+    let d = p.0.0.canonicalize().unwrap();
+    loader(&p.0, "windows-x86_64");
+    // The files of the command, and what packs them, as scripts/check_system.py starts it.
+    let own = d.join("own");
+    fs::create_dir_all(own.join("studio")).unwrap();
+    for from in ["front", "code", "tool"] {
+        for f in fs::read_dir(home().join(from)).unwrap() {
+            let f = f.unwrap();
+            if f.path().is_file() {
+                fs::copy(f.path(), own.join(f.file_name())).unwrap();
+            }
+        }
+    }
+    fs::copy(home().join("src/speak.txt"), own.join("speak.txt")).unwrap();
+    for f in ["templates/studio/README.md", "examples/points.csv"] {
+        let to = own.join("studio").join(f.rsplit('/').next().unwrap());
+        fs::copy(home().join(f), to).unwrap();
+    }
+    fs::copy(
+        home().join("scripts/build_with_tai.tai"),
+        d.join("build_with_tai.tai"),
+    )
+    .unwrap();
+    for from in ["front", "code"] {
+        for f in fs::read_dir(home().join(from)).unwrap() {
+            let f = f.unwrap();
+            fs::copy(f.path(), d.join(f.file_name())).unwrap();
+        }
+    }
+    let made = |maker: &Path, args: &[String]| {
+        let mut c = Command::new(maker);
+        let o = c.args(args).current_dir(&d).output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+    };
+    let words = |cpu: &str, all: &[&str]| -> Vec<String> {
+        let run = home().join("run").display().to_string();
+        [run.as_str(), cpu]
+            .iter()
+            .chain(all)
+            .map(|x| x.to_string())
+            .collect()
+    };
+    let back = |x: &Path| x.display().to_string().replace('/', "\\");
+    std::thread::scope(|s| {
+        for (cpu, src, to) in [
+            ("windows-x86_64", "build_with_tai.tai", "maker.exe"),
+            ("windows-x86_64-tool", "own/tai.tai", "command.exe"),
+        ] {
+            s.spawn(move || made(maker(), &words(cpu, &[src, to])));
+        }
+    });
+    // A small program is enough to see where it puts sources.tai.
+    fs::remove_file(own.join("sources.tai")).unwrap();
+    fs::write(own.join("small.tai"), "print(1)\n").unwrap();
+    let mut args = vec!["maker.exe".to_string()];
+    let place = format!("C:{}", back(&own));
+    let (main, small) = (format!(r"{place}\small.tai"), format!(r"{place}\small.exe"));
+    args.extend(words("windows-x86_64-tool", &[&main, &small]));
+    // realpath as check_system.py has it on Windows.
+    let bin = d.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let real = "#!/bin/sh\nfor x; do [ \"$x\" = -- ] && continue\n\
+        p=$(/bin/realpath \"$(printf %s \"${x#C:}\" | tr '\\\\' /)\") || exit 1\n\
+        echo \"C:$p\"; done\n";
+    fs::write(bin.join("realpath"), real).unwrap();
+    fs::set_permissions(bin.join("realpath"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut c = Command::new(d.join("load"));
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let o = c.args(&args).current_dir(&d).env("PATH", path).output();
+    let o = o.unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(own.join("sources.tai").is_file() && own.join("small.exe").is_file());
+    // A program that starts another by its own name starts it with the loader again.
+    let again = d.join("tai");
+    let line = format!(
+        "#!/bin/sh\nTAI_LOAD_SELF='{0}/tai' exec '{0}/load' '{0}/command.exe' \"$@\"\n",
+        d.display()
+    );
+    fs::write(&again, line).unwrap();
+    fs::set_permissions(&again, fs::Permissions::from_mode(0o755)).unwrap();
+    let say = |args: &[&str]| {
+        let mut c = Command::new(&again);
+        c.env("LOCALAPPDATA", format!("C:{}/tmp", d.display()));
+        let o = c.args(args).current_dir(&d).env("TAI_LANG", "en").output();
+        text(&o.unwrap())
+    };
+    let (slash, back) = (d.display().to_string(), back(&d));
+    fs::create_dir(d.join("sub")).unwrap();
+    let ways = [
+        String::new(),
+        r".\".into(),
+        "C:".into(),
+        r"sub\..\".into(),
+        format!(r"C:{back}\"),
+        format!("C:{slash}/"),
+        format!(r"C:{slash}\sub/..\"),
+        format!(r"\\server\share{back}\"),
+        format!("//server/share{slash}/"),
+    ];
+    for (i, w) in ways.iter().enumerate() {
+        assert_eq!(say(&["run", &format!("{w}b.tai")]), "42\n", "{w}");
+        let out = say(&["run", &format!("{w}e.tai")]);
+        assert!(
+            out.starts_with(&format!("error: {w}e.tai: line 2: part.tai: line 2: no")),
+            "{w}: {out}"
+        );
+        let name = format!("{w}wrong.tai");
+        let out = say(&["check", &name]);
+        let want = format!("error: {name}: line 3: unknown variable 'missing'");
+        assert!(out.starts_with(&want), "{w}: {out}");
+        assert!(out.contains("3 | print(missing)"), "{w}: {out}");
+        let new = format!("{w}out{i}.exe");
+        let out = say(&["build", &format!("{w}b.tai"), "-o", &new]);
+        assert_eq!(out, format!("built {new}\n"));
+        assert!(d.join(format!("out{i}.exe")).is_file(), "{w}");
+        // A project made there finds its own files, and a package that is named with `\`.
+        let at = format!("{w}app{i}");
+        assert!(say(&["new", &at]).starts_with("created "), "{w}");
+        let toml = d.join(format!("app{i}/tai.toml"));
+        let src = fs::read_to_string(&toml).unwrap();
+        assert!(src.contains(&format!("name = \"app{i}\"")), "{src}");
+        let out = say(&["run", &format!(r"{at}\src\main.tai")]);
+        assert_eq!(out, "Hello Tai 42\n", "{w}");
+    }
+}
 /// Projects, packages from folders and from Git, `tai test` and `tai vendor`. Everything in
 /// scripts/check_projects.py takes 20 seconds, these are the parts with the most in them.
 #[test]

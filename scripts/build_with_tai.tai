@@ -66,7 +66,7 @@ if tool && system > 0 {
 the_runner = runner_with(texts, names, others)
 var cpu = 0
 if contains(asked[1], "x86_64") { cpu = 1 }
-if tool { packed_sources(folder_of(asked[2]), texts, cpu, system) }
+if tool { packed_sources(folder_of(real_path(asked[2])), texts, cpu, system) }
 var guard = 0
 if contains(asked[1], "-guard") { guard = 1 }
 var wrong = 0

@@ -14,6 +14,11 @@ fn with_slashes(path: String) -> String {
     if own_system() == 2 { return replace(path, "\\", "/") }
     return path
 }
+// ชื่อดิสก์ที่นำหน้า เช่น C: หรือว่าง C:a คือ a ในโฟลเดอร์ปัจจุบันของดิสก์นั้น
+fn drive_of(path: String) -> String {
+    if own_system() == 2 && len(path) > 1 { if slice(path, 1, 2) == ":" { return slice(path, 0, 2) } }
+    return ""
+}
 
 // ที่อยู่เต็มที่ไม่มีลิงก์ของแต่ละชื่อ ว่างถ้าไม่มี
 fn real_paths(names: Array<String>) -> Array<String> {

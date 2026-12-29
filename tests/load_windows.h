@@ -72,25 +72,33 @@ WINDOWS static int WideCharToMultiByte(unsigned page, unsigned how, const wide *
     if (!n) w_last = 1113;
     return n;
 }
+static int w_share(const char *t) {
+    if (!strncmp(t, "UNC\\server\\share\\", 17)) return 16;
+    return strlen(t) > 14 && strchr("/\\", t[0]) && strchr("/\\", t[1]) && !strncmp(t + 2, "server", 6) && !strncmp(t + 9, "share", 5) ? 14 : 0;
+}
 // `/` and `\` are the same, but not in names that start with `\\?\`.
 static char *w_path(const wide *name) {
     char *t = w_text(name), *at = t;
     if (!strncmp(t, "\\\\?\\", 4)) { CHECK(!strchr(t, '/') && !strstr(t, "\\..\\")); at += 4; }
     if (!strcmp(at, "NUL")) { free(t); return strdup("/dev/null"); }
-    if (!strncmp(at, "C:", 2)) { at += 2; CHECK(*at == '\\' || *at == '/'); }
+    // `C:a` starts from the current folder of that disk. The one other computer has the same files.
+    if (!strncmp(at, "C:", 2)) { at += 2; CHECK(at == t + 2 || *at == '\\'); if (!*at) at = "."; }
+    else at += w_share(at);
     char *out = strdup(at);
     free(t);
     for (char *p = out; *p; p++) if (*p == '\\') *p = '/';
     return out;
 }
-static wide *w_full(const char *path) {
+static wide *w_from(const char *start, const char *path) {
     char all[5000];
-    snprintf(all, sizeof all, "\\\\?\\C:%s", path);
+    snprintf(all, sizeof all, "%s%s", start, path);
     for (char *p = all; *p; p++) if (*p == '/') *p = '\\';
     return w_new(all);
 }
+static wide *w_full(const char *path) { return w_from("\\\\?\\C:", path); }
+static wide *w_shared(const char *path) { return w_from("\\\\?\\UNC\\server\\share", path); }
 // ---- What a handle stands for ----
-struct thing { struct rusage used; int kind, file, process, status, done, follows, passes; pthread_t thread; DIR *folder; char *path; };
+struct thing { struct rusage used; int kind, share, file, process, status, done, follows, passes; pthread_t thread; DIR *folder; char *path; };
 enum { NOTHING, FILE_, PLACE, FOLDER, PROCESS, THREAD };
 static struct thing *things[4096];
 static void *windows_name(const char *owner, const char *name);
@@ -158,6 +166,9 @@ WINDOWS static word CreateFileW(const wide *name, unsigned may, unsigned share, 
         own.kind = PLACE;
         own.follows = follows;
         own.path = path;
+        char *t = w_text(name);
+        own.share = w_share(strncmp(t, "\\\\?\\", 4) ? t : t + 4);
+        free(t);
     } else {
         CHECK(flags == 128 && (how == 1 || how == 3));
         if (how == 3 && !stat(path, &s) && S_ISDIR(s.st_mode)) { errno = EACCES; got = -1; }
@@ -194,7 +205,7 @@ WINDOWS static int GetFileInformationByHandleEx(word x, int what, uint32_t *out,
 WINDOWS static unsigned GetFinalPathNameByHandleW(word x, wide *to, unsigned room, unsigned how) {
     char *real = realpath(w_thing(x, PLACE)->path, 0);
     CHECK(real && how == 0);
-    wide *t = w_full(real);
+    wide *t = w_thing(x, PLACE)->share ? w_shared(real) : w_full(real);
     unsigned n = w_length(t);
     CHECK(n < room);
     memcpy(to, t, 2 * n + 2);
