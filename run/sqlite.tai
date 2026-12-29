@@ -54,6 +54,7 @@ fn low_db_open(path: Int) -> Int {
     put_cell(120, h)
     var why = sqlite_checked(h, code)
     if why == 0 { why = sqlite_command(h, "PRAGMA foreign_keys = ON") }
+    if why == 0 { why = sqlite_erases(h) }
     if here != 0 {
         text_drop(here)
         // โฟลเดอร์ของไฟล์ชั่วคราวอยู่อีกฝั่งของกำแพง
@@ -65,6 +66,16 @@ fn low_db_open(path: Int) -> Int {
         return why
     }
     return give(5, h)
+}
+// สิ่งที่ลบต้องไม่เหลือในไฟล์ ไม่ว่า SQLite ของเครื่องสร้างมาแบบใด ฐานข้อมูลที่ ATTACH ทีหลังได้ตามนี้ด้วย
+fn sqlite_erases(h: Int) -> Int {
+    var code = sqlite_prepare(h, "PRAGMA secure_delete = ON")
+    if code != 0 { return code }
+    s = word_at(h + 40)
+    if step_of(s) != 100 { code = 1 } else if system_call("sqlite3_column_int64", s, 0) != 1 { code = 1 }
+    finalize(s)
+    if code != 0 { return sqlite_says("SQLite: cannot erase what is deleted") }
+    return 0
 }
 // SQLite ถามก่อนทำแต่ละอย่าง โปรแกรมที่มี [permissions] อยู่ได้เฉพาะในไฟล์ที่เปิด 1 คือห้าม
 fn database_stays(x: Int, what: Int, name: Int, b: Int, c: Int, d: Int) -> Int {

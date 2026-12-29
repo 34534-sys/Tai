@@ -1,0 +1,10 @@
+1
+1
+written true true true true
+written true true true true
+one row true false false true
+one row true false false true
+many rows true false false false
+many rows true false false false
+the table false false false false
+the table false false false false

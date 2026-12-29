@@ -1,0 +1,46 @@
+// What was deleted or written over cannot be read in the file of a database, on any system.
+fn found(path: String, word: String) -> Bool {
+    all = read_bytes(path)
+    want = to_bytes(word)
+    for i in 0..len(all) - len(want) + 1 {
+        var same = 0
+        while same < len(want) && all[i + same] == want[same] { same += 1 }
+        if same == len(want) { return true }
+    }
+    return false
+}
+folder = args()[0]
+first = folder + "/first.db"
+second = folder + "/second.db"
+db = db_open(first)
+print(db_query(db, "PRAGMA secure_delete", [])[0].secure_delete)
+db_execute(db, "ATTACH ? AS other", [second])
+print(db_query(db, "PRAGMA other.secure_delete", [])[0].secure_delete)
+var long = "SECRET"
+for _i in 0..7 { long = long + long }
+for place in ["main", "other"] {
+    db_execute(db, f"CREATE TABLE {place}.t (id INTEGER PRIMARY KEY, note TEXT)", [])
+    var rows: Array<Array> = [[1, "KEPT here"], [2, "ERASED row"], [3, "BEFORE it was written over"]]
+    for i in 4..60 { rows = push(rows, [i, long]) }
+    db_many(db, f"INSERT INTO {place}.t VALUES (?, ?)", rows)
+}
+db_close(db)
+fn told(when: String, first: String, second: String) {
+    for path in [first, second] { print(when, found(path, "KEPT"), found(path, "ERASED"), found(path, "BEFORE"), found(path, "SECRET")) }
+}
+fn change(first: String, second: String, sql: String) {
+    db = db_open(first)
+    db_execute(db, "ATTACH ? AS other", [second])
+    for place in ["main", "other"] { db_execute(db, replace(sql, "PLACE", place), []) }
+    db_close(db)
+}
+told("written", first, second)
+// One row, whose page is still used.
+change(first, second, "DELETE FROM PLACE.t WHERE id = 2")
+change(first, second, "UPDATE PLACE.t SET note = 'short' WHERE id = 3")
+told("one row", first, second)
+// So many that whole pages are left over, and what stays moves to another page.
+change(first, second, "DELETE FROM PLACE.t WHERE id > 3")
+told("many rows", first, second)
+change(first, second, "DROP TABLE PLACE.t")
+told("the table", first, second)
