@@ -785,7 +785,7 @@ dependencies = [
 
 [[package]]
 name = "tai"
-version = "1.0.0-rc.5"
+version = "1.0.0-rc.6"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
