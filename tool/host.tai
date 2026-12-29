@@ -609,7 +609,7 @@ fn low_run_from(words: Int, from: Int) -> Int {
     p = for_system(from)
     file = open_file(p + 32)
     text_drop(p)
-    if is_minus(file) { return wrong_with(21, reason(system_wrong())) }
+    if is_nothing(file) { return wrong_with(21, reason(system_wrong())) }
     at = allocate(32 + actions_room())
     id = started_reading(for_system_all(words), at, file)
     close(file)

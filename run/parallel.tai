@@ -113,7 +113,7 @@ fn read_work(at: Int) -> Int {
     if why != 0 { return read_failed(at, why) }
     if group != 8 { return read_failed(at, 0 - 7) }
     file = open_file(path)
-    if is_minus(file) { return read_failed(at, system_wrong()) }
+    if is_nothing(file) { return read_failed(at, system_wrong()) }
     // หนึ่งไบต์ที่เกินบอกว่าไฟล์จบแล้ว
     var room = size + 1
     var to = system_call("malloc", room)

@@ -1,0 +1,21 @@
+// The kind of a place is known only while the program runs. The loop may go round no time at all,
+// and the Array is used after it.
+fn filled(n: Int) -> Array<Int> {
+    var ys: Array<Int> = [1, 1, 1]
+    places: Array = [0, 1]
+    for i in 0..n {
+        for k in places { ys[k] = i }
+    }
+    return ys
+}
+fn marked(n: Int) -> Array<Bool> {
+    var ys: Array<Bool> = [true, false, true]
+    places: Array = [0, 1]
+    for i in 0..n {
+        k = places[i % 2]
+        ys = set_at(ys, k, i > 0)
+    }
+    return ys
+}
+print(filled(0), filled(1), filled(3))
+print(marked(0), marked(1), marked(4))

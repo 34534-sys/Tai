@@ -31,6 +31,8 @@ fn linked(from: Int, to: Int) -> Int = system_done(system_call("link", from, to)
 fn own_number() -> Int = system_call("getpid")
 fn close(file: Int) { system_call("close", file) }
 fn is_minus(x: Int) -> Bool = bit_and(x, 0x80000000) != 0
+// สิ่งที่เปิดไม่ได้: ไฟล์ โฟลเดอร์ หรือสาย บน Windows เลขของมันกว้าง 64 บิต
+fn is_nothing(x: Int) -> Bool = is_minus(x)
 fn system_done(x: Int) -> Int {
     if is_minus(x) { return system_wrong() }
     return 0
@@ -221,7 +223,7 @@ fn whole_file(path: Int) -> Int {
     p = for_system(path)
     file = open_file(p + 32)
     text_drop(p)
-    if is_minus(file) { return 0 - system_wrong() }
+    if is_nothing(file) { return 0 - system_wrong() }
     var t = text_new(65536)
     var room = 65536
     while true {

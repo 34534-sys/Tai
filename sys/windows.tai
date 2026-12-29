@@ -588,6 +588,8 @@ fn unlock_print() { unlock_at(memory_here(512)) }
 
 fn net_family() -> Int = 2
 fn line_wrong() -> Int = known_wrong(four(system_call("WSAGetLastError")))
+// กว้าง 64 บิต จึงเก็บทั้งหมด
+fn line_number(line: Int) -> Int = line
 fn new_line() -> Int {
     room = system_memory(512)
     system_call("WSAStartup", 0x0202, room)

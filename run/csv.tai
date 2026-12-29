@@ -137,7 +137,7 @@ fn rows_start(path: Int, block: Int) -> Int {
     p = for_system(path)
     file = open_file(p + 32)
     text_drop(p)
-    if is_minus(file) { return text_wrong(path, system_wrong()) }
+    if is_nothing(file) { return text_wrong(path, system_wrong()) }
     var room = block
     var size = 0
     if room == 0 {

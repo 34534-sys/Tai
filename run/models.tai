@@ -10,7 +10,7 @@ fn open_to_read(path: Int) -> Int {
     p = for_system(path)
     file = open_file(p + 32)
     text_drop(p)
-    if is_minus(file) { return 0 - system_wrong() }
+    if is_nothing(file) { return 0 - system_wrong() }
     return file
 }
 fn path_is_file(path: Int) -> Bool {

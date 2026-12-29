@@ -25,9 +25,10 @@ fn set_line(line: Int, name: Int, count: Int, a: Int, b: Int) {
     system_call("setsockopt", line, 0xffff, name, at, count)
     give_back(at, 16)
 }
+fn line_number(line: Int) -> Int = four(line)
 fn new_line() -> Int {
     line = system_call("socket", 2, 1, 0)
-    if !is_minus(line) { keep_here(line) }
+    if !is_nothing(line) { keep_here(line) }
     return line
 }
 fn line_wrong() -> Int = system_wrong()
@@ -51,7 +52,7 @@ fn keep_here(line: Int) { system_call("ioctl", line, 0x20006601) }
 // [เซิร์ฟเวอร์, พอร์ต] พอร์ต 0 คือให้ระบบเลือก
 fn low_listen(port: Int) -> Int {
     line = new_line()
-    if is_minus(line) { return port_wrong(port, line_wrong()) }
+    if is_nothing(line) { return port_wrong(port, line_wrong()) }
     // พอร์ตที่เพิ่งเลิกใช้ เปิดใหม่ได้ทันที
     set_line(line, 4, 4, 1, 0)
     at = local_place(port)
@@ -67,7 +68,7 @@ fn low_listen(port: Int) -> Int {
         line_close(line)
         return port_wrong(port, why)
     }
-    return give(5, list_push(list_push(list_new(2, 2), 2, four(line)), 2, found))
+    return give(5, list_push(list_push(list_new(2, 2), 2, line_number(line)), 2, found))
 }
 fn port_wrong(port: Int, why: Int) -> Int {
     t = text_add_whole(text_start("port "), port)
@@ -76,7 +77,7 @@ fn port_wrong(port: Int, why: Int) -> Int {
 }
 fn low_accept(server: Int) -> Int {
     line = system_call("accept", server, 0, 0)
-    if is_minus(line) {
+    if is_nothing(line) {
         why = line_wrong()
         if why == 4 { return low_accept(server) }
         return wrong_with(12, system_reason(why))
@@ -85,7 +86,7 @@ fn low_accept(server: Int) -> Int {
     // ผู้รับที่ปิดไปแล้วเป็นข้อผิดพลาดของการส่ง ไม่ใช่สัญญาณที่หยุดโปรแกรม
     set_line(line, 0x1022, 4, 1, 0)
     set_line(line, 0x1005, 16, 3, 0)
-    return give(2, four(line))
+    return give(2, line_number(line))
 }
 // เหมือน low_accept แต่ให้ -1 เมื่อถึงเวลา until ก่อน (0 คือไม่มีกำหนด) และ -2 เมื่อระบบรับไม่ได้
 fn low_accept_until(server: Int, until: Int) -> Int {

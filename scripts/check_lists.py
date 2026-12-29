@@ -39,6 +39,9 @@ class Lists:
     def at(self, names):
         r = self.r
         k = r.random()
+        if k < 0.25:
+            # Whether it is an Int is known only while the program runs.
+            return f"any[{r.choice([0, 1, 2, *(f'{n} % 3' for n in names)])}]"
         if k < 0.55:
             return r.choice(names)
         if k < 0.75:
@@ -122,7 +125,7 @@ class Lists:
             return f"Array<{self.kinds[n]}>" if self.typed[n] else "Array"
 
         out = [f"fn f{f}(start: {kind('xs')}, n: Int) -> String {{", "var xs = start" if self.r.random() < 0.5 else f"var xs: {kind('xs')} = {self.list('xs')}",
-               f"var ys: {kind('ys')} = {self.list('ys')}", "var seen: Array = []", "var other = start", "var sum = 0"]
+               f"var ys: {kind('ys')} = {self.list('ys')}", "var seen: Array = []", "any: Array = [0, 1, 2]", "var other = start", "var sum = 0"]
         for _ in range(3):
             out += self.loop(["n"], 0)
         return "\n".join([*out, 'return f"{start} {xs} {ys} {seen} {other} {sum}"', "}"])

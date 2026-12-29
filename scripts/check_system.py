@@ -42,7 +42,7 @@ END = ".exe" if WINDOWS else ""
 SAME_SQLITE = False
 TEXTS = ["", "advice", "databases", "files", "models", "pages", "pictures", "tables", "tensors", "training", "windows"]
 # First seed and count for each script that makes its own programs, or what it takes in place of them.
-RANDOM = {"lower": [1, 200], "values": [1, 100], "lists": [1, 100], "rows": [1, 100], "loops": [1, 100], "calls": [1, 100],
+RANDOM = {"lower": [1, 200], "values": [1, 100], "lists": [1, 400], "rows": [1, 100], "loops": [1, 100], "calls": [1, 100],
           "frames": [1, 100], "databases": [1, 100], "pages": [1, 100], "tensors": [1, 100], "training": [1, 100],
           "serve": [1, 10], "names": [], "reals": [1, 20000]}
 # The place of a file as the maker asks for it. Windows has no such program.
