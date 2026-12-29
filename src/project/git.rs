@@ -142,7 +142,7 @@ fn signer(clone: &str, tag: &str, commit: &str, scrap: &Path) -> R<Option<String
     fs::write(&file, signature).map_err(|e| err(&file, reason(&e)))?;
     let mut c = Command::new("ssh-keygen");
     c.args(["-Y", "check-novalidate", "-n", "git", "-s"])
-        .arg(&file);
+        .arg(plain(file.to_str().ok_or("invalid path")?));
     c.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -165,6 +165,16 @@ fn signer(clone: &str, tag: &str, commit: &str, scrap: &Path) -> R<Option<String
         Some(key) => Ok(Some(key.to_owned())),
         None => Err(wrong()),
     }
+}
+/// A path for a program that does not know the long form of Windows, `\\?\C:\a`, which
+/// `canonicalize` gives there. Git makes no folder with such a name.
+fn plain(path: &str) -> String {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}");
+    }
+    let rest = path.strip_prefix(r"\\?\");
+    let disk = rest.filter(|x| x.as_bytes().get(1..3) == Some(br":\"));
+    disk.unwrap_or(path).to_owned()
 }
 fn say(text: &str) {
     eprintln!("warning: {}", speak::message(text))
@@ -233,7 +243,7 @@ pub(super) fn get(
     );
     let clone = new.0.join("clone");
     fs::create_dir(&new.0).map_err(|e| err(&new.0, reason(&e)))?;
-    let to = clone.to_str().ok_or("invalid path")?;
+    let to = &plain(clone.to_str().ok_or("invalid path")?);
     let branch = format!("--branch={}", from.tag);
     let what = format!("cannot get {} {}", from.url, from.tag);
     let clones = [
@@ -376,5 +386,20 @@ pub(super) fn command(root: &Path) -> R<()> {
 pub(super) fn forget(home: &Path, name: &str) {
     if fs::remove_file(label(home, name)).is_ok() {
         let _ = fs::remove_dir_all(packages(home).join(name));
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn other_programs_get_short_paths() {
+        for (long, short) in [
+            (r"\\?\C:\a b\.tai\new", r"C:\a b\.tai\new"),
+            (r"\\?\UNC\host\share\ก", r"\\host\share\ก"),
+            (r"\\?\Volume{1}\a", r"\\?\Volume{1}\a"),
+            (r"C:\a", r"C:\a"),
+            ("/home/a", "/home/a"),
+        ] {
+            assert_eq!(super::plain(long), short)
+        }
     }
 }

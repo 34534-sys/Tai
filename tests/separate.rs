@@ -51,6 +51,27 @@ fn text(o: &Output) -> String {
 }
 const ONE: &str = "[dependencies]\nshout = { path = \"../shout\", separate = true }\n";
 
+/// Every program asks for the processes of its separate packages, and most have none.
+#[test]
+fn without_such_packages_all_systems_run_and_build() {
+    let d = Dir::new("none");
+    d.package("shout", "", "fn shout(s) = upper(s)\n");
+    let more = "[dependencies]\nshout = { path = \"../shout\" }\n";
+    d.app(more, "import shout\nprint(shout(\"a\"))\n");
+    d.write(
+        "app/tests/a.tai",
+        "import shout\nassert_eq(shout(\"b\"), \"B\")\n",
+    );
+    let o = d.tai(&["run"]);
+    assert!(o.status.success() && text(&o) == "A\n", "{}", text(&o));
+    let o = d.tai(&["test"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let name = format!("made{}", std::env::consts::EXE_SUFFIX);
+    let o = d.tai(&["build", "-o", &name]);
+    assert!(o.status.success(), "{}", text(&o));
+    let o = Command::new(d.0.join("app").join(name)).output().unwrap();
+    assert!(o.status.success() && text(&o) == "A\n", "{}", text(&o));
+}
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_system_without_it_says_so() {

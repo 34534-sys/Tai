@@ -12,7 +12,10 @@ impl Dir {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("tai-git-{}-{name}", std::process::id()));
         fs::create_dir(&dir).unwrap();
-        let d = Self(dir.canonicalize().unwrap());
+        let real = dir.canonicalize().unwrap();
+        // Git on Windows takes no path that starts like this. Tai gets such paths by itself.
+        let real = real.to_str().unwrap();
+        let d = Self(real.strip_prefix(r"\\?\").unwrap_or(real).into());
         fs::create_dir(d.0.join("git")).unwrap();
         d.tai("", &["new", "app"], true);
         d

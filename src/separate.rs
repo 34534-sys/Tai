@@ -186,17 +186,24 @@ pub fn read(text: &str) -> R<Package> {
 #[cfg(not(target_os = "macos"))]
 mod process {
     use super::*;
-    pub fn start(_: &[Package]) -> R<()> {
+    fn missing<T>() -> R<T> {
         Err("separate packages do not work on this system yet, only on a Mac".into())
     }
+    /// Every program comes here, also one without such packages.
+    pub fn start(packages: &[Package]) -> R<()> {
+        if packages.is_empty() {
+            return Ok(());
+        }
+        missing()
+    }
     pub fn ask(_: &str, _: &[u8]) -> R<Vec<u8>> {
-        start(&[]).map(|()| vec![])
+        missing()
     }
     pub fn asked() -> bool {
         false
     }
     pub fn serve() -> R<()> {
-        start(&[])
+        missing()
     }
 }
 #[cfg(target_os = "macos")]
@@ -378,6 +385,10 @@ fn call(v: &[Value]) -> R<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_program_without_them_starts_on_every_system() {
+        assert_eq!(super::start(&[]), Ok(()));
+    }
     #[test]
     fn values_come_back_the_same() {
         let mut vm = Vm::default();
