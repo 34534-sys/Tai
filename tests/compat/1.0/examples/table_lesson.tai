@@ -1,0 +1,38 @@
+// จาก CSV ถึงฐานข้อมูล: tai run examples/table_lesson.tai examples/orders.csv
+// 1. อ่าน เครื่องหมาย ? บอกว่าช่องว่างหรือ NA คือค่าที่หายไป
+orders = read_csv_as(args()[0], { "จำนวน": "Int?", "ราคา": "Float64?" })
+print("ทั้งหมด", nrow(orders), "แถว")
+
+// 2. เลือกคอลัมน์ แล้วคิดยอดเงิน ค่าที่หายไปทำให้ยอดของแถวนั้นหายไปด้วย
+sales = orders
+    |> select(สาขา, สินค้า, จำนวน, ราคา)
+    |> mutate(ยอด = ราคา * จำนวน)
+print(sales)
+
+// 3. กรอง จัดกลุ่ม สรุป และเรียงยอดจากมากไปน้อย
+report = sales
+    |> filter(ยอด >= 50)
+    |> group_by(สาขา)
+    |> summarize(รวม = sum(ยอด), รายการ = count())
+    |> arrange(desc(รวม), สาขา)
+print(report)
+
+// 4. เก็บลงฐานข้อมูล ใช้ชื่อไฟล์แทน ":memory:" เมื่อต้องการเก็บถาวร
+db = db_open(":memory:")
+print("เก็บ", db_write(db, "report", report), "แถว")
+
+// 5. แก้หลายอย่างให้สำเร็จพร้อมกัน ถ้ามีข้อผิดพลาดให้ย้อนทั้งหมด
+fn close_branch(db) {
+    db_execute(db, "DELETE FROM report WHERE สาขา = ?", ["ใต้"])
+    db_execute(db, "UPDATE report SET ยอดรวม = 0", [])
+}
+db_begin(db)
+result = attempt(close_branch(db))
+if result.ok {
+    db_commit(db)
+} else {
+    db_rollback(db)
+    print("ย้อนกลับแล้ว")
+}
+print(db_frame(db, "SELECT สาขา, รวม FROM report ORDER BY รวม DESC", []))
+db_close(db)

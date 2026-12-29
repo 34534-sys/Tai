@@ -1,0 +1,10 @@
+DataFrame (2 x 3)
+id	v	w
+1	a	10
+2	b	20
+DataFrame (3 x 3)
+id	w	v
+2	20	b
+3.5	35	NA
+1	10	a
+[3]

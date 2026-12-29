@@ -1,0 +1,7 @@
+name = "Tai"
+prices = [10, 20, 30]
+var total = 0
+for price in prices {
+    total += price
+}
+print(f"สวัสดี {name} ยอดรวม {total} บาท")

@@ -1,0 +1,16 @@
+// POST a JSON array to /summary.
+fn stats_api(req: Dict) -> Dict {
+    if req.path != "/summary" {
+        return json_response(404, {"error": "not found"})
+    }
+    if req.method != "POST" {
+        return text_response(400, "Send a JSON array using POST")
+    }
+    result = attempt(summary(json_decode(req.body)))
+    if !result.ok {
+        return json_response(422, {"error": "expected a nonempty numeric array"})
+    }
+    return json_response(200, result.value)
+}
+
+serve(8081, stats_api)

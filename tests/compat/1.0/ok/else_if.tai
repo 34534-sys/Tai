@@ -1,0 +1,4 @@
+fn เกรด(n: Int) -> String {
+    if n >= 80 { return "A" } else if n >= 70 { return "B" } else if n >= 60 { return "C" } else { return "F" }
+}
+for n in [95, 75, 60, 3] { print(n, เกรด(n)) }

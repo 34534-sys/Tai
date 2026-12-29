@@ -1,4 +1,6 @@
-"""What is inside a released program, as SPDX 2.3: python3 scripts/sbom.py PROGRAM > tai.spdx.json
+"""What is inside a released program, as SPDX 2.3: python3 scripts/sbom.py PROGRAM [--own] > tai.spdx.json
+
+--own is for the command without Rust, which has no library inside.
 
 Names the commit it was built from. The same commit and program give the same bytes.
 """
@@ -38,7 +40,15 @@ def main():
         "checksums": [{"algorithm": "SHA256", "checksumValue": hashlib.sha256(program.read_bytes()).hexdigest()}],
     }]
     links = [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-tai"}]
-    for p in sorted(notices.packages(), key=lambda p: (p["name"], p["version"])):
+    if "--own" in sys.argv:
+        packages.append({
+            "SPDXID": "SPDXRef-unicode", "name": "Unicode Character Database", "versionInfo": "NOASSERTION",
+            "downloadLocation": "https://www.unicode.org/ucd/", "filesAnalyzed": False,
+            "licenseConcluded": "NOASSERTION", "licenseDeclared": "Unicode-3.0",
+        })
+        links.append({"spdxElementId": "SPDXRef-tai", "relationshipType": "CONTAINS", "relatedSpdxElement": "SPDXRef-unicode"})
+    inside = [] if "--own" in sys.argv else notices.packages()
+    for p in sorted(inside, key=lambda p: (p["name"], p["version"])):
         name, number = p["name"], p["version"]
         key = "SPDXRef-" + re.sub(r"[^A-Za-z0-9.-]", "-", f"{name}-{number}")
         packages.append({

@@ -1,0 +1,4 @@
+Dict{max: 8.9, mean: 5, median: 5, min: 1.1, q1: 2.9, q3: 7.1}
+sd 3.132091952673165 cor 0.9995411791453814
+slope 1.98 intercept 1.04
+prediction 10.94

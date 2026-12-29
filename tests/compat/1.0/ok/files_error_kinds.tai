@@ -1,0 +1,5 @@
+for r in [attempt(list_dir("missing")), attempt(copy_file("missing", args()[0] + "/x")), attempt(copy_file("ok", args()[0] + "/x")), attempt(copy_file("data.csv", args()[0] + "/no/x")), attempt(move_file("missing", args()[0] + "/x")), attempt(list_files("")), attempt(exists(""))] {
+    parts = split(r.error, ": ")
+    print(parts[0], parts[len(parts) - 1])
+}
+print(list_dir(args()[0]))

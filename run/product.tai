@@ -233,7 +233,7 @@ fn system_product() -> Int {
     }
     return word_at(at)
 }
-// สิ่งที่หาจากระบบครั้งเดียว: 0 cblas_sgemm 8 ถึง 31 GPU ซึ่ง run/gpu.tai อธิบาย
+// สิ่งที่หาจากระบบครั้งเดียว: 0 cblas_sgemm 8 ถึง 31 GPU ซึ่ง run/gpu.tai อธิบาย บน Linux 8 คือตารางของ SQLite
 fn tools() -> Int {
     if cell_at(608) == 0 {
         at = system_memory(32)

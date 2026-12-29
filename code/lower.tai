@@ -3156,8 +3156,10 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
         if n == "system_real" { return from_system(c, name, values, 4) }
         return from_system(c, name, values, 3)
     }
-    if n == "call_at" {
-        // ฟังก์ชันที่ที่อยู่แรก รับและให้จำนวนเต็ม
+    if n == "call_at" || n == "call_real_at" {
+        // ฟังก์ชันที่ที่อยู่แรก call_real_at คือที่ให้ Float64
+        var type = 3
+        if n == "call_real_at" { type = 4 }
         place = evaluate(w, b, args[0])
         var c = place.b
         var values: Array<Int> = []
@@ -3168,7 +3170,7 @@ fn memory_call(w: Around, b: Body, n: String, args: Array) -> Got {
         }
         more = long_count(c.pool)
         v = long_count(c.types)
-        return plain(act(new_values(list_of(c, values, 1), [3]), 37, 3, v, place.v, -1, -1, -1, more), v, "Int")
+        return plain(act(new_values(list_of(c, values, 1), [type]), 37, type, v, place.v, -1, -1, -1, more), v, name_of_code(type))
     }
     if n == "code_here" {
         match args[0] {

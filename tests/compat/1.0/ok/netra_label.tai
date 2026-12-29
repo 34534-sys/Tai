@@ -1,0 +1,2 @@
+fn label(x: Float64, y: Float64) -> String = join([fixed(x, 6), fixed(y, 6)], " ")
+print(label(0.5, 0.1234565), label(1.0 / 3.0, 2.0))

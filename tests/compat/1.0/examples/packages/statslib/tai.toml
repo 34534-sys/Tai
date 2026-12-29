@@ -1,0 +1,6 @@
+[package]
+name = "statslib"
+version = "0.1.0"
+
+[dependencies]
+samples = "../samples"

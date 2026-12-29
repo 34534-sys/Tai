@@ -1,6 +1,8 @@
 """Pack Tai for this system, then install the archive and use it like a new user.
 
-Usage: python3 scripts/package.py target/release/tai OUT [--old PATH_OF_AN_OLDER_TAI]
+Usage: python3 scripts/package.py TAI OUT [--core] [--old PATH_OF_AN_OLDER_TAI]
+
+TAI is the command without Rust, from scripts/make_tool.py. --core says that it is the Rust core.
 
 Writes OUT/tai-<version>-<system>.zip (.tar.gz on Linux) and its .sha256. The trial runs in
 an empty home folder with a minimal PATH and never touches the Tai of this computer.
@@ -35,7 +37,7 @@ FILES = ["install.ps1" if WINDOWS else "install.sh", "main.tai", "README.md", "R
          "docs/STABILITY-TH.md", "editors/jupyter/tai_kernel.py", "LICENSE", "THIRD-PARTY.txt"]
 
 
-def pack(tai, version, out):
+def pack(tai, version, out, core):
     """Same files in, same bytes out: order, dates and permissions are fixed."""
     name = f"tai-{version}-{SYSTEM}"
     files = {f"tai{EXE}": Path(tai).read_bytes(), "tai.vsix": (ROOT / "editors/vscode/tai.vsix").read_bytes()}
@@ -44,7 +46,8 @@ def pack(tai, version, out):
             assert "-" in version, "choose a LICENSE before a stable version"
             print("no LICENSE yet: for testers, not for the public")
             continue
-        files[path] = (ROOT / path).read_bytes()
+        from_file = "THIRD-PARTY-OWN.txt" if path == "THIRD-PARTY.txt" and not core else path
+        files[path] = (ROOT / from_file).read_bytes()
     tracked = sp.run(["git", "ls-files", "-z", "examples"], cwd=ROOT, capture_output=True, check=True).stdout
     for path in tracked.decode().split("\0"):
         if path:
@@ -255,7 +258,9 @@ def main():
     tai, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     if not tai.is_file():
         tai = tai.with_suffix(EXE)
-    old = Path(sys.argv[4]).resolve() if sys.argv[3:4] == ["--old"] else None
+    more = sys.argv[3:]
+    core = "--core" in more
+    old = Path(more[more.index("--old") + 1]).resolve() if "--old" in more else None
     if MAC:
         sp.run(["codesign", "--verify", "--strict", tai], check=True)
     if WINDOWS:
@@ -263,7 +268,9 @@ def main():
     version = version_file.check()
     said = sp.run([tai, "--version"], capture_output=True, text=True, check=True).stdout.strip()
     assert said == f"Tai Core {version}", f"{tai} is {said}, the source is {version}"
-    archive = pack(tai, version, out)
+    # Text of the Rust library, which every program of rustc has.
+    assert core == (b"library/core/src" in tai.read_bytes() or b"/rustc/" in tai.read_bytes()), "--core is for the Rust core, and only for that"
+    archive = pack(tai, version, out, core)
     print(f"{archive.name} {archive.stat().st_size:,} bytes")
     folder = Path(tempfile.mkdtemp(prefix="tai ทดลอง ")).resolve()
     try:

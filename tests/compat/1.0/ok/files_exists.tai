@@ -1,0 +1,2 @@
+print(exists("data.csv"), exists("missing"), exists("data.csv/x"), exists("ok"))
+print(is_dir("data.csv"), is_dir("missing"), is_dir("ok"))

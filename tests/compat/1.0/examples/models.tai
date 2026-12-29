@@ -1,0 +1,8 @@
+struct Item {
+    name: String
+    price: Int
+}
+
+fn cost(item: Item, count: Int) -> Int {
+    return item.price * count
+}

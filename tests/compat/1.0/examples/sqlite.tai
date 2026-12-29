@@ -1,0 +1,13 @@
+// This example creates a temporary database in memory.
+db = db_open(":memory:")
+db_execute(db, "CREATE TABLE products (name TEXT PRIMARY KEY, price REAL)", [])
+insert = "INSERT INTO products VALUES (?, ?)"
+db_many(db, insert, [["กาแฟ", 65.0], ["ชา", 45.0], ["โกโก้", 55.0]])
+rows = db_query(db, "SELECT name, price FROM products WHERE price > ? ORDER BY price", [50])
+print(rows[0].name, rows[1].name)
+db_begin(db)
+db_execute(db, "UPDATE products SET price = ? WHERE name = ?", [90.0, "ชา"])
+db_rollback(db)
+products = db_frame(db, "SELECT * FROM products ORDER BY price", [])
+print(nrow(products), mean(products.price))
+db_close(db)

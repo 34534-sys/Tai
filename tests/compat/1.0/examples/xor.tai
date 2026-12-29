@@ -1,0 +1,18 @@
+// A two-layer neural network trained on the XOR truth table.
+x = tensor([[0, 0], [0, 1], [1, 0], [1, 1]])
+y = tensor([[0], [1], [1], [0]])
+w = parameter([[0.4, -0.1, 0.7], [-0.2, 0.6, 0.5]])
+b = parameter([0.1, 0.05, -0.8])
+v = parameter([[0.5], [0.4], [-0.5]])
+c = parameter(0.1)
+
+for epoch in 0..500 {
+    hidden = relu(x @ w + b)
+    prediction = hidden @ v + c
+    step(mse(prediction, y), 0.1)
+}
+
+output = relu(x @ detach(w) + detach(b)) @ detach(v) + detach(c)
+print(output)
+print("MSE", mse(output, y))
+assert(sum(mse(output, y)) < 0.000001)

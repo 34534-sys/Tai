@@ -1,0 +1,17 @@
+// Run from the project root. Supply a new output path to save weights.
+seed(42)
+data = read_csv("examples/points.csv")
+training = data |> filter(test == 0)
+testing = data |> filter(test == 1)
+x = training |> select(x, y)
+labels = training |> select(west, east, north)
+model = sequential([dense(2, 8), tanh(), dense(8, 3), softmax()])
+train(model, x, labels, epochs = 60, batch_size = 4, optimizer = "adam", lr = 0.02)
+
+inputs = testing |> select(x, y)
+expected = testing |> select(west, east, north)
+scores = predict(model, inputs)
+print("Held-out accuracy", accuracy(scores, expected))
+if len(args()) > 0 {
+    save(model, args()[0])
+}

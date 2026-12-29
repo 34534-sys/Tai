@@ -104,4 +104,8 @@ tai(old, "new", "room", "--studio")
 tai(new, "check", cwd=work / "room")
 tai(new, "test", cwd=work / "room")
 good("a studio project of the old Tai passes its tests", True)
+# Both keep programs they have turned into machine code. Going back and forth must not mix them.
+file("again.tai", "fn f(n: Int) -> Int { if n < 2 { return n } return f(n - 1) + f(n - 2) }\nprint(f(20), 0.1 + 0.2)\n")
+said = [tai(program, "run", "again.tai") for program in (old, new, old, new, old)]
+good("the same program in turns in both", set(said) == {"6765 0.30000000000000004\n"}, str(said))
 print(f"{passed} passed, files in {work}")

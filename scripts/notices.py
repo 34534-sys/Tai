@@ -1,6 +1,8 @@
-"""Licences of everything that is inside the released programs: THIRD-PARTY.txt.
+"""Licences of everything that is inside the released programs.
 
 Usage: python3 scripts/notices.py [--check]
+THIRD-PARTY.txt is for the Rust core, THIRD-PARTY-OWN.txt for the command without Rust. A package
+has the one of its program, under the first name.
 Needs the sources of all dependencies, as after `cargo fetch --locked`.
 """
 from collections import defaultdict
@@ -12,6 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "THIRD-PARTY.txt"
+OWN = ROOT / "THIRD-PARTY-OWN.txt"
 TARGETS = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 GRANT = "Permission is hereby granted, free of charge"
 HEAD = """Third-party software in Tai
@@ -23,6 +26,23 @@ Tai itself is under the Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/
 Its source is at https://github.com/34534-sys/Tai
 
 SQLite, in Tai for Linux and Windows, is in the public domain: https://sqlite.org/copyright.html
+"""
+# No library is inside the command without Rust, only tables made from the data of Unicode.
+OWN_HEAD = """Third-party software in Tai
+
+This Tai is written in Tai and contains no library of others. A program made with `tai build`
+contains parts of Tai: pass this file on with such a program.
+
+Tai itself is under the Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/
+Its source is at https://github.com/34534-sys/Tai
+
+Component, version, licence and source
+
+Unicode Character Database, Unicode-3.0, https://www.unicode.org/ucd/
+(tables of letters, upper and lower case)
+
+The editor extension tai.vsix has the licences of its libraries inside.
+SQLite and the C library are those of the system and not in this package.
 """
 
 
@@ -61,6 +81,12 @@ def texts(package):
     return list(files.values())
 
 
+def own(all_packages):
+    """For the command without Rust."""
+    unicode = next(t for p in all_packages for t in texts(p) if t.startswith("UNICODE LICENSE V3"))
+    return "\n".join([OWN_HEAD, "-" * 80, "For Unicode Character Database", "", unicode]) + "\n"
+
+
 def main():
     all_packages = packages()
     llvm = next(texts(p) for p in all_packages if p["name"] == "cranelift-codegen")
@@ -89,8 +115,10 @@ def main():
         # The Rust that builds may be another one, so its own text is not compared.
         cut = lambda s: re.sub(r"(?s)-{80}\nFor Rust standard library\n.*?(?=\n-{80}|\Z)", "", s)
         assert cut(OUT.read_text("utf-8")) == cut(result), "run python3 scripts/notices.py"
+        assert OWN.read_text("utf-8") == own(all_packages), "run python3 scripts/notices.py"
     else:
         OUT.write_bytes(result.encode("utf-8"))
+        OWN.write_bytes(own(all_packages).encode("utf-8"))
     print(f"{len(all_packages)} packages, {len(used)} licence texts, {len(result):,} characters")
 
 

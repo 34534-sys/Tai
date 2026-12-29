@@ -1,0 +1,3 @@
+Backend cpu
+Loss 0.0000633549498161301
+Accuracy 1

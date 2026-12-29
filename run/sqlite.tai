@@ -10,7 +10,7 @@
 fn sqlite_says(t: Int) -> Int = wrong_with(12, text_start(t))
 // เลขที่ SQLite ให้มีสี่ไบต์ ครึ่งบนของรีจิสเตอร์เป็นอะไรก็ได้
 fn four(x: Int) -> Int = bit_and(x, 0xffffffff)
-fn sqlite_wrong(h: Int) -> Int = wrong_with(12, text_add_own(text_start("SQLite: "), text_lossy(text_until_zero(system_call("sqlite3_errmsg", word_at(h + 32))))))
+fn sqlite_wrong(h: Int) -> Int = wrong_with(12, text_add_own(text_start("SQLite: "), text_lossy(text_until_zero(sql_message(word_at(h + 32))))))
 fn sqlite_checked(h: Int, code: Int) -> Int {
     if four(code) == 0 { return 0 }
     return sqlite_wrong(h)
@@ -19,11 +19,36 @@ fn database_open(h: Int) -> Int {
     if word_at(h + 32) != 0 { return 0 }
     return sqlite_says("database is closed")
 }
+
+// ---- ฟังก์ชันของ SQLite ----
+
+// บน Linux ฟังก์ชันชื่อเดียวกันใน sys/linux.tai แทนทั้งกลุ่มนี้ เพราะไลบรารีโหลดเมื่อเปิดฐานข้อมูล
+// 0 เมื่อพร้อมใช้ ไม่เช่นนั้นคือเลขข้อผิดพลาด
+fn sqlite_here() -> Int = 0
+fn sql_open(path: Int, to: Int) -> Int = system_call("sqlite3_open", path, to)
+fn sql_message(db: Int) -> Int = system_call("sqlite3_errmsg", db)
 fn finalize(s: Int) { system_call("sqlite3_finalize", s) }
 fn columns_of(s: Int) -> Int = four(system_call("sqlite3_column_count", s))
 fn step_of(s: Int) -> Int = four(system_call("sqlite3_step", s))
 fn changes_of(h: Int) -> Int = four(system_call("sqlite3_changes", word_at(h + 32)))
 fn all_changes(h: Int) -> Int = four(system_call("sqlite3_total_changes", word_at(h + 32)))
+fn sql_close(db: Int) { system_call("sqlite3_close_v2", db) }
+fn sql_guarded(db: Int, asked: Int) -> Int = system_call("sqlite3_set_authorizer", db, asked, 0)
+fn sql_prepare(db: Int, sql: Int, to: Int, rest: Int) -> Int = system_call("sqlite3_prepare_v2", db, sql, 0 - 1, to, rest)
+fn sql_reads_only(s: Int) -> Bool = four(system_call("sqlite3_stmt_readonly", s)) != 0
+fn sql_reset(s: Int) -> Int = system_call("sqlite3_reset", s)
+fn sql_forget(s: Int) { system_call("sqlite3_clear_bindings", s) }
+fn sql_wanted(s: Int) -> Int = four(system_call("sqlite3_bind_parameter_count", s))
+fn sql_give_whole(s: Int, i: Int, x: Int) -> Int = system_call("sqlite3_bind_int64", s, i, x)
+fn sql_give_text(s: Int, i: Int, at: Int, size: Int) -> Int = system_call("sqlite3_bind_text", s, i, at, size, 0)
+fn sql_give_real(s: Int, i: Int, x: Float64) -> Int = system_call("sqlite3_bind_double", s, i, x)
+fn sql_give_none(s: Int, i: Int) -> Int = system_call("sqlite3_bind_null", s, i)
+fn sql_name(s: Int, i: Int) -> Int = system_call("sqlite3_column_name", s, i)
+fn sql_kind(s: Int, i: Int) -> Int = four(system_call("sqlite3_column_type", s, i))
+fn sql_whole(s: Int, i: Int) -> Int = system_call("sqlite3_column_int64", s, i)
+fn sql_real(s: Int, i: Int) -> Float64 = system_real("sqlite3_column_double", s, i)
+fn sql_text(s: Int, i: Int) -> Int = system_call("sqlite3_column_text", s, i)
+fn sql_size(s: Int, i: Int) -> Int = four(system_call("sqlite3_column_bytes", s, i))
 
 // ---- เปิดและปิด ----
 
@@ -37,6 +62,8 @@ fn low_db_open(path: Int) -> Int {
         if no != 0 { return no }
     }
     if has_zero(path) { return sqlite_says("NUL in database path") }
+    ready = sqlite_here()
+    if ready != 0 { return ready }
     h = allocate(344)
     clear_lane(h, 43)
     put_word(h, 1)
@@ -44,7 +71,7 @@ fn low_db_open(path: Int) -> Int {
     here = walled_from()
     var p = 0
     if here != 0 && limited { p = place_here(path) } else { p = for_system(path) }
-    code = system_call("sqlite3_open", p + 32, h + 32)
+    code = sql_open(p + 32, h + 32)
     text_drop(p)
     if word_at(h + 32) == 0 {
         give_back(h, 344)
@@ -60,7 +87,7 @@ fn low_db_open(path: Int) -> Int {
         // โฟลเดอร์ของไฟล์ชั่วคราวอยู่อีกฝั่งของกำแพง
         if why == 0 && limited { why = sqlite_command(h, "PRAGMA temp_store = MEMORY") }
     }
-    if why == 0 && cell_at(440) != 0 { why = sqlite_checked(h, system_call("sqlite3_set_authorizer", word_at(h + 32), code_here("@database_stays"), 0)) }
+    if why == 0 && cell_at(440) != 0 { why = sqlite_checked(h, sql_guarded(word_at(h + 32), code_here("@database_stays"))) }
     if why != 0 {
         value_drop(5, h)
         return why
@@ -72,7 +99,7 @@ fn sqlite_erases(h: Int) -> Int {
     var code = sqlite_prepare(h, "PRAGMA secure_delete = ON")
     if code != 0 { return code }
     s = word_at(h + 40)
-    if step_of(s) != 100 { code = 1 } else if system_call("sqlite3_column_int64", s, 0) != 1 { code = 1 }
+    if step_of(s) != 100 { code = 1 } else if sql_whole(s, 0) != 1 { code = 1 }
     finalize(s)
     if code != 0 { return sqlite_says("SQLite: cannot erase what is deleted") }
     return 0
@@ -98,7 +125,7 @@ fn database_stays(x: Int, what: Int, name: Int, b: Int, c: Int, d: Int) -> Int {
 fn sqlite_close(h: Int) {
     if word_at(h + 32) != 0 {
         forget_statements(h)
-        system_call("sqlite3_close_v2", word_at(h + 32))
+        sql_close(word_at(h + 32))
         put_word(h + 32, 0)
         if cell_at(120) == h { put_cell(120, word_at(h + 56)) } else {
             var at = cell_at(120)
@@ -128,7 +155,7 @@ fn low_db_ready(h: Int) -> Int {
 fn sqlite_prepare(h: Int, sql: Int) -> Int {
     if has_zero(sql) { return sqlite_says("NUL in SQL statement") }
     p = for_system(sql)
-    var code = sqlite_checked(h, system_call("sqlite3_prepare_v2", word_at(h + 32), p + 32, 0 - 1, h + 40, h + 48))
+    var code = sqlite_checked(h, sql_prepare(word_at(h + 32), p + 32, h + 40, h + 48))
     if code == 0 {
         var at = word_at(h + 48)
         while is_blank(byte_at(at)) { at = at + 1 }
@@ -170,8 +197,8 @@ fn forget_statements(h: Int) {
 // คำสั่งที่ทำงานเสร็จ เก็บไว้ใช้อีกเมื่อ sql ไม่ใช่ 0 ซึ่งรับไปเป็นของตัวเอง
 fn put_aside(h: Int, s: Int, sql: Int) {
     if sql == 0 { return finalize(s) }
-    system_call("sqlite3_reset", s)
-    system_call("sqlite3_clear_bindings", s)
+    sql_reset(s)
+    sql_forget(s)
     var count = word_at(h + 64)
     if count == 16 {
         text_drop(word_at(h + 72))
@@ -231,21 +258,21 @@ fn bind_all(h: Int, s: Int, values: Int) -> Int {
     return 0
 }
 fn bind_count(h: Int, s: Int, count: Int) -> Int {
-    wanted = four(system_call("sqlite3_bind_parameter_count", s))
+    wanted = sql_wanted(s)
     if count != wanted { return wrong_with(12, text_add_whole(text_append(text_add_whole(text_start("expected "), wanted), " SQL parameters, got "), count)) }
-    return sqlite_checked(h, system_call("sqlite3_reset", s))
+    return sqlite_checked(h, sql_reset(s))
 }
 fn bind_one(h: Int, s: Int, i: Int, tag: Int, x: Int) -> Int {
-    if tag == 1 || tag == 2 { return sqlite_checked(h, system_call("sqlite3_bind_int64", s, i, x)) }
+    if tag == 1 || tag == 2 { return sqlite_checked(h, sql_give_whole(s, i, x)) }
     if tag == 4 {
         if size_of(x) > 0x7fffffff { return sqlite_says("SQL text too long") }
-        return sqlite_checked(h, system_call("sqlite3_bind_text", s, i, x + 32, size_of(x), 0))
+        return sqlite_checked(h, sql_give_text(s, i, x + 32, size_of(x)))
     }
     if is_real(tag) {
         a = memory_as_real(x)
-        if a - a == 0.0 { return sqlite_checked(h, system_call("sqlite3_bind_double", s, i, a)) }
+        if a - a == 0.0 { return sqlite_checked(h, sql_give_real(s, i, a)) }
     }
-    if tag == 8 || tag == 0 { return sqlite_checked(h, system_call("sqlite3_bind_null", s, i)) }
+    if tag == 8 || tag == 0 { return sqlite_checked(h, sql_give_none(s, i)) }
     return wrong_with(12, text_add_whole(text_start("unsupported SQL parameter "), i))
 }
 fn sqlite_execute(h: Int, s: Int) -> Int {
@@ -377,17 +404,17 @@ fn low_db_kind(a: Int, rows: Int) -> Int {
 
 // ค่าของช่องหนึ่งในแถวปัจจุบัน
 fn sqlite_value(h: Int, s: Int, i: Int) -> Int {
-    kind = four(system_call("sqlite3_column_type", s, i))
-    if kind == 1 { return give(2, system_call("sqlite3_column_int64", s, i)) }
+    kind = sql_kind(s, i)
+    if kind == 1 { return give(2, sql_whole(s, i)) }
     if kind == 2 {
-        x = system_real("sqlite3_column_double", s, i)
+        x = sql_real(s, i)
         if x - x != 0.0 { return sqlite_says("non-finite SQLite value") }
         return give(3, memory_bits(x))
     }
     if kind == 3 {
-        p = system_call("sqlite3_column_text", s, i)
+        p = sql_text(s, i)
         if p == 0 { return sqlite_wrong(h) }
-        count = four(system_call("sqlite3_column_bytes", s, i))
+        count = sql_size(s, i)
         if text_valid(p, count) >= 0 { return sqlite_says("SQLite text is not UTF-8") }
         return give(4, text_from(p, p + count))
     }
@@ -399,7 +426,7 @@ fn sqlite_names(h: Int, s: Int) -> Int {
     var names = list_new(4, columns_of(s))
     var code = 0
     for i in 0..columns_of(s) { if code == 0 {
-        p = system_call("sqlite3_column_name", s, i)
+        p = sql_name(s, i)
         if p == 0 { code = sqlite_wrong(h) } else {
             t = text_until_zero(p)
             if text_valid(t + 32, size_of(t)) >= 0 { code = sqlite_says("invalid SQLite column name") } else if list_contains(names, 4, t) {
@@ -424,7 +451,7 @@ fn low_db_query(h: Int, sql: Int, values: Int, table: Int) -> Int {
     return code
 }
 fn sqlite_answer(h: Int, s: Int, table: Int) -> Int {
-    if four(system_call("sqlite3_stmt_readonly", s)) == 0 || columns_of(s) == 0 { return sqlite_says("db_query expects a read-only query with columns") }
+    if !sql_reads_only(s) || columns_of(s) == 0 { return sqlite_says("db_query expects a read-only query with columns") }
     step = step_of(s)
     if step != 100 && step != 101 { return sqlite_wrong(h) }
     // ก้าวแรกอาจเตรียมคำสั่งใหม่เมื่อตารางเปลี่ยน ชื่อจึงมาทีหลัง

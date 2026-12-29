@@ -1,0 +1,4 @@
+fn file_name(path: String) -> String = "mine " + path
+fn run(x: Int) -> Int = x + 1
+fn both(path: String) -> Bool = exists(path) && !is_dir(path)
+print(file_name("a/b"), run(1), both("data.csv"))

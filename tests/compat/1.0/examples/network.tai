@@ -1,0 +1,15 @@
+seed(42)
+x = tensor([[0, 0], [0, 1], [1, 0], [1, 1]])
+y = tensor([[0], [1], [1], [0]])
+
+model = sequential([
+    dense(2, 8), tanh(),
+    dense(8, 1), sigmoid()
+])
+train(model, x, y, epochs = 500, optimizer = "adam", lr = 0.03)
+out = predict(model, x)
+print(model)
+print(out)
+print("Accuracy", accuracy(out, y))
+print("MSE", sum(mse(out, y)))
+assert_eq(accuracy(out, y), 1.0)

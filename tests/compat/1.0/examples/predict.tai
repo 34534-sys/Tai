@@ -1,0 +1,8 @@
+// tai run examples/predict.tai model.json 5
+paths = args()
+if len(paths) != 2 { fail("expected model.json and x") }
+loaded = attempt(json_decode(read_text(paths[0])))
+if !loaded.ok { fail("cannot load model: " + loaded.error) }
+weight: Float64 = loaded.value.weight
+bias: Float64 = loaded.value.bias
+print(weight * parse_float(paths[1]) + bias)

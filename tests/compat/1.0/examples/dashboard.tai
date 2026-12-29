@@ -1,0 +1,77 @@
+// Run with tai run examples/dashboard.tai and open http://127.0.0.1:8082/
+fn styles() -> String {
+    return join([
+        "*{box-sizing:border-box}body{margin:0;background:#f5f5ef;color:#123e38;font:17px/1.55 system-ui,sans-serif}",
+        "main{max-width:900px;padding:5vh 24px;margin:auto}header{display:flex;align-items:center;gap:12px;font-weight:600}",
+        "header b{background:#143e39;color:#d4ff89;border-radius:10px;padding:6px 13px;font-size:21px}",
+        "h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.03em;margin:42px 0 16px}",
+        "form{background:#143e39;color:white;padding:26px;border-radius:22px}label{display:block;margin-bottom:12px}",
+        "form div{display:flex;gap:12px}input,button{padding:14px 18px;font:inherit;border:0;border-radius:12px}",
+        "input{flex:1;min-width:0;color:#123e38;background:white}button{cursor:pointer;font-weight:650;background:#d4ff89;color:#143e39}",
+        "button:hover{background:white}input:focus,button:focus{outline:3px solid #feae77;outline-offset:2px}",
+        "section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:20px}",
+        ":host{display:block;padding:22px;border-radius:18px;background:white;border:1px solid #dce3dc}",
+        "strong{display:block;font-size:32px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}",
+        "small{color:#526860;font-size:16px}p{color:#9f3011}footer{margin-top:24px;color:#526860;font-size:14px}",
+        "@media(max-width:620px){main{padding:24px 14px}form{padding:16px}form div{flex-direction:column}section{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}:host{padding:14px}strong{font-size:25px}}"
+    ], "")
+}
+
+fn metric(label: String, value: Float64) -> Dict {
+    return component("tai-metric", "/style.css", [
+        element("small", label),
+        element("strong", value)
+    ])
+}
+
+fn calculate(raw: String) -> Dict {
+    var numbers: Array<Float64> = []
+    for item in split(raw, ",") {
+        numbers = push(numbers, parse_float(trim(item)))
+    }
+    return summary(numbers)
+}
+
+fn results(raw: String) -> Dict {
+    r = attempt(calculate(raw))
+    if !r.ok {
+        return element("p", {"role":"alert"}, "กรุณาใส่ตัวเลขคั่นด้วยจุลภาค เช่น 2, 4, 6")
+    }
+    s = r.value
+    return element("section", {"aria-label":"ผลการคำนวณ"}, [
+        metric("ค่าเฉลี่ย", s.mean),
+        metric("มัธยฐาน", s.median),
+        metric("ค่าสูงสุด", s.max),
+        metric("ควอร์ไทล์ที่ 1", s.q1),
+        metric("ควอร์ไทล์ที่ 3", s.q3),
+        metric("ค่าต่ำสุด", s.min)
+    ])
+}
+
+fn dashboard(req: Dict) -> Dict {
+    if req.path == "/style.css" { return css_response(200, styles()) }
+    if req.path != "/" { return text_response(404, "Not found") }
+    var raw = "12, 18, 20, 24, 26, 32, 36"
+    if req.method == "POST" {
+        form = attempt(form_decode(req.body).numbers)
+        if !form.ok { return text_response(400, "Invalid form") }
+        raw = form.value
+        if len(raw) > 4096 { return text_response(413, "Too many characters") }
+    }
+    content = element("main", {"lang":"th"}, [
+        element("header", [element("b", "Tai"), "Data Studio"]),
+        element("h1", "สรุปสถิติชุดข้อมูล"),
+        element("form", {"method":"post","action":"/"}, [
+            element("label", {"for":"numbers"}, "ชุดตัวเลข คั่นด้วยจุลภาค"),
+            element("div", [
+                element("input", {"id":"numbers","name":"numbers","value":raw,"required":true,"maxlength":4096}, ""),
+                element("button", {"type":"submit"}, "คำนวณ")
+            ])
+        ]),
+        results(raw),
+        element("footer", "Tai Core  ·  ประมวลผลบนเครื่องของคุณ")
+    ])
+    return html_response(200, html_page("Tai Data Studio", "/style.css", content))
+}
+
+serve(8082, dashboard)

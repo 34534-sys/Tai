@@ -1,0 +1,5 @@
+DataFrame (2 x 4)
+category	total	orders	average
+หนังสือ	280	2	140
+อาหาร	140	1	140
+รวม 420

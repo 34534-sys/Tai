@@ -1,0 +1,5 @@
+for row in csv_rows("data.csv") {
+    if row[0] == "ชื่อ" { continue }
+    if row[0] == "หยุด" { break }
+    print(row[0], parse_int(row[1]) * 2)
+}

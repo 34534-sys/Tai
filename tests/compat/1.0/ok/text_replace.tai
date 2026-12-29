@@ -1,0 +1,1 @@
+print(replace("ส้ม,ส้ม", "ส้ม", "มะนาว"), replace("abc", "x", "y"), replace("aaa", "aa", "b"))

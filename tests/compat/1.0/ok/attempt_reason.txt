@@ -1,0 +1,4 @@
+25
+division by zero
+จำนวนคนติดลบ
+true

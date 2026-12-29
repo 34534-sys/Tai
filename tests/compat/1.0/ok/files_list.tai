@@ -1,0 +1,10 @@
+dir = args()[0]
+make_dir(dir + "/ข/ลึก")
+make_dir(dir + "/empty")
+write_text(dir + "/ข/ลึก/2 x.txt", "")
+write_text(dir + "/ข/1.txt", "")
+write_text(dir + "/b", "")
+write_text(dir + "/B", "") |> attempt()
+write_text(dir + "/.hidden", "")
+for path in list_files(dir) { if file_name(path) != "B" { print(slice(path, len(dir), len(path))) } }
+print(list_dir(dir + "/ข"), list_dir(dir + "/empty"), list_files(dir + "/empty"))

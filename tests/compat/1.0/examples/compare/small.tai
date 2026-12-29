@@ -1,0 +1,12 @@
+// โมเดลตัวเล็ก ลองเทียบสองแบบจากโฟลเดอร์หลักของโปรเจกต์:
+// tai compare examples/compare/small.tai examples/compare/large.tai --min-score 0.8 -- examples/points.csv
+paths = args()
+if len(paths) != 1 { fail("expected the path of points.csv") }
+seed(42)
+data = read_csv(paths[0])
+training = data |> filter(test == 0)
+testing = data |> filter(test == 1)
+model = sequential([dense(2, 4), tanh(), dense(4, 3), softmax()])
+train(model, training |> select(x, y), training |> select(west, east, north), epochs = 60, batch_size = 4, optimizer = "adam", lr = 0.02)
+found = predict(model, testing |> select(x, y))
+print("score:", accuracy(found, testing |> select(west, east, north)))

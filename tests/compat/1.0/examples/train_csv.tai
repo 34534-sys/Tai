@@ -1,0 +1,37 @@
+// tai run examples/train_csv.tai examples/samples.csv model.json
+paths = args()
+if len(paths) != 2 { fail("expected input.csv and a new output.json") }
+var sx = 0.0
+var sy = 0.0
+var sxx = 0.0
+var sxy = 0.0
+var records = 0
+for row in csv_rows(paths[0]) {
+    records += 1
+    if len(row) < 2 { fail("missing column in record " + str(records)) }
+    if records == 1 {
+        if row[0] != "x" || row[1] != "y" { fail("expected x,y header") }
+    } else {
+        x = parse_float(row[0])
+        y = parse_float(row[1])
+        sx += x
+        sy += y
+        sxx += x * x
+        sxy += x * y
+    }
+}
+if records < 3 { fail("expected a header and at least two samples") }
+n = f64(records - 1)
+if n * sxx <= sx * sx { fail("need different x values") }
+rate = 0.4 / (1.0 + sxx / n)
+var weight = 0.0
+var bias = 0.0
+for epoch in 0..2000 {
+    dw = 2.0 * (weight * sxx + bias * sx - sxy) / n
+    db = 2.0 * (weight * sx + bias * n - sy) / n
+    weight -= rate * dw
+    bias -= rate * db
+}
+model = {"weight":weight, "bias":bias, "samples":records - 1}
+write_text(paths[1], json_encode(model))
+print("saved", paths[1])

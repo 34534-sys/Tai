@@ -1,0 +1,12 @@
+DataFrame (3 x 2)
+id	price
+1	2.5
+2	NA
+NA	4
+6.5
+DataFrame (3 x 2)
+id	price
+1	5
+2	NA
+NA	8
+false

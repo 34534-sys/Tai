@@ -613,7 +613,7 @@ fn system_names(cpu: Int, system: Int, all: Array<String>) -> Array<String> {
     }
     if system == 1 {
         for n in all {
-            if starts_with(n, "sqlite3_") { out = push(out, "libsqlite3.so.0:" + n) } else if in_words(n, " sin cos tan exp log log2 log10 pow fmod tanh sinh cosh asin acos atan atan2 floor ceil round trunc ") { out = push(out, "libm.so.6:" + n) } else { out = push(out, n) }
+            if in_words(n, " sin cos tan exp log log2 log10 pow fmod tanh sinh cosh asin acos atan atan2 floor ceil round trunc ") { out = push(out, "libm.so.6:" + n) } else { out = push(out, n) }
         }
         return out
     }

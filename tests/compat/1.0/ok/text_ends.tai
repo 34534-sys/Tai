@@ -1,0 +1,2 @@
+path = "frames/แมว_01.jpg"
+print(starts_with(path, "frames/"), ends_with(path, ".jpg"), ends_with(path, ".png"), starts_with(path, ""))

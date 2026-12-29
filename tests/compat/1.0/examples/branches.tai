@@ -1,0 +1,32 @@
+// ลูปตัวเลข for และ while ที่มี if, break และ continue แปลงเป็นคำสั่ง CPU ได้
+// เทียบเวลาได้ด้วย TAI_JIT=off tai run examples/branches.tai
+var n = 27
+var longest = 0
+var steps = 0
+for i in 0..1000000 {
+    if n == 1 {
+        if steps > longest { longest = steps }
+        steps = 0
+        n = i % 5000 + 2
+        continue
+    }
+    if n % 2 == 0 { n = n / 2 } else { n = n * 3 + 1 }
+    steps = steps + 1
+}
+print("longest", longest)
+var x = 0.3
+var high = 0
+for i in 0..1000000 {
+    x = x * 3.7 * (1 - x)
+    if x < 0 || x > 1 { break }
+    if x > 0.9 { high = high + 1 }
+}
+print("high", high)
+// หารากที่สองของ 2 ด้วยวิธีขยับทีละนิด
+var guess = 1.0
+var rounds = 0
+while guess * guess < 2 {
+    guess = guess + 0.000001
+    rounds = rounds + 1
+}
+print("root", fixed(guess, 4), "rounds", rounds)

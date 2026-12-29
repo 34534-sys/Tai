@@ -1,0 +1,3 @@
+students = dataframe({"name": ["A", "B", "C"], "score": [85, 90, 75]})
+highest = students |> summarize(max_score = max(score))
+print("max_score", highest.max_score[0])

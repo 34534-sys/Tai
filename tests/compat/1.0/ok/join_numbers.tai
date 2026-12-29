@@ -1,0 +1,5 @@
+a = dataframe({"id": [1, 2, 3], "v": ["a", "b", "c"]})
+b = dataframe({"id": [2.0, 3.5, 1.0], "w": [20, 35, 10]})
+print(inner_join(a, b, "id"))
+print(left_join(b, a, "id"))
+print(anti_join(a, b, "id").id)

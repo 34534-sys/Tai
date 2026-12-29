@@ -17,6 +17,8 @@ This prints `Pay 405 baht`.
 
 ## Install
 
+**While Tai is a test version (rc), install it from the [web page](https://34534-sys.github.io/Tai/)**, which has the downloads and every step. The lines below work once a full version is out.
+
 macOS on Apple Silicon, and Linux:
 
 ```sh
@@ -37,7 +39,7 @@ The installer needs no administrator rights, checks the SHA-256 of the download,
 | go back to the version before | `curl -fsSL https://raw.githubusercontent.com/34534-sys/Tai/main/install.sh \| bash -s -- --rollback` | `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/34534-sys/Tai/main/install.ps1))) -Rollback` |
 | remove | the same with `--uninstall` | the same with `-Uninstall` |
 
-There are ready-made programs for macOS 11 or later on Apple Silicon, Linux on x86-64 with glibc 2.35 or later, and Windows 10 or later on x86-64. Elsewhere, build from the source with `cargo build --release`.
+There are ready-made programs for macOS 11 or later on Apple Silicon, Linux on x86-64 with glibc 2.34 or later (programs with a database also need its `libsqlite3.so.0`), and Windows 10 or later on x86-64. Elsewhere, build from the source with `cargo build --release`.
 
 Tai has no Apple or Microsoft certificate. macOS blocks a copy that a browser downloaded, so use the line above, or compare the SHA-256 yourself before you allow it.
 

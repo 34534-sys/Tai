@@ -1,0 +1,4 @@
+r = attempt(run("no-such-program-tai", []))
+print(r.ok, r.error)
+live = attempt(run_live("no-such-program-tai", ["x"]))
+print(live.ok, live.error)

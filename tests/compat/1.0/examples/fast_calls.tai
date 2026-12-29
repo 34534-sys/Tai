@@ -1,0 +1,36 @@
+# ลูปที่เรียกฟังก์ชันและเขียนลง Array เร็วขึ้นเอง ไม่ต้องแก้โค้ด
+fn clip(x, low, high) {
+    if x < low { return low }
+    if x > high { return high }
+    return x
+}
+fn even(x) { return x % 2 == 0 }
+
+var heights = []
+for i in 0..1000 { heights = push(heights, 0) }
+var count = 0
+for i in 0..300000 {
+    h = clip(i * 7 % 500, 50, 400)
+    heights = set_at(heights, i % 1000, h)
+    if even(h) { count += 1 }
+}
+print("เลขคู่", count, "ผลรวม", sum(heights))
+
+# นับจำนวนเฉพาะ
+fn primes(n: Int) -> Int {
+    var flags = []
+    for i in 0..n { flags = push(flags, 1) }
+    var found = 0
+    for i in 2..n {
+        if flags[i] == 1 {
+            found += 1
+            var j = i * i
+            while j < n {
+                flags = set_at(flags, j, 0)
+                j += i
+            }
+        }
+    }
+    return found
+}
+print("จำนวนเฉพาะน้อยกว่า 100000 มี", primes(100000))

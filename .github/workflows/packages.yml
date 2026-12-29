@@ -1,4 +1,5 @@
-# Packs and tries the downloads of a release. Publishing them is a step of the owner.
+# Packs and tries the downloads of a release: the command without Rust, which the Rust core makes
+# the first time. Publishing them is a step of the owner.
 name: packages
 on:
   push:
@@ -12,30 +13,58 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest system library on offer, so that Tai also starts on older Linux.
-          - { system: linux-x86_64, os: ubuntu-22.04, flags: '' }
-          # The C library goes inside, so that Windows needs nothing installed first.
-          - { system: windows-x86_64, os: windows-latest, flags: '-C target-feature=+crt-static' }
+          # The oldest system library on offer. Tai asks for glibc 2.34 on any of them.
+          - { system: linux-x86_64, os: ubuntu-22.04, end: '', kind: tar.gz }
+          - { system: windows-x86_64, os: windows-latest, end: .exe, kind: zip }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
-      RUSTFLAGS: ${{ matrix.flags }}
       PYTHONUTF8: "1"
+      TAI: tai-own${{ matrix.end }}
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build
+      - name: Build the core, which makes the command
         run: cargo build --release --locked
+      - name: Make the command without Rust
+        run: python scripts/make_tool.py target/release/tai "$TAI"
+        shell: bash
       - name: Licences of what is inside
         run: python scripts/notices.py --check
       - name: Pack and try
-        run: python scripts/package.py target/release/tai dist
+        run: python scripts/package.py "$TAI" dist
+        shell: bash
+      - name: Programs and data of 1.0
+        if: ${{ !cancelled() }}
+        run: python scripts/check_compat.py "$TAI"
+        shell: bash
+      # The packages that people have. Each is upgraded to this one, and gone back to.
+      - name: Upgrade from the published versions and back
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          for old in 1.0.0-rc.5 1.0.0-rc.6; do
+            name=tai-$old-${{ matrix.system }}
+            mkdir -p "older/$old"
+            for end in ${{ matrix.kind }} ${{ matrix.kind }}.sha256; do
+              curl -fsSL -o "older/$old/$name.$end" "https://github.com/34534-sys/Tai/releases/download/v$old/$name.$end"
+            done
+            (cd "older/$old" && sha256sum -c "$name.${{ matrix.kind }}.sha256")
+            case ${{ matrix.kind }} in
+              zip) unzip -q "older/$old/$name.zip" -d "older/$old" ;;
+              *) tar -xzf "older/$old/$name.tar.gz" -C "older/$old" ;;
+            esac
+            python scripts/package.py "$TAI" again --old "older/$old/$name/tai${{ matrix.end }}"
+            python scripts/check_upgrade.py "older/$old/$name/tai${{ matrix.end }}" "$TAI"
+          done
+          cmp dist/tai-*.${{ matrix.kind }} again/tai-*.${{ matrix.kind }}
       - uses: actions/upload-artifact@v4
         with:
           name: tai-${{ matrix.system }}
           path: dist/*
           if-no-files-found: error
   clean-linux:
-    # Another Linux, with no Rust, no compiler and none of our files.
+    # Another Linux, with no Rust, no compiler, no SQLite and none of our files.
     needs: pack
     runs-on: ubuntu-latest
     container: debian:12-slim
@@ -51,8 +80,21 @@ jobs:
           for tool in cargo rustc cc gcc python3; do ! command -v $tool || exit 1; done
           bash install.sh
           export PATH="$HOME/.local/bin:$PATH"
+          ! ldconfig -p | grep libsqlite3 || exit 1
+          tai --version
           tai main.tai | grep 60
           tai build examples/greeting.tai -o hello && ./hello
+          # What needs a database says what to install, before and after it is built.
+          printf '%s\n' 'print("first")' 'print(attempt(db_open("a.sqlite")).ok)' 'db_open("a.sqlite")' > data.tai
+          tai check data.tai
+          tai build data.tai -o data
+          for command in "tai run data.tai" ./data; do
+            ! $command > out 2> err || exit 1
+            cat out err
+            grep -qx first out && grep -qx false out && grep -q 'apt install libsqlite3-0' err
+          done
+          apt-get update -q && apt-get install -yq --no-install-recommends libsqlite3-0
+          ./data
           tai new demo --studio && cd demo && tai test && tai run
   clean-windows:
     # A second machine that gets only the package.

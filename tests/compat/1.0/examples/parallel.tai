@@ -1,0 +1,11 @@
+// Each invocation has private local data. Output follows input order.
+fn score(i: Int) -> Int {
+    x = i % 101
+    return x * x + 3
+}
+set_workers(0)
+scores = parallel_map(0, 100000, score)
+print(len(scores), scores[0], scores[100], sum(scores))
+a = fill(512, 512, 1.5)
+b = fill(512, 512, 2.0)
+print(sum(matmul(a, b)))

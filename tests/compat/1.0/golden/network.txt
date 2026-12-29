@@ -1,0 +1,4 @@
+Model(2 inputs, 1 outputs, 4 layers, 33 parameters)
+Tensor[4, 1] [[0.007895831], [0.99188304], [0.99166054], [0.0074026072]]
+Accuracy 1
+MSE 0.00006314361235126853

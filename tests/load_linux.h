@@ -86,6 +86,7 @@ static void l_bzero(void *at, size_t count) { memset_s(at, count, 0, count); }
 static void *linux_name(const char *name, const char *owners);
 static void *l_dlopen(const char *name, int how) {
     CHECK(how == 0x102);
+    if (getenv("TAI_LOAD_NO_SQLITE") && !strcmp(name, "libsqlite3.so.0")) return 0;
     char *out = malloc(strlen(name) + 3);
     sprintf(out, " %s ", name);
     return out;

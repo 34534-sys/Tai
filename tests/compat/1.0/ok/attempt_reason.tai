@@ -1,0 +1,9 @@
+fn share(total, people) {
+    if people < 0 { fail("จำนวนคนติดลบ") }
+    return total / people
+}
+for people in [4, 0, -1] {
+    r = attempt(share(100, people))
+    if r.ok { print(r.value) } else { print(r.error) }
+}
+print(attempt(share(1, 0)).error == "division by zero")

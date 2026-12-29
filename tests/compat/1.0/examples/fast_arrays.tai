@@ -1,0 +1,20 @@
+// ลูปที่อ่านตัวเลขจาก Array ก็แปลงเป็นคำสั่ง CPU ได้ ทั้ง xs[i], len(xs) และ for x in xs
+// เทียบเวลาได้ด้วย TAI_JIT=off tai run examples/fast_arrays.tai
+var temps = []
+for i in 0..2000 { temps = push(temps, 20.0 + i * 37 % 200 * 0.1) }
+var hot = 0
+var highest = temps[0]
+for t in temps {
+    if t > highest { highest = t }
+    if t > 35 { hot = hot + 1 }
+}
+print("highest", fixed(highest, 1), "hot", hot)
+// หาคู่ที่ต่างกันน้อยกว่า 0.05 เทียบทุกคู่ราว 2 ล้านครั้ง
+var close = 0
+for i in 0..len(temps) {
+    for j in i + 1..len(temps) {
+        d = temps[i] - temps[j]
+        if d < 0.05 && d > 0 - 0.05 { close = close + 1 }
+    }
+}
+print("close pairs", close)

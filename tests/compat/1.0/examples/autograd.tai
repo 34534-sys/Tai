@@ -1,0 +1,15 @@
+x = tensor([1, 2, 3, 4])
+y = tensor([2, 4, 6, 8])
+w = parameter(0.5)
+print("Initial loss", mse(x * w, y))
+
+for epoch in 0..100 {
+    prediction = x * w
+    loss = mse(prediction, y)
+    backward(loss)
+    update(w, 0.01)
+}
+
+print("Weight", w)
+print("Final loss", mse(x * w, y))
+print("Prediction", tensor([5, 6]) * detach(w))

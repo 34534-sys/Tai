@@ -1,0 +1,24 @@
+print(twice(4), label(6), label(7))
+order = make("ชา", 3)
+print(order.item.name, total(order))
+print(parallel_map(0, 4, square))
+
+fn twice(x) = add(x, x)
+fn add(a, b) = a + b
+fn label(n: Int) -> String {
+    if even(n) { return "คู่" }
+    return "คี่"
+}
+fn even(n: Int) -> Bool {
+    if n == 0 { return true }
+    return odd(n - 1)
+}
+fn odd(n: Int) -> Bool {
+    if n == 0 { return false }
+    return even(n - 1)
+}
+fn make(name: String, count: Int) -> Order = Order(Item(name, 25), count)
+fn total(o: Order) -> Int = o.item.price * o.count
+fn square(x) = x * x
+struct Order { item: Item, count: Int }
+struct Item { name: String, price: Int }

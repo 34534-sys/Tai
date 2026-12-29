@@ -1,0 +1,24 @@
+# ชื่อฟังก์ชันสำเร็จรูปเหล่านี้ตั้งใช้เองได้
+fn predict(x) { return x + 1 }
+fn mean(a, b) { return (a + b) / 2 }
+fn slice(x: Int) -> Int { return x * 2 }
+fn step(s: String) -> String { return s + "!" }
+print(predict(1), mean(4, 8), slice(5), step("ok"))
+# ลูปที่เรียกฟังก์ชันและเขียนลงอาร์เรย์
+fn even(x) { return x % 2 == 0 }
+fn clip(x, low, high) {
+    if x < low { return low }
+    if x > high { return high }
+    return x
+}
+var xs = []
+for i in 0..100 { xs = push(xs, 0) }
+var count = 0
+for i in 0..100 {
+    xs = set_at(xs, i, clip(i * 3, 10, 200))
+    if even(xs[i]) { count += 1 }
+}
+print(count, sum(xs), xs[0], xs[99])
+var total = 0.0
+for i in 0..100 { total = total + sqrt(i) * 0.5 }
+print(fixed(total, 6))

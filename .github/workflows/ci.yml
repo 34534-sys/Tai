@@ -55,3 +55,7 @@ jobs:
       - name: Make the maker and the command tai without Rust, try every subcommand, then programs, web, databases, tables and models
         shell: bash
         run: $(command -v python || command -v python3) scripts/check_system.py target/release/tai${{ runner.os == 'Windows' && '.exe' || '' }} maker${{ runner.os == 'Windows' && '.exe' || '' }} tai-own${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Programs and data of 1.0
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: $(command -v python || command -v python3) scripts/check_compat.py tai-own${{ runner.os == 'Windows' && '.exe' || '' }}

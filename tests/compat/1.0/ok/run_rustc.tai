@@ -1,0 +1,4 @@
+r = run("rustc", ["--version"])
+print(r.code, starts_with(r.output, "rustc "), r.error == "")
+bad = run("rustc", ["--no-such-option; echo $HOME"])
+print(bad.code != 0, contains(bad.error, "no-such-option; echo $HOME"), bad.output == "")

@@ -1,0 +1,5 @@
+DataFrame (3 x 3)
+region	total	orders
+เหนือ	200	2
+ใต้	300	1
+ไม่ระบุ	50	1

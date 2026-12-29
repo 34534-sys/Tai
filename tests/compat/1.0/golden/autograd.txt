@@ -1,0 +1,4 @@
+Initial loss Tensor[] 16.875
+Weight Tensor[] 1.9999996
+Final loss Tensor[] 0.00000000000089883656
+Prediction Tensor[2] [9.999998, 11.999998]

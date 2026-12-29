@@ -1,0 +1,35 @@
+var xs = [3, 1, 2]
+xs[0] = 9
+xs[1] += 5
+print(xs, sort(xs), max(xs), min(xs), max(2, 7), min(2.5, 1), max("a", "b", "c"))
+var d = { "b": 1 }
+d["a"] = 2
+d["a"] *= 10
+d["ชา"] = 45
+print(d, keys(d), values(d))
+var grid = [[0, 0], [0, 0]]
+grid[1][0] = 5
+grid[1][1] -= 2
+before = grid
+grid[0][0] = 1
+print(grid, before)
+var counts = [0, 0, 0]
+for i in 0..30000 {
+    counts[int(random() * 3.0)] += 1
+}
+print(counts[0] + counts[1] + counts[2])
+fn count(words) {
+    var all = {}
+    for w in words {
+        if has(all, w) { all[w] += 1 } else { all[w] = 1 }
+    }
+    return all
+}
+print(count(["x", "y", "x"]))
+var deep = { "a": [1, { "k": [1, 2] }] }
+deep["a"][1]["k"][0] = "new"
+print(deep)
+fn best(xs) { var m = 0
+    for i in 0..len(xs) { m = max(m, xs[i]) }
+    return m }
+print(best(sort([5, 8, 2])))

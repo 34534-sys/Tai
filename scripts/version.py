@@ -2,6 +2,9 @@
 
 Usage: python3 scripts/version.py          check that all places agree
        python3 scripts/version.py 1.0.0    write it everywhere and pack the editor extension again
+
+CHANGELOG.md may begin with changes that no version has yet, under the heading UNRELEASED. Writing
+a version makes that heading the one of the version.
 """
 from pathlib import Path
 import re
@@ -18,7 +21,11 @@ PLACES = {
     "START-TH.md": r"(?m)^# .*Tai (\d\S*)",
     "LANGUAGE-TH.md": r"(?m)^# .*Tai (\d\S*)",
     "CHANGELOG.md": r"(?m)^## (\d\S*)",
+    # What the command without Rust says. It has no Cargo.toml.
+    "code/package.tai": r'(?m)^fn tai_version\(\) -> String = "(.+)"',
+    "docs/THREATS-TH.md": r"(?m)^ใช้กับ (\d\S*)",
 }
+UNRELEASED = "ยังไม่ออกรุ่น"
 # Editors allow no "-rc.1" in the version of an extension.
 EXTENSION = {
     "editors/vscode/extension/package.json": r'"version": "(.+)"',
@@ -31,12 +38,20 @@ def read(path):
     return (ROOT / path).read_bytes().decode("utf-8")
 
 
+def unreleased(changes):
+    """The first heading, when it is that of changes without a version."""
+    first = re.search(r"(?m)^## (.+)$", changes)
+    return first if first and first[1] == UNRELEASED else None
+
+
 def check():
     """The version, when all places agree."""
     version = re.search(PLACES["Cargo.toml"], read("Cargo.toml"))[1]
     wrong = []
     for places, wanted in ((PLACES, version), (EXTENSION, version.split("-")[0])):
         for path, pattern in places.items():
+            if path == "CHANGELOG.md" and unreleased(read(path)):
+                continue
             found = re.search(pattern, read(path))
             if not found or found[1] != wanted:
                 wrong.append(f"{path} says {found and found[1]}, not {wanted}")
@@ -52,7 +67,7 @@ def write(version):
     for places, new in ((PLACES, version), (EXTENSION, version.split("-")[0])):
         for path, pattern in places.items():
             text = read(path)
-            found = re.search(pattern, text)
+            found = path == "CHANGELOG.md" and unreleased(text) or re.search(pattern, text)
             text = text[:found.start(1)] + new + text[found.end(1):]
             if path.endswith("package-lock.json"):
                 # The root package appears twice.
@@ -83,4 +98,4 @@ if __name__ == "__main__":
     if sys.argv[1:]:
         assert re.fullmatch(r"\d+\.\d+\.\d+(-[a-z]+\.\d+)?", sys.argv[1]), "expected a version such as 1.0.0-rc.1"
         write(sys.argv[1])
-    print("Tai", check())
+    print("Tai", check(), "with changes that have no version yet" if unreleased(read("CHANGELOG.md")) else "")

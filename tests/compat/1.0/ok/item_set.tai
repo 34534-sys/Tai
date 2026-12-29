@@ -1,0 +1,3 @@
+var scores = [70, 80]
+scores[1] = 90
+print(scores)

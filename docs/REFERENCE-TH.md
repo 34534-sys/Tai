@@ -841,14 +841,14 @@ tai compare examples/compare/small.tai examples/compare/large.tai --min-score 0.
 | ระบบ | ไฟล์ที่แจก | ตรวจบน |
 |---|---|---|
 | macOS 11 ขึ้นไป, Apple Silicon | ZIP | macOS 26 |
-| Linux x86-64 ที่มี glibc 2.35 ขึ้นไป | tar.gz | Ubuntu 22.04 และ Debian 12 |
+| Linux x86-64 ที่มี glibc 2.34 ขึ้นไป | tar.gz | Ubuntu 22.04 และ Debian 12 |
 | Windows 10 ขึ้นไป, x86-64 | ZIP | Windows Server ของ GitHub |
 
 เครื่องแบบอื่น เช่น Mac ที่ใช้ Intel หรือ Linux บน ARM ยังไม่มีไฟล์แจก ให้สร้างจากซอร์สด้วย `cargo build --release` ซึ่งยังไม่ได้ทดสอบครบ
 
 ภาษาเหมือนกันทุกระบบ ส่วนที่ต่างกันมีดังนี้
 
-- SQLite: macOS ใช้ไลบรารีของระบบ ระบบอื่นฝัง SQLite มากับโปรแกรม
+- SQLite: ทุกระบบใช้ของเครื่อง macOS และ Windows มีมาให้แล้ว Linux ต้องมี `libsqlite3.so.0` เฉพาะเมื่อโปรแกรมเปิดฐานข้อมูล
 - `window()`: macOS ใช้ AppKit ระบบอื่นเปิดเป็นหน้าเว็บในเบราว์เซอร์ที่ 127.0.0.1 พร้อมโทเคนสุ่มและลิงก์เปิดครั้งเดียว
   - `TAI_NO_BROWSER=1` ไม่เปิดเบราว์เซอร์เอง ลิงก์จะพิมพ์ทาง stderr
   - `TAI_BROWSER=<โปรแกรม>` ใช้โปรแกรมที่ระบุเปิดแทนค่าเริ่มต้นของระบบ
@@ -906,9 +906,9 @@ KEEP=maker scripts/check_self.sh path/to/tai
 ./maker run arm64 main.tai main
 ```
 
-แทน `arm64` ด้วย `x86_64` สำหรับ Mac ที่ใช้ Intel หรือ `linux-arm64`, `linux-x86_64`, `windows-x86_64` ไฟล์ของ Linux ต้องมี glibc 2.34 ขึ้นไป ไฟล์ของ Windows ต้องเป็น Windows 10 รุ่น 1709 ขึ้นไป **ไฟล์ของสองระบบนี้ยังไม่ผ่านการทดสอบบนเครื่องจริง** และยังใช้ `--sandbox` กับแพ็กเกจที่แยกโปรเซสไม่ได้
+แทน `arm64` ด้วย `x86_64` สำหรับ Mac ที่ใช้ Intel หรือ `linux-arm64`, `linux-x86_64`, `windows-x86_64` ไฟล์ของ Linux ต้องมี glibc 2.34 ขึ้นไป ไฟล์ของ Windows ต้องเป็น Windows 10 รุ่น 1709 ขึ้นไป ไฟล์ x86-64 ของสองระบบนี้ทดสอบบนเครื่องจริงใน CI แล้ว **ไฟล์ของ Linux ARM64 และ Mac ที่ใช้ Intel ยังไม่เคยลองบนเครื่องจริง** สองระบบนี้ยังใช้ `--sandbox` กับแพ็กเกจที่แยกโปรเซสไม่ได้
 
-คำสั่ง `tai` เองก็สร้างแบบไม่มี Rust ได้ ด้วย `KEEP=tai-own scripts/check_from_tai.sh path/to/tai` บน Mac ส่วน Linux และ Windows ใช้ `python3 scripts/check_system.py` ซึ่งสร้างแล้วเทียบกับแกน Rust ด้วย เครื่องที่ใช้ `tai` ตัวนี้ไม่ต้องมี Rust, C, linker หรือ `realpath`
+คำสั่ง `tai` เองก็สร้างแบบไม่มี Rust ได้ทุกระบบ ด้วย `python3 scripts/make_tool.py path/to/tai tai-own` ส่วน `python3 scripts/check_system.py` บน Linux และ Windows สร้างแล้วเทียบกับแกน Rust ด้วย เครื่องที่ใช้ `tai` ตัวนี้ไม่ต้องมี Rust, C, linker หรือ `realpath`
 
 | คำสั่ง | Mac | Linux x86-64 | Windows x86-64 |
 |---|---|---|---|
@@ -925,7 +925,7 @@ KEEP=maker scripts/check_self.sh path/to/tai
 
 - ทุกแถวที่ "บอกว่า…" จบด้วยรหัส 1 และไม่รันโปรแกรม เว้นแต่ `set_device("metal")` ซึ่งผิดเมื่อรันถึงบรรทัดนั้น
 - แพ็กเกจจาก Git ต้องมีโปรแกรม `git` และการลงชื่อต้องมี `ssh-keygen` ทุกระบบ
-- ฐานข้อมูลใช้ SQLite ของระบบ: Linux ต้องมี `libsqlite3.so.0` ในเครื่องเมื่อโปรแกรมใช้ฐานข้อมูล ส่วน Windows มีมาให้แล้ว
+- ฐานข้อมูลใช้ SQLite ของระบบ: Linux หา `libsqlite3.so.0` เมื่อ `db_open` ถูกเรียกครั้งแรก ถ้าไม่มี `db_open` ผิดพร้อมบอกวิธีติดตั้ง ส่วนอื่นของโปรแกรมทำงานตามปกติ Windows มีมาให้แล้ว
 - SQLite ต่างรุ่นให้ผลต่างกันเล็กน้อย: เลขรุ่นที่เขียนไว้ในไฟล์ฐานข้อมูล และจำนวนหลักเมื่อเก็บทศนิยมในคอลัมน์ TEXT เช่น `0.10000000149011612` ในรุ่น 3.55.0 แต่ `0.100000001490116` ในรุ่น 3.51.0 คอลัมน์ REAL ไม่เปลี่ยนค่า
 - Windows เก็บโปรแกรมที่แปลงแล้วไว้ใน `%LOCALAPPDATA%\tai-programs`
 

@@ -1192,6 +1192,44 @@ fn settings_of_a_project() {
         .unwrap();
     assert_eq!(text(&o), "false\n")
 }
+/// SQLite is looked for when a database is opened, so a Linux without it runs all other programs.
+#[test]
+fn a_linux_without_sqlite_runs_the_rest() {
+    let d = dir("no-sqlite");
+    let src = "print(\"first\")\nfor i in 0..2 { print(attempt(db_open(\":memory:\")).error) }\nprint(\"last\")\n";
+    fs::write(d.0.join("main.tai"), src).unwrap();
+    let mut c = Command::new(maker());
+    c.current_dir(&d.0).env("PATH", "/bin");
+    c.arg(home().join("run"))
+        .args(["linux-arm64", "main.tai", "made"]);
+    let o = c.output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    // Nothing of it is asked for before the program starts: the name is only in a text of the program.
+    let made = fs::read(d.0.join("made")).unwrap();
+    let count = |x: &[u8]| made.windows(x.len()).filter(|y| *y == x).count();
+    assert_eq!(count(b"\0libsqlite3.so.0\0"), 0);
+    assert_eq!(count(b"\0sqlite3_open\0"), 0);
+    loader(&d, "linux-arm64");
+    let run = |none: bool| {
+        let mut c = Command::new(d.0.join("load"));
+        c.arg("made").current_dir(&d.0);
+        if none {
+            c.env("TAI_LOAD_NO_SQLITE", "1");
+        }
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        text(&o)
+    };
+    assert_eq!(run(false), "first\n\n\nlast\n");
+    let said = run(true);
+    let lines: Vec<_> = said.lines().collect();
+    assert_eq!((lines.len(), lines[0], lines[3]), (4, "first", "last"));
+    assert!(
+        lines[1].contains("sudo apt install libsqlite3-0"),
+        "{said}"
+    );
+    assert_eq!(lines[1], lines[2]);
+}
 /// The maker says which language it reads, and so does Cargo.toml.
 #[test]
 fn the_maker_knows_its_version() {
@@ -1563,6 +1601,7 @@ fn places_that_touch_memory_are_counted() {
                 "system_call(",
                 "system_real(",
                 "call_at(",
+                "call_real_at(",
             ];
             if words.iter().any(|w| line.contains(w)) {
                 out.last_mut().unwrap().1 += 1

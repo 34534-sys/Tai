@@ -135,3 +135,62 @@ fn set_line(line: Int, name: Int, count: Int, a: Int, b: Int) {
     }
 }
 fn opener() -> Int = list_push(list_new(4, 2), 4, for_system("xdg-open"))
+
+// ---- SQLite ----
+
+// โหลดเมื่อเปิดฐานข้อมูลครั้งแรก โปรแกรมที่ไม่เปิดฐานข้อมูลจึงรันได้ในเครื่องที่ไม่มี SQLite
+// ที่อยู่ของฟังก์ชันอยู่ในตารางตามลำดับของชื่อในนี้ ตารางใช้จนจบโปรแกรม ฐานข้อมูลใช้ได้จากเธรดหลักเท่านั้น
+fn sqlite_here() -> Int {
+    at = tools()
+    if word_at(at + 8) != 0 { return 0 }
+    // หาทุกชื่อของไลบรารีให้ครบก่อนใช้ และให้ไลบรารีอื่นเห็น
+    library = system_call("dlopen", bytes_of("libsqlite3.so.0"), 0x102)
+    if library == 0 { return sqlite_says("this Linux has no SQLite (libsqlite3.so.0). Install it, e.g. sudo apt install libsqlite3-0 or sudo dnf install sqlite-libs") }
+    names = text_start("sqlite3_open sqlite3_errmsg sqlite3_finalize sqlite3_column_count sqlite3_step sqlite3_changes sqlite3_total_changes sqlite3_close_v2 sqlite3_set_authorizer sqlite3_prepare_v2 sqlite3_stmt_readonly sqlite3_reset sqlite3_clear_bindings sqlite3_bind_parameter_count sqlite3_bind_int64 sqlite3_bind_text sqlite3_bind_double sqlite3_bind_null sqlite3_column_name sqlite3_column_type sqlite3_column_int64 sqlite3_column_double sqlite3_column_text sqlite3_column_bytes ")
+    table = system_memory(192)
+    var count = 0
+    var from = 0
+    var missing = false
+    for i in 0..size_of(names) { if byte_of(names, i) == 32 {
+        put_byte_at(names + 32 + i, 0)
+        place = system_call("dlsym", library, names + 32 + from)
+        if place == 0 { missing = true }
+        put_word(table + count * 8, place)
+        count = count + 1
+        from = i + 1
+    } }
+    text_drop(names)
+    if missing {
+        system_free(table)
+        return sqlite_says("the SQLite of this Linux (libsqlite3.so.0) is too old for Tai")
+    }
+    put_word(at + 8, table)
+    return 0
+}
+fn sql_at(k: Int) -> Int = word_at(word_at(cell_at(608) + 8) + k * 8)
+// ฟังก์ชันที่รับค่าน้อยกว่าห้าไม่อ่านรีจิสเตอร์ที่เหลือ
+fn sql_do(k: Int, a: Int, b: Int, c: Int, d: Int, e: Int) -> Int = call_at(sql_at(k), a, b, c, d, e)
+fn sql_open(path: Int, to: Int) -> Int = sql_do(0, path, to, 0, 0, 0)
+fn sql_message(db: Int) -> Int = sql_do(1, db, 0, 0, 0, 0)
+fn finalize(s: Int) { sql_do(2, s, 0, 0, 0, 0) }
+fn columns_of(s: Int) -> Int = four(sql_do(3, s, 0, 0, 0, 0))
+fn step_of(s: Int) -> Int = four(sql_do(4, s, 0, 0, 0, 0))
+fn changes_of(h: Int) -> Int = four(sql_do(5, word_at(h + 32), 0, 0, 0, 0))
+fn all_changes(h: Int) -> Int = four(sql_do(6, word_at(h + 32), 0, 0, 0, 0))
+fn sql_close(db: Int) { sql_do(7, db, 0, 0, 0, 0) }
+fn sql_guarded(db: Int, asked: Int) -> Int = sql_do(8, db, asked, 0, 0, 0)
+fn sql_prepare(db: Int, sql: Int, to: Int, rest: Int) -> Int = sql_do(9, db, sql, 0 - 1, to, rest)
+fn sql_reads_only(s: Int) -> Bool = four(sql_do(10, s, 0, 0, 0, 0)) != 0
+fn sql_reset(s: Int) -> Int = sql_do(11, s, 0, 0, 0, 0)
+fn sql_forget(s: Int) { sql_do(12, s, 0, 0, 0, 0) }
+fn sql_wanted(s: Int) -> Int = four(sql_do(13, s, 0, 0, 0, 0))
+fn sql_give_whole(s: Int, i: Int, x: Int) -> Int = sql_do(14, s, i, x, 0, 0)
+fn sql_give_text(s: Int, i: Int, at: Int, size: Int) -> Int = sql_do(15, s, i, at, size, 0)
+fn sql_give_real(s: Int, i: Int, x: Float64) -> Int = call_at(sql_at(16), s, i, x)
+fn sql_give_none(s: Int, i: Int) -> Int = sql_do(17, s, i, 0, 0, 0)
+fn sql_name(s: Int, i: Int) -> Int = sql_do(18, s, i, 0, 0, 0)
+fn sql_kind(s: Int, i: Int) -> Int = four(sql_do(19, s, i, 0, 0, 0))
+fn sql_whole(s: Int, i: Int) -> Int = sql_do(20, s, i, 0, 0, 0)
+fn sql_real(s: Int, i: Int) -> Float64 = call_real_at(sql_at(21), s, i)
+fn sql_text(s: Int, i: Int) -> Int = sql_do(22, s, i, 0, 0, 0)
+fn sql_size(s: Int, i: Int) -> Int = four(sql_do(23, s, i, 0, 0, 0))

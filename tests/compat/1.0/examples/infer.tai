@@ -1,0 +1,13 @@
+fn add(a, b) = a + b
+fn square(x) = x * x
+fn scale(x, factor: Int) = x * factor
+fn fib(n) {
+    if n <= 1 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+
+print(add(20, 22))
+print(add("Hello ", "Tai"))
+print(scale(1.5, 4))
+print(parallel_map(1, 5, square))
+print(fib(15))
