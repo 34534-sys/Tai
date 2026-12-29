@@ -284,7 +284,7 @@ def made(tai, where, name, text):
 def told(command, place):
     """What is said about each file, and the files that stopped the program."""
     out, last, bad = {}, '', []
-    env = dict(os.environ, TAI_JIT='off', TAI_FUSED='off' if CPU.endswith('x86_64') else '')
+    env = dict(os.environ, TAI_JIT='off', TAI_FUSED='off' if CPU.endswith('x86_64') and sys.platform == 'darwin' and not os.environ.get('ROSETTA_ADVERTISE_AVX') else '')
     while True:
         p = subprocess.run(command + [last], cwd=place, env=env, capture_output=True, text=True, errors='replace')
         for part in p.stdout.split('== ')[1:]:
@@ -329,7 +329,7 @@ def main():
             for x in (a, b): shutil.rmtree(x); x.mkdir()
             (where / 'write').unlink(missing_ok=True)
             made(tai, where, 'write', writing(40))
-            env = dict(os.environ, TAI_JIT='off', TAI_FUSED='off' if CPU.endswith('x86_64') else '')
+            env = dict(os.environ, TAI_JIT='off', TAI_FUSED='off' if CPU.endswith('x86_64') and sys.platform == 'darwin' and not os.environ.get('ROSETTA_ADVERTISE_AVX') else '')
             shutil.copy(where / 'write.tai', a); shutil.copy(where / 'write.tai', b)
             o = [subprocess.run(c, cwd=x, env=env, capture_output=True, text=True) for x, c in ((a, [tai, 'run', 'write.tai']), (b, begin + [str(where / 'write')]))]
             same = o[0].stdout == o[1].stdout and o[0].stderr == o[1].stderr

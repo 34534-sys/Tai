@@ -206,7 +206,7 @@ def main():
     tai = os.path.abspath(sys.argv[1])
     first = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     seeds = int(sys.argv[3]) if len(sys.argv) > 3 else 3
-    env = dict(os.environ, TAI_JIT="off", TAI_FUSED="off" if CPU.endswith("x86_64") else "")
+    env = dict(os.environ, TAI_JIT="off", TAI_FUSED="off" if CPU.endswith("x86_64") and sys.platform == "darwin" and not os.environ.get("ROSETTA_ADVERTISE_AVX") else "")
     wrong = lines = used = 0
     here = check_lower.HERE
     with tempfile.TemporaryDirectory() as t:

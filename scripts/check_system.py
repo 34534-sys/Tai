@@ -15,8 +15,14 @@ core over all programs of the tests, projects, the REPL and the editor.
 
 After that come random programs, a server that gets random requests, and decimals: groups with the names
 of the scripts, each with its own count.
+
+The core has SQLite inside, other programs take that of the system. Another version writes its own number
+in each file and may write a decimal as text with other digits. So on Linux SQLite is made here from the
+source that the core was made from, and with that every byte must be the same. `databases_here` then
+takes the one of the system. There, and on Windows, only the number of the version may differ.
 """
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import platform
@@ -32,6 +38,8 @@ WINDOWS = os.name == "nt"
 ARM = platform.machine().lower() in ("arm64", "aarch64")
 CPU = ("windows-" if WINDOWS else "linux-" if sys.platform == "linux" else "") + ("arm64" if ARM else "x86_64")
 END = ".exe" if WINDOWS else ""
+# Whether the core and other programs have the same SQLite now.
+SAME_SQLITE = False
 TEXTS = ["", "advice", "databases", "files", "models", "pages", "pictures", "tables", "tensors", "training", "windows"]
 # First seed and count for each script that makes its own programs, or what it takes in place of them.
 RANDOM = {"lower": [1, 200], "values": [1, 100], "lists": [1, 100], "rows": [1, 100], "loops": [1, 100], "calls": [1, 100],
@@ -161,13 +169,28 @@ def files(d):
     os.chmod(d / "p.txt", 0o600)
 
 
+def core_sqlite(work):
+    """The SQLite of the core as the library that a program on Linux asks for."""
+    said = sp.run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=HOME, capture_output=True, check=True).stdout
+    source = next(Path(x["manifest_path"]).parent / "sqlite3" for x in json.loads(said)["packages"] if x["name"] == "libsqlite3-sys")
+    place = work / "sqlite"
+    place.mkdir()
+    sp.run(["cc", "-w", "-O1", "-fPIC", "-shared", "-Wl,-soname,libsqlite3.so.0", "-o", place / "libsqlite3.so.0", source / "sqlite3.c", "-lm", "-lpthread", "-ldl"], check=True)
+    return str(place)
+
+
+def of_any_version(raw):
+    """A database without the number of the SQLite that wrote it last."""
+    return raw[:96] + bytes(4) + raw[100:] if raw.startswith(b"SQLite format 3\0") else raw
+
+
 def what_is_in(d):
     out = []
     for at, folders, names in os.walk(d):
         for n in folders + names:
             p = Path(at, n)
             about = p.lstat()
-            out.append((p.relative_to(d).as_posix(), oct(about.st_mode), p.read_bytes() if stat.S_ISREG(about.st_mode) else b""))
+            out.append((p.relative_to(d).as_posix(), oct(about.st_mode), (p.read_bytes() if SAME_SQLITE else of_any_version(p.read_bytes())) if stat.S_ISREG(about.st_mode) else b""))
     return sorted(out)
 
 
@@ -313,7 +336,20 @@ def by_script(tai, maker, making, name, guard):
     return int(o.returncode == 0), 1
 
 
+def databases_here(tai, keep, making, work):
+    global SAME_SQLITE
+    before = os.environ.pop("LD_LIBRARY_PATH")
+    SAME_SQLITE = False
+    (work / "here").mkdir()
+    try:
+        return texts(tai, keep, making, work / "here", "databases")
+    finally:
+        os.environ["LD_LIBRARY_PATH"] = before
+        SAME_SQLITE = True
+
+
 def main():
+    global SAME_SQLITE
     (tai, keep, tool), wanted = (Path(x).resolve() for x in sys.argv[1:4]), sys.argv[4:]
     if not CPU.startswith(("linux-", "windows-")):
         sys.exit("This is for a real Linux or Windows. On a Mac tests/lower.rs does it.")
@@ -322,10 +358,14 @@ def main():
     bad = []
     try:
         making = Making(work)
+        if not WINDOWS:
+            os.environ["LD_LIBRARY_PATH"] = core_sqlite(work)
+            SAME_SQLITE = True
         itself(tai, keep, making, work)
         command(tool, making, keep, work)
         jobs = [(f"check_{n}", lambda n=n: beside(tai, tool, n)) for n in ("commands", "lsp", "tool", "projects", "pieces", "editor")]
         jobs += [(n or "values", lambda n=n: texts(tai, keep, making, work, n)) for n in TEXTS]
+        jobs += [] if WINDOWS else [("databases_here", lambda: databases_here(tai, keep, making, work))]
         jobs += [("cases", lambda: cases(tai, keep, making, work)), ("examples", lambda: examples(tai, keep, making, work))]
         jobs += [(f"check_{n}", lambda n=n: by_script(tai, keep, making, n, False)) for n in RANDOM]
         jobs += [("check_lower guard", lambda: by_script(tai, keep, making, "lower", True))]

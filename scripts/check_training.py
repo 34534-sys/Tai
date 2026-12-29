@@ -9,8 +9,8 @@ import sys
 
 import check_lower
 
-if sys.platform == "darwin" and os.environ.get("TAI_CPU", "").endswith("x86_64"):
-    # Rosetta cannot add and multiply with one rounding.
+if sys.platform == "darwin" and os.environ.get("TAI_CPU", "").endswith("x86_64") and not os.environ.get("ROSETTA_ADVERTISE_AVX"):
+    # Rosetta does not say that it can add and multiply with one rounding.
     os.environ["TAI_FUSED"] = "off"
 
 

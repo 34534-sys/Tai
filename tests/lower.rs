@@ -673,8 +673,8 @@ fn same_with_files(name: &str, cpu: &str, all: &[&str]) {
         let file = format!("{i}.tai");
         let mut c = Command::new(env!("CARGO_BIN_EXE_tai"));
         c.args(["run", &file]);
-        if cpu.ends_with("x86_64") {
-            // Rosetta cannot add and multiply with one rounding.
+        if cpu == "x86_64" {
+            // Rosetta does not tell a program for the Mac that it can add and multiply with one rounding.
             c.env("TAI_FUSED", "off");
         }
         if cpu.starts_with("linux") || cpu.starts_with("windows") {
@@ -684,6 +684,8 @@ fn same_with_files(name: &str, cpu: &str, all: &[&str]) {
         let mut known = in_place(&d, &file, src, c);
         let mut c = Command::new(d.0.join("load"));
         c.arg(d.0.join(i.to_string()));
+        // Programs for Linux and Windows ask the processor itself, and Rosetta of macOS 15 then says yes.
+        c.env("ROSETTA_ADVERTISE_AVX", "1");
         let mut own = in_place(&d, &file, src, c);
         if cpu.starts_with("windows") {
             own.0 = as_windows(&own.0);

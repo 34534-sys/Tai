@@ -7,6 +7,7 @@ A product adds with one rounding (fused) where the processor can. The core writt
 but Rosetta has no such instruction, so for x86_64 the core is told not to (TAI_FUSED=off). The library
 of the system, which does large products unless workers are set, adds in another order for each kind of
 processor, so for x86_64 workers are always set. A real x86-64 processor has fused, so it is on there.
+With ROSETTA_ADVERTISE_AVX=1 Rosetta says that it has fused, which a program for Linux or Windows then uses.
 """
 import os
 import random
@@ -15,7 +16,7 @@ import sys
 import check_lower
 
 SPLIT = os.environ.get("TAI_CPU", "").endswith("x86_64")
-if SPLIT and sys.platform == "darwin":
+if SPLIT and sys.platform == "darwin" and not os.environ.get("ROSETTA_ADVERTISE_AVX"):
     os.environ["TAI_FUSED"] = "off"
 
 
