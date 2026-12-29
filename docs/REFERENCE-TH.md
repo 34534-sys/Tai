@@ -907,7 +907,7 @@ KEEP=maker scripts/check_self.sh path/to/tai
 
 แทน `arm64` ด้วย `x86_64` สำหรับ Mac ที่ใช้ Intel หรือ `linux-arm64`, `linux-x86_64`, `windows-x86_64` ไฟล์ของ Linux ต้องมี glibc 2.34 ขึ้นไป ไฟล์ของ Windows ต้องเป็น Windows 10 รุ่น 1709 ขึ้นไป **ไฟล์ของสองระบบนี้ยังไม่ผ่านการทดสอบบนเครื่องจริง** และยังใช้ `--sandbox` กับแพ็กเกจที่แยกโปรเซสไม่ได้
 
-คำสั่ง `tai` เองก็สร้างแบบไม่มี Rust ได้ ด้วย `KEEP=tai-own scripts/check_from_tai.sh path/to/tai` บน Mac หรือ Linux ส่วนทุกระบบใช้ `python3 scripts/check_system.py` ซึ่งสร้างแล้วเทียบกับแกน Rust ด้วย เครื่องที่ใช้ `tai` ตัวนี้ไม่ต้องมี Rust, C, linker หรือ `realpath`
+คำสั่ง `tai` เองก็สร้างแบบไม่มี Rust ได้ ด้วย `KEEP=tai-own scripts/check_from_tai.sh path/to/tai` บน Mac ส่วน Linux และ Windows ใช้ `python3 scripts/check_system.py` ซึ่งสร้างแล้วเทียบกับแกน Rust ด้วย เครื่องที่ใช้ `tai` ตัวนี้ไม่ต้องมี Rust, C, linker หรือ `realpath`
 
 | คำสั่ง | Mac | Linux x86-64 | Windows x86-64 |
 |---|---|---|---|
