@@ -92,7 +92,10 @@ CASES = {
 # The parser of TOML has its own words. For a mistake in a package the core shows that line of the
 # main program, which is another one.
 def plain(text, root):
-    text = text.replace(root, "ROOT")
+    # Windows: the core writes the folders with \\ and puts \\\\?\\ before them, for C:/a. On a Mac load.c puts C: before a name.
+    if os.name == "nt": text = text.replace("\\\\?\\", "").replace("\\\\", "/").replace("\\", "/")
+    root = root.replace("\\", "/")
+    text = text.replace("C:" + root, "ROOT").replace(root, "ROOT").replace(".exe\n", "\n")
     text = re.sub(r"\.tai-vendor-\d+|\.tai-build-\d+|new-\d+", "TEMPORARY", text)
     text = re.sub(r"[0-9a-f]{64}", lambda m: "HASH", text) if "tai-build-v1" in text else text
     text = re.sub(r"(package \w+, \S+ \d+: .*?)( \[T100\]\n.*\n.*\^)?\n", r"\1\n", text).replace("] , path", "], path")
@@ -102,12 +105,12 @@ def state(root):
     for base, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if not (base == root and d in ("git", "tmp"))]
         for n in files + [d for d in dirs if not os.listdir(os.path.join(base, d))]:
-            p = os.path.join(base, n); short = os.path.relpath(p, root)
+            p = os.path.join(base, n); short = os.path.relpath(p, root).replace(os.sep, "/").replace(".exe", "")
             if os.path.islink(p): out[short] = "-> " + os.readlink(p)
             elif os.path.isdir(p): out[short] = "folder"
             else:
                 data = open(p, "rb").read()
-                out[short] = f"{os.stat(p).st_mode & 0o777:o} " + ("program" if data[:4] in (b"\xcf\xfa\xed\xfe", b"\x7fELF") or data[:2] == b"MZ" else plain(data.decode("utf-8", "replace"), root))
+                out[short] = ("" if os.name == "nt" or loader else f"{os.stat(p).st_mode & 0o777:o} ") + ("program" if data[:4] in (b"\xcf\xfa\xed\xfe", b"\x7fELF") or data[:2] == b"MZ" else plain(data.decode("utf-8", "replace"), root))
     return out
 def play(tai, steps, root, language):
     os.makedirs(root + "/git"); os.makedirs(root + "/tmp")
@@ -131,7 +134,7 @@ def play(tai, steps, root, language):
             open(d + "/src/lib.tai", "w").write(text)
             for w in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "-m", tag], ["tag", "-f", tag]): call(["git", *w], d)
         elif os.path.isdir(os.path.join(root, s[1])) or s[0] == "start":
-            r = call([tai, *s[2]] if s[0] == "tai" else [*(loader if tai == new else []), f"{root}/{s[1]}"], s[1] if s[0] == "tai" else "")
+            r = call([tai, *s[2]] if s[0] == "tai" else [*(loader if tai == new else []), f"{root}/{s[1]}" + ".exe" * os.path.exists(f"{root}/{s[1]}.exe")], s[1] if s[0] == "tai" else "")
             seen.append((" ".join(s[2] if s[0] == "tai" else ["start"]), r.returncode, plain(r.stdout, root), plain(r.stderr, root), state(root)))
         else: seen.append(("no folder " + s[1], 0, "", "", {}))
     return seen

@@ -144,10 +144,15 @@ fn ready_from(path: String, p: Read_program, walled: Bool) -> Ready {
         made = made_program(path, with_wall(ready, walled))
         old = list_dir(folder)
         if len(old) > 400 { for x in old { low_forget(f"{folder}/{x}") } }
-        overwrite_text(file + ".notes", notes_text(path, checked.notes))
-        overwrite_bytes(file, image_of(made))
+        // อีกโปรเซสอาจกำลังเก็บไฟล์เดียวกัน ซึ่งใช้แทนกันได้
+        done = attempt(kept_program(file, notes_text(path, checked.notes), image_of(made)))
+        if !done.ok && !exists(file) { fail(done.error) }
     }
     return Ready(file, fresh)
+}
+fn kept_program(file: String, notes: String, bytes: Array<Int>) {
+    overwrite_text(file + ".notes", notes)
+    overwrite_bytes(file, bytes)
 }
 struct Limits { rest: Array<String>, sandbox: Bool, time: Float64, memory: Float64 }
 fn limits_of(all: Array<String>) -> Limits {

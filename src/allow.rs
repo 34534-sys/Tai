@@ -26,6 +26,7 @@ struct Limits {
     read: Vec<PathBuf>,
     write: Vec<PathBuf>,
     /// Those two, not resolved.
+    #[cfg(target_os = "macos")]
     written: Vec<PathBuf>,
     rules: Rules,
     /// Folders of applications that the program asked for.
@@ -35,10 +36,12 @@ static LIMITS: OnceLock<Limits> = OnceLock::new();
 /// Set once the operating system refuses too, see `sandbox.rs`: the folder where the program
 /// started, because behind that wall nobody can ask for it.
 static WALLED: OnceLock<PathBuf> = OnceLock::new();
+#[cfg(target_os = "macos")]
 pub fn walled(here: PathBuf) {
     let _ = WALLED.set(here);
 }
 /// What the operating system has to let through.
+#[cfg(target_os = "macos")]
 pub struct Places {
     pub read: Vec<PathBuf>,
     pub write: Vec<PathBuf>,
@@ -47,6 +50,7 @@ pub struct Places {
     pub serve: bool,
 }
 /// `folder` gives the folder of an application.
+#[cfg(target_os = "macos")]
 pub fn places(folder: fn(&str) -> R<PathBuf>) -> R<Places> {
     let limits = LIMITS.get().ok_or("this program has no limits")?;
     let (mut read, mut write) = (limits.read.clone(), limits.write.clone());
@@ -79,6 +83,7 @@ pub fn limit(rules: Rules, base: &Path) -> R<()> {
     let new = Limits {
         read: real(&rules.read)?,
         write: real(&rules.write)?,
+        #[cfg(target_os = "macos")]
         written: rules
             .read
             .iter()

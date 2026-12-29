@@ -4,7 +4,9 @@
 // what no program should, this wall still stands. There is no way back out of it. Where a system
 // has none, the program does not start: nobody may believe in a limit that is not there.
 use super::*;
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
+use std::path::Path;
+use std::path::PathBuf;
 
 /// Limits this process, with nothing allowed if there are no rules. The program is read already.
 /// `base` is the folder in which the names in the rules begin.
@@ -69,7 +71,7 @@ fn quoted(path: &Path) -> R<String> {
     ))
 }
 /// All that is not named is refused.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn profile(places: &allow::Places, here: &Path) -> R<String> {
     let mut out = "(version 1)(deny default)(allow sysctl-read)".to_owned();
     out += "(allow file-read* (literal \"/dev/null\")(literal \"/dev/urandom\"))";

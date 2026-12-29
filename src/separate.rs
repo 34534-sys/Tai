@@ -10,6 +10,7 @@ use super::*;
 /// What a stand-in calls. No program can write this name.
 pub const CALL: &str = "separate#call";
 /// The most bytes of one call or answer.
+#[cfg(target_os = "macos")]
 const MOST: u64 = 1 << 30;
 /// How deep lists may be in lists.
 const DEEP: usize = 100;

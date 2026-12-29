@@ -309,12 +309,14 @@ WINDOWS static int ReadConsoleW(word x, wide *to, unsigned room, unsigned *done,
 }
 // ---- Folders ----
 static int w_entry(struct thing *own, uint8_t *out) {
-    struct dirent *e = readdir(own->folder);
+    struct dirent *e;
     struct stat s;
     char path[5000];
-    if (!e) { w_last = 18; return 0; }
-    snprintf(path, sizeof path, "%s/%s", own->path, e->d_name);
-    CHECK(!lstat(path, &s));
+    do { // One that another program removes just now is not there.
+        e = readdir(own->folder);
+        if (!e) { w_last = 18; return 0; }
+        snprintf(path, sizeof path, "%s/%s", own->path, e->d_name);
+    } while (lstat(path, &s));
     memset(out, 0xa5, 592);
     *(uint32_t *)out = w_marks(&s);
     wide *name = (wide *)(out + 44);

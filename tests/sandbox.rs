@@ -3,7 +3,7 @@
 use std::{
     fs,
     path::PathBuf,
-    process::{Command, Output, Stdio},
+    process::{Command, Output},
 };
 struct Dir(PathBuf);
 impl Dir {
@@ -45,9 +45,6 @@ fn text(o: &Output) -> String {
     let part = |x: &[u8]| String::from_utf8_lossy(x).replace("\r\n", "\n");
     part(&o.stdout) + &part(&o.stderr)
 }
-const LOOP: &str =
-    "var total = 0\nfor i in 0..3000000 { total = (total + i * 7) % 1000003 }\nprint(total)\n";
-
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_system_without_it_says_so() {
@@ -63,7 +60,13 @@ fn a_system_without_it_says_so() {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
-    use std::io::{Read as _, Write as _};
+    use std::{
+        io::{Read as _, Write as _},
+        process::Stdio,
+    };
+
+    const LOOP: &str =
+        "var total = 0\nfor i in 0..3000000 { total = (total + i * 7) % 1000003 }\nprint(total)\n";
 
     const RULES: &str =
         "[permissions]\nread = [\"data\", \"out\"]\nwrite = [\"out\"]\napp_data = [\"box\"]\n";
