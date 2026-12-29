@@ -612,7 +612,7 @@ fn left_slope(x: Int, g: Int, rows: Int, m: Int, n: Int) -> Int {
     work = rows * m * n
     // ชั้นที่ผลน้อยบวกทีละตัวอย่างเร็วกว่า และปัดสองครั้งเหมือนกันทุกเครื่อง
     if n >= 16 || cell_at(560) == 0 && work >= 16384 {
-        product(singles_at(out), singles_at(x), singles_at(g), m, rows, n, 1)
+        product(singles_at(out), singles_at(x), singles_at(g), m, rows, n, 1, 0)
         return out
     }
     to = singles_new(m * n)

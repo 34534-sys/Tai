@@ -2,6 +2,7 @@
 // what `tai run` does, down to the text and the line of a mistake.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -324,6 +325,78 @@ fn files_and_programs() {
             }
         }
     })
+}
+/// How many values stand between the parentheses that open at `at`.
+fn values_at(s: &[u8], at: usize) -> usize {
+    let (mut depth, mut commas, mut some) = (0, 0, false);
+    for &c in &s[at..] {
+        match c {
+            b'(' | b'[' | b'{' => {
+                some |= depth > 0;
+                depth += 1
+            }
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            b',' if depth == 1 => commas += 1,
+            c => some |= !c.is_ascii_whitespace(),
+        }
+    }
+    commas + usize::from(some)
+}
+/// Functions near the machine take what is in the registers, and nothing says that a value was not
+/// given. The product in the slope of a layer once took such a number for "no library of the system".
+#[test]
+fn calls_near_the_machine_give_every_value() {
+    let mut all = vec![];
+    for folder in ["run", "sys", "tool"] {
+        for f in fs::read_dir(home().join(folder)).unwrap() {
+            let f = f.unwrap().path();
+            let name = f.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".tai") || (folder == "tool" && !name.starts_with("host")) {
+                continue;
+            }
+            // Without texts and comments, in lines as they are.
+            let (mut out, mut text, mut comment, mut escaped) = (vec![], false, false, false);
+            let src = fs::read(&f).unwrap();
+            for (i, &c) in src.iter().enumerate() {
+                comment = (comment || (!text && src[i..].starts_with(b"//"))) && c != b'\n';
+                let quote = c == b'"' && !escaped && !comment;
+                let hidden = comment || (text && !quote);
+                out.push(if hidden && c != b'\n' { b'_' } else { c });
+                text ^= quote;
+                escaped = text && c == b'\\' && !escaped;
+            }
+            all.push((format!("{folder}/{name}"), out))
+        }
+    }
+    let word = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_';
+    // Name, whether it is made there, line and values.
+    let mut found = vec![];
+    for (file, s) in &all {
+        for at in (1..s.len()).filter(|&i| s[i] == b'(' && word(&s[i - 1])) {
+            let from = s[..at].iter().rposition(|c| !word(c)).map_or(0, |i| i + 1);
+            let line = s[..at].iter().filter(|c| **c == b'\n').count() + 1;
+            let name = String::from_utf8_lossy(&s[from..at]).into_owned();
+            let made = s[..from].ends_with(b"fn ");
+            found.push((name, made, format!("{file}:{line}"), values_at(s, at)))
+        }
+    }
+    let mut takes: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (name, _, _, count) in found.iter().filter(|x| x.1) {
+        takes.entry(name).or_default().push(*count)
+    }
+    let wrong: Vec<_> = found
+        .iter()
+        // In run/lanes.tai this is the word for a byte of every lane.
+        .filter(|x| !(x.0 == "put_byte" && x.2.starts_with("run/lanes.tai")))
+        .filter(|x| takes.get(&*x.0).is_some_and(|all| !all.contains(&x.3)))
+        .collect();
+    assert!(takes.len() > 1000, "{}", takes.len());
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 /// Tables and CSV files. Each program makes the files that it reads.
 #[test]
