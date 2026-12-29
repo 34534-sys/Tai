@@ -1,0 +1,1 @@
+fn app_double(x) = x * 2

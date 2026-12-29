@@ -1,0 +1,3 @@
+import lib
+
+assert_eq(app_double(21), 42)

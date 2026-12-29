@@ -3,7 +3,7 @@
 Usage: python3 scripts/check_compat.py TAI                every file there, none of them changed
        python3 scripts/check_compat.py TAI --make         write data/ again, with the published 1.0
 
-ok/, examples/ and golden/ are the files of version 1.0.0-rc.6 with the answers it gave. data/ has
+ok/, data.csv, examples/ and golden/ are the files of version 1.0.0-rc.6 with the answers it gave. data/ has
 what that version wrote: a database, a model, tables and a project with a package and tai.lock.
 Do not change these files so that a check passes. What 2.0 changes on purpose is in CHANGED, with
 the place in MIGRATION.md that tells how to go on.
@@ -142,12 +142,14 @@ def make(tai):
             shutil.copy(Path(t) / n, d)
     (d / "show.tai").write_text(SHOW, encoding="utf-8")
     shutil.copy(FROM / "examples/infer_model.tai", d / "infer.tai")
+    (d / "examples").mkdir()
+    shutil.copy(FROM / "examples/points.csv", d / "examples")
     call([tai, "run", "examples/classify.tai", "--", d / "model.tnn"], FROM)
     call([tai, "new", "tools", "--lib"], d)
     call([tai, "new", "app"], d)
     call([tai, "add", "../tools"], d / "app")
     for n, command, where in (("show", ["show.tai"], d), ("answers", ["infer.tai", "--", "model.tnn"], d), ("app", [], d / "app")):
-        (d / f"{n}.txt").write_text(call([tai, "run", *command], where), encoding="utf-8", newline="")
+        (d / f"{n}.txt").write_bytes(call([tai, "run", *command], where).encode())
     (d / "made-by.txt").write_text(f"{said}, SHA-256 {hashlib.sha256(tai.read_bytes()).hexdigest()}\n", encoding="utf-8")
     print("made by", said)
 
@@ -161,6 +163,7 @@ def main():
         assert words in advice, f"MIGRATION.md does not tell about {name}"
     work = Path(tempfile.mkdtemp(prefix="tai-compat-")).resolve()
     shutil.copytree(FROM / "ok", work / "ok")
+    shutil.copy(FROM / "data.csv", work)
     jobs = [(one_case, f.stem) for f in sorted((FROM / "ok").glob("*.tai"))]
     jobs += [(one_example, f.stem) for f in sorted((FROM / "golden").glob("*.txt"))]
     jobs += [(data, "data"), (project, "project")]
@@ -169,7 +172,7 @@ def main():
         try:
             job[0](tai, work, job[1])
             return True
-        except (AssertionError, sp.TimeoutExpired) as e:
+        except (AssertionError, OSError, sp.TimeoutExpired) as e:
             print(f"--- {job[0].__name__} {job[1]}{' (meant to change)' if job[1] in CHANGED else ''}\n{e}", flush=True)
             return job[1] in CHANGED
 

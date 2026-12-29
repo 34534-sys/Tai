@@ -1,0 +1,1 @@
+fn tools_double(x) = x * 2

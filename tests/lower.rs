@@ -1204,31 +1204,31 @@ fn a_linux_without_sqlite_runs_the_rest() {
         .args(["linux-arm64", "main.tai", "made"]);
     let o = c.output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
-    // Nothing of it is asked for before the program starts: the name is only in a text of the program.
+    // Nothing of it is asked for before the program starts. The one name is the text for `dlopen`,
+    // a second one would be the list of libraries that the system loads first.
     let made = fs::read(d.0.join("made")).unwrap();
     let count = |x: &[u8]| made.windows(x.len()).filter(|y| *y == x).count();
-    assert_eq!(count(b"\0libsqlite3.so.0\0"), 0);
+    assert_eq!(count(b"\0libsqlite3.so.0\0"), 1);
     assert_eq!(count(b"\0sqlite3_open\0"), 0);
     loader(&d, "linux-arm64");
-    let run = |none: bool| {
+    let run = |set: &str| {
         let mut c = Command::new(d.0.join("load"));
         c.arg("made").current_dir(&d.0);
-        if none {
-            c.env("TAI_LOAD_NO_SQLITE", "1");
-        }
+        c.env(set, "1");
         let o = c.output().unwrap();
         assert!(o.status.success(), "{}", text(&o));
         text(&o)
     };
-    assert_eq!(run(false), "first\n\n\nlast\n");
-    let said = run(true);
+    assert_eq!(run("TAI_NOTHING"), "first\n\n\nlast\n");
+    let said = run("TAI_LOAD_NO_SQLITE");
     let lines: Vec<_> = said.lines().collect();
     assert_eq!((lines.len(), lines[0], lines[3]), (4, "first", "last"));
-    assert!(
-        lines[1].contains("sudo apt install libsqlite3-0"),
-        "{said}"
-    );
+    assert!(lines[1].contains("sudo apt install libsqlite3-0"), "{said}");
     assert_eq!(lines[1], lines[2]);
+    // One that may leave what is deleted in the file is not used.
+    let no = "SQLite: cannot erase what is deleted";
+    let said = run("TAI_LOAD_SQLITE_KEEPS");
+    assert_eq!(said.matches(no).count(), 2, "{said}");
 }
 /// The maker says which language it reads, and so does Cargo.toml.
 #[test]

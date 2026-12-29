@@ -1,0 +1,8 @@
+for name in ["shop.sqlite", "backup.sqlite"] {
+    db = db_open(name)
+    for r in db_query(db, "SELECT name, count, price, typeof(count) AS kind FROM items ORDER BY rowid", []) { print(json_encode(r)) }
+    print(db_frame(db, "SELECT * FROM sheet", []))
+    db_close(db)
+}
+print(read_csv("table.csv"))
+print(read_csv_as("table.csv", {"n": "Int?", "x": "Float64?"}).x)

@@ -84,6 +84,8 @@ static long l_random(void *to, size_t count, unsigned how) {
 }
 static void l_bzero(void *at, size_t count) { memset_s(at, count, 0, count); }
 static void *linux_name(const char *name, const char *owners);
+// An SQLite that does not say that it erases.
+static int64_t l_keeps(void *s, int i) { return 0; }
 static void *l_dlopen(const char *name, int how) {
     CHECK(how == 0x102);
     if (getenv("TAI_LOAD_NO_SQLITE") && !strcmp(name, "libsqlite3.so.0")) return 0;
@@ -91,7 +93,10 @@ static void *l_dlopen(const char *name, int how) {
     sprintf(out, " %s ", name);
     return out;
 }
-static void *l_dlsym(const char *from, const char *name) { return !from && !strcmp(name, "environ") ? _NSGetEnviron() : linux_name(name, from ? from : " "); }
+static void *l_dlsym(const char *from, const char *name) {
+    if (getenv("TAI_LOAD_SQLITE_KEEPS") && !strcmp(name, "sqlite3_column_int64")) return l_keeps;
+    return !from && !strcmp(name, "environ") ? _NSGetEnviron() : linux_name(name, from ? from : " ");
+}
 static int l_mprotect(void *at, size_t size, int may) {
     if (may & 4) sys_icache_invalidate(at, size); // Linux does this itself.
     return mprotect(at, size, may);
