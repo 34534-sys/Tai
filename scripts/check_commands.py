@@ -14,6 +14,9 @@ from pathlib import Path
 
 from two import WINDOWS, little, plain_places, remove
 
+if not WINDOWS:
+    import fcntl
+
 tai, tool = (os.path.abspath(x) for x in sys.argv[1:3])
 wanted = sys.argv[3] if len(sys.argv) > 3 else ""
 # On a Mac: what starts a program of another system, tests/load.c. TAI_CPU says which system.
@@ -222,6 +225,98 @@ def lsp():
     o = subprocess.run([sys.executable, Path(__file__).with_name("check_lsp.py"), tool], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     if o.returncode:
         return (o.stdout + o.stderr)[-1500:]
+
+
+def cache_of(p):
+    """The folder with programs that were made, on whatever system."""
+    return next(x for d in ("tmp", "home") for x in (p.at / d).glob("tai-programs*"))
+
+
+@case("many at the same time")
+def together():
+    """The same program for the first time from many processes: each must run, whoever keeps it."""
+    files = {"good.tai": 'print("a", args())\n', "bad.tai": BAD, "note.tai": "m = matrix([[1.0]])\nprint(1)\n"}
+    for turn in range(3):
+        p = Place(f"together {turn}", "own")
+        core = Place(f"together {turn}", "core")
+        for n, text in files.items():
+            p.write(n, text), core.write(n, text)
+        want = {n: core.run("run", n) for n in files}
+        with ThreadPoolExecutor(18) as crew:
+            for n, got in [(n, crew.submit(p.run, "run", n)) for _ in range(6) for n in files]:
+                if got.result() != want[n]:
+                    return f"{n}\n    core {want[n]}\n    own  {str(got.result())[:900]}"
+        kept = {x.name: x for x in cache_of(p).iterdir()}
+        for n in kept:
+            if not re.fullmatch(r"[0-9a-f]{64}(\.notes)?", n) or n[:64] + ".notes" not in kept:
+                return f"left in the cache: {sorted(kept)}"
+        if len(kept) != 2 * len(files):
+            return f"kept {sorted(kept)}"
+        for n in files:
+            if p.run("run", n) != want[n]:
+                return f"{n} from the cache"
+
+
+@case("a cache that cannot be used")
+def no_cache():
+    """What is kept only saves time. A program runs without it, and never from half a file."""
+    p = Place("no cache", "own")
+    core = Place("no cache", "core")
+    files = {"good.tai": 'print("a", args())\n', "bad.tai": BAD}
+    for n, text in files.items():
+        p.write(n, text), core.write(n, text)
+    want = {n: core.run("run", n) for n in files}
+
+    def wrong(when):
+        for n in files:
+            for _ in range(2):
+                got = p.run("run", n)
+                if got != want[n]:
+                    return f"{when}, {n}\n    core {want[n]}\n    own  {str(got)[:900]}"
+
+    bad = wrong("at first")
+    if bad:
+        return bad
+    kept = sorted(cache_of(p).iterdir())
+    whole = {x: x.read_bytes() for x in kept}
+    for part in (0, 40, 100, -1):
+        for x in kept:
+            if x.suffix != ".notes":
+                x.write_bytes(whole[x][:part])
+        bad = bad or wrong(f"cut at {part}")
+        if bad:
+            return bad
+        if any(x.read_bytes() != whole[x] for x in kept):
+            return f"cut at {part} and not made again"
+    # Windows puts no file in the place of one that somebody has open. load.c knows that by the lock.
+    for ends in ([".notes"], [""], [".notes", ""]):
+        held = [open(x, "rb") for x in kept if x.suffix in ends]
+        if not WINDOWS:
+            for f in held:
+                fcntl.flock(f, fcntl.LOCK_SH)
+        for x in kept:
+            if x.suffix != ".notes":
+                x.write_bytes(b"half") if "" in ends else x.unlink()
+        bad = bad or wrong(f"open: {ends}")
+        for f in held:
+            f.close()
+        bad = bad or wrong(f"closed again: {ends}")
+        if bad:
+            return bad
+    for ends in ([".notes"], [""], [".notes", ""]):
+        for x in kept:
+            remove(x) if x.is_dir() else x.exists() and x.unlink()
+        for x in kept:
+            if x.suffix in ends:
+                x.mkdir()
+        bad = bad or wrong(f"no place for {ends}")
+        if bad:
+            return bad
+    remove(cache_of(p))
+    for d in ("tmp", "home"):
+        remove(p.at / d)
+        (p.at / d).write_text("not a folder")
+    return wrong("no folder")
 
 
 @case("a stopped tai")

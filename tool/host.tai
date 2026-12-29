@@ -4,11 +4,33 @@
 // โหลดโปรแกรมที่ code/image.tai อธิบาย แล้วรันแทนโปรแกรมนี้ words คือชื่อกับอาร์กิวเมนต์ กลับมาเฉพาะเมื่อโหลดไม่ได้
 // told ที่ไม่ว่างคืออาร์กิวเมนต์ของ tai ที่รับข้อผิดพลาดของโปรแกรมไปต่อ
 // always: 0 ไปต่อเมื่อผิด 1 ไปต่อเสมอ มากกว่านั้นคือท่อจาก low_apart ที่รับข้อผิดพลาดแทน
-fn low_load(path: Int, words: Int, told: Int, always: Int) -> Int {
+// โปรแกรมที่จะโหลดรออยู่ในช่อง 408 ไฟล์ที่อ่านไม่ได้หรือไม่ครบให้ false
+fn low_hold(path: Int) -> Int {
     all = whole_file(path)
-    if all < 0 { return file_wrong("run", path, why_of(all)) }
+    if all < 0 { return give_truth(false) }
+    return held(all)
+}
+fn low_hold_bytes(bytes: Int) -> Int {
+    code = text_of_bytes(bytes)
+    if code != 0 { return code }
+    return held(given_item())
+}
+fn held(all: Int) -> Int {
     from = all + 32
-    if size_of(all) < 80 || word_at(from) != 0x314547414d494154 { return wrong_with(21, text_start("tai: a damaged file of the cache")) }
+    var fine = size_of(all) >= 80
+    if fine { fine = word_at(from) == 0x314547414d494154 && size_of(all) == 80 + word_at(from + 48) + word_at(from + 8) + word_at(from + 32) }
+    if !fine {
+        text_drop(all)
+        return give_truth(false)
+    }
+    if cell_at(408) != 0 { text_drop(cell_at(408)) }
+    put_cell(408, all)
+    return give_truth(true)
+}
+// โหลดโปรแกรมที่ low_hold ได้ path คือที่ของมัน
+fn low_load(path: Int, words: Int, told: Int, always: Int) -> Int {
+    all = cell_at(408)
+    from = all + 32
     code = word_at(from + 8)
     at = pages(0, word_at(from + 56), 3)
     if at == 0 - 1 { no_memory() }

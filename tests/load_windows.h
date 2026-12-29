@@ -220,6 +220,8 @@ WINDOWS static word CreateFileW(const wide *name, unsigned may, unsigned share, 
         free(path);
     }
     if (got < 0) { w_failed(); if (how == 1 && w_last == 183) w_last = 80; return -1; }
+    // Whoever has a file open keeps others from putting another in its place.
+    if (may) flock(got, LOCK_SH | LOCK_NB);
     return w_handle(own);
 }
 static unsigned w_marks(const struct stat *s) { return (S_ISDIR(s->st_mode) ? 16 : 32) | (s->st_mode & 0222 ? 0 : 1) | (S_ISLNK(s->st_mode) ? 0x400 : 0); }
@@ -289,7 +291,11 @@ WINDOWS static int MoveFileExW(const wide *from, const wide *to, unsigned how) {
     char *a = w_path(from), *b = w_path(to);
     struct stat s;
     int got = 0;
-    if (!how && !lstat(b, &s)) { errno = EEXIST; got = -1; } else got = rename(a, b);
+    int old = how ? open(b, O_RDONLY | O_CLOEXEC) : -1;
+    if (!how && !lstat(b, &s)) { errno = EEXIST; got = -1; }
+    else if (old >= 0 && flock(old, LOCK_EX | LOCK_NB)) { errno = EACCES; got = -1; }
+    else got = rename(a, b);
+    if (old >= 0) close(old);
     free(a);
     free(b);
     return got ? w_failed() : 1;

@@ -57,7 +57,7 @@ CASES = {
         W("app/src/main.tai", "import two\nimport three\nprint(two_double(1), three_double(2))\n"), T("app", "run"), W("one/src/lib.tai", "fn one_double(x) = x * 5\n"), T("app", "run"),
         T("app", "list"), T("app", "lock", "--check"), T("app", "fetch"), T("app", "lock"), T("app", "run"), T("app", "remove", "two"), T("app", "run"), X("three"), *look, T("app", "remove", "three")],
     "locks": LIBS + APP + [T("app", "add", "../one"), W("app/tai.lock", "x"), T("app", "lock"), T("app", "add", "../two"), T("app", "vendor"), X("app/tai.lock"), T("app", "run"), T("app", "vendor"),
-        L("app/tai.lock", "../one/tai.lock"), T("app", "lock"), X("app/tai.lock"), T("app", "lock"), X("one/src/lib.tai"), T("app", "list"), W("one/src/lib.tai", "fn a(\n"), T("app", "lock"), T("app", "audit"),
+        L("app/tai.lock", "../one/tai.lock"), T("app", "lock"), L("app/tai.lock", "none/tai.lock"), T("app", "lock"), T("app", "add", "../two"), L("app/tai.lock", "../one/tai.toml"), T("app", "lock"), X("app/tai.lock"), T("app", "lock"), X("one/src/lib.tai"), T("app", "list"), W("one/src/lib.tai", "fn a(\n"), T("app", "lock"), T("app", "audit"),
         L("one/src/more.tai", "../tests/basic.tai"), T("app", "lock")],
     "edit plain": edits(HEAD + '\n[dependencies]\none = "../one"\n'),
     "edit none": edits(HEAD),

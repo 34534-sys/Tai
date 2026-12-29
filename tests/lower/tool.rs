@@ -148,7 +148,21 @@ fn programs_are_kept_where_nobody_else_can_change_them() {
     for f in fs::read_dir(&kept).unwrap() {
         fs::write(f.unwrap().path(), "broken").unwrap()
     }
-    assert!(run().contains("damaged"));
+    assert_eq!(run(), "1\n");
+    // What is in the way of a file of the cache only costs the time to make the program again.
+    for f in fs::read_dir(&kept).unwrap() {
+        let f = f.unwrap().path();
+        fs::remove_file(&f).unwrap();
+        fs::create_dir(f).unwrap()
+    }
+    assert_eq!(run(), "1\n");
+    fs::remove_dir_all(&kept).unwrap();
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..12).map(|_| s.spawn(run)).collect();
+        for one in all {
+            assert_eq!(one.join().unwrap(), "1\n")
+        }
+    });
     fs::remove_dir_all(&kept).unwrap();
     std::os::unix::fs::symlink(p.0.0.join("tmp"), &kept).unwrap();
     assert!(run().contains("must belong to you alone"));
@@ -367,12 +381,14 @@ fn pieces_stop_and_ask() {
     let mut next = || said.next().unwrap().unwrap();
     writeln!(to, r#"{{"run":"var n = 0"}}"#).unwrap();
     assert_eq!(next(), r#"{"done":true}"#);
-    writeln!(to, r#"{{"run":"print(\"go\")\nwhile true {{ n += 1 }}"}}"#).unwrap();
+    // On a busy computer the stop may come before the first turn of a loop that begins after "go".
+    let endless = r#"{"run":"while true {\n n += 1\n if n == 1000 { print(\"go\") }\n}"}"#;
+    writeln!(to, "{endless}").unwrap();
     assert!(next().contains("go"));
     writeln!(to, r#"{{"stop":true}}"#).unwrap();
     assert!(next().contains("stopped"));
     assert_eq!(next(), r#"{"done":true}"#);
-    writeln!(to, r#"{{"run":"n > 0"}}"#).unwrap();
+    writeln!(to, r#"{{"run":"n >= 1000"}}"#).unwrap();
     assert_eq!(next(), r#"{"value":"true"}"#);
     assert_eq!(next(), r#"{"done":true}"#);
     writeln!(to, r#"{{"run":"input(\"who? \")"}}"#).unwrap();

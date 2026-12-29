@@ -92,7 +92,12 @@ fn update_packages(cmd: String, key: String, tag: String) {
     manifest = root + "/tai.toml"
     lock = root + "/tai.lock"
     if cmd != "lock" { locked_graph(root, false) }
-    if exists(lock) { if !starts_with(read_text(lock), lock_text({})) { fail(lock + ": unrecognized lock format") } }
+    // ลิงก์ที่ตามไปไม่ได้ไม่มีข้อความให้ดู และถูกปฏิเสธในบรรทัดถัดไป
+    if exists(lock) {
+        old = attempt(read_text(lock))
+        if !old.ok && !is_link(lock) { fail(old.error) }
+        if old.ok { if !starts_with(old.value, lock_text({})) { fail(lock + ": unrecognized lock format") } }
+    }
     if is_link(lock) || is_link(manifest) { fail("refusing to edit symlink") }
     before = read_text(manifest)
     var text = m.text

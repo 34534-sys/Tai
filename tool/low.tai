@@ -1,4 +1,6 @@
 // ฟังก์ชันใน tool/host.tai ที่คำสั่ง tai เรียกได้ เนื้อที่นี่ไม่ถูกเรียก บอกแค่ชนิด
+fn low_hold(path: String) -> Bool = false
+fn low_hold_bytes(bytes: Array<Int>) -> Bool = false
 fn low_load(path: String, words: Array<String>, told: Array<String>, always: Int) { }
 fn low_again(words: Array<String>) { }
 fn low_apart(words: Array<String>) -> Int = 0

@@ -66,16 +66,20 @@ fn cache_folder() -> String {
     var home = low_variable("TMPDIR")
     if home == "" { home = "/tmp" }
     folder = without_end(home) + f"/tai-programs-{low_user()}"
-    if !low_own_folder(folder) { fail(folder + ": this folder must belong to you alone, delete it and try again") }
-    return folder
+    return own_folder(folder)
+}
+// โฟลเดอร์ที่สร้างไม่ได้ให้ข้อความว่าง โฟลเดอร์ที่คนอื่นเปลี่ยนได้ใช้ไม่ได้และต้องบอก
+fn own_folder(folder: String) -> String {
+    if low_own_folder(folder) { return folder }
+    if !is_there(folder) { return "" }
+    fail(folder + ": this folder must belong to you alone, delete it and try again")
+    return ""
 }
 // โฟลเดอร์นี้ของ Windows เป็นของผู้ใช้คนเดียวอยู่แล้ว
 fn windows_cache() -> String {
     home = with_slashes(low_variable("LOCALAPPDATA"))
-    if !is_full(home) { fail("LOCALAPPDATA is unavailable") }
-    folder = without_end(home) + "/tai-programs"
-    if !low_own_folder(folder) { fail(folder + ": this folder must belong to you alone, delete it and try again") }
-    return folder
+    if !is_full(home) { return "" }
+    return own_folder(without_end(home) + "/tai-programs")
 }
 fn without_end(path: String) -> String {
     var out = path
@@ -128,32 +132,49 @@ fn uses_any(p: Whole_program, names: Array<String>) -> Bool {
     for c in calls_in(p.steps, []) { if contains(names, c.name) && !has(own, c.name) { return true } }
     return false
 }
-// ที่ของโปรแกรมที่โหลดได้เลย หรือว่างเมื่อเพิ่งสร้าง
-struct Ready { file: String, fresh: Bool }
+// โปรแกรมที่พร้อมโหลด fresh เมื่อเพิ่งสร้าง kept เมื่ออยู่ในแคชให้ครั้งต่อไป
+struct Ready { file: String, fresh: Bool, kept: Bool, notes: String }
 fn ready_program(path: String) -> Ready {
     return ready_from(path, read_at(path), false)
 }
+// แคชเพียงทำให้เริ่มเร็ว เมื่ออ่านหรือเขียนไม่ได้ โปรแกรมรันจากหน่วยความจำ
+// บน Windows แทนไฟล์ที่อีกโปรเซสกำลังอ่านไม่ได้ และโปรเซสอื่นลบไฟล์เก่าได้ทุกเมื่อ จึงไม่ถามก่อนว่ามีไฟล์หรือไม่
 fn ready_from(path: String, p: Read_program, walled: Bool) -> Ready {
     folder = cache_folder()
     var file = f"{folder}/{fingerprint(p)}"
     if walled { file = file + ".walled" }
-    fresh = !exists(file)
-    if fresh {
-        checked = checked_at(path, p)
-        if walled { wall_possible(checked) }
-        ready = with_places(with_files(checked, checked.files.names, rules_at(checked.rules, checked.graph.root)))
-        made = made_program(path, with_wall(ready, walled))
-        old = list_dir(folder)
-        if len(old) > 400 { for x in old { low_forget(f"{folder}/{x}") } }
-        // อีกโปรเซสอาจกำลังเก็บไฟล์เดียวกัน ซึ่งใช้แทนกันได้
-        done = attempt(kept_program(file, notes_text(path, checked.notes), image_of(made)))
-        if !done.ok && !exists(file) { fail(done.error) }
-    }
-    return Ready(file, fresh)
+    if folder != "" { if low_hold(file) {
+        notes = attempt(notes_kept(file))
+        if notes.ok { return Ready(file, false, true, notes.value) }
+    } }
+    checked = checked_at(path, p)
+    if walled { wall_possible(checked) }
+    ready = with_places(with_files(checked, checked.files.names, rules_at(checked.rules, checked.graph.root)))
+    bytes = image_of(made_program(path, with_wall(ready, walled)))
+    notes = notes_text(path, checked.notes)
+    kept = folder != "" && keep_program(folder, file, notes, bytes)
+    // แพ็กเกจที่แยกโปรเซสเริ่มจากไฟล์นี้
+    if !kept && len(checked.apart) > 0 { fail("cannot keep the program in the folder for temporary files, which separate packages need") }
+    if !low_hold_bytes(bytes) { fail("tai: the program was not made whole") }
+    return Ready(file, true, kept, notes)
 }
-fn kept_program(file: String, notes: String, bytes: Array<Int>) {
-    overwrite_text(file + ".notes", notes)
-    overwrite_bytes(file, bytes)
+fn notes_kept(file: String) -> String {
+    if low_is_screen(2) { return read_text(file + ".notes") }
+    return ""
+}
+// ไฟล์ได้ชื่อเมื่อเขียนครบแล้วเท่านั้น สองโปรเซสที่เก็บโปรแกรมเดียวกันได้ไฟล์เหมือนกัน จึงใช้ของใครก็ได้
+// คำแนะนำมาก่อน โปรแกรมที่อยู่ในแคชจึงมีคำแนะนำเสมอ
+fn keep_program(folder: String, file: String, notes: String, bytes: Array<Int>) -> Bool {
+    attempt(forget_old(folder))
+    attempt(overwrite_text(file + ".notes", notes))
+    if !is_plain_file(file + ".notes") { return false }
+    attempt(overwrite_bytes(file, bytes))
+    return is_plain_file(file)
+}
+// bench ลบไฟล์ของมันเอง
+fn forget_old(folder: String) {
+    old = list_dir(folder)
+    if len(old) > 400 { for x in old { if !starts_with(x, "bench-") { low_forget(f"{folder}/{x}") } } }
 }
 struct Limits { rest: Array<String>, sandbox: Bool, time: Float64, memory: Float64 }
 fn limits_of(all: Array<String>) -> Limits {
@@ -185,11 +206,12 @@ fn without(all: Array<String>, from: Int, end: Int) -> Array<String> {
     for i, x in all { if i < from || i >= end { out = push(out, x) } }
     return out
 }
-fn run_program(given: Array<String>, l: Limits) {
+// again คือเพิ่งสร้างแล้วเริ่มใหม่ เมื่อแคชยังใช้ไม่ได้อีกจึงไม่เริ่มใหม่ซ้ำ
+fn run_program(given: Array<String>, l: Limits, again: Bool) {
     path = l.rest[1]
     ready = ready_from(path, read_at(path), l.sandbox)
-    if ready.fresh { low_again(joined(["tai"], given)) }
-    if low_is_screen(2) { low_say(read_text(ready.file + ".notes")) }
+    if ready.fresh && ready.kept && !again { low_again(joined(["tai", "--again"], given)) }
+    if low_is_screen(2) { low_say(ready.notes) }
     var told: Array<String> = []
     var pipe = 0
     if is_thai_reader() {
@@ -243,13 +265,13 @@ fn with_place(path: String, e: String) -> String {
     if starts_with(e, "line ") { return path + ": " + e }
     return with_module(path, e)
 }
-fn test_one(path: String, given: Array<String>) {
+fn test_one(path: String, given: Array<String>, again: Bool) {
     read = attempt(read_program(path, path))
     if !read.ok { say_failed(path, with_place(path, read.error)) }
     checked = attempt(checked_program(read.value))
     if !checked.ok { say_failed(path, with_module(path, checked.error)) }
     ready = ready_from(path, read.value, false)
-    if ready.fresh { low_again(joined(["tai"], given)) }
+    if ready.fresh && ready.kept && !again { low_again(joined(["tai", "--again"], given)) }
     low_load(ready.file, [path], ["tai", "--tested", path], 0)
 }
 // ข้อผิดพลาดที่โปรแกรมพิมพ์ โดยไม่มีชื่อไฟล์ คำแนะนำ และบรรทัดของโค้ด
@@ -274,7 +296,8 @@ fn bare_error(path: String, said: String) -> String {
     return text
 }
 fn bench_file(path: String) {
-    ready_program(path)
+    ready = ready_program(path)
+    if !ready.kept { fail(no_cache()) }
     out = f"{cache_folder()}/bench-{low_own_number()}"
     var times: Array<Int> = []
     for i in 0..10 {
@@ -286,9 +309,10 @@ fn bench_file(path: String) {
     low_say(f"median {fixed(f64(sort(times)[4]) / 1e6, 3)} ms (9 samples, 1 warmup, execution only)\n")
 }
 // งานที่คำสั่งนี้ส่งให้ตัวเอง
-fn own_work(all: Array<String>) {
-    if all[0] == "--test-one" { test_one(all[1], all) }
-    if all[0] == "--apart-one" { low_load(all[1], ["tai"], [], 0) }
+fn no_cache() -> String = "cannot keep the program in the folder for temporary files, which this command needs"
+fn own_work(all: Array<String>, again: Bool) {
+    if all[0] == "--test-one" { test_one(all[1], all, again) }
+    if all[0] == "--apart-one" { if low_hold(all[1]) { low_load(all[1], ["tai"], [], 0) } else { fail(all[1] + ": the program of this package cannot be read") } }
     if all[0] == "--bench-one" { low_load(ready_program(all[1]).file, [all[1]], ["tai", "--benched", all[1], all[2]], 1) }
     if all[0] == "--tested" { say_failed(all[1], bare_error(all[1], all[2])) }
     if all[0] == "--benched" {
@@ -312,7 +336,8 @@ fn compare_files(all: Array<String>) {
         if contains(paths, file) { fail(x + " is listed twice") }
         paths = push(paths, file)
         // การสร้างไม่นับในเวลาและความจำของโปรแกรม
-        ready_program(x)
+        ready = ready_program(x)
+        if !ready.kept { fail(no_cache()) }
     }
     run_contest(o, external)
 }
@@ -510,7 +535,7 @@ fn package_command(all: Array<String>) -> Bool {
     } else { return false }
     return true
 }
-fn command(given: Array<String>) {
+fn command(given: Array<String>, again: Bool) {
     var all = given
     if len(all) == 0 { all = ["repl"] }
     if all[0] == "fmt" {
@@ -528,7 +553,7 @@ fn command(given: Array<String>) {
     if !no_file { no_file = starts_with(all[1], "-") }
     project = name == "build" && no_file && !contains(all, "-o")
     if no_file && contains(["run", "check", "bench", "build"], name) { all = in_project(all) }
-    if name == "--version" || name == "-V" { print("Tai Core " + tai_version()) } else if name == "--help" || name == "-h" { print(help_text()) } else if name == "run" { run_program(given, Limits(all, l.sandbox, l.time, l.memory)) } else if name == "build" { build_file(all, project) } else if name == "check" {
+    if name == "--version" || name == "-V" { print("Tai Core " + tai_version()) } else if name == "--help" || name == "-h" { print(help_text()) } else if name == "run" { run_program(given, Limits(all, l.sandbox, l.time, l.memory), again) } else if name == "build" { build_file(all, project) } else if name == "check" {
         if len(all) != 2 { fail("usage: tai check FILE.tai") }
         check_file(all[1])
     } else if name == "bench" && len(all) == 2 { bench_file(all[1]) } else if name == "compare" { compare_files(all) } else if name == "lsp" { serve_editor() } else if name == "repl" && len(all) == 2 && all[1] == "--json" { run_notebook() } else if name == "repl" { run_repl(tai_version()) } else if name == "bench" { fail(all_usage()) } else { fail(f"unknown command '{name}', see all of them with tai --help") }
@@ -550,9 +575,15 @@ if !contains(["", "th", "en"], low_variable("TAI_LANG")) {
     low_say("error: TAI_LANG is '" + low_variable("TAI_LANG") + "', use th or en, or leave it unset\n")
     low_exit(1)
 }
-fn work(all: Array<String>) {
-    if len(all) > 1 { if contains(["--test-one", "--bench-one", "--tested", "--benched", "--apart-one"], all[0]) { own_work(all) } }
-    command(all)
+fn work(given: Array<String>) {
+    var all = given
+    var again = false
+    if len(all) > 1 { if all[0] == "--again" {
+        all = slice(all, 1, len(all))
+        again = true
+    } }
+    if len(all) > 1 { if contains(["--test-one", "--bench-one", "--tested", "--benched", "--apart-one"], all[0]) { own_work(all, again) } }
+    command(all, again)
 }
 the_end = attempt(work(the_words))
 if !the_end.ok {
