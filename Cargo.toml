@@ -2,6 +2,7 @@
 name = "tai"
 version = "1.0.0-rc.2"
 edition = "2024"
+license = "MPL-2.0"
 
 [profile.release]
 strip = true
