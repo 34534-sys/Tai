@@ -39,6 +39,7 @@ jobs:
         run: python scripts/check_compat.py "$TAI"
         shell: bash
       # The packages that people have. Each is upgraded to this one, and gone back to.
+      # Windows has no unzip, so Python, which this job needs anyway, opens and compares files.
       - name: Upgrade from the published versions and back
         if: ${{ !cancelled() }}
         shell: bash
@@ -51,13 +52,19 @@ jobs:
             done
             (cd "older/$old" && sha256sum -c "$name.${{ matrix.kind }}.sha256")
             case ${{ matrix.kind }} in
-              zip) unzip -q "older/$old/$name.zip" -d "older/$old" ;;
+              zip) python -m zipfile -e "older/$old/$name.zip" "older/$old" ;;
               *) tar -xzf "older/$old/$name.tar.gz" -C "older/$old" ;;
             esac
             python scripts/package.py "$TAI" again --old "older/$old/$name/tai${{ matrix.end }}"
             python scripts/check_upgrade.py "older/$old/$name/tai${{ matrix.end }}" "$TAI"
           done
-          cmp dist/tai-*.${{ matrix.kind }} again/tai-*.${{ matrix.kind }}
+          python - dist/tai-*.${{ matrix.kind }} again/tai-*.${{ matrix.kind }} <<'END'
+          import sys
+          first, second = sys.argv[1:]
+          if open(first, "rb").read() != open(second, "rb").read():
+              sys.exit(f"{first} and {second} differ")
+          print("packed twice, the same bytes")
+          END
       - uses: actions/upload-artifact@v4
         with:
           name: tai-${{ matrix.system }}
