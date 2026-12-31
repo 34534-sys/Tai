@@ -64,7 +64,7 @@ names = push(names, "Bo")
 print(names, len(names))
 ```
 
-This prints `2 2.5`, `3` and `["Ann", "Bo"] 2`.
+This prints `2 2.5`, `3` and `[Ann, Bo] 2`.
 
 - Two whole numbers divide to a whole number, as in C and Go. Write `5 / 2.0`, or `f64(a) / b` with variables.
 - A function with `{ }` gives a value back only with `return`. The short form `fn add(a, b) = a + b` needs none.
