@@ -1,4 +1,4 @@
-# Tai 1.0.0-rc.2
+# Tai 2.0.0
 
 ภาษาโปรแกรมที่อ่านง่าย ตั้งชื่อเป็นภาษาไทยได้ และมีตารางข้อมูล SQLite เว็บในเครื่อง กับการฝึกโมเดลขนาดเล็กมาในโปรแกรมเดียว ไม่ต้องติดตั้งไลบรารีเพิ่ม · [English](README-EN.md)
 
@@ -16,8 +16,6 @@ print(f"จ่าย {รวม} บาท")
 ผลคือ จ่าย 405 บาท
 
 ## ติดตั้ง
-
-**ระหว่างที่ยังเป็นรุ่นทดสอบ (rc) ให้ติดตั้งจาก[หน้าเว็บ](https://34534-sys.github.io/Tai/th.html)** ซึ่งมีปุ่มดาวน์โหลดและวิธีทำทีละขั้น คำสั่งข้างล่างใช้ได้เมื่อรุ่นเต็มออกแล้ว
 
 Mac ที่ใช้ชิป Apple และ Linux:
 
@@ -40,8 +38,8 @@ irm https://raw.githubusercontent.com/34534-sys/Tai/main/install.ps1 | iex
 | [START-TH.md](START-TH.md) | เริ่มจากศูนย์ ติดตั้งและเขียนโปรแกรมแรก |
 | [LANGUAGE-TH.md](LANGUAGE-TH.md) | เรียนไวยากรณ์ ตารางข้อมูล ไฟล์ และรหัสข้อผิดพลาด รวมตารางสำหรับคนที่เคยเขียน Python |
 | [docs/REFERENCE-TH.md](docs/REFERENCE-TH.md) | ค้นรายละเอียดของแต่ละเรื่อง เช่น เว็บ SQLite และการฝึกโมเดล |
-| [docs/STABILITY-TH.md](docs/STABILITY-TH.md) | ดูว่าส่วนไหนรับรองว่าจะไม่เปลี่ยนในรุ่น 1.x |
-| [CHANGELOG.md](CHANGELOG.md) และ [MIGRATION.md](MIGRATION.md) | ย้ายมาจากรุ่นทดลอง |
+| [docs/STABILITY-TH.md](docs/STABILITY-TH.md) | ดูว่าส่วนไหนรับรองว่าจะไม่เปลี่ยนในรุ่น 2.x |
+| [CHANGELOG.md](CHANGELOG.md) และ [MIGRATION.md](MIGRATION.md) | ย้ายมาจาก 1.0 หรือรุ่นทดลอง |
 
 ## เหมาะกับงานแบบไหน
 

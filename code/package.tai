@@ -305,7 +305,7 @@ fn all_numbers(all: Array<String>, count: Int) -> Bool {
     return len(all) == count
 }
 // เท่ากับ version ใน Cargo.toml
-fn tai_version() -> String = "1.0.0-rc.2"
+fn tai_version() -> String = "2.0.0"
 struct Rules { text: String, own: Int }
 fn rules_in(item: Toml) -> Rules {
     if !is_table(item) { fail("expected a [permissions] table") }

@@ -1,4 +1,4 @@
-# Tai 1.0.0-rc.2
+# Tai 2.0.0
 
 A small programming language that is easy to read and lets you name things in Thai or any other language. Tables, SQLite, a local web server and training of small models are part of the one program, with nothing else to install. · [ภาษาไทย](README.md)
 
@@ -16,8 +16,6 @@ print(f"Pay {total} baht")
 This prints `Pay 405 baht`.
 
 ## Install
-
-**While Tai is a test version (rc), install it from the [web page](https://34534-sys.github.io/Tai/)**, which has the downloads and every step. The lines below work once a full version is out.
 
 macOS on Apple Silicon, and Linux:
 
@@ -77,7 +75,7 @@ print(orders
     |> summarize(total = sum(price), orders = count()))
 ```
 
-The full guides are in Thai: [start](START-TH.md), [language](LANGUAGE-TH.md), [reference](docs/REFERENCE-TH.md) and [what stays the same in 1.x](docs/STABILITY-TH.md). The code in them runs as it is.
+The full guides are in Thai: [start](START-TH.md), [language](LANGUAGE-TH.md), [reference](docs/REFERENCE-TH.md) and [what stays the same in 2.x](docs/STABILITY-TH.md). The code in them runs as it is.
 
 ## Limits
 
