@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-GUIDES = ["README.md", "README-EN.md", "START-TH.md", "LANGUAGE-TH.md", "docs/REFERENCE-TH.md", "MIGRATION.md"]
+GUIDES = ["README.md", "README-EN.md", "START-EN.md", "START-TH.md", "LANGUAGE-TH.md", "docs/REFERENCE-TH.md", "MIGRATION.md"]
 AFTER = "// ต่อจากตัวอย่างข้างบน"
 tai = str(Path(sys.argv[1]).resolve())
 work = Path(tempfile.mkdtemp(prefix="tai-guides-"))

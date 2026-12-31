@@ -75,12 +75,12 @@ print(orders
     |> summarize(total = sum(price), orders = count()))
 ```
 
-The full guides are in Thai: [start](START-TH.md), [language](LANGUAGE-TH.md), [reference](docs/REFERENCE-TH.md) and [what stays the same in 2.x](docs/STABILITY-TH.md). The code in them runs as it is.
+Go on with [Start with Tai](START-EN.md), 20 minutes in English. The full guides are in Thai: [language](LANGUAGE-TH.md), [reference](docs/REFERENCE-TH.md) and [what stays the same in 2.x](docs/STABILITY-TH.md). The code in them runs as it is.
 
 ## Limits
 
 - The web server answers only on 127.0.0.1, one request at a time and without HTTPS. It is for your own computer.
-- Models have dense layers only. The GPU is used only on macOS.
+- Models are small ones: dense layers, and layers for images such as `conv` and `max_pool`. The GPU is used only on macOS, and only for dense layers.
 - Tai is not a sandbox. A program can read files and start programs with your rights, so run only code that you trust.
 
 ## Report a problem

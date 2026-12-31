@@ -19,6 +19,7 @@ PLACES = {
     "README.md": r"(?m)^# Tai (\S+)",
     "README-EN.md": r"(?m)^# Tai (\S+)",
     "START-TH.md": r"(?m)^# .*Tai (\d\S*)",
+    "START-EN.md": r"(?m)^# .*Tai (\d\S*)",
     "LANGUAGE-TH.md": r"(?m)^# .*Tai (\d\S*)",
     "CHANGELOG.md": r"(?m)^## (\d\S*)",
     # What the command without Rust says. It has no Cargo.toml.

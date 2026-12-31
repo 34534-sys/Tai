@@ -181,7 +181,7 @@ print(f64(ผ่าน) / ทั้งหมด * 100)
 
 ### ชื่อที่ซ้ำกับคำสั่งในตัว
 
-คำสั่งพื้นฐาน เช่น `print`, `len`, `split` และ `sum` ใช้ตั้งชื่อฟังก์ชันหรือ struct ไม่ได้ ระบบจะบอกว่า `'split' is a built-in function, choose another name` ชื่อเหล่านี้มี 84 ชื่ออยู่ใน [tests/contract/reserved.txt](tests/contract/reserved.txt) และจะไม่เพิ่มขึ้น
+คำสั่งพื้นฐาน เช่น `print`, `len`, `split` และ `sum` ใช้ตั้งชื่อฟังก์ชันหรือ struct ไม่ได้ ระบบจะบอกว่า `'split' is a built-in function, choose another name` ชื่อเหล่านี้มี 84 ชื่ออยู่ใน [tests/contract/reserved.txt](https://github.com/34534-sys/Tai/blob/main/tests/contract/reserved.txt) และจะไม่เพิ่มขึ้น
 
 คำสั่งในตัวอื่น เช่น `round` หรือ `replace` ตั้งซ้ำได้ และโปรแกรมจะใช้ฟังก์ชันของคุณ เมื่อ Tai มีคำสั่งใหม่ที่ชื่อตรงกับฟังก์ชันของคุณ โปรแกรมเดิมจึงทำงานเหมือนเดิม
 

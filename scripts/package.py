@@ -32,9 +32,9 @@ WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
 CPU = {"AMD64": "x86_64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
 SYSTEM = f"{'windows' if WINDOWS else 'macos' if MAC else 'linux'}-{CPU}"
 EXE = ".exe" if WINDOWS else ""
-FILES = ["install.ps1" if WINDOWS else "install.sh", "main.tai", "README.md", "README-EN.md", "START-TH.md",
+FILES = ["install.ps1" if WINDOWS else "install.sh", "main.tai", "README.md", "README-EN.md", "START-EN.md", "START-TH.md",
          "LANGUAGE-TH.md", "CHANGELOG.md", "MIGRATION.md", "SECURITY.md", "docs/REFERENCE-TH.md",
-         "docs/STABILITY-TH.md", "editors/jupyter/tai_kernel.py", "LICENSE", "THIRD-PARTY.txt"]
+         "docs/STABILITY-TH.md", "docs/SECURITY-CONTRACT-TH.md", "docs/THREATS-TH.md", "editors/jupyter/tai_kernel.py", "LICENSE", "THIRD-PARTY.txt"]
 
 
 def pack(tai, version, out, core):
@@ -52,6 +52,11 @@ def pack(tai, version, out, core):
     for path in tracked.decode().split("\0"):
         if path:
             files[path] = (ROOT / path).read_bytes()
+    # A link in a guide leads to a file of the package or to the web.
+    for path, data in files.items():
+        for link in re.findall(r"\]\(([^)#\s]+)", data.decode("utf-8")) if path.endswith(".md") else []:
+            inside = os.path.normpath(os.path.join(os.path.dirname(path), link)).replace(os.sep, "/")
+            assert "://" in link or inside in files, f"{path} links to {link}, which is not in the package"
     out.mkdir(parents=True, exist_ok=True)
     archive = out / (name + (".tar.gz" if SYSTEM.startswith("linux") else ".zip"))
     runs = {f"tai{EXE}", "install.sh"}
